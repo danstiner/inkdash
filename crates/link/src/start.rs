@@ -9,6 +9,8 @@
 
 use battery::Battery;
 
+use crate::report::battery_report;
+
 /// What the firmware knows that bears on starting.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Facts {
@@ -16,7 +18,7 @@ pub struct Facts {
     /// included, on purpose: a pack update restarts the device, which must not get in the way
     /// of confirming the app, and an app update would erase the slot a rollback needs.
     pub pending: bool,
-    /// The battery is low and nothing is plugged in; see [`low_battery`].
+    /// The battery is discharging and low; see [`low_battery`].
     pub low_battery: bool,
 }
 
@@ -28,12 +30,14 @@ pub fn may_start(facts: Facts) -> bool {
     !facts.pending && !facts.low_battery
 }
 
-/// Whether the latest battery reading says updates should wait for charge. No reading, and a
-/// part that could not be read, never wait.
+/// Whether the latest battery reading says updates should wait for charge: the battery is
+/// discharging under [`battery::UPDATE_MIN_PERCENT`]. A battery that is charging, or that
+/// cannot be told, never waits.
 pub fn low_battery(reading: Option<Battery>) -> bool {
-    reading.is_some_and(|b| {
-        battery::holds_updates(b.millivolts, b.status.map(|status| status.power_good))
-    })
+    matches!(
+        battery_report(reading),
+        Some(protocol::Battery::Discharging { percent }) if battery::too_low_to_update(percent)
+    )
 }
 
 /// Watches the battery readings for the moment the hold starts or ends, which is when the

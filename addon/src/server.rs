@@ -131,7 +131,7 @@ fn stamped(state: &[u8], context: Context) -> Vec<u8> {
 }
 
 /// The line logged for a device's report: its builds and its locale pack, nothing of the house.
-/// The report's text is fixed words, hex, a tag the decoder checked, and the battery as a voltage and states. The device name and
+/// The report's text is fixed words, hex, a tag the decoder checked, and the battery as a state or a percent. The device name and
 /// firmware come from request headers, which cannot hold a line break.
 fn describe(hello: &Hello, report: &Report) -> String {
     let battery = report
@@ -434,8 +434,7 @@ where
 mod tests {
     use super::*;
     use protocol::{
-        AppSlot, Battery, Charge, Held, Id, Invalid, SlotState, Tag, TimeZone, Using, UtcMillis,
-        Why,
+        AppSlot, Battery, Held, Id, Invalid, SlotState, Tag, TimeZone, Using, UtcMillis, Why,
     };
 
     #[test]
@@ -500,17 +499,15 @@ mod tests {
              locale en format 1 cdcdcdcdcdcdcdcd, in use, battery unknown"
         );
         let charging = Report {
-            battery: Some(Battery {
-                millivolts: Some(3920),
-                charge: Some(Charge::FastCharge),
-                power_good: Some(true),
-            }),
+            battery: Some(Battery::Charging),
             ..report()
         };
-        assert!(
-            describe(&hello(), &charging)
-                .ends_with("in use, battery 3.92 V, charging (fast), power good")
-        );
+        assert!(describe(&hello(), &charging).ends_with("in use, battery charging"));
+        let discharging = Report {
+            battery: Some(Battery::Discharging { percent: 72 }),
+            ..report()
+        };
+        assert!(describe(&hello(), &discharging).ends_with("in use, battery 72 %"));
     }
 
     #[test]

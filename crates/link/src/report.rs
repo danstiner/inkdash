@@ -1,9 +1,9 @@
 //! The device's report of itself, made from the facts the firmware reads.
 
-use protocol::{AppSlot, Charge, FRAME_LIMIT, Held, ID_LEN, Id, Report, SlotState, Using};
+use protocol::{AppSlot, FRAME_LIMIT, Held, ID_LEN, Id, Report, SlotState, Using};
 
 /// Room for any encoded report: the one frame the protocol allows a message. The largest
-/// report is 74 bytes, which a test pins.
+/// report is 73 bytes, which a test pins.
 pub const REPORT_BYTES: usize = FRAME_LIMIT;
 
 /// What the bootloader says of a slot, in the words of ESP-IDF's OTA library.
@@ -130,17 +130,17 @@ pub struct Facts {
     pub battery: Option<battery::Battery>,
 }
 
-/// The battery as the report says it.
-pub fn battery_report(reading: battery::Battery) -> protocol::Battery {
-    protocol::Battery {
-        millivolts: reading.millivolts,
-        charge: reading.status.map(|status| match status.charge {
-            battery::Charge::NotCharging => Charge::NotCharging,
-            battery::Charge::PreCharge => Charge::PreCharge,
-            battery::Charge::FastCharge => Charge::FastCharge,
-            battery::Charge::Done => Charge::Done,
-        }),
-        power_good: reading.status.map(|status| status.power_good),
+/// What the report says of the battery: charging when input power is good, else the estimate
+/// from the voltage. `None` for no reading, a charger that could not be read, or no voltage
+/// while unplugged.
+pub fn battery_report(reading: Option<battery::Battery>) -> Option<protocol::Battery> {
+    let reading = reading?;
+    if reading.status?.power_good {
+        Some(protocol::Battery::Charging)
+    } else {
+        Some(protocol::Battery::Discharging {
+            percent: battery::percent(reading.millivolts?),
+        })
     }
 }
 
@@ -151,7 +151,7 @@ pub fn report(facts: &Facts) -> Report {
         app: facts.running.app,
         locale: facts.locale,
         using: facts.using,
-        battery: facts.battery.map(battery_report),
+        battery: battery_report(facts.battery),
     }
 }
 
@@ -202,57 +202,56 @@ mod tests {
         );
     }
 
-    #[test]
-    fn the_battery_passes_through_with_unknown_parts_left_unknown() {
-        let mut f = facts(running(Boot::Valid).unwrap());
-        f.battery = Some(battery::Battery {
-            millivolts: Some(3920),
-            status: Some(battery::Status {
+    fn reading(millivolts: Option<u16>, power_good: Option<bool>) -> Option<battery::Battery> {
+        Some(battery::Battery {
+            millivolts,
+            status: power_good.map(|power_good| battery::Status {
                 charge: battery::Charge::FastCharge,
-                power_good: true,
+                power_good,
             }),
-        });
+        })
+    }
+
+    #[test]
+    fn a_battery_is_charging_or_discharging_with_an_estimate() {
+        use protocol::Battery::{Charging, Discharging};
+        // Power good is charging, whatever the voltage says, or whether it is known.
         assert_eq!(
-            report(&f).battery,
-            Some(protocol::Battery {
-                millivolts: Some(3920),
-                charge: Some(Charge::FastCharge),
-                power_good: Some(true),
-            })
+            battery_report(reading(Some(4200), Some(true))),
+            Some(Charging)
         );
-        f.battery = Some(battery::Battery {
-            millivolts: None,
-            status: None,
-        });
+        assert_eq!(battery_report(reading(None, Some(true))), Some(Charging));
+        // Unplugged, the estimate is the curve's, unsmoothed.
         assert_eq!(
-            report(&f).battery,
-            Some(protocol::Battery {
-                millivolts: None,
-                charge: None,
-                power_good: None,
-            })
+            battery_report(reading(Some(3580), Some(false))),
+            Some(Discharging { percent: 30 })
+        );
+        assert_eq!(
+            battery_report(reading(Some(3000), Some(false))),
+            Some(Discharging { percent: 0 })
+        );
+        assert_eq!(
+            battery_report(reading(Some(4300), Some(false))),
+            Some(Discharging { percent: 100 })
         );
     }
 
     #[test]
-    fn every_charge_state_keeps_its_name() {
-        let charges = [
-            (battery::Charge::NotCharging, Charge::NotCharging),
-            (battery::Charge::PreCharge, Charge::PreCharge),
-            (battery::Charge::FastCharge, Charge::FastCharge),
-            (battery::Charge::Done, Charge::Done),
-        ];
-        for (from, to) in charges {
-            let reading = battery::Battery {
-                millivolts: None,
-                status: Some(battery::Status {
-                    charge: from,
-                    power_good: false,
-                }),
-            };
-            assert_eq!(battery_report(reading).charge, Some(to));
-            assert_eq!(from.to_string(), to.to_string());
-        }
+    fn what_cannot_be_told_is_not_reported() {
+        assert_eq!(battery_report(None), None);
+        assert_eq!(battery_report(reading(Some(3900), None)), None);
+        assert_eq!(battery_report(reading(None, Some(false))), None);
+        assert_eq!(battery_report(reading(None, None)), None);
+    }
+
+    #[test]
+    fn the_report_carries_the_battery() {
+        let mut f = facts(running(Boot::Valid).unwrap());
+        f.battery = reading(Some(3580), Some(false));
+        assert_eq!(
+            report(&f).battery,
+            Some(protocol::Battery::Discharging { percent: 30 })
+        );
     }
 
     #[test]
@@ -310,7 +309,7 @@ mod tests {
         assert_eq!(none.state(), SlotState::NoRollbackState);
     }
 
-    /// The protocol pins this report at 74 bytes, within its frame limit; the buffer is that
+    /// The protocol pins this report at 73 bytes, within its frame limit; the buffer is that
     /// limit, so no guess of ours can fall behind.
     #[test]
     fn the_biggest_report_fits_and_reads_back() {
@@ -324,15 +323,11 @@ mod tests {
                 id: Id::new([0xff; ID_LEN]),
             },
             using: Using::BuiltIn(Why::NotSettled),
-            battery: Some(protocol::Battery {
-                millivolts: Some(u16::MAX),
-                charge: Some(Charge::Done),
-                power_good: Some(true),
-            }),
+            battery: Some(protocol::Battery::Discharging { percent: 100 }),
         };
         let mut buf = [0; REPORT_BYTES];
         let n = encode_into(&FromDevice::Report(r), &mut buf).unwrap();
-        assert_eq!(n, 74);
+        assert_eq!(n, 73);
         assert!(matches!(
             decode::<FromDevice>(&buf[..n]),
             Ok(Read::Message(FromDevice::Report(back))) if back == r

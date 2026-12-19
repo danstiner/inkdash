@@ -76,10 +76,10 @@ async fn a_devices_report_is_logged_at_info() {
         },
         using: Using::Pack,
         battery: Some(battery::Battery {
-            millivolts: Some(3920),
+            millivolts: Some(3850),
             status: Some(battery::Status {
                 charge: battery::Charge::FastCharge,
-                power_good: true,
+                power_good: false,
             }),
         }),
     };
@@ -111,7 +111,7 @@ async fn a_devices_report_is_logged_at_info() {
 
     let want = "INFO device inkdash-a1b2c3: firmware 0.4.0, app 0102030405060708 on ota_0, \
                 pending; locale en format 1 aaaaaaaaaaaaaaaa, in use, \
-                battery 3.92 V, charging (fast), power good";
+                battery 70 %";
     let deadline = Instant::now() + Duration::from_secs(10);
     while !lines().iter().any(|l| l == want) {
         assert!(Instant::now() < deadline, "no report line in {:?}", lines());

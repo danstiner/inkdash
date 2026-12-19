@@ -1,8 +1,8 @@
 use minicbor::Encoder;
 use protocol::{
-    AppSlot, Battery, CHUNK, CURRENT, Charge, Chunk, EncodeError, FromDevice, Held, Id, Invalid,
-    Kind, Logged, Offer, Outcome, Read, Reason, Report, SlotState, Tag, ToDevice, Using, Verdict,
-    Want, Why, decode, encode, encode_into, is_chunk,
+    AppSlot, Battery, CHUNK, CURRENT, Chunk, EncodeError, FromDevice, Held, Id, Invalid, Kind,
+    Logged, Offer, Outcome, Read, Reason, Report, SlotState, Tag, ToDevice, Using, Verdict, Want,
+    Why, decode, encode, encode_into, is_chunk,
 };
 
 /// An id of 16 bytes that all are `n`.
@@ -169,27 +169,19 @@ fn messages_have_the_bytes_the_wire_pins() {
             &[0x82, 0, 0x80, 0x82, 0, 0x80],
         ])
     );
-    // A battery: 3920 mV, fast charge (2), power good; and one with every part unknown.
-    let full = Report {
-        battery: Some(Battery {
-            millivolts: Some(3920),
-            charge: Some(Charge::FastCharge),
-            power_good: Some(true),
-        }),
+    // Charging is `[0, []]`; discharging at 72 % is `[1, [72]]`.
+    let charging = Report {
+        battery: Some(Battery::Charging),
         ..bare
     };
-    let unknown = Report {
-        battery: Some(Battery {
-            millivolts: None,
-            charge: None,
-            power_good: None,
-        }),
+    let discharging = Report {
+        battery: Some(Battery::Discharging { percent: 72 }),
         ..bare
     };
     for (report, battery) in [
-        (full, &[0x83, 0x19, 0x0f, 0x50, 2, 0xf5][..]),
-        // Unknown parts at the end are left off, so a battery of none is an empty array.
-        (unknown, &[0x80][..]),
+        (charging, &[0x82, 0, 0x80][..]),
+        // 72 does not fit in the byte of a small number, so it takes a second.
+        (discharging, &[0x82, 1, 0x81, 0x18, 0x48][..]),
     ] {
         let bytes = cat(&[
             &[0x84, 1, 0, 0, 0x86, 1, 1],
@@ -278,34 +270,10 @@ fn every_message_round_trips() {
         .map(Using::BuiltIn)
         .chain([Using::Pack])
         .collect::<Vec<_>>();
-    let charges = [
-        Charge::NotCharging,
-        Charge::PreCharge,
-        Charge::FastCharge,
-        Charge::Done,
-    ];
-    let mut batteries = vec![
-        None,
-        Some(Battery {
-            millivolts: None,
-            charge: None,
-            power_good: None,
-        }),
-    ];
-    for charge in charges {
-        for power_good in [true, false] {
-            batteries.push(Some(Battery {
-                millivolts: Some(3920),
-                charge: Some(charge),
-                power_good: Some(power_good),
-            }));
-        }
+    let mut batteries = vec![None, Some(Battery::Charging)];
+    for percent in [0, 1, 29, 30, 72, 100] {
+        batteries.push(Some(Battery::Discharging { percent }));
     }
-    batteries.push(Some(Battery {
-        millivolts: Some(u16::MAX),
-        charge: None,
-        power_good: Some(false),
-    }));
     for slot in [AppSlot::Ota0, AppSlot::Ota1] {
         for state in [
             SlotState::Confirmed,
@@ -837,12 +805,12 @@ fn a_report_from_firmware_without_a_battery_reads_with_none() {
 
 #[test]
 fn a_report_with_a_battery_reads_in_the_add_on_before_it() {
-    let battery = Battery {
-        millivolts: Some(3920),
-        charge: Some(Charge::Done),
-        power_good: Some(false),
-    };
-    for battery in [None, Some(battery)] {
+    let batteries = [
+        None,
+        Some(Battery::Charging),
+        Some(Battery::Discharging { percent: 72 }),
+    ];
+    for battery in batteries {
         let new = encode(&FromDevice::Report(Report {
             battery,
             ..report()
@@ -868,45 +836,39 @@ fn a_battery_with_more_items_than_this_build_knows_still_reads() {
         e.encode(id(1)).unwrap();
         e.encode(report().locale).unwrap();
         e.encode(report().using).unwrap();
-        // A battery with a fourth item from a later build.
-        e.array(4).unwrap().u16(3920).unwrap().u8(1).unwrap();
-        e.bool(true).unwrap().str("later").unwrap();
+        // Discharging at 72 % with a second item from a later build.
+        e.array(2).unwrap().u8(1).unwrap();
+        e.array(2).unwrap().u8(72).unwrap().str("later").unwrap();
     });
     let Ok(Read::Message(FromDevice::Report(read))) = from_device(&bytes) else {
         panic!("a battery with an extra item does not read");
     };
-    assert_eq!(
-        read.battery,
-        Some(Battery {
-            millivolts: Some(3920),
-            charge: Some(Charge::PreCharge),
-            power_good: Some(true),
-        })
-    );
+    assert_eq!(read.battery, Some(Battery::Discharging { percent: 72 }));
 }
 
 #[test]
-fn a_battery_reads_as_counts_and_states() {
-    let battery = |millivolts, charge, power_good| Battery {
-        millivolts,
-        charge,
-        power_good,
+fn a_battery_over_100_percent_does_not_decode() {
+    let report = |percent: u8| {
+        envelope(0, |e| {
+            e.array(6).unwrap();
+            e.encode(AppSlot::Ota1).unwrap();
+            e.encode(SlotState::Pending).unwrap();
+            e.encode(id(1)).unwrap();
+            e.encode(report().locale).unwrap();
+            e.encode(report().using).unwrap();
+            e.array(2).unwrap().u8(1).unwrap();
+            e.array(1).unwrap().u8(percent).unwrap();
+        })
     };
+    assert!(from_device(&report(100)).is_ok());
+    assert!(from_device(&report(101)).is_err());
+}
+
+#[test]
+fn a_battery_reads_as_a_state_or_a_percent() {
+    assert_eq!(Battery::Charging.to_string(), "battery charging");
     assert_eq!(
-        battery(Some(3920), Some(Charge::FastCharge), Some(true)).to_string(),
-        "battery 3.92 V, charging (fast), power good"
+        Battery::Discharging { percent: 72 }.to_string(),
+        "battery 72 %"
     );
-    assert_eq!(
-        battery(Some(3270), Some(Charge::NotCharging), Some(false)).to_string(),
-        "battery 3.27 V, not charging, no power"
-    );
-    assert_eq!(
-        battery(None, Some(Charge::Done), None).to_string(),
-        "battery voltage unknown, charge done, power unknown"
-    );
-    assert_eq!(
-        battery(Some(4100), None, None).to_string(),
-        "battery 4.10 V, charge unknown, power unknown"
-    );
-    assert_eq!(battery(None, None, None).to_string(), "battery unknown");
 }

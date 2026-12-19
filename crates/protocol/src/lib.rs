@@ -22,8 +22,8 @@ pub use secret::Secret;
 pub use state::{Clock, Context, DashState, Day, LayoutId, Slot, SlotId, Slots, Widget, overview};
 pub use time::{Date, TimeZone, TimeZoneChange, UtcMillis, UtcSeconds};
 pub use update::{
-    AppSlot, Battery, CHUNK, Charge, Chunk, Held, ID_LEN, Id, Invalid, Kind, Offer, Outcome,
-    Reason, Report, SlotState, TAG_MAX, Tag, Using, Verdict, Want, Why,
+    AppSlot, Battery, CHUNK, Chunk, Held, ID_LEN, Id, Invalid, Kind, Offer, Outcome, Reason,
+    Report, SlotState, TAG_MAX, Tag, Using, Verdict, Want, Why,
 };
 pub use wire::{
     ADDON_HEADER, EncodeError, Error, FromDevice, Hello, Message, Read, ToDevice, decode, encode,

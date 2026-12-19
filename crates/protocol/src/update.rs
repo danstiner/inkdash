@@ -271,32 +271,54 @@ pub struct Report {
     pub battery: Option<Battery>,
 }
 
-/// The device's battery. A part the device could not read is `None`, which says nothing of the
-/// battery's state.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Encode, Decode)]
-pub struct Battery {
-    /// The battery's voltage. It reads high while the charger is running.
-    #[n(0)]
-    pub millivolts: Option<u16>,
-    #[n(1)]
-    pub charge: Option<Charge>,
-    /// Whether the input supply is good, which is to say, whether something is plugged in.
-    #[n(2)]
-    pub power_good: Option<bool>,
+/// What the device says of its battery: charging, or discharging with an estimate. A battery
+/// the device cannot tell is not reported at all.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Battery {
+    /// Input power is good. No estimate goes with it: the voltage reads high while charging.
+    Charging,
+    /// Input power is not good. `percent` is the estimate from the voltage, from 0 to 100.
+    Discharging { percent: u8 },
 }
 
-/// What the charger is doing.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Encode, Decode)]
-#[cbor(index_only)]
-pub enum Charge {
+/// The most `percent` a battery reports.
+const PERCENT_MAX: u8 = 100;
+
+/// `Battery` on the wire: `[0, []]` for charging, `[1, [percent]]` for discharging.
+#[derive(Encode, Decode)]
+enum BatteryWire {
     #[n(0)]
-    NotCharging,
+    Charging,
     #[n(1)]
-    PreCharge,
-    #[n(2)]
-    FastCharge,
-    #[n(3)]
-    Done,
+    Discharging(#[n(0)] u8),
+}
+
+impl<C> Encode<C> for Battery {
+    fn encode<W: Write>(
+        &self,
+        e: &mut Encoder<W>,
+        ctx: &mut C,
+    ) -> Result<(), encode::Error<W::Error>> {
+        match *self {
+            Battery::Charging => BatteryWire::Charging,
+            Battery::Discharging { percent } => BatteryWire::Discharging(percent),
+        }
+        .encode(e, ctx)
+    }
+}
+
+impl<'b, C> Decode<'b, C> for Battery {
+    fn decode(d: &mut decode::Decoder<'b>, ctx: &mut C) -> Result<Self, decode::Error> {
+        Ok(match BatteryWire::decode(d, ctx)? {
+            BatteryWire::Charging => Battery::Charging,
+            BatteryWire::Discharging(percent) if percent <= PERCENT_MAX => {
+                Battery::Discharging { percent }
+            }
+            BatteryWire::Discharging(_) => {
+                return Err(decode::Error::message("a battery over 100 percent"));
+            }
+        })
+    }
 }
 
 impl fmt::Display for AppSlot {
@@ -345,38 +367,13 @@ impl fmt::Display for Why {
     }
 }
 
-impl fmt::Display for Charge {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(match self {
-            Charge::NotCharging => "not charging",
-            Charge::PreCharge => "charging (pre-charge)",
-            Charge::FastCharge => "charging (fast)",
-            Charge::Done => "charge done",
-        })
-    }
-}
-
-/// `battery 3.92 V, charging (fast), power good`, with `voltage unknown`, `charge unknown` or
-/// `power unknown` for a part that is not known, and `battery unknown` when none is.
+/// `battery charging` or `battery 72 %`.
 impl fmt::Display for Battery {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        if self.millivolts.is_none() && self.charge.is_none() && self.power_good.is_none() {
-            return f.write_str("battery unknown");
+        match self {
+            Battery::Charging => f.write_str("battery charging"),
+            Battery::Discharging { percent } => write!(f, "battery {percent} %"),
         }
-        f.write_str("battery ")?;
-        match self.millivolts {
-            Some(mv) => write!(f, "{:.2} V", f32::from(mv) / 1000.0)?,
-            None => f.write_str("voltage unknown")?,
-        }
-        match self.charge {
-            Some(charge) => write!(f, ", {charge}")?,
-            None => f.write_str(", charge unknown")?,
-        }
-        f.write_str(match self.power_good {
-            Some(true) => ", power good",
-            Some(false) => ", no power",
-            None => ", power unknown",
-        })
     }
 }
 
