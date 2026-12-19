@@ -76,6 +76,9 @@ static RADIO_RUNNING: AtomicBool = AtomicBool::new(false);
 /// A joined station.
 pub struct Net {
     wifi: BlockingWifi<EspWifi<'static>>,
+    /// The system event loop the driver runs on. `take` works once per loop, so the session
+    /// keeps its handle for `wait_for_drop`.
+    sysloop: EspSystemEventLoop,
 }
 
 /// Starts the radio as a station and joins, as often as it takes. Blocks, so not on the UI
@@ -86,7 +89,7 @@ pub fn up(modem: Modem<'static>, wifi: &Wifi) -> Result<Net, EspError> {
     let sysloop = EspSystemEventLoop::take()?;
     // No NVS partition: ESP-IDF stores nothing of the network.
     let driver = EspWifi::new(modem, sysloop.clone(), None)?;
-    let mut wifi_driver = BlockingWifi::wrap(driver, sysloop)?;
+    let mut wifi_driver = BlockingWifi::wrap(driver, sysloop.clone())?;
     wifi_driver.set_configuration(&Configuration::Client(ClientConfiguration {
         ssid: wifi.name.expose().try_into().map_err(|_| invalid())?,
         password: wifi.password.expose().try_into().map_err(|_| invalid())?,
@@ -95,7 +98,10 @@ pub fn up(modem: Modem<'static>, wifi: &Wifi) -> Result<Net, EspError> {
         ..Default::default()
     }))?;
     wifi_driver.start()?;
-    let mut net = Net { wifi: wifi_driver };
+    let mut net = Net {
+        wifi: wifi_driver,
+        sysloop,
+    };
     net.join(t);
     Ok(net)
 }
@@ -176,9 +182,8 @@ impl Net {
     /// Blocks until the station has lost the network, or until the radio is not wanted. It
     /// sleeps with no timeout: a Wi-Fi event or a request wakes it.
     fn wait_for_drop(&self) -> Result<Dropped, EspError> {
-        let sysloop = EspSystemEventLoop::take()?;
         // Subscribed before the first look, so a drop in between is not missed.
-        let _events = sysloop.subscribe::<WifiEvent, _>(|_| RADIO.nudge())?;
+        let _events = self.sysloop.subscribe::<WifiEvent, _>(|_| RADIO.nudge())?;
         let failed = Cell::new(None);
         let woke = RADIO.wait_while_up(|| match self.wifi.is_connected() {
             Ok(connected) => connected,
