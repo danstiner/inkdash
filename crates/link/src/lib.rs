@@ -44,6 +44,6 @@ pub use pack::{Handoff, PackTarget, Routed};
 pub use pull::{Begin, Fault, Heard, Lost, Pace, Peer, Pulled, Target, pull};
 pub use rules::{Change, Changes, GRACE, Link, Status, backoff};
 pub use slot::{BLOCK, Phases, SECTOR, SlotTarget, Spare};
-pub use start::{Facts, low_battery, may_start};
+pub use start::{Facts, HoldWatch, low_battery, may_start};
 pub use streak::{NOTE_EVERY, Note, Streak};
 pub use ui_action::UiAction;

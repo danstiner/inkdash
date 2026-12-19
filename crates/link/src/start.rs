@@ -36,6 +36,22 @@ pub fn low_battery(reading: Option<Battery>) -> bool {
     })
 }
 
+/// Watches the battery readings for the moment the hold starts or ends, which is when the
+/// device reports again: the add-on holds offers by the last report, so it must hear the flip.
+/// Before the first reading nothing is held.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct HoldWatch {
+    held: bool,
+}
+
+impl HoldWatch {
+    /// Takes a reading and says whether [`low_battery`] flipped, either way.
+    pub fn flipped(&mut self, reading: Option<Battery>) -> bool {
+        let held = low_battery(reading);
+        std::mem::replace(&mut self.held, held) != held
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use battery::{Charge, Status};
@@ -83,6 +99,33 @@ mod tests {
         assert!(low_battery(reading(Some(3570), Some(false))));
         assert!(!low_battery(reading(Some(3570), Some(true))));
         assert!(!low_battery(reading(Some(3580), Some(false))));
+    }
+
+    #[test]
+    fn a_report_is_due_only_when_the_hold_flips() {
+        let mut watch = HoldWatch::default();
+        let low = reading(Some(3570), Some(false));
+        let plugged = reading(Some(3570), Some(true));
+        // Not held before and after the first reading: no flip.
+        assert!(!watch.flipped(plugged));
+        assert!(!watch.flipped(reading(Some(3900), Some(false))));
+        // Held from here: one flip, then none while it stays.
+        assert!(watch.flipped(low));
+        assert!(!watch.flipped(low));
+        assert!(!watch.flipped(reading(Some(3500), Some(false))));
+        // A part that cannot be read ends the hold.
+        assert!(watch.flipped(reading(None, Some(false))));
+        assert!(!watch.flipped(None));
+        assert!(watch.flipped(low));
+        // Plugged in: the other flip.
+        assert!(watch.flipped(plugged));
+        assert!(!watch.flipped(plugged));
+    }
+
+    #[test]
+    fn a_first_reading_that_is_low_flips() {
+        let mut watch = HoldWatch::default();
+        assert!(watch.flipped(reading(Some(3000), Some(false))));
     }
 
     #[test]

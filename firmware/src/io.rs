@@ -247,6 +247,7 @@ impl Worker {
         // The battery is read now too, after a check that the charger is the part we expect.
         battery.check_charger(&mut i2c);
         let mut battery_due = Duration::ZERO;
+        let mut hold = link::HoldWatch::default();
         loop {
             let wait = sht
                 .deadline()
@@ -285,6 +286,10 @@ impl Worker {
                     .battery
                     .lock()
                     .unwrap_or_else(|e| e.into_inner()) = Some(reading);
+                // The add-on holds offers by the last report, so it hears when the hold flips.
+                if hold.flipped(Some(reading)) {
+                    crate::ota::facts_changed();
+                }
                 battery_due = epoch.elapsed() + gauge::EVERY;
             }
         }

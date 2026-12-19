@@ -57,7 +57,8 @@ static CONTACT: AtomicBool = AtomicBool::new(false);
 /// A fact the report carries may have changed since the link last looked.
 static FACTS_CHANGED: AtomicBool = AtomicBool::new(false);
 
-/// Says a reported fact may have changed: the slot is confirmed, or the fonts are settled.
+/// Says a reported fact may have changed: the slot is confirmed, the fonts are settled, or the
+/// battery started or stopped holding updates back.
 pub fn facts_changed() {
     FACTS_CHANGED.store(true, Ordering::Release);
 }
