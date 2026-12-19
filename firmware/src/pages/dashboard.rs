@@ -72,6 +72,8 @@ pub struct Live {
     offline: bool,
     /// Whether the update icon is on the panel.
     updating: bool,
+    /// What the battery mark on the panel shows.
+    battery: Option<battery::Mark>,
     /// When the dashboard next changes by itself, as of the last look (`next_change`). None
     /// before a state and a clock reading, and when no widget changes with time alone.
     due: Option<UtcSeconds>,
@@ -97,6 +99,7 @@ impl Live {
             layout: Layout::FRESH,
             offline: false,
             updating: false,
+            battery: None,
             due: None,
             looked: None,
             cleaned: None,
@@ -117,7 +120,9 @@ impl Live {
         // Read after the take: a post that ends the mark has cleared it already.
         let offline = io.offline();
         let updating = io.updating();
-        let marked = offline != self.offline || updating != self.updating;
+        let battery = io.mark();
+        let marked =
+            offline != self.offline || updating != self.updating || battery != self.battery;
         let timed = self.stated
             && dashboard::needs_draw(self.due, self.looked, now.map(UtcMillis::seconds));
         if !posted && !timed && !marked {
@@ -129,6 +134,7 @@ impl Live {
             now,
             offline,
             updating,
+            battery,
         };
         let layout = Layout::of(state.as_ref());
         let text = dashboard::clock_text_on(&seen, &layout, &mut self.widest);
@@ -177,8 +183,12 @@ impl Live {
         if updating != self.updating {
             log::info!("update icon {}", if updating { "on" } else { "off" });
         }
+        if battery != self.battery {
+            log::info!("battery mark {battery:?}");
+        }
         self.offline = offline;
         self.updating = updating;
+        self.battery = battery;
         let device = runner.controller();
         device.refresh_temperature();
         let (widest, shown, calendars) = (&mut self.widest, &mut self.weather, &mut self.calendars);
