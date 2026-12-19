@@ -12,9 +12,9 @@ use esp_idf_svc::hal::gpio::{Gpio1, Gpio40, Output, PinDriver};
 use esp_idf_svc::sys::EspError;
 use link::{NOTE_EVERY, Note, Streak};
 
-/// How often the I/O thread reads the battery. The charge changes over minutes, and the
-/// screen shows it in coarse steps.
-pub const EVERY: Duration = Duration::from_secs(60);
+/// How often the I/O thread reads the battery. The charge changes over hours and the screen
+/// shows it in four steps, so a charge that starts shows up to this late.
+pub const EVERY: Duration = Duration::from_secs(60 * 60);
 /// How long the load switch takes to settle the divider before the pin is read.
 const SETTLE: Duration = Duration::from_millis(10);
 /// Readings of the pin that one voltage averages.
