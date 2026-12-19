@@ -13,9 +13,9 @@ use esp_idf_svc::sys::EspError;
 use link::{NOTE_EVERY, Note, Streak};
 use sy6974b::{Charge, PART_NUMBER, Status};
 
-/// How often the I/O thread reads the battery. The charge changes over hours and the screen
-/// shows it in four steps, so a charge that starts shows up to this late. While the empty-battery
-/// screen shows it checks the charger every minute instead (`battery::EMPTY_CHECK_EVERY`).
+/// How often the I/O thread reads the battery's voltage. The charge changes over hours and the
+/// screen shows it in four steps. The charger's status is read more often, with the sensor's
+/// schedule (see [`Monitor::check`]).
 pub const EVERY: Duration = Duration::from_secs(60 * 60);
 /// How long the load switch takes to settle the divider before the pin is read.
 const SETTLE: Duration = Duration::from_millis(10);
@@ -87,8 +87,8 @@ impl Monitor {
         reading
     }
 
-    /// Checks the charger alone, as while the empty-battery screen shows: `last` with the
-    /// charger's status now. The divider stays off and the voltage is the one last read.
+    /// Checks the charger alone, once a minute: `last` with the charger's status now. The
+    /// divider stays off and the voltage is the one last read.
     pub fn check<B: I2c>(&mut self, i2c: &mut B, last: Battery) -> Battery {
         let status = self.status(i2c);
         let reading = battery::with_charger(last, status.map(charger));

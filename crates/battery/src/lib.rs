@@ -6,8 +6,6 @@
 #[cfg(test)]
 extern crate std;
 
-use core::time::Duration;
-
 /// The latest reading. What could not be read is `None`, never a guess.
 ///
 /// A board with a voltage pin computes the percent through its cell's curve; a board with a
@@ -57,6 +55,15 @@ pub struct Charger {
     pub full: bool,
     /// Whether the input supply is good, which is to say, whether something is plugged in.
     pub power_good: bool,
+}
+
+/// The reading after a check of the charger alone: `last` with the charger `checked`, which is
+/// none if the charger could not be read. The percent stays the one last read.
+pub fn with_charger(last: Battery, checked: Option<Charger>) -> Battery {
+    Battery {
+        charger: checked,
+        ..last
+    }
 }
 
 /// What the battery mark draws: lit segments of four, and whether a bolt says it is charging.
@@ -163,26 +170,6 @@ pub fn empty(was: bool, reading: &Battery) -> bool {
     }
 }
 
-/// How often the charger's status alone is read while the empty-battery screen shows, so that
-/// plugging in clears it within about this long. The voltage is not read then: leaving on power
-/// being good needs none.
-pub const EMPTY_CHECK_EVERY: Duration = Duration::from_secs(60);
-
-/// How long until the next reading: `EMPTY_CHECK_EVERY` while the empty-battery screen shows
-/// (`empty`), and `every`, the normal interval, otherwise.
-pub fn next_reading_in(empty: bool, every: Duration) -> Duration {
-    if empty { EMPTY_CHECK_EVERY } else { every }
-}
-
-/// The reading after a check of the charger alone: `last` with the charger `checked`, which is
-/// none if the charger could not be read. The percent stays the one last read.
-pub fn with_charger(last: Battery, checked: Option<Charger>) -> Battery {
-    Battery {
-        charger: checked,
-        ..last
-    }
-}
-
 /// The battery's voltage from readings of the ADC pin in millivolts: their mean times the
 /// divider between the battery and the pin. `None` for no readings, or a voltage that does not
 /// fit.
@@ -240,6 +227,26 @@ pub fn percent(millivolts: u16) -> u8 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_charger_check_keeps_the_percent_and_replaces_the_charger() {
+        let charger = |power_good| Charger {
+            charging: false,
+            full: false,
+            power_good,
+        };
+        let last = Battery {
+            percent: Some(42),
+            charger: Some(charger(false)),
+        };
+        let after = with_charger(last, Some(charger(true)));
+        assert_eq!(after.percent, Some(42));
+        assert_eq!(after.charger, Some(charger(true)));
+        // A check that cannot read the charger leaves it unknown, not as it was.
+        let blind = with_charger(last, None);
+        assert_eq!(blind.percent, Some(42));
+        assert_eq!(blind.charger, None);
+    }
 
     #[test]
     fn it_doubles_the_pins_mean() {
@@ -519,13 +526,6 @@ mod tests {
     #[test]
     fn the_empty_thresholds_are_five_and_ten_percent() {
         assert_eq!((EMPTY_AT_PERCENT, EMPTY_UNTIL_PERCENT), (5, 10));
-    }
-
-    #[test]
-    fn while_the_empty_screen_shows_the_charger_is_checked_every_minute() {
-        let hour = Duration::from_secs(3600);
-        assert_eq!(next_reading_in(true, hour), Duration::from_secs(60));
-        assert_eq!(next_reading_in(false, hour), hour);
     }
 
     #[test]

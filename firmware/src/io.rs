@@ -259,6 +259,7 @@ impl Worker {
         // The battery is read now too, after a check that the charger is the part we expect.
         battery.check_charger(&mut i2c);
         let mut battery_due = Duration::ZERO;
+        let mut charger_due = Duration::ZERO;
         // The mark last shown from the voltage, which holds the level steady.
         let mut level: Option<Mark> = None;
         loop {
@@ -291,28 +292,38 @@ impl Worker {
                 (None, Some(pause)) => pause.wait(wait, &shared.wake),
                 (None, None) => unreachable!("a pause is made when there is no touch"),
             }
-            sht = self.step(sht, &mut i2c, epoch);
-            if epoch.elapsed() >= battery_due {
-                // While the empty screen shows only the charger is checked: leaving it on power
-                // being good needs no voltage.
-                let was_empty = shared.empty.load(Ordering::Acquire);
-                let last = (*shared.battery.lock().unwrap_or_else(|e| e.into_inner()))
-                    .filter(|_| was_empty);
-                let reading = match last {
-                    Some(last) => battery.check(&mut i2c, last),
-                    None => battery.read(&mut i2c),
-                };
-                *shared.battery.lock().unwrap_or_else(|e| e.into_inner()) = Some(reading);
+            let (next, sensor_turn) = self.step(sht, &mut i2c, epoch);
+            sht = next;
+            let now = epoch.elapsed();
+            if now >= battery_due {
+                let reading = battery.read(&mut i2c);
+                self.keep(reading);
                 level = self.show_battery(level, &reading);
-                let empty = shared.empty.load(Ordering::Acquire);
-                // Leaving the screen reads the voltage too, at once, for the mark's level.
-                battery_due = if was_empty && !empty {
-                    Duration::ZERO
-                } else {
-                    epoch.elapsed() + battery::next_reading_in(empty, gauge::EVERY)
-                };
+                battery_due = now + gauge::EVERY;
+                charger_due = now + sht4x::schedule::EVERY;
+            } else if sensor_turn && now >= charger_due {
+                // The charger's status rides the sensor's turn, at most once a minute.
+                let last = (*shared.battery.lock().unwrap_or_else(|e| e.into_inner())).unwrap_or(
+                    Battery {
+                        percent: None,
+                        charger: None,
+                    },
+                );
+                let reading = battery.check(&mut i2c, last);
+                self.keep(reading);
+                level = self.show_battery(level, &reading);
+                charger_due = now + sht4x::schedule::EVERY;
             }
         }
+    }
+
+    /// Keeps `reading` as the latest battery reading.
+    fn keep(&self, reading: Battery) {
+        *self
+            .shared
+            .battery
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = Some(reading);
     }
 
     /// Hands the UI the mark of `reading` and whether the battery is empty, and wakes its loop
@@ -345,10 +356,12 @@ impl Worker {
         }
     }
 
-    /// Moves the sensor's reading on when its time has come: at most one transaction.
-    fn step<B: I2c>(&mut self, sht: Schedule, i2c: &mut B, epoch: Instant) -> Schedule {
+    /// Moves the sensor's reading on when its time has come: at most one transaction. Also says
+    /// whether this was the sensor's turn to start a reading, or its attempt to start failed.
+    fn step<B: I2c>(&mut self, sht: Schedule, i2c: &mut B, epoch: Instant) -> (Schedule, bool) {
         let asked = self.shared.asked.swap(false, Ordering::Relaxed);
         let (next, did) = sht.step(i2c, epoch.elapsed(), asked);
+        let sensor_turn = matches!(did, Step::Started | Step::Failed(_));
         match did {
             Step::Waiting | Step::Started => {}
             Step::Reading(c) => {
@@ -375,7 +388,7 @@ impl Worker {
                 }
             }
         }
-        next
+        (next, sensor_turn)
     }
 }
 
