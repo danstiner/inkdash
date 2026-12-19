@@ -292,9 +292,6 @@ checksum = "ac07cdecf99051d9a5238b80f35af32cdeba5b336e55d957b318b50137e18da5"
 [[package]]
 name = "battery"
 version = "0.1.0"
-dependencies = [
- "embedded-hal 1.0.0",
-]
 
 [[package]]
 name = "bench"
@@ -1465,6 +1462,7 @@ dependencies = [
  "sha2",
  "sht4x",
  "slint",
+ "sy6974b",
  "ui",
 ]
 
@@ -4563,6 +4561,13 @@ dependencies = [
  "skrifa 0.44.0",
  "yazi",
  "zeno",
+]
+
+[[package]]
+name = "sy6974b"
+version = "0.1.0"
+dependencies = [
+ "embedded-hal 1.0.0",
 ]
 
 [[package]]
