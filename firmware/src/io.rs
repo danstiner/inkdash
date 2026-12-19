@@ -237,7 +237,6 @@ impl Worker {
         // The battery is read now too, after a check that the charger is the part we expect.
         battery.check_charger(&mut i2c);
         let mut battery_due = Duration::ZERO;
-        let mut charger_due = Duration::ZERO;
         loop {
             let wait = sht
                 .deadline()
@@ -274,9 +273,8 @@ impl Worker {
                 let reading = battery.read(&mut i2c);
                 self.keep(reading);
                 battery_due = now + gauge::EVERY;
-                charger_due = now + sht4x::schedule::EVERY;
-            } else if sensor_turn && now >= charger_due {
-                // The charger's status rides the sensor's turn, at most once a minute.
+            } else if sensor_turn {
+                // The charger's status rides the start of the sensor's cycle, once a cycle.
                 let last = (*shared.battery.lock().unwrap_or_else(|e| e.into_inner())).unwrap_or(
                     Battery {
                         percent: None,
@@ -285,7 +283,6 @@ impl Worker {
                 );
                 let reading = battery.check(&mut i2c, last);
                 self.keep(reading);
-                charger_due = now + sht4x::schedule::EVERY;
             }
         }
     }
@@ -309,11 +306,14 @@ impl Worker {
     }
 
     /// Moves the sensor's reading on when its time has come: at most one transaction. Also says
-    /// whether this was the sensor's turn to start a reading, or its attempt to start failed.
+    /// whether this step began a new cycle: the schedule was idle and the step started a
+    /// reading or failed to. A failed finish of a started reading does not count. Cycles are
+    /// a minute apart, failures included.
     fn step<B: I2c>(&mut self, sht: Schedule, i2c: &mut B, epoch: Instant) -> (Schedule, bool) {
         let asked = self.shared.asked.swap(false, Ordering::Relaxed);
         let (next, did) = sht.step(i2c, epoch.elapsed(), asked);
-        let sensor_turn = matches!(did, Step::Started | Step::Failed(_));
+        let sensor_turn =
+            matches!(sht, Schedule::Idle(_)) && matches!(did, Step::Started | Step::Failed(_));
         match did {
             Step::Waiting | Step::Started => {}
             Step::Reading(c) => {

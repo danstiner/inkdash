@@ -10,7 +10,8 @@
 /// fuel gauge would give the percent directly.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Battery {
-    /// How full the battery is, in percent.
+    /// How full the battery is, in percent, computed from the voltage. The voltage reads high
+    /// while the charger runs, so consumers decide from the charger first.
     pub percent: Option<u8>,
     pub charger: Option<Charger>,
 }
