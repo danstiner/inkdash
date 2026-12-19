@@ -30,6 +30,8 @@ const BASE_HZ: u32 = 10_000_000;
 /// 24 MHz limit, which the ESP32-S3 cannot make; the clock test found every clock up to 40 MHz
 /// clean (measured, 22 C). If loads ever go wrong, fall back to 20 MHz, 80 MHz over four.
 pub const LOAD_HZ: u32 = 26_666_667;
+/// The panel's VCOM in millivolts, which the controller is initialised with.
+pub const VCOM_MV: u16 = 1400;
 
 type Device = SpiDeviceDriver<'static, &'static SpiDriver<'static>>;
 
@@ -255,9 +257,6 @@ impl Power {
     }
 }
 
-/// The ready line's GPIO number, as `split` takes it.
-const READY_PIN: gpio_num_t = 13;
-
 /// Sets the controller's pins to a state that drives nothing into it, for while its rails are
 /// off: chip select and reset low, the ready line an input with no pull. A pin held high, or
 /// pulled up, would feed the unpowered controller through its protection diodes. The SPI
@@ -267,21 +266,22 @@ pub fn park(panel: &mut Panel) -> anyhow::Result<()> {
     let (cs, _, reset) = panel.pins();
     cs.set_low()?;
     reset.set_low()?;
-    ready_pull(gpio_pull_mode_t_GPIO_FLOATING)
+    ready_pull(panel, gpio_pull_mode_t_GPIO_FLOATING)
 }
 
 /// Puts the controller's pins back as the start has them, before its rails come on: the ready
 /// line pulled up. Chip select and reset stay low until `init` deselects and resets.
-pub fn unpark() -> anyhow::Result<()> {
-    ready_pull(gpio_pull_mode_t_GPIO_PULLUP_ONLY)
+pub fn unpark(panel: &mut Panel) -> anyhow::Result<()> {
+    ready_pull(panel, gpio_pull_mode_t_GPIO_PULLUP_ONLY)
 }
 
 /// Sets the ready line's pull. `PinDriver` keeps its own `set_pull` private, so this goes to
-/// the IDF; the driver holds no state of the pull.
-fn ready_pull(mode: gpio_pull_mode_t) -> anyhow::Result<()> {
-    // SAFETY: the call changes the pull of one GPIO number that is valid on this chip; the
-    // pin's driver keeps it as an input.
-    esp!(unsafe { gpio_set_pull_mode(READY_PIN, mode) })?;
+/// the IDF, with the number of the pin the driver owns; the driver holds no state of the pull.
+fn ready_pull(panel: &mut Panel, mode: gpio_pull_mode_t) -> anyhow::Result<()> {
+    let pin = gpio_num_t::from(panel.pins().1.pin());
+    // SAFETY: the call changes the pull of one GPIO number, that of the ready pin's own driver,
+    // so it is valid on this chip; the driver keeps the pin an input.
+    esp!(unsafe { gpio_set_pull_mode(pin, mode) })?;
     Ok(())
 }
 
