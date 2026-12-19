@@ -4382,6 +4382,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "sy6974b"
+version = "0.1.0"
+dependencies = [
+ "embedded-hal",
+]
+
+[[package]]
 name = "syn"
 version = "2.0.119"
 source = "registry+https://github.com/rust-lang/crates.io-index"
