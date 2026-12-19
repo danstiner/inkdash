@@ -13,8 +13,9 @@ use esp_idf_svc::sys::EspError;
 use link::{NOTE_EVERY, Note, Streak};
 use sy6974b::{Charge, PART_NUMBER, Status};
 
-/// How often the I/O thread reads the battery. The charge changes over hours and the screen
-/// shows it in four steps, so a charge that starts shows up to this late.
+/// How often the I/O thread reads the battery's voltage. The charge changes over hours and the
+/// screen shows it in four steps. The charger's status is read more often, with the sensor's
+/// schedule (see [`Monitor::check`]).
 pub const EVERY: Duration = Duration::from_secs(60 * 60);
 /// How long the load switch takes to settle the divider before the pin is read.
 const SETTLE: Duration = Duration::from_millis(10);
@@ -29,6 +30,8 @@ pub struct Monitor {
     meter: Meter,
     adc_errors: Streak,
     charger_errors: Streak,
+    /// The voltage last read, which a check of the charger alone logs beside the status.
+    millivolts: Option<u16>,
     /// The status last logged at info.
     logged: Option<Status>,
 }
@@ -39,6 +42,7 @@ impl Monitor {
             meter,
             adc_errors: Streak::new(NOTE_EVERY),
             charger_errors: Streak::new(NOTE_EVERY),
+            millivolts: None,
             logged: None,
         }
     }
@@ -55,7 +59,7 @@ impl Monitor {
         }
     }
 
-    /// Takes a reading.
+    /// Takes a reading: the voltage and the charger's status.
     pub fn read<B: I2c>(&mut self, i2c: &mut B) -> Battery {
         let millivolts = match self.meter.millivolts() {
             Ok(Some(mv)) => {
@@ -73,7 +77,28 @@ impl Monitor {
                 None
             }
         };
-        let status = match sy6974b::read_status(i2c) {
+        self.millivolts = millivolts;
+        let status = self.status(i2c);
+        let reading = Battery {
+            percent: millivolts.map(battery::percent),
+            charger: status.map(charger),
+        };
+        self.log(status, reading);
+        reading
+    }
+
+    /// Checks the charger alone, once a minute: `last` with the charger's status now. The
+    /// divider stays off and the voltage is the one last read.
+    pub fn check<B: I2c>(&mut self, i2c: &mut B, last: Battery) -> Battery {
+        let status = self.status(i2c);
+        let reading = battery::with_charger(last, status.map(charger));
+        self.log(status, reading);
+        reading
+    }
+
+    /// Reads the charger's status, none if it could not be read.
+    fn status<B: I2c>(&mut self, i2c: &mut B) -> Option<Status> {
+        match sy6974b::read_status(i2c) {
             Ok(status) => {
                 if let Some(n) = self.charger_errors.recovered() {
                     log::info!("battery: charger reading again after {n} errors");
@@ -88,13 +113,7 @@ impl Monitor {
                 }
                 None
             }
-        };
-        let reading = Battery {
-            percent: millivolts.map(battery::percent),
-            charger: status.map(charger),
-        };
-        self.log(millivolts, status, reading);
-        reading
+        }
     }
 
     fn adc_failed(&mut self, why: &dyn std::fmt::Display) {
@@ -106,8 +125,8 @@ impl Monitor {
     }
 
     /// Routine readings at trace; a change of the charger's state at info.
-    fn log(&mut self, millivolts: Option<u16>, status: Option<Status>, reading: Battery) {
-        let volts = millivolts.map(|mv| f32::from(mv) / 1000.0);
+    fn log(&mut self, status: Option<Status>, reading: Battery) {
+        let volts = self.millivolts.map(|mv| f32::from(mv) / 1000.0);
         log::trace!("battery: {reading:?}");
         let Some(status) = status else { return };
         if self.logged == Some(status) {
