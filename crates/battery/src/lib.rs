@@ -57,6 +57,15 @@ pub struct Charger {
     pub power_good: bool,
 }
 
+/// The reading after a check of the charger alone: `last` with the charger `checked`, which is
+/// none if the charger could not be read. The percent stays the one last read.
+pub fn with_charger(last: Battery, checked: Option<Charger>) -> Battery {
+    Battery {
+        charger: checked,
+        ..last
+    }
+}
+
 /// What the battery mark draws: lit segments of four, and whether a bolt says it is charging.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Mark {
@@ -193,6 +202,26 @@ pub fn percent(millivolts: u16) -> u8 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_charger_check_keeps_the_percent_and_replaces_the_charger() {
+        let charger = |power_good| Charger {
+            charging: false,
+            full: false,
+            power_good,
+        };
+        let last = Battery {
+            percent: Some(42),
+            charger: Some(charger(false)),
+        };
+        let after = with_charger(last, Some(charger(true)));
+        assert_eq!(after.percent, Some(42));
+        assert_eq!(after.charger, Some(charger(true)));
+        // A check that cannot read the charger leaves it unknown, not as it was.
+        let blind = with_charger(last, None);
+        assert_eq!(blind.percent, Some(42));
+        assert_eq!(blind.charger, None);
+    }
 
     #[test]
     fn it_doubles_the_pins_mean() {
