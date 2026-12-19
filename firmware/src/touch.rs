@@ -1,10 +1,10 @@
 //! The GT911 read on its interrupt line instead of on a timer.
 
-use std::future::{Future, poll_fn};
+use std::future::poll_fn;
 use std::pin::pin;
 #[cfg(feature = "taps")]
 use std::sync::atomic::{AtomicU32, Ordering};
-use std::task::{Context, Poll};
+use std::task::Poll;
 use std::time::{Duration, Instant};
 
 use esp_idf_svc::hal::gpio::{AnyInputPin, Input, InterruptType, Pin, PinDriver, Pull};
@@ -12,14 +12,15 @@ use esp_idf_svc::hal::i2c::I2cDriver;
 use esp_idf_svc::hal::task::asynch::Notification;
 use esp_idf_svc::hal::task::block_on;
 use esp_idf_svc::sys::EspError;
-use esp_idf_svc::timer::{EspAsyncTimer, EspTaskTimerService};
+use esp_idf_svc::timer::EspAsyncTimer;
 use gt911::{Gt911, Report, Trigger};
+
+use crate::io::poll_wake_or_limit;
 
 pub struct Touch {
     gt: Gt911,
     int: PinDriver<'static, Input>,
     edge: InterruptType,
-    timer: EspAsyncTimer,
 }
 
 impl Touch {
@@ -46,32 +47,24 @@ impl Touch {
             "GT911 ready at 0x{:02x}, INT on GPIO {number} ({name})",
             gt.address
         );
-        Ok(Touch {
-            gt,
-            int,
-            edge,
-            timer: EspTaskTimerService::new()?.timer_async()?,
-        })
+        Ok(Touch { gt, int, edge })
     }
 
     /// Waits up to `timeout` for the interrupt or a `wake`, then reads the report; `None` when
     /// nothing is ready. The wait is armed before the first read, so a report that is already
     /// pending is read at once and one that arrives during the read raises the next wait. A
     /// timeout reads once more, which catches an edge that came while no wait was armed. A report
-    /// is stamped as the task wakes, before the transfers.
+    /// is stamped as the task wakes, before the transfers. The timer is the I/O thread's, lent
+    /// for this wait.
     pub fn next(
         &mut self,
         i2c: &mut I2cDriver<'static>,
+        timer: &mut EspAsyncTimer,
         timeout: Duration,
         wake: &Notification,
         stats: &Stats,
     ) -> Result<Option<Stamped>, TouchError> {
-        let Touch {
-            gt,
-            int,
-            edge,
-            timer,
-        } = self;
+        let Touch { gt, int, edge } = self;
         block_on(async {
             let mut wait = pin!(int.wait_for(*edge));
             // Polling once arms the interrupt (an already-active level completes here).
@@ -93,38 +86,6 @@ impl Touch {
             read(gt, i2c, stats)
         })
     }
-}
-
-/// The wait for a board without a touch controller: a timeout or a `wake`, with no bus read.
-pub struct Pause {
-    timer: EspAsyncTimer,
-}
-
-impl Pause {
-    pub fn new() -> Result<Self, EspError> {
-        Ok(Pause {
-            timer: EspTaskTimerService::new()?.timer_async()?,
-        })
-    }
-
-    /// Waits up to `timeout`, or until a `wake`.
-    pub fn wait(&mut self, timeout: Duration, wake: &Notification) {
-        let mut limit = pin!(self.timer.after(timeout));
-        let _ = block_on(poll_fn(|cx| poll_wake_or_limit(cx, wake, limit.as_mut())));
-    }
-}
-
-/// Ready when the `wake` fires or the timeout `limit` ends, whichever is first. Both waits end
-/// through this one poll.
-fn poll_wake_or_limit(
-    cx: &mut Context<'_>,
-    wake: &Notification,
-    limit: std::pin::Pin<&mut impl Future<Output = Result<(), EspError>>>,
-) -> Poll<Result<(), EspError>> {
-    if wake.poll_wait(cx).is_ready() {
-        return Poll::Ready(Ok(()));
-    }
-    limit.poll(cx)
 }
 
 /// For the taps run: the longest time from a wake to the end of its read.
