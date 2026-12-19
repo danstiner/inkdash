@@ -35,6 +35,7 @@ mod pages;
 mod pages;
 mod rtc;
 mod settings;
+mod sleep;
 mod touch;
 mod update_boot;
 mod wire;
@@ -116,7 +117,7 @@ fn start() -> anyhow::Result<()> {
         unsafe { sys::esp_psram_get_size() } / (1024 * 1024),
     );
     ota::log_running();
-    let (mut rails, panel, i2c, modem) = board::split(Peripherals::take()?)?;
+    let (rails, panel, i2c, modem) = board::split(Peripherals::take()?)?;
     // A run boot of the bench build leaves the radio off.
     #[cfg(feature = "bench")]
     let _ = &modem;
@@ -468,7 +469,7 @@ fn serve(board: &mut board::Board, io: &io::Io, declared: u16) -> anyhow::Result
             }
             looks.settled(&runner);
         }
-        if let Some(event) = step.event {
+        if let Some(event) = step.event.filter(|_| live.draws()) {
             pages::event(page, event);
             let from = page.name();
             if page.turn(event) {

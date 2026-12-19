@@ -1,5 +1,7 @@
 //! The E1003's pins, power-up and buses.
 
+use std::sync::{Arc, Mutex, MutexGuard};
+
 use crate::gauge::Meter;
 
 use esp_idf_svc::hal::adc::ADC1;
@@ -17,7 +19,9 @@ use esp_idf_svc::hal::units::{FromValueType, Hertz};
 #[cfg(feature = "clock")]
 use esp_idf_svc::sys::spi_bus_remove_device;
 use esp_idf_svc::sys::{
-    esp, spi_bus_add_device, spi_device_handle_t, spi_device_interface_config_t,
+    esp, gpio_num_t, gpio_pull_mode_t, gpio_pull_mode_t_GPIO_FLOATING,
+    gpio_pull_mode_t_GPIO_PULLUP_ONLY, gpio_set_pull_mode, spi_bus_add_device, spi_device_handle_t,
+    spi_device_interface_config_t,
 };
 
 /// The clock of every transfer but a load's pixels: reads are corrupt at 20 MHz.
@@ -143,6 +147,8 @@ pub type Panel = it8951::It8951<
 /// The board: the panel controller is wired but not yet initialised.
 pub struct Board {
     pub panel: Panel,
+    /// The panel controller's and the panel's power.
+    pub power: Power,
     /// The task watchdog, which the bench build reconfigures.
     #[cfg(feature = "bench")]
     pub twdt: Option<esp_idf_svc::hal::task::watchdog::TWDT<'static>>,
@@ -205,34 +211,84 @@ pub struct PanelParts {
     cs: Gpio10<'static>,
     ready: Gpio13<'static>,
     reset: Gpio12<'static>,
+    power: Power,
     #[cfg(feature = "bench")]
     twdt: esp_idf_svc::hal::task::watchdog::TWDT<'static>,
 }
 
 /// The two power rails and the SD card's select line. Dropping a pin driver releases the pin,
-/// so the main task keeps this for good.
+/// so a `Power` handle is kept for good.
 pub struct Rails {
     controller: PinDriver<'static, Output>,
     panel: PinDriver<'static, Output>,
     _sd_cs: PinDriver<'static, Output>,
 }
 
-impl Rails {
+/// The rails, shared between the main task, which cycles them at start, and the UI thread, which
+/// cuts and restores them around the empty-battery screen.
+#[derive(Clone)]
+pub struct Power(Arc<Mutex<Rails>>);
+
+impl Power {
+    fn rails(&self) -> MutexGuard<'_, Rails> {
+        self.0.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
     /// Cuts both rails for 300 ms so the controller starts clean.
-    pub fn cycle(&mut self) -> anyhow::Result<()> {
-        self.controller.set_low()?;
-        self.panel.set_low()?;
+    pub fn cycle(&self) -> anyhow::Result<()> {
+        let mut rails = self.rails();
+        rails.controller.set_low()?;
+        rails.panel.set_low()?;
         FreeRtos::delay_ms(300);
-        self.controller.set_high()?;
-        self.panel.set_high()?;
+        rails.controller.set_high()?;
+        rails.panel.set_high()?;
         Ok(())
     }
+
+    /// Cuts both rails: the panel's drive first, then the controller, the reverse of the order
+    /// `cycle` brings them up in. The panel keeps its image.
+    pub fn off(&self) -> anyhow::Result<()> {
+        let mut rails = self.rails();
+        rails.panel.set_low()?;
+        rails.controller.set_low()?;
+        Ok(())
+    }
+}
+
+/// The ready line's GPIO number, as `split` takes it.
+const READY_PIN: gpio_num_t = 13;
+
+/// Sets the controller's pins to a state that drives nothing into it, for while its rails are
+/// off: chip select and reset low, the ready line an input with no pull. A pin held high, or
+/// pulled up, would feed the unpowered controller through its protection diodes. The SPI
+/// clock and data lines idle low and stay with the SPI driver. This is not measured: it needs
+/// the current meter.
+pub fn park(panel: &mut Panel) -> anyhow::Result<()> {
+    let (cs, _, reset) = panel.pins();
+    cs.set_low()?;
+    reset.set_low()?;
+    ready_pull(gpio_pull_mode_t_GPIO_FLOATING)
+}
+
+/// Puts the controller's pins back as the start has them, before its rails come on: the ready
+/// line pulled up. Chip select and reset stay low until `init` deselects and resets.
+pub fn unpark() -> anyhow::Result<()> {
+    ready_pull(gpio_pull_mode_t_GPIO_PULLUP_ONLY)
+}
+
+/// Sets the ready line's pull. `PinDriver` keeps its own `set_pull` private, so this goes to
+/// the IDF; the driver holds no state of the pull.
+fn ready_pull(mode: gpio_pull_mode_t) -> anyhow::Result<()> {
+    // SAFETY: the call changes the pull of one GPIO number that is valid on this chip; the
+    // pin's driver keeps it as an input.
+    esp!(unsafe { gpio_set_pull_mode(READY_PIN, mode) })?;
+    Ok(())
 }
 
 /// Takes the pins apart: the rails stay with the caller, who cycles them; the UI thread builds
 /// the panel's SPI side with `PanelParts::build` and the main task opens I2C with
 /// `I2cParts::open`. The rails start low. The modem is for `net::up`.
-pub fn split(p: Peripherals) -> anyhow::Result<(Rails, PanelParts, I2cParts, Modem<'static>)> {
+pub fn split(p: Peripherals) -> anyhow::Result<(Power, PanelParts, I2cParts, Modem<'static>)> {
     let mut controller = PinDriver::output(p.pins.gpio21)?;
     let mut panel_power = PinDriver::output(p.pins.gpio11)?;
     controller.set_low()?;
@@ -240,11 +296,11 @@ pub fn split(p: Peripherals) -> anyhow::Result<(Rails, PanelParts, I2cParts, Mod
     // The SD card shares the SPI pins and stays deselected.
     let mut sd_cs = PinDriver::output(p.pins.gpio14)?;
     sd_cs.set_high()?;
-    let rails = Rails {
+    let power = Power(Arc::new(Mutex::new(Rails {
         controller,
         panel: panel_power,
         _sd_cs: sd_cs,
-    };
+    })));
 
     let panel = PanelParts {
         spi: p.spi2,
@@ -254,6 +310,7 @@ pub fn split(p: Peripherals) -> anyhow::Result<(Rails, PanelParts, I2cParts, Mod
         cs: p.pins.gpio10,
         ready: p.pins.gpio13,
         reset: p.pins.gpio12,
+        power: power.clone(),
         #[cfg(feature = "bench")]
         twdt: p.twdt,
     };
@@ -266,7 +323,7 @@ pub fn split(p: Peripherals) -> anyhow::Result<(Rails, PanelParts, I2cParts, Mod
         battery_pin: p.pins.gpio1,
         battery_switch: p.pins.gpio40,
     };
-    Ok((rails, panel, i2c, p.modem))
+    Ok((power, panel, i2c, p.modem))
 }
 
 impl PanelParts {
@@ -288,6 +345,7 @@ impl PanelParts {
         Ok(Board {
             panel: it8951::It8951::new(bus, cs, ready, reset, Delay::new_default())
                 .mirror_x(render::E1003.mirror_x),
+            power: self.power,
             #[cfg(feature = "bench")]
             twdt: Some(self.twdt),
         })

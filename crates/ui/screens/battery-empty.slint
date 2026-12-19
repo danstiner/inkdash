@@ -1,0 +1,52 @@
+// The screen for an empty, unplugged battery: still, centred, and it replaces every other view.
+// `ui::battery_empty::show` sets `EmptyBattery`.
+import { Palette, Screen, Size, Space } from "../design/tokens.slint";
+import { BodyLarge, BodySecondary, Headline } from "../design/type.slint";
+import { Icon } from "../design/icons.slint";
+
+export global EmptyBattery {
+    // The device's own words, from the pack in use or else English.
+    in property <string> heading;
+    in property <string> instruction;
+    // When it began, written for the house; empty until the house's zone is known.
+    in property <string> since;
+}
+
+export component BatteryEmpty inherits Rectangle {
+    width: Screen.width;
+    height: Screen.height;
+    // The block: the mark, the heading, the instruction and the time, with a place kept for the
+    // time so that nothing moves when it appears.
+    property <length> heading-y: Size.empty-battery-tall + Space.xl;
+    property <length> instruction-y: self.heading-y + heading.height + Space.xs;
+    property <length> since-y: self.instruction-y + instruction.height + Space.m;
+    property <length> block: self.since-y + since.height;
+    property <length> top: Size.nearest((Screen.height - self.block) / 2);
+    Icon {
+        x: Size.nearest((Screen.width - self.width) / 2);
+        y: root.top;
+        name: "battery-0";
+        size: Size.empty-battery-body;
+        tall: Size.empty-battery-tall;
+        stroke: Size.empty-battery-line;
+        ink: Palette.battery;
+    }
+    heading := Headline {
+        y: root.top + root.heading-y;
+        width: Screen.width;
+        horizontal-alignment: center;
+        text: EmptyBattery.heading;
+    }
+    instruction := BodyLarge {
+        y: root.top + root.instruction-y;
+        width: Screen.width;
+        horizontal-alignment: center;
+        text: EmptyBattery.instruction;
+    }
+    since := BodySecondary {
+        y: root.top + root.since-y;
+        width: Screen.width;
+        horizontal-alignment: center;
+        text: EmptyBattery.since;
+    }
+}

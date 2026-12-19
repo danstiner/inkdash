@@ -39,6 +39,9 @@ struct Shared {
     /// What the battery mark shows of the latest reading (`Mark::pack`). The I/O thread wakes the
     /// UI loop only when this changes, not at each reading.
     mark: AtomicU8,
+    /// Whether the empty-battery screen is to show (`battery::empty`). The I/O thread wakes the
+    /// UI loop when this changes.
+    empty: AtomicBool,
     asked: AtomicBool,
     /// Wakes the thread when the UI asks, so it sleeps until the edge or its next deadline.
     wake: Notification,
@@ -115,6 +118,7 @@ pub fn pair() -> (Io, Worker) {
         celsius: Mutex::new(None),
         battery: Mutex::new(None),
         mark: AtomicU8::new(Mark::pack(None)),
+        empty: AtomicBool::new(false),
         asked: AtomicBool::new(false),
         wake: Notification::new(),
         reports: Queue::new(QUEUE),
@@ -191,6 +195,11 @@ impl Io {
     /// unknown.
     pub fn mark(&self) -> Option<Mark> {
         Mark::unpack(self.shared.mark.load(Ordering::Acquire))
+    }
+
+    /// Whether the battery is empty and unplugged, so that the empty-battery screen shows.
+    pub fn empty(&self) -> bool {
+        self.shared.empty.load(Ordering::Acquire)
     }
 
     /// Asks for a reading now, which the thread takes at once unless the sensor has just failed.
@@ -310,13 +319,18 @@ impl Worker {
             .unwrap_or_else(|e| e.into_inner()) = Some(reading);
     }
 
-    /// Hands the UI the mark of `reading`, and wakes its loop only when the mark changed: the
-    /// segments or the bolt, not each reading of the percent. `level` is the mark last shown from
+    /// Hands the UI the mark of `reading` and whether the battery is empty, and wakes its loop
+    /// only when either changed: the segments or the bolt, or the empty screen, not each reading
+    /// of the percent. `level` is the mark last shown from
     /// the percent; the one to pass next is returned, none while the charger decides the mark.
     fn show_battery(&self, level: Option<Mark>, reading: &Battery) -> Option<Mark> {
         let mark = Mark::next(level, reading);
         let packed = Mark::pack(mark);
-        if self.shared.mark.swap(packed, Ordering::AcqRel) != packed {
+        let marked = self.shared.mark.swap(packed, Ordering::AcqRel) != packed;
+        let was = self.shared.empty.load(Ordering::Acquire);
+        let empty = battery::empty(was, reading);
+        self.shared.empty.store(empty, Ordering::Release);
+        if marked || empty != was {
             self.shared.reports.wake();
         }
         if reading.charger_decides() {

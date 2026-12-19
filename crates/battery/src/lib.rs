@@ -146,6 +146,31 @@ pub fn segments(percent: u8) -> u8 {
     }
 }
 
+/// The level, in percent, at and below which an unplugged device shows the empty-battery screen.
+pub const EMPTY_AT_PERCENT: u8 = 5;
+
+/// The level, in percent, at and above which the empty-battery screen is left, plugged in or not.
+/// The gap above `EMPTY_AT_PERCENT` keeps a reading that wobbles around the threshold from
+/// flipping the screen.
+pub const EMPTY_UNTIL_PERCENT: u8 = 10;
+
+/// Whether the empty-battery screen shows, given whether it `was` showing and the latest
+/// `reading`. It is entered at `EMPTY_AT_PERCENT` or less with input power known to be not good,
+/// and left when input power is good or the level reaches `EMPTY_UNTIL_PERCENT`. An unknown
+/// percent never enters it and leaves it unchanged; an unreadable charger never enters it, as it
+/// cannot say the device is unplugged.
+pub fn empty(was: bool, reading: &Battery) -> bool {
+    let Some(level) = reading.percent else {
+        return was;
+    };
+    let plugged = reading.charger.map(|c| c.power_good);
+    if was {
+        plugged != Some(true) && level < EMPTY_UNTIL_PERCENT
+    } else {
+        plugged == Some(false) && level <= EMPTY_AT_PERCENT
+    }
+}
+
 /// The battery's voltage from readings of the ADC pin in millivolts: their mean times the
 /// divider between the battery and the pin. `None` for no readings, or a voltage that does not
 /// fit.
@@ -321,7 +346,7 @@ mod tests {
     }
 
     /// The charger with the input supply good, in the state its flags give.
-    const fn plugged(charging: bool, full: bool) -> Option<Charger> {
+    const fn supplied(charging: bool, full: bool) -> Option<Charger> {
         Some(Charger {
             charging,
             full,
@@ -329,9 +354,9 @@ mod tests {
         })
     }
 
-    const FAST: Option<Charger> = plugged(true, false);
-    const DONE: Option<Charger> = plugged(false, true);
-    const IDLE: Option<Charger> = plugged(false, false);
+    const FAST: Option<Charger> = supplied(true, false);
+    const DONE: Option<Charger> = supplied(false, true);
+    const IDLE: Option<Charger> = supplied(false, false);
 
     fn mark(shown: Option<Mark>, percent: Option<u8>, charger: Option<Charger>) -> Option<Mark> {
         Mark::next(shown, &reading(percent, charger))
@@ -435,5 +460,88 @@ mod tests {
     #[test]
     fn the_hysteresis_is_three_percent() {
         assert_eq!(HYSTERESIS_PERCENT, 3);
+    }
+
+    fn unplugged(p: u8) -> Battery {
+        Battery {
+            percent: Some(p),
+            charger: Some(Charger {
+                charging: false,
+                full: false,
+                power_good: false,
+            }),
+        }
+    }
+
+    fn plugged(p: u8) -> Battery {
+        let mut battery = unplugged(p);
+        battery.charger = battery.charger.map(|c| Charger {
+            power_good: true,
+            ..c
+        });
+        battery
+    }
+
+    #[test]
+    fn the_empty_screen_is_entered_at_five_percent_unplugged() {
+        assert!(empty(false, &unplugged(5)));
+        assert!(empty(false, &unplugged(0)));
+        assert!(!empty(false, &unplugged(6)));
+    }
+
+    #[test]
+    fn the_empty_screen_is_never_entered_plugged_in() {
+        assert!(!empty(false, &plugged(3)));
+    }
+
+    #[test]
+    fn the_empty_screen_is_left_when_plugged_in_or_at_ten_percent() {
+        assert!(!empty(true, &plugged(3)));
+        assert!(empty(true, &unplugged(9)));
+        assert!(empty(true, &unplugged(6)));
+        assert!(!empty(true, &unplugged(10)));
+        assert!(!empty(true, &unplugged(50)));
+    }
+
+    #[test]
+    fn the_empty_screen_ignores_an_unknown_battery() {
+        let unknown = Battery {
+            percent: None,
+            charger: unplugged(3).charger,
+        };
+        assert!(!empty(false, &unknown));
+        // A lost reading does not end it either: the next one says.
+        assert!(empty(true, &unknown));
+    }
+
+    #[test]
+    fn the_empty_screen_is_not_entered_when_the_charger_cannot_be_read() {
+        let blind = Battery {
+            charger: None,
+            ..unplugged(3)
+        };
+        assert!(!empty(false, &blind));
+        assert!(empty(true, &blind));
+    }
+
+    #[test]
+    fn the_empty_thresholds_are_five_and_ten_percent() {
+        assert_eq!((EMPTY_AT_PERCENT, EMPTY_UNTIL_PERCENT), (5, 10));
+    }
+
+    #[test]
+    fn plugging_in_is_seen_at_the_next_check_with_no_new_percent() {
+        let last = unplugged(3);
+        assert!(empty(false, &last));
+        // Still unplugged at the minute's check: still empty.
+        let same = with_charger(last, last.charger);
+        assert!(empty(true, &same));
+        // Power comes good: the check alone ends it, the voltage as it was.
+        let charger = plugged(3).charger;
+        let after = with_charger(last, charger);
+        assert_eq!(after.percent, last.percent);
+        assert!(!empty(true, &after));
+        // A check that cannot read the charger does not end it.
+        assert!(empty(true, &with_charger(last, None)));
     }
 }

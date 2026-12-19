@@ -463,7 +463,7 @@ fn tomorrow_ends(clock: &Clock, tz: &TimeZone) -> UtcSeconds {
 }
 
 /// None once tomorrow is over: the clock's labels are stale, and a wrong date is worse than none.
-fn shown<'a>(seen: &Seen<'a>) -> Option<Day<'a>> {
+pub(crate) fn shown<'a>(seen: &Seen<'a>) -> Option<Day<'a>> {
     let (state, now) = state_now(seen)?;
     let clock = slots::clock(state)?;
     if now >= tomorrow_ends(&clock, &state.context.tz) {

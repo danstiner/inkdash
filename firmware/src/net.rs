@@ -19,9 +19,13 @@ use esp_idf_svc::hal::modem::Modem;
 use esp_idf_svc::hal::task::thread::ThreadSpawnConfiguration;
 use esp_idf_svc::log::EspIdfLogFilter;
 use esp_idf_svc::sys::{ESP_ERR_INVALID_ARG, EspError};
-use esp_idf_svc::wifi::{AuthMethod, BlockingWifi, ClientConfiguration, Configuration, EspWifi};
+use esp_idf_svc::wifi::{
+    AuthMethod, BlockingWifi, ClientConfiguration, Configuration, EspWifi, WifiEvent,
+};
 use link::report::{Facts, report};
-use link::{Change, Link, NOTE_EVERY, Note, Settings, Status, Streak, Timing, UiAction, Wifi};
+use link::{
+    Change, Link, NOTE_EVERY, Note, Radio, Settings, Status, Streak, Timing, UiAction, Wifi, Woke,
+};
 use log::LevelFilter;
 
 use crate::io::Waker;
@@ -48,20 +52,65 @@ pub fn quiet_idf() {
     }
 }
 
+/// Whether the radio is wanted on. The empty-battery screen turns it off: the Wi-Fi thread then
+/// leaves the network and stops the radio, the link's connects fail at once without counting as
+/// failed attempts, and all of it resumes when this is set again. The Wi-Fi thread blocks on it,
+/// so a request wakes it and nothing else does.
+static RADIO: Radio = Radio::new();
+
+/// Asks for the radio and the link to go off (`false`) or come back (`true`). It returns at
+/// once; the Wi-Fi thread acts as soon as it runs, or in the time a join takes.
+pub fn want_radio(wanted: bool) {
+    RADIO.set(wanted);
+}
+
+/// Whether the radio is off and the link idle, which is when the empty-battery screen has asked
+/// for it and the Wi-Fi thread has done it.
+pub fn radio_is_off() -> bool {
+    !RADIO.wanted() && !RADIO_RUNNING.load(Ordering::Acquire)
+}
+
+/// Whether the Wi-Fi thread has a driver, from before it starts until it is dropped.
+static RADIO_RUNNING: AtomicBool = AtomicBool::new(false);
+
+/// Marks the radio as running for as long as it lives, so `radio_is_off` is true only once the
+/// driver is gone, on every path out of `up`.
+struct Running;
+
+impl Running {
+    fn start() -> Running {
+        RADIO_RUNNING.store(true, Ordering::Release);
+        Running
+    }
+}
+
+impl Drop for Running {
+    fn drop(&mut self) {
+        RADIO_RUNNING.store(false, Ordering::Release);
+    }
+}
+
 /// A joined station.
 pub struct Net {
     wifi: BlockingWifi<EspWifi<'static>>,
+    /// The system event loop the driver runs on. `take` works once per loop, so the session
+    /// keeps its handle for `wait_for_drop`.
+    sysloop: EspSystemEventLoop,
+    /// Declared last, so it is dropped after the driver.
+    _running: Running,
 }
 
-/// Starts the radio as a station and joins, as often as it takes. Blocks, so not on the UI
-/// thread, and on core 0 so the radio's interrupt lands there.
-pub fn up(modem: Modem<'static>, wifi: &Wifi) -> Result<Net, EspError> {
+/// Starts the radio as a station and joins, as often as it takes, or until the radio is not
+/// wanted: then it stops the radio again and returns `None`. Blocks, so not on the UI thread,
+/// and on core 0 so the radio's interrupt lands there.
+pub fn up(modem: Modem<'static>, wifi: &Wifi) -> Result<Option<Net>, EspError> {
     let t = Instant::now();
+    let running = Running::start();
     let invalid = || EspError::from_infallible::<ESP_ERR_INVALID_ARG>();
     let sysloop = EspSystemEventLoop::take()?;
     // No NVS partition: ESP-IDF stores nothing of the network.
     let driver = EspWifi::new(modem, sysloop.clone(), None)?;
-    let mut wifi_driver = BlockingWifi::wrap(driver, sysloop)?;
+    let mut wifi_driver = BlockingWifi::wrap(driver, sysloop.clone())?;
     wifi_driver.set_configuration(&Configuration::Client(ClientConfiguration {
         ssid: wifi.name.expose().try_into().map_err(|_| invalid())?,
         password: wifi.password.expose().try_into().map_err(|_| invalid())?,
@@ -70,9 +119,17 @@ pub fn up(modem: Modem<'static>, wifi: &Wifi) -> Result<Net, EspError> {
         ..Default::default()
     }))?;
     wifi_driver.start()?;
-    let mut net = Net { wifi: wifi_driver };
-    net.join(t);
-    Ok(net)
+    let mut net = Net {
+        wifi: wifi_driver,
+        sysloop,
+        _running: running,
+    };
+    if net.join(t) {
+        Ok(Some(net))
+    } else {
+        down(net);
+        Ok(None)
+    }
 }
 
 /// Leaves the network and stops the radio.
@@ -92,11 +149,13 @@ impl Net {
         self.wifi.wifi().sta_netif().get_mac()
     }
 
-    /// Joins and gets an address, retrying on the link's schedule. `since` starts the clock.
-    fn join(&mut self, since: Instant) {
+    /// Joins and gets an address, retrying on the link's schedule, and says whether it did. It
+    /// gives up, and says no, once the radio is not wanted, as soon as the attempt in hand ends
+    /// or the wait between attempts is cut short. `since` starts the clock.
+    fn join(&mut self, since: Instant) -> bool {
         let mut failures = 0;
         let mut failing = Streak::new(NOTE_EVERY);
-        loop {
+        while RADIO.wanted() {
             match self.try_join(since) {
                 Ok((joined, addressed)) => {
                     if let Some(n) = failing.recovered() {
@@ -119,7 +178,7 @@ impl Net {
                         joined.as_millis(),
                         addressed.as_millis()
                     );
-                    return;
+                    return true;
                 }
                 Err(e) => {
                     failures += 1;
@@ -134,10 +193,13 @@ impl Net {
                     }
                     // A failed connect may leave the driver half-way; the retry starts clean.
                     let _ = self.wifi.disconnect();
-                    std::thread::sleep(wait);
+                    if !RADIO.sleep_while_wanted(wait) {
+                        break;
+                    }
                 }
             }
         }
+        false
     }
 
     /// One attempt: how long since `since` the join took, and the address after it.
@@ -148,10 +210,32 @@ impl Net {
         Ok((joined, since.elapsed() - joined))
     }
 
-    /// Blocks until the station has lost the network.
-    fn wait_for_drop(&self) -> Result<(), EspError> {
-        self.wifi.wifi_wait_while(|| self.wifi.is_connected(), None)
+    /// Blocks until the station has lost the network, or until the radio is not wanted. It
+    /// sleeps with no timeout: a Wi-Fi event or a request wakes it.
+    fn wait_for_drop(&self) -> Result<Dropped, EspError> {
+        // Subscribed before the first look, so a drop in between is not missed.
+        let _events = self.sysloop.subscribe::<WifiEvent, _>(|_| RADIO.nudge())?;
+        let failed = Cell::new(None);
+        let woke = RADIO.wait_while_up(|| match self.wifi.is_connected() {
+            Ok(connected) => connected,
+            Err(e) => {
+                failed.set(Some(e));
+                false
+            }
+        });
+        match (woke, failed.take()) {
+            (Woke::Off, _) => Ok(Dropped::Radio),
+            (Woke::Dropped, Some(e)) => Err(e),
+            (Woke::Dropped, None) => Ok(Dropped::Network),
+        }
     }
+}
+
+/// Why the wait for the network ended.
+enum Dropped {
+    Network,
+    /// The empty-battery screen asked for the radio to go off.
+    Radio,
 }
 
 /// What the link takes offers for.
@@ -220,39 +304,89 @@ pub fn start(
     Ok(())
 }
 
-/// The Wi-Fi thread: joins, tells the link thread, and rejoins after every drop.
+/// The Wi-Fi thread: joins, tells the link thread, and rejoins after every drop. When the radio
+/// is not wanted it leaves the network and stops the radio, and starts it again when it is. A
+/// session that fails to start or ends in an error is started again after a backoff, for as long
+/// as the radio is wanted: this thread never ends.
 fn serve(modem: Modem<'static>, wifi: &Wifi, up_now: &AtomicBool, ready: &Sender<Ready>) {
-    let mut net = match up(modem, wifi) {
-        Ok(net) => net,
-        Err(e) => {
-            log::error!("wifi: {e}");
-            return;
-        }
-    };
-    heap::log("wifi up");
-    log::debug!(
-        "wifi stack high-water mark {} of {NET_STACK} bytes used",
-        NET_STACK - heap::stack_left()
-    );
-    match net.mac() {
-        Ok(m) => {
-            let device = format!("inkdash-{:02x}{:02x}{:02x}", m[3], m[4], m[5]);
-            let _ = ready.send(Ready { device });
-        }
-        Err(e) => log::error!("wifi MAC address: {e}; the link will not start"),
-    }
-    up_now.store(true, Ordering::Release);
+    let mut modem = Some(modem);
+    let mut told = false;
+    let mut failures = 0;
+    let mut failing = Streak::new(NOTE_EVERY);
     loop {
-        if let Err(e) = net.wait_for_drop() {
-            log::error!("wifi: {e}");
-            break;
+        RADIO.wait_until_wanted();
+        // SAFETY: this thread makes one session at a time, and the one before was dropped
+        // (`down`) before the next is made, so only one driver uses the modem.
+        let modem = modem.take().unwrap_or_else(|| unsafe { Modem::steal() });
+        let mut net = match up(modem, wifi) {
+            Ok(Some(net)) => {
+                failures = 0;
+                if let Some(n) = failing.recovered() {
+                    log::info!("wifi started again after {n} failed starts");
+                }
+                net
+            }
+            Ok(None) => {
+                // Turned off during the join, and the radio is stopped.
+                ota::not_trying();
+                continue;
+            }
+            Err(e) => {
+                failures += 1;
+                let wait = link::backoff(failures);
+                match failing.failed(Instant::now()) {
+                    Some(Note::First) => {
+                        log::error!("wifi: {e}; starting again in {} ms", wait.as_millis());
+                    }
+                    Some(still) => log::error!("wifi still failing to start, {still}: {e}"),
+                    None => {}
+                }
+                RADIO.sleep_while_wanted(wait);
+                continue;
+            }
+        };
+        heap::log("wifi up");
+        log::debug!(
+            "wifi stack high-water mark {} of {NET_STACK} bytes used",
+            NET_STACK - heap::stack_left()
+        );
+        if !told {
+            match net.mac() {
+                Ok(m) => {
+                    let device = format!("inkdash-{:02x}{:02x}{:02x}", m[3], m[4], m[5]);
+                    let _ = ready.send(Ready { device });
+                }
+                Err(e) => log::error!("wifi MAC address: {e}; the link will not start"),
+            }
+            told = true;
         }
-        up_now.store(false, Ordering::Release);
-        log::warn!("wifi dropped");
-        net.join(Instant::now());
         up_now.store(true, Ordering::Release);
+        let off = loop {
+            match net.wait_for_drop() {
+                Ok(Dropped::Network) => {}
+                Ok(Dropped::Radio) => break true,
+                Err(e) => {
+                    log::error!("wifi: {e}");
+                    break false;
+                }
+            }
+            up_now.store(false, Ordering::Release);
+            log::warn!("wifi dropped");
+            if !net.join(Instant::now()) {
+                break true;
+            }
+            up_now.store(true, Ordering::Release);
+        };
+        up_now.store(false, Ordering::Release);
+        down(net);
+        if off {
+            // The link is not trying while the radio is off, so none of it counts against the
+            // add-on's being out of reach.
+            ota::not_trying();
+        } else {
+            RADIO.sleep_while_wanted(link::backoff(1));
+        }
     }
-    down(net);
 }
 
 /// The link thread: runs `link::run` against the settings' address, logs what changes and
@@ -268,6 +402,9 @@ fn hold(settings: &Settings, up_now: &AtomicBool, waker: &Waker, updates: impl l
     let pending = RefCell::new(UiAction::Nothing);
     let mut failing = Streak::new(NOTE_EVERY);
     let connect = |s: &Settings| -> io::Result<_> {
+        // While the radio is off the link waits here, so the time counts as no failure and the
+        // link's backoff does not grow; it tries at once when the radio returns.
+        RADIO.wait_until_wanted();
         if !up_now.load(Ordering::Acquire) {
             crate::ota::attempt_failed();
             return Err(io::ErrorKind::NotConnected.into());

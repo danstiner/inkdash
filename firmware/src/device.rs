@@ -5,10 +5,10 @@ use std::time::{Duration, Instant};
 use esp_idf_svc::hal::spi::SpiError;
 use gt911::Report;
 use it8951::{Area, CHUNK, Error, Mode, Rows};
-use link::{NOTE_EVERY, Note, Streak};
+use link::{NOTE_EVERY, Note, Retry, Streak};
 use render::{E1003, Rect, Waveform};
 
-use crate::board::{Board, Panel};
+use crate::board::{self, Board, Panel};
 use crate::io::Io;
 use crate::touch::Stamped;
 use crate::wire::{self, Wire};
@@ -44,6 +44,18 @@ impl std::fmt::Display for Shown {
     }
 }
 
+/// Whether the controller can be sent anything.
+#[derive(Clone, Copy)]
+enum Supply {
+    /// Powered and initialised.
+    Up,
+    /// Cut on purpose (`power_down`).
+    Off,
+    /// A power-up failed: the controller may be on but is not initialised. The next command
+    /// that needs it tries again once the schedule allows.
+    Failed(Retry),
+}
+
 pub struct Device<'a> {
     board: &'a mut Board,
     io: &'a Io,
@@ -59,6 +71,9 @@ pub struct Device<'a> {
     stream_failed: bool,
     /// The ready line's failures: `busy` is asked in a loop, and a broken line fails every time.
     ready_failing: Streak,
+    /// While the controller is not `Up`, nothing is sent to it, every command that needs it
+    /// fails, and it is never busy.
+    supply: Supply,
 }
 
 impl<'a> Device<'a> {
@@ -72,6 +87,92 @@ impl<'a> Device<'a> {
             sent: None,
             stream_failed: false,
             ready_failing: Streak::new(NOTE_EVERY),
+            supply: Supply::Up,
+        }
+    }
+
+    /// Cuts the controller's and the panel's power. The panel keeps its image. Call it with
+    /// nothing in flight, once the last update has been shown.
+    pub fn power_down(&mut self) -> anyhow::Result<()> {
+        self.supply = Supply::Off;
+        self.board.power.off()?;
+        board::park(&mut self.board.panel)
+    }
+
+    /// Powers the controller and the panel the way the start does, and initialises the
+    /// controller with the temperature as it was last declared. Returns how long it took. The
+    /// controller has lost what was in its memory: the next draw sends the whole screen.
+    ///
+    /// On a failure the controller stays unusable and the error is returned; the next command
+    /// that needs it tries again, after a backoff that grows to a minute (`ensure_up`).
+    pub fn power_up(&mut self) -> anyhow::Result<Duration> {
+        let t = Instant::now();
+        if let Err(e) = self.try_power_up() {
+            self.supply = match self.supply {
+                Supply::Failed(mut retry) => {
+                    retry.failed(Instant::now());
+                    Supply::Failed(retry)
+                }
+                _ => Supply::Failed(Retry::first_failure(Instant::now()).0),
+            };
+            return Err(e);
+        }
+        Ok(t.elapsed())
+    }
+
+    /// After a failed power-up, tries again once the backoff has passed. Says whether the
+    /// controller is up and initialised now, which is false while it waits to try again.
+    pub fn retry_power_up(&mut self) -> bool {
+        match self.supply {
+            Supply::Up => true,
+            Supply::Off => false,
+            Supply::Failed(retry) if retry.ready(Instant::now()) => match self.power_up() {
+                Ok(took) => {
+                    log::info!("battery empty: controller on, {} ms", took.as_millis());
+                    true
+                }
+                Err(e) => {
+                    log::error!("battery empty: controller on: {e:?}");
+                    false
+                }
+            },
+            Supply::Failed(_) => false,
+        }
+    }
+
+    fn try_power_up(&mut self) -> anyhow::Result<()> {
+        // Chip select and reset stay low until `init`. The ready line's pull-up waits for the
+        // rails, so that it does not feed the controller while it is unpowered.
+        self.board.power.cycle()?;
+        board::unpark()?;
+        let info = self.board.panel.init(1400, self.declared)?;
+        self.running = None;
+        self.sent = None;
+        self.stream_failed = false;
+        self.supply = Supply::Up;
+        log::debug!(
+            "controller up: {}x{}, firmware {}, waveform {}",
+            info.width,
+            info.height,
+            info.firmware.as_str(),
+            info.waveform.as_str()
+        );
+        Ok(())
+    }
+
+    /// Fails unless the controller is initialised. After a failed power-up it tries again once
+    /// the backoff has passed, and on success still fails once, as a failed stream does, so
+    /// that the caller's recovery sends the whole screen to the controller's empty memory.
+    fn ensure_up(&mut self) -> anyhow::Result<()> {
+        match self.supply {
+            Supply::Up => Ok(()),
+            Supply::Off => anyhow::bail!("the controller is off"),
+            Supply::Failed(retry) if retry.ready(Instant::now()) => {
+                self.power_up()?;
+                self.stream_failed = true;
+                Ok(())
+            }
+            Supply::Failed(_) => anyhow::bail!("the controller is not up; waiting to try again"),
         }
     }
 
@@ -88,6 +189,7 @@ impl<'a> Device<'a> {
 
     /// Clears the whole panel to white with the INIT waveform.
     pub fn clear(&mut self) -> anyhow::Result<()> {
+        self.ensure_up()?;
         let t = Instant::now();
         let screen = E1003.screen();
         self.board.panel.start(
@@ -157,9 +259,11 @@ impl<'a> Device<'a> {
         None
     }
 
-    /// Fails once after a failed stream, before the next command goes out: the controller may be
-    /// mid-load, and the caller's recovery (a refresh) must run first.
+    /// Fails while the controller is not up, and once after a failed stream, before the next
+    /// command goes out: the controller may be mid-load, and the caller's recovery (a refresh)
+    /// must run first.
     fn check_stream(&mut self) -> anyhow::Result<()> {
+        self.ensure_up()?;
         if std::mem::take(&mut self.stream_failed) {
             anyhow::bail!("a stream failed and may have left the controller mid-load");
         }
@@ -191,6 +295,7 @@ impl<'a> Device<'a> {
         area: Rect,
         row: impl FnMut(&[u16]) -> anyhow::Result<()>,
     ) -> anyhow::Result<()> {
+        self.ensure_up()?;
         let read = self.board.panel.read_area(self::area(area), row);
         read.map_err(|e| match e {
             it8951::ReadError::Driver(e) => e.into(),
@@ -206,6 +311,7 @@ impl<'a> Device<'a> {
 
     /// Waits for the waveform and returns it, to be logged by the caller.
     pub fn wait_quiet(&mut self) -> anyhow::Result<Option<Shown>> {
+        self.ensure_up()?;
         self.board.panel.wait()?;
         Ok(self.end())
     }
@@ -333,6 +439,9 @@ impl render::Controller for Device<'_> {
     }
 
     fn busy(&mut self) -> bool {
+        if !matches!(self.supply, Supply::Up) {
+            return false;
+        }
         // An error looks busy, so no command goes out on a line that failed.
         let busy = match self.board.panel.busy() {
             Ok(busy) => {
@@ -393,7 +502,7 @@ impl render::Controller for Device<'_> {
     }
 
     fn stream<R>(&mut self, draw: impl FnOnce(&mut dyn FnMut(&[u16], u16)) -> R) -> (R, bool) {
-        if render::Controller::busy(self) || !wire::usable() {
+        if render::Controller::busy(self) || !matches!(self.supply, Supply::Up) || !wire::usable() {
             return (draw(&mut |_, _| {}), false);
         }
         let (panel, mut feed) = (&mut self.board.panel, Feed::Idle);
