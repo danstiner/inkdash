@@ -59,6 +59,8 @@ pub struct Device<'a> {
     stream_failed: bool,
     /// The ready line's failures: `busy` is asked in a loop, and a broken line fails every time.
     ready_failing: Streak,
+    /// The controller is powered. While it is not, nothing is sent to it and it is never busy.
+    powered: bool,
 }
 
 impl<'a> Device<'a> {
@@ -72,7 +74,36 @@ impl<'a> Device<'a> {
             sent: None,
             stream_failed: false,
             ready_failing: Streak::new(NOTE_EVERY),
+            powered: true,
         }
+    }
+
+    /// Cuts the controller's and the panel's power. The panel keeps its image. Call it with
+    /// nothing in flight, once the last update has been shown.
+    pub fn power_down(&mut self) -> anyhow::Result<()> {
+        self.powered = false;
+        self.board.power.off()
+    }
+
+    /// Powers the controller and the panel the way the start does, and initialises the
+    /// controller with the temperature as it was last declared. Returns how long it took. The
+    /// controller has lost what was in its memory: the next draw sends the whole screen.
+    pub fn power_up(&mut self) -> anyhow::Result<Duration> {
+        let t = Instant::now();
+        self.board.power.cycle()?;
+        let info = self.board.panel.init(1400, self.declared)?;
+        self.running = None;
+        self.sent = None;
+        self.stream_failed = false;
+        self.powered = true;
+        log::debug!(
+            "controller up: {}x{}, firmware {}, waveform {}",
+            info.width,
+            info.height,
+            info.firmware.as_str(),
+            info.waveform.as_str()
+        );
+        Ok(t.elapsed())
     }
 
     /// Takes the running waveform, as ended now. Once per waveform, so one line each.
@@ -333,6 +364,9 @@ impl render::Controller for Device<'_> {
     }
 
     fn busy(&mut self) -> bool {
+        if !self.powered {
+            return false;
+        }
         // An error looks busy, so no command goes out on a line that failed.
         let busy = match self.board.panel.busy() {
             Ok(busy) => {

@@ -3,33 +3,41 @@ use std::rc::Rc;
 use render::{Direction, Event};
 use slint::{ModelRc, VecModel};
 
+use crate::battery_empty;
 use crate::dashboard::{SAMPLE_MINUTE, Sample};
 use crate::{App, View};
 
-/// The gallery's pages by name. `fit` and the `sized-*` views are test fixtures with no golden.
+/// The gallery's pages by name. `fit` and the `sized-*` views are test fixtures with no golden, and so is `battery-empty`.
 pub fn views() -> &'static [(&'static str, View)] {
     &[
         ("controls", View::Controls),
         ("type", View::Type),
         ("dashboard", View::Dashboard),
+        ("battery-empty", View::BatteryEmpty),
     ]
 }
 
+/// When the battery ran out, as the gallery's empty-battery screen says it.
+const SAMPLE_SINCE: &str = "Since 11:15 pm Thu 1 January";
+
 /// Shows `view` on `app`. The dashboard shows the sample home, as its golden does, so the
 /// bench and the hashes draw its widgets too. The sample is built for this call, and only for
-/// the dashboard.
+/// the dashboard. The empty-battery screen shows a sample time.
 pub fn show(app: &App, view: View) {
-    if view == View::Dashboard {
-        show_with(app, view, &mut Sample::new(app));
-    } else {
-        app.set_view(view);
+    match view {
+        View::Dashboard => show_with(app, view, &mut Sample::new(app)),
+        View::BatteryEmpty => battery_empty::show(app, None, Some(SAMPLE_SINCE)),
+        _ => app.set_view(view),
     }
 }
 
 /// Shows `view` on `app` like `show`, with the dashboard's sample given: one built for `app`
 /// by the caller, which measures and allocates nothing more on each turn.
 pub fn show_with(app: &App, view: View, sample: &mut Sample) {
-    app.set_view(view);
+    match view {
+        View::BatteryEmpty => battery_empty::show(app, None, Some(SAMPLE_SINCE)),
+        _ => app.set_view(view),
+    }
     if view == View::Dashboard {
         sample.show(app, SAMPLE_MINUTE);
     }

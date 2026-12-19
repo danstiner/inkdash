@@ -6,6 +6,7 @@
 extern crate std;
 
 use core::fmt;
+use core::time::Duration;
 
 use embedded_hal::i2c::I2c;
 
@@ -137,6 +138,52 @@ pub fn segments(percent: u8) -> u8 {
         41..=60 => 2,
         61..=80 => 3,
         _ => 4,
+    }
+}
+
+/// The level, in percent, at and below which an unplugged device shows the empty-battery screen.
+pub const EMPTY_AT_PERCENT: u8 = 5;
+
+/// The level, in percent, at and above which the empty-battery screen is left, plugged in or not.
+/// The gap above `EMPTY_AT_PERCENT` keeps a reading that wobbles around the threshold from
+/// flipping the screen.
+pub const EMPTY_UNTIL_PERCENT: u8 = 10;
+
+/// Whether the empty-battery screen shows, given whether it `was` showing and the latest
+/// `reading`. It is entered at `EMPTY_AT_PERCENT` or less with input power known to be not good,
+/// and left when input power is good or the level reaches `EMPTY_UNTIL_PERCENT`. An unknown
+/// voltage never enters it and leaves it unchanged; an unreadable charger never enters it, as it
+/// cannot say the device is unplugged.
+pub fn empty(was: bool, reading: &Battery) -> bool {
+    let Some(mv) = reading.millivolts else {
+        return was;
+    };
+    let level = percent(mv);
+    let plugged = reading.status.map(|s| s.power_good);
+    if was {
+        plugged != Some(true) && level < EMPTY_UNTIL_PERCENT
+    } else {
+        plugged == Some(false) && level <= EMPTY_AT_PERCENT
+    }
+}
+
+/// How often the charger's status alone is read while the empty-battery screen shows, so that
+/// plugging in clears it within about this long. The voltage is not read then: leaving on power
+/// being good needs none.
+pub const EMPTY_CHECK_EVERY: Duration = Duration::from_secs(60);
+
+/// How long until the next reading: `EMPTY_CHECK_EVERY` while the empty-battery screen shows
+/// (`empty`), and `every`, the normal interval, otherwise.
+pub fn next_reading_in(empty: bool, every: Duration) -> Duration {
+    if empty { EMPTY_CHECK_EVERY } else { every }
+}
+
+/// The reading after a check of the charger alone: `last` with the status `checked`, which is
+/// none if the charger could not be read. The voltage stays the one last read.
+pub fn with_status(last: Battery, checked: Option<Status>) -> Battery {
+    Battery {
+        status: checked,
+        ..last
     }
 }
 
@@ -571,5 +618,94 @@ mod tests {
     #[test]
     fn the_hysteresis_is_three_percent() {
         assert_eq!(HYSTERESIS_PERCENT, 3);
+    }
+
+    fn unplugged(p: u8) -> Battery {
+        Battery {
+            millivolts: Some(volts(p)),
+            status: Some(Status {
+                charge: Charge::NotCharging,
+                power_good: false,
+            }),
+        }
+    }
+
+    fn plugged(p: u8) -> Battery {
+        let mut battery = unplugged(p);
+        battery.status = battery.status.map(|s| Status {
+            power_good: true,
+            ..s
+        });
+        battery
+    }
+
+    #[test]
+    fn the_empty_screen_is_entered_at_five_percent_unplugged() {
+        assert!(empty(false, &unplugged(5)));
+        assert!(empty(false, &unplugged(0)));
+        assert!(!empty(false, &unplugged(6)));
+    }
+
+    #[test]
+    fn the_empty_screen_is_never_entered_plugged_in() {
+        assert!(!empty(false, &plugged(3)));
+    }
+
+    #[test]
+    fn the_empty_screen_is_left_when_plugged_in_or_at_ten_percent() {
+        assert!(!empty(true, &plugged(3)));
+        assert!(empty(true, &unplugged(9)));
+        assert!(empty(true, &unplugged(6)));
+        assert!(!empty(true, &unplugged(10)));
+        assert!(!empty(true, &unplugged(50)));
+    }
+
+    #[test]
+    fn the_empty_screen_ignores_an_unknown_battery() {
+        let unknown = Battery {
+            millivolts: None,
+            status: unplugged(3).status,
+        };
+        assert!(!empty(false, &unknown));
+        // A lost reading does not end it either: the next one says.
+        assert!(empty(true, &unknown));
+    }
+
+    #[test]
+    fn the_empty_screen_is_not_entered_when_the_charger_cannot_be_read() {
+        let blind = Battery {
+            status: None,
+            ..unplugged(3)
+        };
+        assert!(!empty(false, &blind));
+        assert!(empty(true, &blind));
+    }
+
+    #[test]
+    fn the_empty_thresholds_are_five_and_ten_percent() {
+        assert_eq!((EMPTY_AT_PERCENT, EMPTY_UNTIL_PERCENT), (5, 10));
+    }
+
+    #[test]
+    fn while_the_empty_screen_shows_the_charger_is_checked_every_minute() {
+        let hour = Duration::from_secs(3600);
+        assert_eq!(next_reading_in(true, hour), Duration::from_secs(60));
+        assert_eq!(next_reading_in(false, hour), hour);
+    }
+
+    #[test]
+    fn plugging_in_is_seen_at_the_next_check_with_no_new_voltage() {
+        let last = unplugged(3);
+        assert!(empty(false, &last));
+        // Still unplugged at the minute's check: still empty.
+        let same = with_status(last, last.status);
+        assert!(empty(true, &same));
+        // Power comes good: the check alone ends it, the voltage as it was.
+        let status = plugged(3).status;
+        let after = with_status(last, status);
+        assert_eq!(after.millivolts, last.millivolts);
+        assert!(!empty(true, &after));
+        // A check that cannot read the charger does not end it.
+        assert!(empty(true, &with_status(last, None)));
     }
 }

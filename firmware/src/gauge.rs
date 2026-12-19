@@ -12,8 +12,9 @@ use esp_idf_svc::hal::gpio::{Gpio1, Gpio40, Output, PinDriver};
 use esp_idf_svc::sys::EspError;
 use link::{NOTE_EVERY, Note, Streak};
 
-/// How often the I/O thread reads the battery. The charge changes over minutes, and the
-/// screen shows it in coarse steps.
+/// How often the I/O thread reads the battery. The charge changes slowly, and the screen shows
+/// it in coarse steps. While the empty-battery screen shows it checks the charger more often
+/// (`battery::EMPTY_CHECK_EVERY`).
 pub const EVERY: Duration = Duration::from_secs(60);
 /// How long the load switch takes to settle the divider before the pin is read.
 const SETTLE: Duration = Duration::from_millis(10);
@@ -52,7 +53,7 @@ impl Monitor {
         }
     }
 
-    /// Takes a reading.
+    /// Takes a reading: the voltage and the charger's status.
     pub fn read<B: I2c>(&mut self, i2c: &mut B) -> Battery {
         let millivolts = match self.meter.millivolts() {
             Ok(Some(mv)) => {
@@ -70,7 +71,23 @@ impl Monitor {
                 None
             }
         };
-        let status = match battery::read_status(i2c) {
+        let status = self.status(i2c);
+        let reading = Battery { millivolts, status };
+        self.log(reading);
+        reading
+    }
+
+    /// Checks the charger alone, as while the empty-battery screen shows: `last` with the
+    /// charger's status now. The divider stays off and the voltage is the one last read.
+    pub fn check<B: I2c>(&mut self, i2c: &mut B, last: Battery) -> Battery {
+        let reading = battery::with_status(last, self.status(i2c));
+        self.log(reading);
+        reading
+    }
+
+    /// Reads the charger's status, none if it could not be read.
+    fn status<B: I2c>(&mut self, i2c: &mut B) -> Option<Status> {
+        match battery::read_status(i2c) {
             Ok(status) => {
                 if let Some(n) = self.charger_errors.recovered() {
                     log::info!("battery: charger reading again after {n} errors");
@@ -85,10 +102,7 @@ impl Monitor {
                 }
                 None
             }
-        };
-        let reading = Battery { millivolts, status };
-        self.log(reading);
-        reading
+        }
     }
 
     fn adc_failed(&mut self, why: &dyn std::fmt::Display) {

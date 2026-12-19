@@ -11,6 +11,7 @@ import { SizedCheckbox } from "gallery/checkbox.slint";
 import { SizedWidgets, ReachWidget } from "gallery/widgets.slint";
 import { Cuts as CutsPage } from "gallery/cuts.slint";
 import { Dashboard } from "screens/dashboard.slint";
+import { BatteryEmpty } from "screens/battery-empty.slint";
 import { Samples } from "gallery/samples.slint";
 import { Reaching } from "gallery/reach.slint";
 import { TouchSizes } from "gallery/touch.slint";
@@ -18,7 +19,7 @@ import { SizedNavigation, SizedPage } from "gallery/navigation.slint";
 
 export * from "common.slint";
 
-export enum View { type, controls, fit, sized-buttons, sized-checkbox, sized-icon, sized-navigation, sized-page, reach, dashboard, sized-widgets, reach-widget, touch-sizes, cuts, samples }
+export enum View { type, controls, fit, sized-buttons, sized-checkbox, sized-icon, sized-navigation, sized-page, reach, dashboard, sized-widgets, reach-widget, touch-sizes, cuts, samples, battery-empty }
 
 // The production build's `App` (app.slint) with the gallery's pages beside the dashboard.
 export component App inherits Window {
@@ -100,6 +101,7 @@ export component App inherits Window {
     }
     if view == View.reach: Reaching { tapped(n) => { root.tapped(n); } }
     if view == View.dashboard: Dashboard { layout: root.layout; widgets: root.widgets; }
+    if view == View.battery-empty: BatteryEmpty {}
     if view == View.sized-widgets: SizedWidgets {
         w: root.probe-width;
         h: root.probe-height;

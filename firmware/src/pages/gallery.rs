@@ -1,18 +1,33 @@
-//! The dev build's pages: the design gallery's, then the touch-sizes page. `pages/dashboard.rs`
-//! has the same interface.
+//! The dev build's pages: the design gallery's, then the touch-sizes page, then the power-demo
+//! page. `pages/dashboard.rs` has the same interface.
+//!
+//! The power-demo page shows the empty-battery screen and then does what the product does with
+//! it, to be watched in the log: once its refresh is done the radio and the panel controller go
+//! off, `DEMO_ASLEEP` later they come back, and the dashboard's sample is drawn whole. Each step
+//! is logged at info as `battery empty: <step>`. It runs each time the page is turned to.
 
-use std::time::Duration;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
 
 use crate::device::Device;
 use crate::io::Io;
 use render::{Direction, Event, Runner};
 use ui::gallery::{Gallery, TARGETS_PER_COLUMN, TOUCH_SIZES, target_rect};
 
+use crate::sleep;
+
+/// How long the demo keeps the controller and the radio off.
+const DEMO_ASLEEP: Duration = Duration::from_secs(20);
+
+/// Set when the demo page was turned to; `Live::poll` takes it and starts the demo.
+static DEMO_ARMED: AtomicBool = AtomicBool::new(false);
+
 /// One of the gallery's pages, or the touch-sizes page after the last of them.
 #[derive(Clone, Copy, PartialEq)]
 pub enum Page {
     Gallery(Gallery),
     TouchSizes,
+    PowerDemo,
 }
 
 impl Page {
@@ -24,6 +39,7 @@ impl Page {
         match self {
             Page::Gallery(g) => g.name(),
             Page::TouchSizes => "touch-sizes",
+            Page::PowerDemo => "power-demo",
         }
     }
 
@@ -37,7 +53,8 @@ impl Page {
                     Page::Gallery(g)
                 }
             }
-            Page::TouchSizes => Page::Gallery(Gallery::default()),
+            Page::TouchSizes => Page::PowerDemo,
+            Page::PowerDemo => Page::Gallery(Gallery::default()),
         };
     }
 
@@ -47,12 +64,13 @@ impl Page {
                 g.previous();
                 Page::Gallery(g)
             }
-            Page::Gallery(_) => Page::TouchSizes,
+            Page::Gallery(_) => Page::PowerDemo,
             Page::TouchSizes => {
                 let mut g = Gallery::default();
                 g.previous();
                 Page::Gallery(g)
             }
+            Page::PowerDemo => Page::TouchSizes,
         };
     }
 
@@ -71,6 +89,7 @@ impl Page {
         match self {
             Page::Gallery(g) => g.apply(app),
             Page::TouchSizes => app.show_touch_sizes(),
+            Page::PowerDemo => ui::gallery::show(app, ui::View::BatteryEmpty),
         }
     }
 }
@@ -90,6 +109,14 @@ pub fn event(page: Page, event: Event) {
 
 /// Runs after the page turned and was drawn: the touch-sizes page says how to use it.
 pub fn turned(page: Page) {
+    if page == Page::PowerDemo {
+        log::info!(
+            "power-demo: the empty-battery screen, then the radio and the controller off for \
+             {} s, then the sample dashboard; turn the page to leave early",
+            DEMO_ASLEEP.as_secs()
+        );
+        DEMO_ARMED.store(true, Ordering::Release);
+    }
     if page == Page::TouchSizes {
         log::info!(
             "touch-sizes: columns {:?} px, each with rows 1-5 then squares 1-3; \
@@ -128,18 +155,66 @@ fn log_tap(x: u16, y: u16) {
     }
 }
 
-/// The gallery has no add-on: nothing posts and no time shows.
-pub struct Live;
+/// The gallery has no add-on: nothing posts and no time shows. It runs the power demo.
+pub struct Live {
+    demo: Demo,
+}
+
+/// Where the power demo is.
+enum Demo {
+    Off,
+    /// The screen is being drawn.
+    Drawing,
+    /// The controller and the radio are off since then.
+    Asleep(Instant),
+}
 
 impl Live {
     pub fn new(_: &mut Runner<ui::App, Device>) -> Live {
-        Live
+        Live { demo: Demo::Off }
     }
 
-    pub fn poll(&mut self, _: &mut Runner<ui::App, Device>, _: &Io) {}
+    /// Runs the power demo with the same steps as the product's (`sleep`).
+    pub fn poll(&mut self, runner: &mut Runner<ui::App, Device>, _: &Io) {
+        if DEMO_ARMED.swap(false, Ordering::AcqRel) {
+            // Turning to the page while the controller is off would turn it back on first.
+            if matches!(self.demo, Demo::Asleep(_)) {
+                self.wake(runner);
+            }
+            self.demo = Demo::Drawing;
+        }
+        match self.demo {
+            Demo::Off => {}
+            Demo::Drawing => {
+                if runner.settled() {
+                    sleep::enter(runner);
+                    self.demo = Demo::Asleep(Instant::now());
+                }
+            }
+            Demo::Asleep(since) => {
+                if since.elapsed() >= DEMO_ASLEEP {
+                    self.wake(runner);
+                    log::info!("battery empty: {}", ui::battery_empty::Step::Redraw.name());
+                    ui::gallery::show(runner.next(), ui::View::Dashboard);
+                    if let Err(e) = runner.refresh() {
+                        log::error!("battery empty: redraw: {e:?}");
+                    }
+                    self.demo = Demo::Off;
+                }
+            }
+        }
+    }
+
+    fn wake(&mut self, runner: &mut Runner<ui::App, Device>) {
+        sleep::leave(runner);
+        self.demo = Demo::Off;
+    }
 
     /// How long the loop may wait with nothing to do.
     pub fn wait(&self) -> Duration {
-        Duration::from_secs(1)
+        match self.demo {
+            Demo::Off => Duration::from_secs(1),
+            _ => Duration::from_millis(100),
+        }
     }
 }

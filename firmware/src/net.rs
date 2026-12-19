@@ -18,7 +18,7 @@ use esp_idf_svc::hal::cpu::Core;
 use esp_idf_svc::hal::modem::Modem;
 use esp_idf_svc::hal::task::thread::ThreadSpawnConfiguration;
 use esp_idf_svc::log::EspIdfLogFilter;
-use esp_idf_svc::sys::{ESP_ERR_INVALID_ARG, EspError};
+use esp_idf_svc::sys::{ESP_ERR_INVALID_ARG, ESP_ERR_TIMEOUT, EspError};
 use esp_idf_svc::wifi::{AuthMethod, BlockingWifi, ClientConfiguration, Configuration, EspWifi};
 use link::report::{Facts, report};
 use link::{Change, Link, NOTE_EVERY, Note, Settings, Status, Streak, Timing, UiAction, Wifi};
@@ -47,6 +47,29 @@ pub fn quiet_idf() {
         log::warn!("wifi log level of ESP-IDF: {e}");
     }
 }
+
+/// Whether the radio is wanted on. The empty-battery screen turns it off: the Wi-Fi thread then
+/// leaves the network and stops the radio, the link's connects fail at once without counting as
+/// failed attempts, and all of it resumes when this is set again.
+static RADIO_WANTED: AtomicBool = AtomicBool::new(true);
+
+/// How often the Wi-Fi thread looks at `RADIO_WANTED` while it waits for the network to drop.
+const RADIO_LOOK: Duration = Duration::from_secs(1);
+
+/// Asks for the radio and the link to go off (`false`) or come back (`true`). It returns at
+/// once; the Wi-Fi thread acts within `RADIO_LOOK`, or in the time a join takes.
+pub fn want_radio(wanted: bool) {
+    RADIO_WANTED.store(wanted, Ordering::Release);
+}
+
+/// Whether the radio is off and the link idle, which is when the empty-battery screen has asked
+/// for it and the Wi-Fi thread has done it.
+pub fn radio_is_off() -> bool {
+    !RADIO_WANTED.load(Ordering::Acquire) && !RADIO_RUNNING.load(Ordering::Acquire)
+}
+
+/// Whether the Wi-Fi thread has a started radio.
+static RADIO_RUNNING: AtomicBool = AtomicBool::new(false);
 
 /// A joined station.
 pub struct Net {
@@ -148,10 +171,30 @@ impl Net {
         Ok((joined, since.elapsed() - joined))
     }
 
-    /// Blocks until the station has lost the network.
-    fn wait_for_drop(&self) -> Result<(), EspError> {
-        self.wifi.wifi_wait_while(|| self.wifi.is_connected(), None)
+    /// Blocks until the station has lost the network, or until the radio is not wanted.
+    fn wait_for_drop(&self) -> Result<Dropped, EspError> {
+        loop {
+            match self
+                .wifi
+                .wifi_wait_while(|| self.wifi.is_connected(), Some(RADIO_LOOK))
+            {
+                Ok(()) => return Ok(Dropped::Network),
+                Err(e) if e.code() == ESP_ERR_TIMEOUT => {
+                    if !RADIO_WANTED.load(Ordering::Acquire) {
+                        return Ok(Dropped::Radio);
+                    }
+                }
+                Err(e) => return Err(e),
+            }
+        }
     }
+}
+
+/// Why the wait for the network ended.
+enum Dropped {
+    Network,
+    /// The empty-battery screen asked for the radio to go off.
+    Radio,
 }
 
 /// What the link takes offers for.
@@ -220,39 +263,66 @@ pub fn start(
     Ok(())
 }
 
-/// The Wi-Fi thread: joins, tells the link thread, and rejoins after every drop.
+/// The Wi-Fi thread: joins, tells the link thread, and rejoins after every drop. When the radio
+/// is not wanted it leaves the network and stops the radio, and starts it again when it is.
 fn serve(modem: Modem<'static>, wifi: &Wifi, up_now: &AtomicBool, ready: &Sender<Ready>) {
-    let mut net = match up(modem, wifi) {
-        Ok(net) => net,
-        Err(e) => {
-            log::error!("wifi: {e}");
+    let mut modem = Some(modem);
+    let mut told = false;
+    loop {
+        // SAFETY: this thread makes one session at a time, and the one before was dropped
+        // (`down`) before the next is made, so only one driver uses the modem.
+        let modem = modem.take().unwrap_or_else(|| unsafe { Modem::steal() });
+        let mut net = match up(modem, wifi) {
+            Ok(net) => net,
+            Err(e) => {
+                log::error!("wifi: {e}");
+                return;
+            }
+        };
+        RADIO_RUNNING.store(true, Ordering::Release);
+        heap::log("wifi up");
+        log::debug!(
+            "wifi stack high-water mark {} of {NET_STACK} bytes used",
+            NET_STACK - heap::stack_left()
+        );
+        if !told {
+            match net.mac() {
+                Ok(m) => {
+                    let device = format!("inkdash-{:02x}{:02x}{:02x}", m[3], m[4], m[5]);
+                    let _ = ready.send(Ready { device });
+                }
+                Err(e) => log::error!("wifi MAC address: {e}; the link will not start"),
+            }
+            told = true;
+        }
+        up_now.store(true, Ordering::Release);
+        let off = loop {
+            match net.wait_for_drop() {
+                Ok(Dropped::Network) => {}
+                Ok(Dropped::Radio) => break true,
+                Err(e) => {
+                    log::error!("wifi: {e}");
+                    break false;
+                }
+            }
+            up_now.store(false, Ordering::Release);
+            log::warn!("wifi dropped");
+            net.join(Instant::now());
+            up_now.store(true, Ordering::Release);
+        };
+        up_now.store(false, Ordering::Release);
+        down(net);
+        RADIO_RUNNING.store(false, Ordering::Release);
+        if !off {
             return;
         }
-    };
-    heap::log("wifi up");
-    log::debug!(
-        "wifi stack high-water mark {} of {NET_STACK} bytes used",
-        NET_STACK - heap::stack_left()
-    );
-    match net.mac() {
-        Ok(m) => {
-            let device = format!("inkdash-{:02x}{:02x}{:02x}", m[3], m[4], m[5]);
-            let _ = ready.send(Ready { device });
+        // The link is not trying while the radio is off, so none of it counts against the
+        // add-on's being out of reach.
+        ota::connected();
+        while !RADIO_WANTED.load(Ordering::Acquire) {
+            std::thread::sleep(RADIO_LOOK);
         }
-        Err(e) => log::error!("wifi MAC address: {e}; the link will not start"),
     }
-    up_now.store(true, Ordering::Release);
-    loop {
-        if let Err(e) = net.wait_for_drop() {
-            log::error!("wifi: {e}");
-            break;
-        }
-        up_now.store(false, Ordering::Release);
-        log::warn!("wifi dropped");
-        net.join(Instant::now());
-        up_now.store(true, Ordering::Release);
-    }
-    down(net);
 }
 
 /// The link thread: runs `link::run` against the settings' address, logs what changes and
@@ -268,6 +338,9 @@ fn hold(settings: &Settings, up_now: &AtomicBool, waker: &Waker, updates: impl l
     let pending = RefCell::new(UiAction::Nothing);
     let mut failing = Streak::new(NOTE_EVERY);
     let connect = |s: &Settings| -> io::Result<_> {
+        if !RADIO_WANTED.load(Ordering::Acquire) {
+            return Err(io::ErrorKind::NotConnected.into());
+        }
         if !up_now.load(Ordering::Acquire) {
             crate::ota::attempt_failed();
             return Err(io::ErrorKind::NotConnected.into());

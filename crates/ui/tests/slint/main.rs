@@ -1,4 +1,5 @@
 mod battery;
+mod battery_empty;
 mod buttons;
 mod calendar;
 mod checkbox;
@@ -654,6 +655,36 @@ fn main() {
             Case::new(
                 "the_mark_is_light_grey_with_a_two_pixel_outline",
                 battery::the_mark_is_light_grey_with_a_two_pixel_outline,
+            ),
+            Case::new(
+                "the_mark_is_a_large_empty_outline_in_light_grey",
+                battery_empty::the_mark_is_a_large_empty_outline_in_light_grey,
+            ),
+            Case::new(
+                "the_words_are_centred_in_their_styles",
+                battery_empty::the_words_are_centred_in_their_styles,
+            ),
+            Case::new("the_time_comes_alone", battery_empty::the_time_comes_alone),
+            Case::new(
+                "the_words_come_from_the_pack",
+                battery_empty::the_words_come_from_the_pack,
+            ),
+            Case::new("taps_do_nothing", battery_empty::taps_do_nothing),
+            Case::new(
+                "leaving_restores_the_view",
+                battery_empty::leaving_restores_the_view,
+            ),
+            Case::new(
+                "it_covers_the_dashboard",
+                battery_empty::it_covers_the_dashboard,
+            ),
+            Case::new(
+                "the_gallery_has_the_screen_with_a_sample_time",
+                battery_empty::the_gallery_has_the_screen_with_a_sample_time,
+            ),
+            Case::new(
+                "the_screen_is_written_for_looking_at",
+                battery_empty::the_screen_is_written_for_looking_at,
             ),
             Case::new(
                 "the_mark_is_hidden_when_the_battery_is_unknown",
