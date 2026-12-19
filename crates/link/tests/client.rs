@@ -548,7 +548,7 @@ impl Updates for Rig {
     fn facts(&mut self) -> Facts {
         Facts {
             pending: self.pending,
-            low_battery: false,
+            plugged_in: true,
         }
     }
 

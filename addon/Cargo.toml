@@ -8,7 +8,6 @@ publish = false
 
 [dependencies]
 protocol = { path = "../crates/protocol" }
-battery = { path = "../crates/battery" }
 appimage = { path = "../crates/appimage", features = ["sha256"] }
 localepack = { path = "../crates/localepack" }
 # Reads the options file, as a `Value`: one key doesn't need serde's derive.
@@ -39,4 +38,5 @@ icu_provider = "2.4.0"
 [dev-dependencies]
 sha2 = "0.11.3"
 link = { path = "../crates/link" }
+battery = { path = "../crates/battery" }
 tokio = { version = "1.54.1", features = ["macros", "net", "rt", "test-util", "time"] }

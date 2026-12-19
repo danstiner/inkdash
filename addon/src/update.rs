@@ -126,10 +126,8 @@ impl Offering {
                     log::error!("update: {device}: {why}");
                 }
             }
-            Why::Avoided(_) | Why::AppDiffers => {
-                log::debug!("update: {device}: {why}");
-            }
-            Why::NoReport | Why::Off | Why::UpToDate | Why::NotSettled | Why::LowBattery => {
+            Why::Avoided(_) | Why::AppDiffers => log::debug!("update: {device}: {why}"),
+            Why::NoReport | Why::Off | Why::UpToDate | Why::NotSettled => {
                 log::trace!("update: {device}: {why}");
             }
         }

@@ -58,7 +58,7 @@ static CONTACT: AtomicBool = AtomicBool::new(false);
 static FACTS_CHANGED: AtomicBool = AtomicBool::new(false);
 
 /// Says a reported fact may have changed: the slot is confirmed, the fonts are settled, or the
-/// battery started or stopped holding updates back.
+/// device was plugged in or unplugged.
 pub fn facts_changed() {
     FACTS_CHANGED.store(true, Ordering::Release);
 }
@@ -382,7 +382,7 @@ pub fn fail(why: &str) {
 /// until it is confirmed.
 pub struct Updates {
     tray: UpdateIcon,
-    /// For the latest battery reading.
+    /// For whether the device is plugged in.
     waker: Waker,
     target: Routed<SlotTarget<EspSpare>, Handoff>,
 }
@@ -425,18 +425,17 @@ impl link::Updates for Updates {
         if crate::bench_boot::defers_offers() {
             return Facts {
                 pending: true,
-                low_battery: false,
+                plugged_in: true,
             };
         }
         // A slot that cannot be read counts as pending: nothing is written without knowing
         // what a rollback would return to.
         let pending = running().map_or(true, |r| r.state() == Reported::Pending);
-        // A battery that is low and unplugged holds an offer back, as it does in the add-on, but
-        // lets go only at the resume mark.
-        let low_battery = self.waker.low_battery();
+        // An update starts only while a charger says input power is good.
+        let plugged_in = self.waker.plugged_in();
         Facts {
             pending,
-            low_battery,
+            plugged_in,
         }
     }
 

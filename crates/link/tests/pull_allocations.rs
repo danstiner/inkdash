@@ -144,7 +144,7 @@ fn pulling_allocates_nothing_per_chunk() {
         black_box(&offer),
         Facts {
             pending: false,
-            low_battery: false,
+            plugged_in: true,
         },
         &pace,
         &mut |_| {},

@@ -36,8 +36,8 @@ struct Shared {
     celsius: Mutex<Option<(f32, Instant)>>,
     /// The latest battery reading, none before the first.
     battery: Mutex<Option<Battery>>,
-    /// Whether the battery holds updates back, from the I/O thread's `HoldWatch`.
-    low_battery: AtomicBool,
+    /// Whether the device is plugged in, from the I/O thread's `PlugWatch`.
+    plugged_in: AtomicBool,
     asked: AtomicBool,
     /// Wakes the thread when the UI asks, so it sleeps until the edge or its next deadline.
     wake: Notification,
@@ -91,10 +91,10 @@ impl Waker {
         self.shared.latest_battery()
     }
 
-    /// Whether the battery holds updates back: discharging and low, with hysteresis. False
-    /// before the first reading.
-    pub fn low_battery(&self) -> bool {
-        self.shared.low_battery.load(Ordering::Acquire)
+    /// Whether the latest reading has a charger that says input power is good. False before the
+    /// first reading, and for a charger that could not be read.
+    pub fn plugged_in(&self) -> bool {
+        self.shared.plugged_in.load(Ordering::Acquire)
     }
 
     /// Says whether the add-on is out of reach, and wakes the UI loop if that changed.
@@ -130,7 +130,7 @@ pub fn pair() -> (Io, Worker) {
     let shared = Arc::new(Shared {
         celsius: Mutex::new(None),
         battery: Mutex::new(None),
-        low_battery: AtomicBool::new(false),
+        plugged_in: AtomicBool::new(false),
         asked: AtomicBool::new(false),
         wake: Notification::new(),
         reports: Queue::new(QUEUE),
@@ -257,7 +257,7 @@ impl Worker {
         battery.check_charger(&mut i2c);
         let mut battery_due = Duration::ZERO;
         let mut charger_due = Duration::ZERO;
-        let mut hold = link::HoldWatch::default();
+        let mut plug = link::PlugWatch::default();
         loop {
             let wait = sht
                 .deadline()
@@ -294,7 +294,7 @@ impl Worker {
             if now >= battery_due {
                 let reading = battery.read(&mut i2c);
                 self.keep(reading);
-                self.watch_hold(&mut hold, &reading);
+                self.watch_plug(&mut plug, &reading);
                 battery_due = now + gauge::EVERY;
                 charger_due = now + sht4x::schedule::EVERY;
             } else if sensor_turn && now >= charger_due {
@@ -307,7 +307,7 @@ impl Worker {
                 );
                 let reading = battery.check(&mut i2c, last);
                 self.keep(reading);
-                self.watch_hold(&mut hold, &reading);
+                self.watch_plug(&mut plug, &reading);
                 charger_due = now + sht4x::schedule::EVERY;
             }
         }
@@ -322,13 +322,13 @@ impl Worker {
             .unwrap_or_else(|e| e.into_inner()) = Some(reading);
     }
 
-    /// Hands the hold's state on after a reading. The add-on holds offers by the last report, so
-    /// it hears when the hold flips.
-    fn watch_hold(&self, hold: &mut link::HoldWatch, reading: &Battery) {
-        let flipped = hold.flipped(Some(*reading));
+    /// Hands whether the device is plugged in on after a reading. A flip makes the link ask
+    /// again whether to start an offer, and report.
+    fn watch_plug(&self, plug: &mut link::PlugWatch, reading: &Battery) {
+        let flipped = plug.flipped(Some(*reading));
         self.shared
-            .low_battery
-            .store(hold.held(), Ordering::Release);
+            .plugged_in
+            .store(plug.plugged_in(), Ordering::Release);
         if flipped {
             crate::ota::facts_changed();
         }

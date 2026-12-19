@@ -175,7 +175,7 @@ impl link::Updates for Updates {
         // The boot has no battery reading: the update was offered, and accepted, in a normal boot.
         Facts {
             pending,
-            low_battery: false,
+            plugged_in: true,
         }
     }
 

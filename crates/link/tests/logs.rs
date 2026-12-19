@@ -255,7 +255,7 @@ impl Updates for Taking {
     fn facts(&mut self) -> Facts {
         Facts {
             pending: false,
-            low_battery: false,
+            plugged_in: true,
         }
     }
 

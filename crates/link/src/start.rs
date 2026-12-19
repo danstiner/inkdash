@@ -9,8 +9,6 @@
 
 use battery::Battery;
 
-use crate::report::battery_report;
-
 /// What the firmware knows that bears on starting.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Facts {
@@ -18,53 +16,44 @@ pub struct Facts {
     /// included, on purpose: a pack update restarts the device, which must not get in the way
     /// of confirming the app, and an app update would erase the slot a rollback needs.
     pub pending: bool,
-    /// The battery is discharging and low; see [`HoldWatch`].
-    pub low_battery: bool,
+    /// The latest battery reading has a charger that says input power is good; see
+    /// [`PlugWatch`]. An unknown charger is not plugged in.
+    pub plugged_in: bool,
 }
 
 /// Whether the device may start pulling the offer it holds. A pending app holds back both
-/// kinds of image: an app, and a language pack whose update restarts the device. So does a low
-/// battery that is not charging (see [`HoldWatch`]), which the add-on holds offers back for as
-/// well; the device keeps its own guard in case a report is stale.
+/// kinds of image: an app, and a language pack whose update restarts the device. So does a device
+/// that is not plugged in: an update restarts it and writes flash for a while, so it starts only
+/// when the latest reading has a charger that says input power is good. A charger that has not
+/// been read, or cannot be, waits too. Once a pull has started it runs to the end, even if
+/// unplugged.
 pub fn may_start(facts: Facts) -> bool {
-    !facts.pending && !facts.low_battery
+    !facts.pending && facts.plugged_in
 }
 
-/// Holds updates back for a low battery, with hysteresis, and says when the hold flips, which is
-/// when the device reports again.
+/// Watches whether the device is plugged in and says when that flips, which is when the device
+/// asks [`may_start`] again and reports again.
 ///
-/// A battery that is discharging holds when it falls under [`battery::UPDATE_MIN_PERCENT`] and
-/// lets go at [`battery::UPDATE_RESUME_PERCENT`] or more, so a reading that sags under load does
-/// not flip the hold. A battery that is charging, or that cannot be told, never holds. Before the
-/// first reading nothing is held.
-///
-/// The add-on keeps no memory of this: it holds offers for a report that says discharging under
-/// the lower mark, and the device reports on each flip. A device held between the marks has told
-/// the add-on so by its last report, and its own guard waits for the upper one.
+/// Plugged in means the reading's charger says input power is good, whatever the charge state: a
+/// full battery on USB is plugged in. Before the first reading, with no charger reading, or with
+/// a charger that could not be read, the device is not plugged in.
 #[derive(Clone, Copy, Debug, Default)]
-pub struct HoldWatch {
-    held: bool,
+pub struct PlugWatch {
+    plugged_in: bool,
 }
 
-impl HoldWatch {
-    /// Takes a reading and says whether the hold flipped, either way.
+impl PlugWatch {
+    /// Takes a reading and says whether plugged in flipped, either way.
     pub fn flipped(&mut self, reading: Option<Battery>) -> bool {
-        let held = match battery_report(reading) {
-            Some(protocol::Battery::Discharging { percent }) => {
-                if self.held {
-                    percent < battery::UPDATE_RESUME_PERCENT
-                } else {
-                    battery::too_low_to_update(percent)
-                }
-            }
-            Some(protocol::Battery::Charging) | None => false,
-        };
-        std::mem::replace(&mut self.held, held) != held
+        let plugged_in = reading
+            .and_then(|r| r.charger)
+            .is_some_and(|c| c.power_good);
+        std::mem::replace(&mut self.plugged_in, plugged_in) != plugged_in
     }
 
-    /// Whether updates are held back now; this is [`Facts::low_battery`].
-    pub fn held(&self) -> bool {
-        self.held
+    /// Whether the device is plugged in now; this is [`Facts::plugged_in`].
+    pub fn plugged_in(&self) -> bool {
+        self.plugged_in
     }
 }
 
@@ -76,7 +65,7 @@ mod tests {
 
     const GO: Facts = Facts {
         pending: false,
-        low_battery: false,
+        plugged_in: true,
     };
 
     #[test]
@@ -88,81 +77,94 @@ mod tests {
     }
 
     #[test]
-    fn a_confirmed_app_starts() {
+    fn a_confirmed_app_plugged_in_starts() {
         assert!(may_start(GO));
     }
 
     #[test]
-    fn a_low_battery_waits() {
+    fn an_unplugged_device_waits() {
         assert!(!may_start(Facts {
-            low_battery: true,
+            plugged_in: false,
             ..GO
         }));
     }
 
-    fn reading(percent: Option<u8>, power_good: Option<bool>) -> Option<Battery> {
+    fn reading(charger: Option<Charger>) -> Option<Battery> {
         Some(Battery {
-            percent,
-            charger: power_good.map(|power_good| Charger {
-                charging: false,
-                full: false,
-                power_good,
-            }),
+            percent: Some(50),
+            charger,
         })
     }
 
-    /// A reading of `percent`, unplugged or plugged.
-    fn at(percent: u8, plugged: bool) -> Option<Battery> {
-        reading(Some(percent), Some(plugged))
+    fn charger(charging: bool, full: bool, power_good: bool) -> Option<Charger> {
+        Some(Charger {
+            charging,
+            full,
+            power_good,
+        })
     }
 
-    #[test]
-    fn the_hold_starts_under_the_low_mark_and_ends_at_the_resume_mark() {
-        let mut watch = HoldWatch::default();
-        // Wobbling across the low mark from above never holds.
-        for _ in 0..3 {
-            assert!(!watch.flipped(at(31, false)));
-            assert!(!watch.flipped(at(30, false)));
+    /// The facts a device with `reading` gives, with the app confirmed.
+    fn facts(watch: &mut PlugWatch, reading: Option<Battery>) -> Facts {
+        watch.flipped(reading);
+        Facts {
+            pending: false,
+            plugged_in: watch.plugged_in(),
         }
-        assert!(!watch.held());
-        // 29 holds, once.
-        assert!(watch.flipped(at(29, false)));
-        assert!(watch.held());
-        // Wobbling across 29 and 31, and sitting at 34, stays held.
-        for percent in [31, 29, 31, 30, 34, 29, 34] {
-            assert!(!watch.flipped(at(percent, false)), "{percent} %");
-            assert!(watch.held());
+    }
+
+    #[test]
+    fn a_charger_with_power_good_starts_whatever_its_state() {
+        for (charging, full) in [(true, false), (false, true), (false, false)] {
+            let mut watch = PlugWatch::default();
+            let facts = facts(&mut watch, reading(charger(charging, full, true)));
+            assert!(may_start(facts), "charging {charging}, full {full}");
         }
-        // 35 lets go, and 31 then does not hold again.
-        assert!(watch.flipped(at(35, false)));
-        assert!(!watch.held());
-        assert!(!watch.flipped(at(31, false)));
-        assert!(!watch.held());
     }
 
     #[test]
-    fn charging_ends_the_hold() {
-        let mut watch = HoldWatch::default();
-        assert!(watch.flipped(at(10, false)));
-        assert!(watch.flipped(at(10, true)));
-        assert!(!watch.held());
-        assert!(!watch.flipped(at(10, true)));
+    fn a_charger_without_power_good_waits() {
+        let mut watch = PlugWatch::default();
+        assert!(!may_start(facts(
+            &mut watch,
+            reading(charger(false, false, false))
+        )));
     }
 
     #[test]
-    fn a_part_that_cannot_be_read_ends_the_hold() {
-        let mut watch = HoldWatch::default();
-        assert!(watch.flipped(at(10, false)));
-        assert!(watch.flipped(reading(None, Some(false))));
-        assert!(!watch.flipped(None));
-        assert!(!watch.flipped(reading(Some(0), None)));
-        assert!(!watch.held());
+    fn an_unknown_charger_waits() {
+        // No reading yet, a reading with no charger, and a charger that went unreadable.
+        let mut watch = PlugWatch::default();
+        assert!(!may_start(facts(&mut watch, None)));
+        assert!(!may_start(facts(&mut watch, reading(None))));
+        facts(&mut watch, reading(charger(false, true, true)));
+        assert!(watch.plugged_in());
+        assert!(!may_start(facts(&mut watch, reading(None))));
     }
 
     #[test]
-    fn a_first_reading_that_is_low_flips() {
-        let mut watch = HoldWatch::default();
-        assert!(watch.flipped(reading(Some(0), Some(false))));
-        assert!(watch.held());
+    fn a_flip_is_said_once_and_a_flip_to_plugged_in_starts() {
+        let mut watch = PlugWatch::default();
+        let unplugged = reading(charger(false, false, false));
+        let plugged = reading(charger(true, false, true));
+        // Not plugged in before the first reading, so an unplugged first reading is no flip.
+        assert!(!watch.flipped(unplugged));
+        assert!(!watch.flipped(unplugged));
+        assert!(!may_start(Facts {
+            pending: false,
+            plugged_in: watch.plugged_in(),
+        }));
+        // Plugging in flips once; the device asks again and starts.
+        assert!(watch.flipped(plugged));
+        assert!(!watch.flipped(plugged));
+        assert!(may_start(Facts {
+            pending: false,
+            plugged_in: watch.plugged_in(),
+        }));
+        // Unplugging, and a charger that cannot be read, flip back.
+        assert!(watch.flipped(unplugged));
+        assert!(watch.flipped(plugged));
+        assert!(watch.flipped(reading(None)));
+        assert!(!watch.plugged_in());
     }
 }

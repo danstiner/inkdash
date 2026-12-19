@@ -89,21 +89,6 @@ pub fn percent(millivolts: u16) -> u8 {
     high
 }
 
-/// The charge, in percent, below which updates wait while nothing is plugged in. An update
-/// restarts the device and writes flash for a while, which a battery near empty may not see
-/// through.
-pub const UPDATE_MIN_PERCENT: u8 = 30;
-
-/// The charge, in percent, at which a device that is holding updates back for a low battery
-/// takes them again while still unplugged. It sits above [`UPDATE_MIN_PERCENT`] so that a reading
-/// that sags under load does not flip the hold.
-pub const UPDATE_RESUME_PERCENT: u8 = 35;
-
-/// Whether a battery that is discharging at `percent` is too low for an update.
-pub fn too_low_to_update(percent: u8) -> bool {
-    percent < UPDATE_MIN_PERCENT
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -183,15 +168,5 @@ mod tests {
             assert!(p >= last, "{mv} mV");
             last = p;
         }
-    }
-
-    #[test]
-    fn under_the_mark_is_too_low_to_update() {
-        // 3570 mV is 29 %, and 3580 mV is 30 %.
-        assert!(too_low_to_update(percent(3570)));
-        assert!(!too_low_to_update(percent(3580)));
-        assert!(too_low_to_update(0));
-        assert!(!too_low_to_update(UPDATE_MIN_PERCENT));
-        assert!(!too_low_to_update(100));
     }
 }

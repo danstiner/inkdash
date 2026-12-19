@@ -82,7 +82,7 @@ impl Updates for Idle {
     fn facts(&mut self) -> Facts {
         Facts {
             pending: true,
-            low_battery: false,
+            plugged_in: false,
         }
     }
 
