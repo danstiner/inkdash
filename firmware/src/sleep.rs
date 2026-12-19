@@ -11,8 +11,7 @@ use ui::battery_empty::{ENTER, LEAVE, Step};
 use crate::device::Device;
 use crate::net;
 
-/// How long to wait for the Wi-Fi thread to leave the network and stop the radio: it looks about
-/// once a second.
+/// How long to wait for the Wi-Fi thread to leave the network and stop the radio.
 const RADIO_OFF_WITHIN: Duration = Duration::from_secs(5);
 
 /// Goes to the low-power state. Call it once the screen's whole-screen refresh has finished on

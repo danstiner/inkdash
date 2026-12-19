@@ -5,6 +5,10 @@
 //! it, to be watched in the log: once its refresh is done the radio and the panel controller go
 //! off, `DEMO_ASLEEP` later they come back, and the dashboard's sample is drawn whole. Each step
 //! is logged at info as `battery empty: <step>`. It runs each time the page is turned to.
+//!
+//! The `power-demo` feature runs it once by itself, with no touch, a few seconds after boot: the
+//! dashboard, the empty screen with the radio and the controller off, the dashboard again, and
+//! the line `power demo: done`.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
@@ -18,6 +22,10 @@ use crate::sleep;
 
 /// How long the demo keeps the controller and the radio off.
 const DEMO_ASLEEP: Duration = Duration::from_secs(20);
+
+/// How long the dashboard shows before the scripted demo's empty screen, and after.
+#[cfg(feature = "power-demo")]
+const DEMO_DASHBOARD: Duration = Duration::from_secs(5);
 
 /// Set when the demo page was turned to; `Live::poll` takes it and starts the demo.
 static DEMO_ARMED: AtomicBool = AtomicBool::new(false);
@@ -158,6 +166,22 @@ fn log_tap(x: u16, y: u16) {
 /// The gallery has no add-on: nothing posts and no time shows. It runs the power demo.
 pub struct Live {
     demo: Demo,
+    #[cfg(feature = "power-demo")]
+    script: Script,
+}
+
+/// Where the `power-demo` build's scripted run is.
+#[cfg(feature = "power-demo")]
+enum Script {
+    /// Waiting for the first screen to settle.
+    Boot,
+    /// The dashboard is showing since then.
+    Dashboard(Instant),
+    /// The empty screen and its low-power state are running.
+    Empty,
+    /// The dashboard is back since then.
+    Back(Instant),
+    Done,
 }
 
 /// Where the power demo is.
@@ -171,11 +195,17 @@ enum Demo {
 
 impl Live {
     pub fn new(_: &mut Runner<ui::App, Device>) -> Live {
-        Live { demo: Demo::Off }
+        Live {
+            demo: Demo::Off,
+            #[cfg(feature = "power-demo")]
+            script: Script::Boot,
+        }
     }
 
     /// Runs the power demo with the same steps as the product's (`sleep`).
     pub fn poll(&mut self, runner: &mut Runner<ui::App, Device>, _: &Io) {
+        #[cfg(feature = "power-demo")]
+        self.script(runner);
         if DEMO_ARMED.swap(false, Ordering::AcqRel) {
             // Turning to the page while the controller is off would turn it back on first.
             if matches!(self.demo, Demo::Asleep(_)) {
@@ -205,6 +235,33 @@ impl Live {
         }
     }
 
+    /// Runs the scripted demo: the dashboard, the empty screen through the product's steps, the
+    /// dashboard again, then `power demo: done`.
+    #[cfg(feature = "power-demo")]
+    fn script(&mut self, runner: &mut Runner<ui::App, Device>) {
+        match self.script {
+            Script::Boot if runner.settled() => {
+                log::info!("power demo: dashboard");
+                runner.redraw(|app| ui::gallery::show(app, ui::View::Dashboard));
+                self.script = Script::Dashboard(Instant::now());
+            }
+            Script::Dashboard(since) if runner.settled() && since.elapsed() >= DEMO_DASHBOARD => {
+                log::info!("power demo: empty screen");
+                runner.redraw(|app| ui::gallery::show(app, ui::View::BatteryEmpty));
+                self.demo = Demo::Drawing;
+                self.script = Script::Empty;
+            }
+            Script::Empty if matches!(self.demo, Demo::Off) => {
+                self.script = Script::Back(Instant::now());
+            }
+            Script::Back(since) if runner.settled() && since.elapsed() >= DEMO_DASHBOARD => {
+                log::info!("power demo: done");
+                self.script = Script::Done;
+            }
+            _ => {}
+        }
+    }
+
     fn wake(&mut self, runner: &mut Runner<ui::App, Device>) {
         sleep::leave(runner);
         self.demo = Demo::Off;
@@ -213,7 +270,10 @@ impl Live {
     /// How long the loop may wait with nothing to do.
     pub fn wait(&self) -> Duration {
         match self.demo {
+            #[cfg(not(feature = "power-demo"))]
             Demo::Off => Duration::from_secs(1),
+            #[cfg(feature = "power-demo")]
+            Demo::Off if matches!(self.script, Script::Done) => Duration::from_secs(1),
             _ => Duration::from_millis(100),
         }
     }

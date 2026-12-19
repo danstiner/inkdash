@@ -18,10 +18,14 @@ use esp_idf_svc::hal::cpu::Core;
 use esp_idf_svc::hal::modem::Modem;
 use esp_idf_svc::hal::task::thread::ThreadSpawnConfiguration;
 use esp_idf_svc::log::EspIdfLogFilter;
-use esp_idf_svc::sys::{ESP_ERR_INVALID_ARG, ESP_ERR_TIMEOUT, EspError};
-use esp_idf_svc::wifi::{AuthMethod, BlockingWifi, ClientConfiguration, Configuration, EspWifi};
+use esp_idf_svc::sys::{ESP_ERR_INVALID_ARG, EspError};
+use esp_idf_svc::wifi::{
+    AuthMethod, BlockingWifi, ClientConfiguration, Configuration, EspWifi, WifiEvent,
+};
 use link::report::{Facts, report};
-use link::{Change, Link, NOTE_EVERY, Note, Settings, Status, Streak, Timing, UiAction, Wifi};
+use link::{
+    Change, Link, NOTE_EVERY, Note, Radio, Settings, Status, Streak, Timing, UiAction, Wifi, Woke,
+};
 use log::LevelFilter;
 
 use crate::io::Waker;
@@ -50,22 +54,20 @@ pub fn quiet_idf() {
 
 /// Whether the radio is wanted on. The empty-battery screen turns it off: the Wi-Fi thread then
 /// leaves the network and stops the radio, the link's connects fail at once without counting as
-/// failed attempts, and all of it resumes when this is set again.
-static RADIO_WANTED: AtomicBool = AtomicBool::new(true);
-
-/// How often the Wi-Fi thread looks at `RADIO_WANTED` while it waits for the network to drop.
-const RADIO_LOOK: Duration = Duration::from_secs(1);
+/// failed attempts, and all of it resumes when this is set again. The Wi-Fi thread blocks on it,
+/// so a request wakes it and nothing else does.
+static RADIO: Radio = Radio::new();
 
 /// Asks for the radio and the link to go off (`false`) or come back (`true`). It returns at
-/// once; the Wi-Fi thread acts within `RADIO_LOOK`, or in the time a join takes.
+/// once; the Wi-Fi thread acts as soon as it runs, or in the time a join takes.
 pub fn want_radio(wanted: bool) {
-    RADIO_WANTED.store(wanted, Ordering::Release);
+    RADIO.set(wanted);
 }
 
 /// Whether the radio is off and the link idle, which is when the empty-battery screen has asked
 /// for it and the Wi-Fi thread has done it.
 pub fn radio_is_off() -> bool {
-    !RADIO_WANTED.load(Ordering::Acquire) && !RADIO_RUNNING.load(Ordering::Acquire)
+    !RADIO.wanted() && !RADIO_RUNNING.load(Ordering::Acquire)
 }
 
 /// Whether the Wi-Fi thread has a started radio.
@@ -171,21 +173,24 @@ impl Net {
         Ok((joined, since.elapsed() - joined))
     }
 
-    /// Blocks until the station has lost the network, or until the radio is not wanted.
+    /// Blocks until the station has lost the network, or until the radio is not wanted. It
+    /// sleeps with no timeout: a Wi-Fi event or a request wakes it.
     fn wait_for_drop(&self) -> Result<Dropped, EspError> {
-        loop {
-            match self
-                .wifi
-                .wifi_wait_while(|| self.wifi.is_connected(), Some(RADIO_LOOK))
-            {
-                Ok(()) => return Ok(Dropped::Network),
-                Err(e) if e.code() == ESP_ERR_TIMEOUT => {
-                    if !RADIO_WANTED.load(Ordering::Acquire) {
-                        return Ok(Dropped::Radio);
-                    }
-                }
-                Err(e) => return Err(e),
+        let sysloop = EspSystemEventLoop::take()?;
+        // Subscribed before the first look, so a drop in between is not missed.
+        let _events = sysloop.subscribe::<WifiEvent, _>(|_| RADIO.nudge())?;
+        let failed = Cell::new(None);
+        let woke = RADIO.wait_while_up(|| match self.wifi.is_connected() {
+            Ok(connected) => connected,
+            Err(e) => {
+                failed.set(Some(e));
+                false
             }
+        });
+        match (woke, failed.take()) {
+            (Woke::Off, _) => Ok(Dropped::Radio),
+            (Woke::Dropped, Some(e)) => Err(e),
+            (Woke::Dropped, None) => Ok(Dropped::Network),
         }
     }
 }
@@ -319,9 +324,7 @@ fn serve(modem: Modem<'static>, wifi: &Wifi, up_now: &AtomicBool, ready: &Sender
         // The link is not trying while the radio is off, so none of it counts against the
         // add-on's being out of reach.
         ota::connected();
-        while !RADIO_WANTED.load(Ordering::Acquire) {
-            std::thread::sleep(RADIO_LOOK);
-        }
+        RADIO.wait_until_wanted();
     }
 }
 
@@ -338,7 +341,7 @@ fn hold(settings: &Settings, up_now: &AtomicBool, waker: &Waker, updates: impl l
     let pending = RefCell::new(UiAction::Nothing);
     let mut failing = Streak::new(NOTE_EVERY);
     let connect = |s: &Settings| -> io::Result<_> {
-        if !RADIO_WANTED.load(Ordering::Acquire) {
+        if !RADIO.wanted() {
             return Err(io::ErrorKind::NotConnected.into());
         }
         if !up_now.load(Ordering::Acquire) {
