@@ -48,7 +48,7 @@ pub fn run() -> anyhow::Result<()> {
     log::info!("update boot: no dashboard, taking a locale pack");
     fonts::set_updating();
     ota::log_running();
-    let (mut rails, panel, i2c, modem) = board::split(Peripherals::take()?)?;
+    let (rails, panel, i2c, modem) = board::split(Peripherals::take()?)?;
     // Held, not used: dropping them would release the buses.
     let _i2c = i2c;
     // The link thread posts to the UI's mailbox whatever the boot; nothing reads it here.
