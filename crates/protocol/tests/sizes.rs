@@ -3,9 +3,9 @@
 //! present, and every number is as wide as it goes.
 
 use protocol::{
-    AppSlot, CHUNK, Chunk, Context, FRAME_LIMIT, FRAME_TARGET, FromDevice, Held, Id, Kind, LOG_MAX,
-    Log, Logged, Offer, Outcome, Reason, Report, SlotState, TAG_MAX, Tag, TimeZone, TimeZoneChange,
-    ToDevice, Using, UtcMillis, UtcSeconds, Verdict, Want, Why, encode,
+    AppSlot, Battery, CHUNK, Chunk, Context, FRAME_LIMIT, FRAME_TARGET, FromDevice, Held, Id, Kind,
+    LOG_MAX, Log, Logged, Offer, Outcome, Reason, Report, SlotState, TAG_MAX, Tag, TimeZone,
+    TimeZoneChange, ToDevice, Using, UtcMillis, UtcSeconds, Verdict, Want, Why, encode,
 };
 
 fn id() -> Id {
@@ -82,9 +82,10 @@ fn report() {
             id: id(),
         },
         using: Using::BuiltIn(Why::NotSettled),
+        battery: Some(Battery::Discharging { percent: 100 }),
     }))
     .len();
-    assert_eq!(n, 68);
+    assert_eq!(n, 73);
     // Over the target on purpose: it is rare, and it still fits one frame of the hard limit.
     assert!(n > FRAME_TARGET && n <= FRAME_LIMIT);
 }

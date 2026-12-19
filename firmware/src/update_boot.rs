@@ -172,7 +172,11 @@ impl link::Updates for Updates {
     fn facts(&mut self) -> Facts {
         // As in a normal boot: a slot that cannot be read counts as pending.
         let pending = ota::running().map_or(true, |r| r.state() == SlotState::Pending);
-        Facts { pending }
+        // The boot has no battery reading: the update was offered, and accepted, in a normal boot.
+        Facts {
+            pending,
+            plugged_in: true,
+        }
     }
 
     /// Nothing shows a download: the boot's one icon is already up.

@@ -51,6 +51,12 @@ struct Shared {
     stats: Stats,
 }
 
+impl Shared {
+    fn latest_battery(&self) -> Option<Battery> {
+        *self.battery.lock().unwrap_or_else(|e| e.into_inner())
+    }
+}
+
 /// The UI thread's end of the report queue and the shared state: it takes reports and asks for
 /// readings.
 pub struct Io {
@@ -78,6 +84,18 @@ impl Waker {
 }
 
 impl Waker {
+    /// The latest battery reading: none before the first, and unknown parts inside it.
+    pub fn battery(&self) -> Option<Battery> {
+        self.shared.latest_battery()
+    }
+
+    /// Whether the latest battery reading has a charger that says input power is good: the
+    /// reading the report carries. False before the first reading, and for a charger that could
+    /// not be read.
+    pub fn plugged_in(&self) -> bool {
+        link::plugged_in(self.battery())
+    }
+
     /// Says whether the add-on is out of reach, and wakes the UI loop if that changed.
     pub fn set_offline(&self, offline: bool) {
         if self.shared.offline.swap(offline, Ordering::AcqRel) != offline {
@@ -176,11 +194,7 @@ impl Io {
     /// The latest battery reading: none before the first, and unknown parts inside it.
     #[expect(dead_code, reason = "no screen reads the battery yet")]
     pub fn battery(&self) -> Option<Battery> {
-        *self
-            .shared
-            .battery
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
+        self.shared.latest_battery()
     }
 
     /// Asks for a reading now, which the thread takes at once unless the sensor has just failed.
@@ -237,6 +251,7 @@ impl Worker {
         // The battery is read now too, after a check that the charger is the part we expect.
         battery.check_charger(&mut i2c);
         let mut battery_due = Duration::ZERO;
+        let mut plug = link::PlugWatch::default();
         loop {
             let wait = sht
                 .deadline()
@@ -272,6 +287,7 @@ impl Worker {
             if now >= battery_due {
                 let reading = battery.read(&mut i2c);
                 self.keep(reading);
+                self.watch_plug(&mut plug, &reading);
                 battery_due = now + gauge::EVERY;
             } else if sensor_turn {
                 // The charger's status rides the start of the sensor's cycle, once a cycle.
@@ -283,6 +299,7 @@ impl Worker {
                 );
                 let reading = battery.check(&mut i2c, last);
                 self.keep(reading);
+                self.watch_plug(&mut plug, &reading);
             }
         }
     }
@@ -294,6 +311,15 @@ impl Worker {
             .battery
             .lock()
             .unwrap_or_else(|e| e.into_inner()) = Some(reading);
+    }
+
+    /// Hands whether the device is plugged in on after a reading. A flip makes the link ask
+    /// again whether to start an offer, and report.
+    fn watch_plug(&self, plug: &mut link::PlugWatch, reading: &Battery) {
+        let flipped = plug.flipped(Some(*reading));
+        if flipped {
+            crate::ota::facts_changed();
+        }
     }
 
     fn send(&mut self, report: Stamped) {

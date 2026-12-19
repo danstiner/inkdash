@@ -57,7 +57,8 @@ static CONTACT: AtomicBool = AtomicBool::new(false);
 /// A fact the report carries may have changed since the link last looked.
 static FACTS_CHANGED: AtomicBool = AtomicBool::new(false);
 
-/// Says a reported fact may have changed: the slot is confirmed, or the fonts are settled.
+/// Says a reported fact may have changed: the slot is confirmed, the fonts are settled, or the
+/// device was plugged in or unplugged.
 pub fn facts_changed() {
     FACTS_CHANGED.store(true, Ordering::Release);
 }
@@ -381,6 +382,8 @@ pub fn fail(why: &str) {
 /// until it is confirmed.
 pub struct Updates {
     tray: UpdateIcon,
+    /// For whether the device is plugged in.
+    waker: Waker,
     target: Routed<SlotTarget<EspSpare>, Handoff>,
 }
 
@@ -400,7 +403,8 @@ impl Updates {
         // start: a loop of restarts is not an update.
         let barred = link::update_boot::barred(crate::rtc::barren(crate::rtc::reset()));
         Updates {
-            tray: UpdateIcon(waker),
+            tray: UpdateIcon(waker.clone()),
+            waker,
             target: Routed::new(
                 SlotTarget::new(
                     EspSpare { partition: None },
@@ -419,12 +423,20 @@ impl link::Updates for Updates {
         // A bench check-in after a cold reset takes no offer: holding back is what `pending` does.
         #[cfg(feature = "bench")]
         if crate::bench_boot::defers_offers() {
-            return Facts { pending: true };
+            return Facts {
+                pending: true,
+                plugged_in: true,
+            };
         }
         // A slot that cannot be read counts as pending: nothing is written without knowing
         // what a rollback would return to.
         let pending = running().map_or(true, |r| r.state() == Reported::Pending);
-        Facts { pending }
+        // An update starts only while a charger says input power is good.
+        let plugged_in = self.waker.plugged_in();
+        Facts {
+            pending,
+            plugged_in,
+        }
     }
 
     fn parts(&mut self) -> Parts<'_, Self::Target> {

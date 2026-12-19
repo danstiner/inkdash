@@ -1,8 +1,8 @@
 use minicbor::Encoder;
 use protocol::{
-    AppSlot, CHUNK, CURRENT, Chunk, EncodeError, FromDevice, Held, Id, Invalid, Kind, Logged,
-    Offer, Outcome, Read, Reason, Report, SlotState, Tag, ToDevice, Using, Verdict, Want, Why,
-    decode, encode, encode_into, is_chunk,
+    AppSlot, Battery, CHUNK, CURRENT, Chunk, EncodeError, FromDevice, Held, Id, Invalid, Kind,
+    Logged, Offer, Outcome, Read, Reason, Report, SlotState, Tag, ToDevice, Using, Verdict, Want,
+    Why, decode, encode, encode_into, is_chunk,
 };
 
 /// An id of 16 bytes that all are `n`.
@@ -25,6 +25,7 @@ fn report() -> Report {
             id: id(2),
         },
         using: Using::BuiltIn(Why::Guard),
+        battery: None,
     }
 }
 
@@ -119,7 +120,8 @@ fn messages_have_the_bytes_the_wire_pins() {
         // Held::Header: variant 2, then format 1, the tag "pt-BR", the id.
         &[0x82, 2, 0x83, 1, 0x65, b'p', b't', b'-', b'B', b'R'],
         &id_bytes(2),
-        // Using::BuiltIn(Guard): variant 1, then reason 4.
+        // Using::BuiltIn(Guard): variant 1, then reason 4. With no battery there is no sixth
+        // item, so the bytes are what firmware without a battery sent.
         &[0x82, 1, 0x81, 4],
     ]);
     let heard: [(FromDevice, Vec<u8>); 5] = [
@@ -167,6 +169,32 @@ fn messages_have_the_bytes_the_wire_pins() {
             &[0x82, 0, 0x80, 0x82, 0, 0x80],
         ])
     );
+    // Charging is `[0, []]`; discharging at 72 % is `[1, [72]]`.
+    let charging = Report {
+        battery: Some(Battery::Charging),
+        ..bare
+    };
+    let discharging = Report {
+        battery: Some(Battery::Discharging { percent: 72 }),
+        ..bare
+    };
+    for (report, battery) in [
+        (charging, &[0x82, 0, 0x80][..]),
+        // 72 does not fit in the byte of a small number, so it takes a second.
+        (discharging, &[0x82, 1, 0x81, 0x18, 0x48][..]),
+    ] {
+        let bytes = cat(&[
+            &[0x84, 1, 0, 0, 0x86, 1, 1],
+            &id_bytes(1),
+            &[0x82, 0, 0x80, 0x82, 0, 0x80],
+            battery,
+        ]);
+        assert_eq!(encode(&FromDevice::Report(report)), bytes);
+        assert_eq!(
+            from_device(&bytes).unwrap(),
+            Read::Message(FromDevice::Report(report))
+        );
+    }
 }
 
 fn to_device_read(bytes: &[u8]) -> ToDevice<'_> {
@@ -242,6 +270,10 @@ fn every_message_round_trips() {
         .map(Using::BuiltIn)
         .chain([Using::Pack])
         .collect::<Vec<_>>();
+    let mut batteries = vec![None, Some(Battery::Charging)];
+    for percent in [0, 1, 29, 30, 72, 100] {
+        batteries.push(Some(Battery::Discharging { percent }));
+    }
     for slot in [AppSlot::Ota0, AppSlot::Ota1] {
         for state in [
             SlotState::Confirmed,
@@ -250,13 +282,16 @@ fn every_message_round_trips() {
         ] {
             for locale in held {
                 for using in &using {
-                    messages.push(FromDevice::Report(Report {
-                        slot,
-                        state,
-                        app: id(0xaa),
-                        locale,
-                        using: *using,
-                    }));
+                    for battery in &batteries {
+                        messages.push(FromDevice::Report(Report {
+                            slot,
+                            state,
+                            app: id(0xaa),
+                            locale,
+                            using: *using,
+                            battery: *battery,
+                        }));
+                    }
                 }
             }
         }
@@ -699,6 +734,7 @@ fn a_report_reads_as_one_plain_line() {
             id: id(0x9f),
         },
         using: Using::Pack,
+        battery: None,
     };
     assert_eq!(
         pack.to_string(),
@@ -725,4 +761,145 @@ fn a_family_does_not_read_the_others_types() {
     assert_eq!(from_device(&logged).unwrap(), Read::Unknown);
     let report = encode(&FromDevice::Report(report()));
     assert!(to_device(&report).is_err());
+}
+
+/// The report as firmware without a battery wrote it and the add-on before it read it: five
+/// items, and any more skipped.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, minicbor::Encode, minicbor::Decode)]
+struct ReportWithoutBattery {
+    #[n(0)]
+    slot: AppSlot,
+    #[n(1)]
+    state: SlotState,
+    #[n(2)]
+    app: Id,
+    #[n(3)]
+    locale: Held,
+    #[n(4)]
+    using: Using,
+}
+
+fn without_battery(r: Report) -> ReportWithoutBattery {
+    ReportWithoutBattery {
+        slot: r.slot,
+        state: r.state,
+        app: r.app,
+        locale: r.locale,
+        using: r.using,
+    }
+}
+
+#[test]
+fn a_report_from_firmware_without_a_battery_reads_with_none() {
+    let old = envelope(0, |e| {
+        e.encode(without_battery(report())).unwrap();
+    });
+    // The five items as an old device wrote them, pinned.
+    assert_eq!(&old[..7], &[0x84, 1, 0, 0, 0x85, 1, 1]);
+    assert_eq!(old, encode(&FromDevice::Report(report())));
+    assert_eq!(
+        from_device(&old).unwrap(),
+        Read::Message(FromDevice::Report(report()))
+    );
+}
+
+#[test]
+fn a_report_with_a_battery_reads_in_the_add_on_before_it() {
+    let batteries = [
+        None,
+        Some(Battery::Charging),
+        Some(Battery::Discharging { percent: 72 }),
+    ];
+    for battery in batteries {
+        let new = encode(&FromDevice::Report(Report {
+            battery,
+            ..report()
+        }));
+        // The old reader's struct stops at five items and skips the sixth.
+        let mut d = minicbor::Decoder::new(&new);
+        d.array().unwrap();
+        d.skip().unwrap();
+        d.skip().unwrap();
+        d.skip().unwrap();
+        let read: ReportWithoutBattery = d.decode().unwrap();
+        assert_eq!(read, without_battery(report()));
+        assert_eq!(d.position(), new.len());
+    }
+}
+
+#[test]
+fn a_battery_with_more_items_than_this_build_knows_still_reads() {
+    let bytes = envelope(0, |e| {
+        e.array(6).unwrap();
+        e.encode(AppSlot::Ota1).unwrap();
+        e.encode(SlotState::Pending).unwrap();
+        e.encode(id(1)).unwrap();
+        e.encode(report().locale).unwrap();
+        e.encode(report().using).unwrap();
+        // Discharging at 72 % with a second item from a later build.
+        e.array(2).unwrap().u8(1).unwrap();
+        e.array(2).unwrap().u8(72).unwrap().str("later").unwrap();
+    });
+    let Ok(Read::Message(FromDevice::Report(read))) = from_device(&bytes) else {
+        panic!("a battery with an extra item does not read");
+    };
+    assert_eq!(read.battery, Some(Battery::Discharging { percent: 72 }));
+}
+
+/// A report whose battery item is written by `battery`, then an item of a later build.
+fn report_with_battery(battery: impl FnOnce(&mut Encoder<&mut Vec<u8>>)) -> Vec<u8> {
+    envelope(0, |e| {
+        e.array(7).unwrap();
+        e.encode(AppSlot::Ota1).unwrap();
+        e.encode(SlotState::Pending).unwrap();
+        e.encode(id(1)).unwrap();
+        e.encode(report().locale).unwrap();
+        e.encode(report().using).unwrap();
+        battery(e);
+        e.str("later").unwrap();
+    })
+}
+
+fn battery_read(bytes: &[u8]) -> Option<Battery> {
+    let Ok(Read::Message(FromDevice::Report(read))) = from_device(bytes) else {
+        panic!("a report with a battery this build cannot read does not read");
+    };
+    assert_eq!(read.slot, AppSlot::Ota1);
+    assert_eq!(read.state, SlotState::Pending);
+    assert_eq!(read.locale, report().locale);
+    assert_eq!(read.using, report().using);
+    read.battery
+}
+
+#[test]
+fn a_battery_over_100_percent_reads_as_none() {
+    let at = |percent: u8| {
+        report_with_battery(|e| {
+            e.array(2).unwrap().u8(1).unwrap();
+            e.array(1).unwrap().u8(percent).unwrap();
+        })
+    };
+    assert_eq!(
+        battery_read(&at(100)),
+        Some(Battery::Discharging { percent: 100 })
+    );
+    assert_eq!(battery_read(&at(101)), None);
+}
+
+#[test]
+fn a_battery_state_this_build_does_not_know_reads_as_none() {
+    let bytes = report_with_battery(|e| {
+        e.array(2).unwrap().u8(2).unwrap();
+        e.array(1).unwrap().u8(50).unwrap();
+    });
+    assert_eq!(battery_read(&bytes), None);
+}
+
+#[test]
+fn a_battery_reads_as_a_state_or_a_percent() {
+    assert_eq!(Battery::Charging.to_string(), "battery charging");
+    assert_eq!(
+        Battery::Discharging { percent: 72 }.to_string(),
+        "battery 72 %"
+    );
 }

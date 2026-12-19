@@ -265,6 +265,81 @@ pub struct Report {
     /// What the device draws with.
     #[n(4)]
     pub using: Using,
+    /// The battery, as far as the device knows it. Reports from firmware that does not read
+    /// the battery have no such item and decode as `None`; so does an item this build cannot
+    /// read, such as a state it does not know.
+    #[n(5)]
+    #[cbor(decode_with = "decode_battery")]
+    pub battery: Option<Battery>,
+}
+
+/// What the device says of its battery: charging, or discharging with an estimate. A battery
+/// the device cannot tell is not reported at all.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Battery {
+    /// Input power is good. No estimate goes with it: the voltage reads high while charging.
+    Charging,
+    /// Input power is not good. `percent` is the estimate from the voltage, from 0 to 100.
+    Discharging { percent: u8 },
+}
+
+/// The most `percent` a battery reports.
+const PERCENT_MAX: u8 = 100;
+
+/// `Battery` on the wire: `[0, []]` for charging, `[1, [percent]]` for discharging.
+#[derive(Encode, Decode)]
+enum BatteryWire {
+    #[n(0)]
+    Charging,
+    #[n(1)]
+    Discharging(#[n(0)] u8),
+}
+
+impl<C> Encode<C> for Battery {
+    fn encode<W: Write>(
+        &self,
+        e: &mut Encoder<W>,
+        ctx: &mut C,
+    ) -> Result<(), encode::Error<W::Error>> {
+        match *self {
+            Battery::Charging => BatteryWire::Charging,
+            Battery::Discharging { percent } => BatteryWire::Discharging(percent),
+        }
+        .encode(e, ctx)
+    }
+}
+
+impl Battery {
+    fn from_wire(wire: BatteryWire) -> Option<Battery> {
+        match wire {
+            BatteryWire::Charging => Some(Battery::Charging),
+            BatteryWire::Discharging(percent) if percent <= PERCENT_MAX => {
+                Some(Battery::Discharging { percent })
+            }
+            BatteryWire::Discharging(_) => None,
+        }
+    }
+}
+
+/// Reads the report's battery item. One that a later build wrote, which this build cannot read
+/// (a state it does not know, or a percent over 100), is skipped and reads as `None`, so the
+/// rest of the report still reads.
+fn decode_battery<C>(d: &mut Decoder<'_>, ctx: &mut C) -> Result<Option<Battery>, decode::Error> {
+    let read = d.probe().decode_with::<C, BatteryWire>(ctx);
+    match read {
+        Ok(wire) => {
+            d.skip()?;
+            Ok(Battery::from_wire(wire))
+        }
+        Err(_) if d.datatype()? == minicbor::data::Type::Null => {
+            d.null()?;
+            Ok(None)
+        }
+        Err(_) => {
+            d.skip()?;
+            Ok(None)
+        }
+    }
 }
 
 impl fmt::Display for AppSlot {
@@ -310,6 +385,16 @@ impl fmt::Display for Why {
             Why::Updating => "updating",
             Why::NotSettled => "not settled",
         })
+    }
+}
+
+/// `battery charging` or `battery 72 %`.
+impl fmt::Display for Battery {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Battery::Charging => f.write_str("battery charging"),
+            Battery::Discharging { percent } => write!(f, "battery {percent} %"),
+        }
     }
 }
 
