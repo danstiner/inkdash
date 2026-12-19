@@ -676,12 +676,8 @@ fn main() {
                 battery::each_change_is_one_update_in_its_own_place,
             ),
             Case::new(
-                "dashboard_battery_golden",
-                battery::dashboard_battery_golden,
-            ),
-            Case::new(
-                "dashboard_battery_charging_golden",
-                battery::dashboard_battery_charging_golden,
+                "the_update_icon_is_where_the_update_boot_draws_it_beside_the_battery",
+                battery::the_update_icon_is_where_the_update_boot_draws_it_beside_the_battery,
             ),
             Case::new(
                 "every_temperature_and_weekday_fits_its_column",

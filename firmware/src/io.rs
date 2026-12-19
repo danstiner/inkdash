@@ -250,6 +250,8 @@ impl Worker {
         // The battery is read now too, after a check that the charger is the part we expect.
         battery.check_charger(&mut i2c);
         let mut battery_due = Duration::ZERO;
+        // The mark last shown from the voltage, which holds the level steady.
+        let mut level: Option<Mark> = None;
         loop {
             let wait = sht
                 .deadline()
@@ -288,18 +290,25 @@ impl Worker {
                     .battery
                     .lock()
                     .unwrap_or_else(|e| e.into_inner()) = Some(reading);
-                self.show_battery(&reading);
+                level = self.show_battery(level, &reading);
                 battery_due = epoch.elapsed() + gauge::EVERY;
             }
         }
     }
 
     /// Hands the UI the mark of `reading`, and wakes its loop only when the mark changed: the
-    /// segments or the bolt, not each reading of the voltage.
-    fn show_battery(&self, reading: &Battery) {
-        let packed = Mark::pack(reading.mark());
+    /// segments or the bolt, not each reading of the voltage. `level` is the mark last shown from
+    /// the voltage; the one to pass next is returned, none while the charger decides the mark.
+    fn show_battery(&self, level: Option<Mark>, reading: &Battery) -> Option<Mark> {
+        let mark = Mark::next(level, reading);
+        let packed = Mark::pack(mark);
         if self.shared.mark.swap(packed, Ordering::AcqRel) != packed {
             self.shared.reports.wake();
+        }
+        if reading.charger_decides() {
+            None
+        } else {
+            mark
         }
     }
 

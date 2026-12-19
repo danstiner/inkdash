@@ -1,11 +1,9 @@
 use battery::Mark;
-use golden::{Image, eq, golden};
-use protocol::DashState;
+use golden::{Image, eq};
 use render::{Pipeline, Rect, Waveform, Zones};
 use ui::View;
-use ui::dashboard::{Seen, sample_state};
+use ui::dashboard::Seen;
 
-use crate::clock::seen;
 use crate::looks::pipeline;
 use crate::{Kept, say};
 
@@ -20,10 +18,8 @@ const MARGIN: Rect = Rect::new(0, 1372, 1872, 32);
 /// The battery mark's grey.
 const GREY: u8 = 0xaa;
 
-const MINUTE: i64 = 9 * 60 + 41;
-
-/// What the device has seen of itself, beside the sample home's clock: no clock draws the offline
-/// mark in the tray.
+/// What the device has seen of itself. The looks have no clock, so the offline mark is in the
+/// tray.
 #[derive(Clone, Copy)]
 struct Look {
     battery: Option<Mark>,
@@ -64,22 +60,17 @@ impl Look {
     }
 }
 
-/// The dashboard without a clock on a pipeline, so the offline mark is in the tray.
+/// The dashboard without a clock on a pipeline.
 struct Panel {
     p: Pipeline<ui::App>,
     kept: Kept,
-    home: DashState<'static>,
 }
 
 impl Panel {
     fn new(look: Look) -> Panel {
         let p = pipeline(View::Dashboard);
         let kept = Kept::new(p.next());
-        let mut panel = Panel {
-            p,
-            kept,
-            home: sample_state(),
-        };
+        let mut panel = Panel { p, kept };
         panel.say(look);
         let cut = ui::cuts(panel.p.next());
         panel.p.first(&Zones {
@@ -90,7 +81,7 @@ impl Panel {
     }
 
     fn say(&mut self, look: Look) {
-        say_look(self.p.next(), &self.home, look, &mut self.kept);
+        say_look(self.p.next(), look, &mut self.kept);
     }
 
     /// Says `look`; what the panel is sent.
@@ -110,21 +101,21 @@ impl Panel {
     }
 }
 
-fn say_look(app: &ui::App, home: &DashState<'_>, look: Look, kept: &mut Kept) {
+fn say_look(app: &ui::App, look: Look, kept: &mut Kept) {
     let seen = Seen {
         battery: look.battery,
         offline: look.offline,
         updating: look.updating,
-        ..seen(home, MINUTE)
+        ..Seen::default()
     };
     say(app, &seen, kept);
 }
 
-/// The tray's margin as the dashboard shows `look`, with the clock in the sample.
+/// The tray's margin as the dashboard shows `look`.
 fn margin(look: Look) -> Image {
     let (surface, app) = crate::show(View::Dashboard);
     let mut kept = Kept::new(&app);
-    say_look(&app, &sample_state(), look, &mut kept);
+    say_look(&app, look, &mut kept);
     crate::page(&surface).crop(MARGIN)
 }
 
@@ -137,17 +128,21 @@ fn in_margin(r: Rect) -> Rect {
     Rect::new(r.x, r.y - MARGIN.y, r.w, r.h)
 }
 
+/// Whether each of the four segments is lit in `shown`.
+fn lit_segments(shown: &Image) -> Vec<bool> {
+    (0..4)
+        .map(|i| shown.crop(segment(i)).grey.iter().all(|&g| g == GREY))
+        .collect()
+}
+
 /// The body lights a segment per fifth of the charge, from the left.
 pub fn the_body_lights_its_segments_from_the_left() -> Result<(), String> {
     for lit in 0..=4u16 {
         let shown = margin(Look::of(lit as u8, false));
-        let lit_now: Vec<bool> = (0..4)
-            .map(|i| {
-                let block = shown.crop(segment(i));
-                block.grey.iter().all(|&g| g == GREY)
-            })
-            .collect();
-        eq(lit_now, (0..4).map(|i| i < lit).collect::<Vec<_>>())?;
+        eq(
+            lit_segments(&shown),
+            (0..4).map(|i| i < lit).collect::<Vec<_>>(),
+        )?;
         // An unlit segment is paper, not a fainter segment.
         for i in lit..4 {
             eq(shown.crop(segment(i)).ink(), None)?;
@@ -192,9 +187,13 @@ pub fn the_bolt_shows_only_while_charging() -> Result<(), String> {
     // About 10 x 18, inside its place and clear of the body.
     eq((drawn.w, drawn.h), (10, 18))?;
     eq(BOLT.right() < BODY.x, true)?;
-    // Charging with an empty outline still has its bolt, and an unknown battery has none.
+    // Charging is the bolt with an empty outline, and an unknown battery has none.
     eq(bolt(Look::of(0, true)).is_some(), true)?;
-    eq(bolt(BARE), None)
+    eq(lit_segments(&margin(Look::of(0, true))), vec![false; 4])?;
+    eq(bolt(BARE), None)?;
+    // Charged and plugged in is four segments and no bolt.
+    eq(lit_segments(&margin(Look::of(4, false))), vec![true; 4])?;
+    eq(bolt(Look::of(4, false)), None)
 }
 
 /// A reading that changes nothing visible changes no property, and one that does changes only
@@ -226,29 +225,29 @@ pub fn the_properties_are_not_set_again_when_nothing_visible_changed() -> Result
 /// Every icon has its place: the body does not move, or change, when the update icon, the
 /// offline mark or the bolt comes or goes, and each of them leaves the others' places alone.
 pub fn the_battery_does_not_move_when_the_other_marks_come_and_go() -> Result<(), String> {
-    let base = Look::of(3, false);
-    let mut panel = Panel::new(base);
-    let body = panel.tray(BODY);
-    let offline = panel.tray(OFFLINE);
-    eq(body.ink().is_some(), true)?;
-    for look in [
-        base.updating(),
-        base.updating().offline(),
-        base.offline(),
-        Look::of(3, true).offline().updating(),
-        base,
-    ] {
-        panel.to(look);
-        eq(&panel.tray(BODY), &body)?;
+    for base in [Look::of(3, false), Look::of(3, true)] {
+        let mut panel = Panel::new(base);
+        let (body, bolt) = (panel.tray(BODY), panel.tray(BOLT));
+        eq(body.ink().is_some(), true)?;
+        for look in [
+            base.updating(),
+            base.updating().offline(),
+            base.offline(),
+            base,
+        ] {
+            panel.to(look);
+            eq(&panel.tray(BODY), &body)?;
+            eq(&panel.tray(BOLT), &bolt)?;
+        }
     }
-    // The update icon is only in its place, and the offline mark only in its own (no clock).
-    let mut panel = Panel::new(BARE);
+    // Each of the other two is only in its own place (no clock).
+    let mut panel = Panel::new(Look::of(3, false));
     panel.to(Look::of(3, false).updating());
     eq(panel.tray(UPDATE).ink().is_some(), true)?;
-    eq(panel.tray(OFFLINE).ink(), None)?;
     eq(panel.tray(OFFLINE), Image::white(24, 24))?;
-    let _ = offline;
-    Ok(())
+    panel.to(Look::of(3, false).offline());
+    eq(panel.tray(OFFLINE).ink().is_some(), true)?;
+    eq(panel.tray(UPDATE), Image::white(24, 24))
 }
 
 /// Each change is one update inside its own icon's place, and nothing else is sent.
@@ -270,24 +269,14 @@ pub fn each_change_is_one_update_in_its_own_place() -> Result<(), String> {
     Ok(())
 }
 
-fn golden_of(look: Look, name: &str) -> Result<(), String> {
+/// The update boot draws the update icon where the dashboard puts it beside the battery mark.
+pub fn the_update_icon_is_where_the_update_boot_draws_it_beside_the_battery() -> Result<(), String>
+{
+    let mark = ui::icons::update_mark();
     let (surface, app) = crate::show(View::Dashboard);
     let mut kept = Kept::new(&app);
-    say_look(&app, &sample_state(), look, &mut kept);
-    let cut = ui::cuts(&app);
-    let zones = Zones {
-        pictures: &[],
-        cut: &cut,
-    };
-    golden!(golden::Image::of(&surface.render(&zones)), name)
-}
-
-/// The dashboard with the battery at 70 percent.
-pub fn dashboard_battery_golden() -> Result<(), String> {
-    golden_of(Look::of(3, false), "dashboard-battery")
-}
-
-/// The dashboard with the battery at 45 percent, charging, and the update icon.
-pub fn dashboard_battery_charging_golden() -> Result<(), String> {
-    golden_of(Look::of(2, true).updating(), "dashboard-battery-charging")
+    say_look(&app, Look::of(3, true).updating(), &mut kept);
+    let frame = surface.render(&Zones::default());
+    let packed = render::E1003.pack(mark.area.w, &mark.levels);
+    eq(frame.area(mark.area) == packed, true)
 }

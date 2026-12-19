@@ -350,7 +350,8 @@ pub struct Mark {
 }
 
 /// The update icon as the tray draws it alone, in its place in the tray (see `StatusTray` in
-/// `widgets/status.slint`): a test holds the two together.
+/// `widgets/status.slint`): the slint tests `the_update_boot_draws_the_tray_s_icon` and
+/// `the_update_icon_is_where_the_update_boot_draws_it_beside_the_battery` hold the two together.
 pub fn update_mark() -> Mark {
     let panel = render::E1003;
     let (_, text) = ICONS

@@ -13,7 +13,8 @@ export global Status {
     // An update is being fetched or installed.
     in property <bool> updating;
     // The battery mark's lit segments, 0 to 4, or -1 when the battery is unknown and the mark is
-    // hidden. The level is the voltage's, which reads high while charging.
+    // hidden. While charging there are none, and when charged and plugged in all four; otherwise
+    // they are the voltage's level.
     in property <int> battery: -1;
     // The charger is charging, which the mark says with a bolt.
     in property <bool> charging;
