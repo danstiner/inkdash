@@ -17,7 +17,7 @@ pub struct Facts {
     /// of confirming the app, and an app update would erase the slot a rollback needs.
     pub pending: bool,
     /// The latest battery reading has a charger that says input power is good; see
-    /// [`PlugWatch`]. An unknown charger is not plugged in.
+    /// [`plugged_in`]. An unknown charger is not plugged in.
     pub plugged_in: bool,
 }
 
@@ -45,16 +45,22 @@ pub struct PlugWatch {
 impl PlugWatch {
     /// Takes a reading and says whether plugged in flipped, either way.
     pub fn flipped(&mut self, reading: Option<Battery>) -> bool {
-        let plugged_in = reading
-            .and_then(|r| r.charger)
-            .is_some_and(|c| c.power_good);
+        let plugged_in = plugged_in(reading);
         std::mem::replace(&mut self.plugged_in, plugged_in) != plugged_in
     }
 
-    /// Whether the device is plugged in now; this is [`Facts::plugged_in`].
+    /// Whether the device was plugged in at the last reading.
     pub fn plugged_in(&self) -> bool {
         self.plugged_in
     }
+}
+
+/// Whether `reading` says the device is plugged in: its charger says input power is good. False
+/// before the first reading, and for a charger that could not be read.
+pub fn plugged_in(reading: Option<Battery>) -> bool {
+    reading
+        .and_then(|r| r.charger)
+        .is_some_and(|c| c.power_good)
 }
 
 #[cfg(test)]

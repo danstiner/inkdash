@@ -36,8 +36,6 @@ struct Shared {
     celsius: Mutex<Option<(f32, Instant)>>,
     /// The latest battery reading, none before the first.
     battery: Mutex<Option<Battery>>,
-    /// Whether the device is plugged in, from the I/O thread's `PlugWatch`.
-    plugged_in: AtomicBool,
     asked: AtomicBool,
     /// Wakes the thread when the UI asks, so it sleeps until the edge or its next deadline.
     wake: Notification,
@@ -91,10 +89,11 @@ impl Waker {
         self.shared.latest_battery()
     }
 
-    /// Whether the latest reading has a charger that says input power is good. False before the
-    /// first reading, and for a charger that could not be read.
+    /// Whether the latest battery reading has a charger that says input power is good: the
+    /// reading the report carries. False before the first reading, and for a charger that could
+    /// not be read.
     pub fn plugged_in(&self) -> bool {
-        self.shared.plugged_in.load(Ordering::Acquire)
+        link::plugged_in(self.battery())
     }
 
     /// Says whether the add-on is out of reach, and wakes the UI loop if that changed.
@@ -130,7 +129,6 @@ pub fn pair() -> (Io, Worker) {
     let shared = Arc::new(Shared {
         celsius: Mutex::new(None),
         battery: Mutex::new(None),
-        plugged_in: AtomicBool::new(false),
         asked: AtomicBool::new(false),
         wake: Notification::new(),
         reports: Queue::new(QUEUE),
@@ -319,9 +317,6 @@ impl Worker {
     /// again whether to start an offer, and report.
     fn watch_plug(&self, plug: &mut link::PlugWatch, reading: &Battery) {
         let flipped = plug.flipped(Some(*reading));
-        self.shared
-            .plugged_in
-            .store(plug.plugged_in(), Ordering::Release);
         if flipped {
             crate::ota::facts_changed();
         }

@@ -375,8 +375,8 @@ fn hold(settings: &Settings, up_now: &AtomicBool, waker: &Waker, updates: impl l
 /// What the device runs, for the add-on. Made on each connection that opens, never per frame,
 /// and from what is known at once: the running slot from the snapshot taken at boot, and the
 /// fonts as far as they have settled (see `fonts::facts`), and the latest battery reading. A
-/// change of the battery alone sends no report; it goes with the next one. `None` only when the
-/// slot is unknown, which is logged as an error.
+/// plug or unplug flip sends a report (`PlugWatch`); a change of the percent alone sends none and
+/// goes with the next one. `None` only when the slot is unknown, which is logged as an error.
 fn running(waker: &Waker) -> Option<protocol::Report> {
     let running = ota::running()
         .inspect_err(|e| log::error!("link: no report, {e}"))
