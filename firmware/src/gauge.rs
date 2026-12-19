@@ -2,7 +2,7 @@
 
 use std::time::{Duration, Instant};
 
-use battery::{Battery, PART_NUMBER, Status};
+use battery::{Battery, Charger};
 use embedded_hal::i2c::I2c;
 use esp_idf_svc::hal::adc::attenuation::DB_12;
 use esp_idf_svc::hal::adc::oneshot::config::{AdcChannelConfig, Calibration};
@@ -11,6 +11,7 @@ use esp_idf_svc::hal::adc::{ADC1, ADCCH0, ADCU1};
 use esp_idf_svc::hal::gpio::{Gpio1, Gpio40, Output, PinDriver};
 use esp_idf_svc::sys::EspError;
 use link::{NOTE_EVERY, Note, Streak};
+use sy6974b::{Charge, PART_NUMBER, Status};
 
 /// How often the I/O thread reads the battery. The charge changes over hours and the screen
 /// shows it in four steps, so a charge that starts shows up to this late. While the empty-battery
@@ -20,6 +21,8 @@ pub const EVERY: Duration = Duration::from_secs(60 * 60);
 const SETTLE: Duration = Duration::from_millis(10);
 /// Readings of the pin that one voltage averages.
 const READINGS: usize = 4;
+/// The battery's divider halves its voltage on the way to the ADC pin.
+const DIVIDER: u32 = 2;
 
 /// Reads the battery and says what changed. A part that fails is unknown in the reading, and
 /// its failure is logged once until it recovers.
@@ -27,6 +30,8 @@ pub struct Monitor {
     meter: Meter,
     adc_errors: Streak,
     charger_errors: Streak,
+    /// The voltage last read, which a check of the charger alone logs beside the status.
+    millivolts: Option<u16>,
     /// The status last logged at info.
     logged: Option<Status>,
 }
@@ -37,13 +42,14 @@ impl Monitor {
             meter,
             adc_errors: Streak::new(NOTE_EVERY),
             charger_errors: Streak::new(NOTE_EVERY),
+            millivolts: None,
             logged: None,
         }
     }
 
     /// Checks that the charger is the part the board has.
     pub fn check_charger<B: I2c>(&mut self, i2c: &mut B) {
-        match battery::read_part(i2c) {
+        match sy6974b::read_part(i2c) {
             Ok(PART_NUMBER) => log::debug!("battery: charger part number {PART_NUMBER:#x}"),
             Ok(other) => log::warn!(
                 "battery: charger part number {other:#x}, expected {PART_NUMBER:#x}; \
@@ -71,23 +77,28 @@ impl Monitor {
                 None
             }
         };
+        self.millivolts = millivolts;
         let status = self.status(i2c);
-        let reading = Battery { millivolts, status };
-        self.log(reading);
+        let reading = Battery {
+            percent: millivolts.map(battery::percent),
+            charger: status.map(charger),
+        };
+        self.log(status, reading);
         reading
     }
 
     /// Checks the charger alone, as while the empty-battery screen shows: `last` with the
     /// charger's status now. The divider stays off and the voltage is the one last read.
     pub fn check<B: I2c>(&mut self, i2c: &mut B, last: Battery) -> Battery {
-        let reading = battery::with_status(last, self.status(i2c));
-        self.log(reading);
+        let status = self.status(i2c);
+        let reading = battery::with_charger(last, status.map(charger));
+        self.log(status, reading);
         reading
     }
 
     /// Reads the charger's status, none if it could not be read.
     fn status<B: I2c>(&mut self, i2c: &mut B) -> Option<Status> {
-        match battery::read_status(i2c) {
+        match sy6974b::read_status(i2c) {
             Ok(status) => {
                 if let Some(n) = self.charger_errors.recovered() {
                     log::info!("battery: charger reading again after {n} errors");
@@ -114,10 +125,10 @@ impl Monitor {
     }
 
     /// Routine readings at trace; a change of the charger's state at info.
-    fn log(&mut self, reading: Battery) {
-        let volts = reading.millivolts.map(|mv| f32::from(mv) / 1000.0);
+    fn log(&mut self, status: Option<Status>, reading: Battery) {
+        let volts = self.millivolts.map(|mv| f32::from(mv) / 1000.0);
         log::trace!("battery: {reading:?}");
-        let Some(status) = reading.status else { return };
+        let Some(status) = status else { return };
         if self.logged == Some(status) {
             return;
         }
@@ -131,6 +142,15 @@ impl Monitor {
             Some(v) => log::info!("battery: {}, {v:.2} V, {power}", status.charge),
             None => log::info!("battery: {}, voltage unknown, {power}", status.charge),
         }
+    }
+}
+
+/// What the rules want to know of the charger's status.
+fn charger(status: Status) -> Charger {
+    Charger {
+        charging: matches!(status.charge, Charge::PreCharge | Charge::FastCharge),
+        full: status.charge == Charge::Done,
+        power_good: status.power_good,
     }
 }
 
@@ -168,7 +188,7 @@ impl Meter {
         // Off again whatever the readings did. A failure to switch off is reported first: the
         // divider would drain the battery.
         self.switch.set_low()?;
-        Ok(battery::millivolts(&readings?))
+        Ok(battery::millivolts(&readings?, DIVIDER))
     }
 
     fn readings(&mut self) -> Result<[u16; READINGS], EspError> {

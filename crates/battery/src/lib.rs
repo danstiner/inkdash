@@ -1,51 +1,38 @@
-//! The battery: its voltage, and the state of the SY6974B charger over I²C.
+//! The battery as the product sees it: how full it is and what its charger says, from whatever
+//! the board can measure.
 
 #![no_std]
 #![forbid(unsafe_code)]
 #[cfg(test)]
 extern crate std;
 
-use core::fmt;
 use core::time::Duration;
 
-use embedded_hal::i2c::I2c;
-
-/// The charger's I²C address.
-const ADDRESS: u8 = 0x6B;
-/// System status: the charge state in bits 4:3, input power good in bit 2.
-const STATUS: u8 = 0x08;
-/// The part number in bits 6:3.
-const PART: u8 = 0x0B;
-/// What the part number reads on a SY6974B.
-pub const PART_NUMBER: u8 = 0x8;
-
-/// The battery's divider halves its voltage on the way to the ADC pin.
-const DIVIDER: u32 = 2;
-
-/// The latest reading. A part that could not be read is `None`, never a guess.
+/// The latest reading. What could not be read is `None`, never a guess.
+///
+/// A board with a voltage pin computes the percent through its cell's curve; a board with a
+/// fuel gauge would give the percent directly.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Battery {
-    /// The battery's voltage. It reads high while the charger is running.
-    pub millivolts: Option<u16>,
-    pub status: Option<Status>,
+    /// How full the battery is, in percent.
+    pub percent: Option<u8>,
+    pub charger: Option<Charger>,
 }
 
 impl Battery {
     /// The charger's say on the mark, when it has one: pre-charge or fast charge is an outline
     /// and a bolt with no segments, and charge done with the supply still good is four segments
-    /// and no bolt. Otherwise the mark is the voltage's level.
+    /// and no bolt. Otherwise the mark is the percent's level.
     fn charger_mark(&self) -> Option<Mark> {
-        match self.status? {
-            Status {
-                charge: Charge::PreCharge | Charge::FastCharge,
-                ..
-            } => Some(Mark {
+        match self.charger? {
+            Charger { charging: true, .. } => Some(Mark {
                 segments: 0,
                 charging: true,
             }),
-            Status {
-                charge: Charge::Done,
+            Charger {
+                full: true,
                 power_good: true,
+                ..
             } => Some(Mark {
                 segments: 4,
                 charging: false,
@@ -54,11 +41,22 @@ impl Battery {
         }
     }
 
-    /// Whether the charger decides the mark, so the voltage, which reads high while it runs, does
+    /// Whether the charger decides the mark, so the percent, which reads high while it runs, does
     /// not.
     pub fn charger_decides(&self) -> bool {
-        self.millivolts.is_some() && self.charger_mark().is_some()
+        self.percent.is_some() && self.charger_mark().is_some()
     }
+}
+
+/// What the charger says about itself.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Charger {
+    /// Whether it is pre-charging or fast charging.
+    pub charging: bool,
+    /// Whether the charge is done.
+    pub full: bool,
+    /// Whether the input supply is good, which is to say, whether something is plugged in.
+    pub power_good: bool,
 }
 
 /// What the battery mark draws: lit segments of four, and whether a bolt says it is charging.
@@ -71,20 +69,19 @@ pub struct Mark {
 }
 
 impl Mark {
-    /// The mark to show for `reading`, or none when the voltage is unknown.
+    /// The mark to show for `reading`, or none when the percent is unknown.
     ///
     /// The charger decides while it charges or is done (see `charger_mark`). Otherwise the level
-    /// is the voltage's, and `shown`, the mark last shown from the voltage, holds it steady: the
+    /// is the percent's, and `shown`, the mark last shown from the percent, holds it steady: the
     /// segments change only when the level is past a boundary by `HYSTERESIS_PERCENT`, in the
     /// direction of the change, so a reading near a boundary does not flip the mark and
     /// refresh the panel at each reading. With no `shown`, which is at the start and on the first
     /// mark after the charger decided, the level maps directly.
     pub fn next(shown: Option<Mark>, reading: &Battery) -> Option<Mark> {
-        let mv = reading.millivolts?;
+        let level = reading.percent?;
         if let Some(fixed) = reading.charger_mark() {
             return Some(fixed);
         }
-        let level = percent(mv);
         let segments = match shown {
             Some(shown) => held(shown.segments.min(4), level),
             None => segments(level),
@@ -152,14 +149,13 @@ pub const EMPTY_UNTIL_PERCENT: u8 = 10;
 /// Whether the empty-battery screen shows, given whether it `was` showing and the latest
 /// `reading`. It is entered at `EMPTY_AT_PERCENT` or less with input power known to be not good,
 /// and left when input power is good or the level reaches `EMPTY_UNTIL_PERCENT`. An unknown
-/// voltage never enters it and leaves it unchanged; an unreadable charger never enters it, as it
+/// percent never enters it and leaves it unchanged; an unreadable charger never enters it, as it
 /// cannot say the device is unplugged.
 pub fn empty(was: bool, reading: &Battery) -> bool {
-    let Some(mv) = reading.millivolts else {
+    let Some(level) = reading.percent else {
         return was;
     };
-    let level = percent(mv);
-    let plugged = reading.status.map(|s| s.power_good);
+    let plugged = reading.charger.map(|c| c.power_good);
     if was {
         plugged != Some(true) && level < EMPTY_UNTIL_PERCENT
     } else {
@@ -178,87 +174,30 @@ pub fn next_reading_in(empty: bool, every: Duration) -> Duration {
     if empty { EMPTY_CHECK_EVERY } else { every }
 }
 
-/// The reading after a check of the charger alone: `last` with the status `checked`, which is
-/// none if the charger could not be read. The voltage stays the one last read.
-pub fn with_status(last: Battery, checked: Option<Status>) -> Battery {
+/// The reading after a check of the charger alone: `last` with the charger `checked`, which is
+/// none if the charger could not be read. The percent stays the one last read.
+pub fn with_charger(last: Battery, checked: Option<Charger>) -> Battery {
     Battery {
-        status: checked,
+        charger: checked,
         ..last
     }
 }
 
-/// What the charger says about itself.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Status {
-    pub charge: Charge,
-    /// Whether the input supply is good, which is to say, whether something is plugged in.
-    pub power_good: bool,
-}
-
-/// The charger's CHRG_STAT field.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Charge {
-    NotCharging,
-    PreCharge,
-    FastCharge,
-    Done,
-}
-
-impl fmt::Display for Charge {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(match self {
-            Charge::NotCharging => "not charging",
-            Charge::PreCharge => "charging (pre-charge)",
-            Charge::FastCharge => "charging (fast)",
-            Charge::Done => "charge done",
-        })
-    }
-}
-
-impl Status {
-    /// Decodes the system status register.
-    pub fn decode(register: u8) -> Self {
-        Status {
-            charge: match (register >> 3) & 0b11 {
-                0 => Charge::NotCharging,
-                1 => Charge::PreCharge,
-                2 => Charge::FastCharge,
-                _ => Charge::Done,
-            },
-            power_good: register & 0b100 != 0,
-        }
-    }
-}
-
-/// Reads the charger's status. Reads only: the charger keeps its power-on settings.
-pub fn read_status<B: I2c>(bus: &mut B) -> Result<Status, B::Error> {
-    Ok(Status::decode(read(bus, STATUS)?))
-}
-
-/// Reads the charger's part number, which is `PART_NUMBER` on the part the board has.
-pub fn read_part<B: I2c>(bus: &mut B) -> Result<u8, B::Error> {
-    Ok((read(bus, PART)? >> 3) & 0b1111)
-}
-
-fn read<B: I2c>(bus: &mut B, register: u8) -> Result<u8, B::Error> {
-    let mut value = [0];
-    bus.write_read(ADDRESS, &[register], &mut value)?;
-    Ok(value[0])
-}
-
-/// The battery's voltage from readings of the ADC pin in millivolts: their mean, doubled. `None`
-/// for no readings, or a voltage that does not fit.
-pub fn millivolts(pin_readings: &[u16]) -> Option<u16> {
+/// The battery's voltage from readings of the ADC pin in millivolts: their mean times the
+/// divider between the battery and the pin. `None` for no readings, or a voltage that does not
+/// fit.
+pub fn millivolts(pin_readings: &[u16], divider: u32) -> Option<u16> {
     let n = u32::try_from(pin_readings.len()).ok().filter(|&n| n > 0)?;
     let sum: u32 = pin_readings.iter().map(|&mv| u32::from(mv)).sum();
     // Rounded to the nearest millivolt of the pin.
     let mean = (sum + n / 2) / n;
-    u16::try_from(mean * DIVIDER).ok()
+    u16::try_from(mean * divider).ok()
 }
 
-/// The voltage and percent points of a LiPo cell's discharge, from the battery curve in Seeed's
-/// ESPHome example for the reTerminal E10xx (a `calibrate_linear` filter on the battery
-/// voltage). It is a resting curve: the voltage reads high while charging.
+/// The voltage and percent points of the E1003 cell's discharge, from the battery curve in
+/// Seeed's ESPHome example for the reTerminal E10xx (a `calibrate_linear` filter on the battery
+/// voltage). It is a resting curve: the voltage reads high while charging. A board with another
+/// cell adds its own table.
 const CURVE: [(u16, u8); 12] = [
     (3270, 0),
     (3300, 5),
@@ -301,128 +240,25 @@ pub fn percent(millivolts: u16) -> u8 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use embedded_hal::i2c::{ErrorKind, ErrorType, Operation};
-
-    #[test]
-    fn it_decodes_every_charge_state() {
-        let charges = [
-            Charge::NotCharging,
-            Charge::PreCharge,
-            Charge::FastCharge,
-            Charge::Done,
-        ];
-        for (field, charge) in charges.into_iter().enumerate() {
-            let register = (field as u8) << 3;
-            let off = Status::decode(register);
-            let on = Status::decode(register | 0b100);
-            assert_eq!(
-                off,
-                Status {
-                    charge,
-                    power_good: false
-                }
-            );
-            assert_eq!(
-                on,
-                Status {
-                    charge,
-                    power_good: true
-                }
-            );
-        }
-    }
-
-    #[test]
-    fn it_ignores_the_other_status_bits() {
-        let status = Status::decode(0b1110_0011 | (2 << 3));
-        assert_eq!(
-            status,
-            Status {
-                charge: Charge::FastCharge,
-                power_good: false
-            }
-        );
-    }
-
-    #[test]
-    fn it_names_the_charge_states() {
-        assert_eq!(std::format!("{}", Charge::FastCharge), "charging (fast)");
-        assert_eq!(std::format!("{}", Charge::Done), "charge done");
-    }
-
-    struct Fake {
-        registers: [u8; 16],
-        fail: bool,
-    }
-
-    impl ErrorType for Fake {
-        type Error = ErrorKind;
-    }
-
-    impl I2c for Fake {
-        fn transaction(&mut self, address: u8, ops: &mut [Operation<'_>]) -> Result<(), ErrorKind> {
-            assert_eq!(address, 0x6B);
-            if self.fail {
-                return Err(ErrorKind::Other);
-            }
-            let mut at = 0;
-            for op in ops {
-                match op {
-                    Operation::Write(bytes) => at = bytes[0] as usize,
-                    Operation::Read(into) => into[0] = self.registers[at],
-                }
-            }
-            Ok(())
-        }
-    }
-
-    #[test]
-    fn it_reads_the_status_and_the_part_from_their_registers() {
-        let mut registers = [0; 16];
-        registers[0x08] = 0b0000_1100;
-        registers[0x0B] = 0b0100_0000;
-        let mut bus = Fake {
-            registers,
-            fail: false,
-        };
-        assert_eq!(
-            read_status(&mut bus),
-            Ok(Status {
-                charge: Charge::PreCharge,
-                power_good: true
-            })
-        );
-        assert_eq!(read_part(&mut bus), Ok(PART_NUMBER));
-    }
-
-    #[test]
-    fn it_passes_a_bus_error_on() {
-        let mut bus = Fake {
-            registers: [0; 16],
-            fail: true,
-        };
-        assert_eq!(read_status(&mut bus), Err(ErrorKind::Other));
-        assert_eq!(read_part(&mut bus), Err(ErrorKind::Other));
-    }
 
     #[test]
     fn it_doubles_the_pins_mean() {
-        assert_eq!(millivolts(&[2000]), Some(4000));
-        assert_eq!(millivolts(&[1990, 2010, 2000, 2000]), Some(4000));
+        assert_eq!(millivolts(&[2000], 2), Some(4000));
+        assert_eq!(millivolts(&[1990, 2010, 2000, 2000], 2), Some(4000));
     }
 
     #[test]
     fn it_rounds_the_mean_to_a_millivolt() {
         // 1999.5 rounds up to 2000, 1999.25 down to 1999.
-        assert_eq!(millivolts(&[1999, 2000]), Some(4000));
-        assert_eq!(millivolts(&[1999, 1999, 1999, 2000]), Some(3998));
+        assert_eq!(millivolts(&[1999, 2000], 2), Some(4000));
+        assert_eq!(millivolts(&[1999, 1999, 1999, 2000], 2), Some(3998));
     }
 
     #[test]
     fn it_has_no_voltage_without_readings_or_past_the_range() {
-        assert_eq!(millivolts(&[]), None);
-        assert_eq!(millivolts(&[u16::MAX]), None);
-        assert_eq!(millivolts(&[32767]), Some(65534));
+        assert_eq!(millivolts(&[], 2), None);
+        assert_eq!(millivolts(&[u16::MAX], 2), None);
+        assert_eq!(millivolts(&[32767], 2), Some(65534));
     }
 
     #[test]
@@ -497,20 +333,25 @@ mod tests {
         assert_eq!(Mark::unpack(11), None);
     }
 
-    fn reading(millivolts: Option<u16>, charge: Option<Charge>) -> Battery {
-        Battery {
-            millivolts,
-            status: charge.map(|charge| Status {
-                charge,
-                power_good: true,
-            }),
-        }
+    fn reading(percent: Option<u8>, charger: Option<Charger>) -> Battery {
+        Battery { percent, charger }
     }
 
-    const FAST: Option<Charge> = Some(Charge::FastCharge);
+    /// The charger with the input supply good, in the state its flags give.
+    const fn supplied(charging: bool, full: bool) -> Option<Charger> {
+        Some(Charger {
+            charging,
+            full,
+            power_good: true,
+        })
+    }
 
-    fn mark(shown: Option<Mark>, millivolts: Option<u16>, charge: Option<Charge>) -> Option<Mark> {
-        Mark::next(shown, &reading(millivolts, charge))
+    const FAST: Option<Charger> = supplied(true, false);
+    const DONE: Option<Charger> = supplied(false, true);
+    const IDLE: Option<Charger> = supplied(false, false);
+
+    fn mark(shown: Option<Mark>, percent: Option<u8>, charger: Option<Charger>) -> Option<Mark> {
+        Mark::next(shown, &reading(percent, charger))
     }
 
     fn level(segments: u8) -> Option<Mark> {
@@ -520,23 +361,17 @@ mod tests {
         })
     }
 
-    /// A voltage that reads `p` percent on the curve.
-    fn volts(p: u8) -> u16 {
-        (3000..4300).find(|&mv| percent(mv) == p).unwrap()
-    }
-
     #[test]
-    fn the_mark_is_hidden_when_the_voltage_is_unknown() {
+    fn the_mark_is_hidden_when_the_percent_is_unknown() {
         assert_eq!(mark(None, None, FAST), None);
         assert_eq!(mark(level(2), None, None), None);
     }
 
     #[test]
-    fn the_first_mark_takes_the_level_from_the_voltage() {
-        // 3850 mV is 70 percent on Seeed's curve.
-        assert_eq!(mark(None, Some(3850), None), level(3));
-        assert_eq!(mark(None, Some(3300), None), level(0));
-        assert_eq!(mark(None, Some(4200), None), level(4));
+    fn the_first_mark_takes_the_level_from_the_percent() {
+        assert_eq!(mark(None, Some(70), None), level(3));
+        assert_eq!(mark(None, Some(5), None), level(0));
+        assert_eq!(mark(None, Some(100), None), level(4));
     }
 
     #[test]
@@ -545,33 +380,32 @@ mod tests {
             segments: 0,
             charging: true,
         });
-        for charge in [Charge::PreCharge, Charge::FastCharge] {
-            for shown in [None, level(3), bolt] {
-                assert_eq!(mark(shown, Some(4100), Some(charge)), bolt);
-            }
+        for shown in [None, level(3), bolt] {
+            assert_eq!(mark(shown, Some(97), FAST), bolt);
         }
     }
 
     #[test]
     fn done_and_plugged_in_is_four_segments_and_no_bolt() {
-        assert_eq!(mark(None, Some(3850), Some(Charge::Done)), level(4));
-        assert_eq!(mark(level(1), Some(3850), Some(Charge::Done)), level(4));
+        assert_eq!(mark(None, Some(70), DONE), level(4));
+        assert_eq!(mark(level(1), Some(70), DONE), level(4));
     }
 
     #[test]
     fn not_charging_shows_the_level() {
-        assert_eq!(mark(None, Some(3850), Some(Charge::NotCharging)), level(3));
+        assert_eq!(mark(None, Some(70), IDLE), level(3));
         // Done with nothing plugged in is a level too.
         let unplugged = Battery {
-            millivolts: Some(3850),
-            status: Some(Status {
-                charge: Charge::Done,
+            percent: Some(70),
+            charger: Some(Charger {
+                charging: false,
+                full: true,
                 power_good: false,
             }),
         };
         assert_eq!(Mark::next(None, &unplugged), level(3));
         assert!(!unplugged.charger_decides());
-        assert!(reading(Some(3850), FAST).charger_decides());
+        assert!(reading(Some(70), FAST).charger_decides());
     }
 
     #[test]
@@ -580,7 +414,7 @@ mod tests {
             for start in [seg, seg + 1] {
                 let mut shown = level(start);
                 for p in [low, high, low, high, low, high] {
-                    shown = mark(shown, Some(volts(p)), None);
+                    shown = mark(shown, Some(p), None);
                     assert_eq!(shown, level(start), "{p} percent from {start}");
                 }
             }
@@ -590,29 +424,29 @@ mod tests {
     #[test]
     fn a_clear_move_changes_the_mark_in_both_directions() {
         // Up from 60 percent's two segments: 63 holds, 64 lights the third.
-        assert_eq!(mark(level(2), Some(volts(63)), None), level(2));
-        assert_eq!(mark(level(2), Some(volts(64)), None), level(3));
+        assert_eq!(mark(level(2), Some(63), None), level(2));
+        assert_eq!(mark(level(2), Some(64), None), level(3));
         // Down from three: 58 holds, 57 drops to two.
-        assert_eq!(mark(level(3), Some(volts(58)), None), level(3));
-        assert_eq!(mark(level(3), Some(volts(57)), None), level(2));
+        assert_eq!(mark(level(3), Some(58), None), level(3));
+        assert_eq!(mark(level(3), Some(57), None), level(2));
         // The ends, and a jump over several boundaries.
-        assert_eq!(mark(level(4), Some(volts(10)), None), level(0));
-        assert_eq!(mark(level(0), Some(volts(100)), None), level(4));
-        assert_eq!(mark(level(0), Some(volts(23)), None), level(0));
-        assert_eq!(mark(level(0), Some(volts(24)), None), level(1));
+        assert_eq!(mark(level(4), Some(10), None), level(0));
+        assert_eq!(mark(level(0), Some(100), None), level(4));
+        assert_eq!(mark(level(0), Some(23), None), level(0));
+        assert_eq!(mark(level(0), Some(24), None), level(1));
     }
 
     #[test]
-    fn the_voltage_settling_after_unplugging_only_steps_down_past_the_margins() {
+    fn the_percent_settling_after_unplugging_only_steps_down_past_the_margins() {
         // On the charger, then off: the first mark maps directly, from a high reading.
-        let on = mark(level(2), Some(volts(70)), FAST);
+        let on = mark(level(2), Some(70), FAST);
         assert_eq!(on.map(|m| m.charging), Some(true));
-        let off = mark(None, Some(volts(66)), None);
+        let off = mark(None, Some(66), None);
         assert_eq!(off, level(3));
         // Settling to 62 and then 58 stays; 57 steps down.
-        assert_eq!(mark(off, Some(volts(62)), None), level(3));
-        assert_eq!(mark(off, Some(volts(58)), None), level(3));
-        assert_eq!(mark(off, Some(volts(57)), None), level(2));
+        assert_eq!(mark(off, Some(62), None), level(3));
+        assert_eq!(mark(off, Some(58), None), level(3));
+        assert_eq!(mark(off, Some(57), None), level(2));
     }
 
     #[test]
@@ -622,9 +456,10 @@ mod tests {
 
     fn unplugged(p: u8) -> Battery {
         Battery {
-            millivolts: Some(volts(p)),
-            status: Some(Status {
-                charge: Charge::NotCharging,
+            percent: Some(p),
+            charger: Some(Charger {
+                charging: false,
+                full: false,
                 power_good: false,
             }),
         }
@@ -632,9 +467,9 @@ mod tests {
 
     fn plugged(p: u8) -> Battery {
         let mut battery = unplugged(p);
-        battery.status = battery.status.map(|s| Status {
+        battery.charger = battery.charger.map(|c| Charger {
             power_good: true,
-            ..s
+            ..c
         });
         battery
     }
@@ -663,8 +498,8 @@ mod tests {
     #[test]
     fn the_empty_screen_ignores_an_unknown_battery() {
         let unknown = Battery {
-            millivolts: None,
-            status: unplugged(3).status,
+            percent: None,
+            charger: unplugged(3).charger,
         };
         assert!(!empty(false, &unknown));
         // A lost reading does not end it either: the next one says.
@@ -674,7 +509,7 @@ mod tests {
     #[test]
     fn the_empty_screen_is_not_entered_when_the_charger_cannot_be_read() {
         let blind = Battery {
-            status: None,
+            charger: None,
             ..unplugged(3)
         };
         assert!(!empty(false, &blind));
@@ -694,18 +529,18 @@ mod tests {
     }
 
     #[test]
-    fn plugging_in_is_seen_at_the_next_check_with_no_new_voltage() {
+    fn plugging_in_is_seen_at_the_next_check_with_no_new_percent() {
         let last = unplugged(3);
         assert!(empty(false, &last));
         // Still unplugged at the minute's check: still empty.
-        let same = with_status(last, last.status);
+        let same = with_charger(last, last.charger);
         assert!(empty(true, &same));
         // Power comes good: the check alone ends it, the voltage as it was.
-        let status = plugged(3).status;
-        let after = with_status(last, status);
-        assert_eq!(after.millivolts, last.millivolts);
+        let charger = plugged(3).charger;
+        let after = with_charger(last, charger);
+        assert_eq!(after.percent, last.percent);
         assert!(!empty(true, &after));
         // A check that cannot read the charger does not end it.
-        assert!(empty(true, &with_status(last, None)));
+        assert!(empty(true, &with_charger(last, None)));
     }
 }

@@ -191,7 +191,7 @@ impl Io {
             .unwrap_or_else(|e| e.into_inner())
     }
 
-    /// What the battery mark shows: none until the first reading, and while the voltage is
+    /// What the battery mark shows: none until the first reading, and while the percent is
     /// unknown.
     pub fn mark(&self) -> Option<Mark> {
         Mark::unpack(self.shared.mark.load(Ordering::Acquire))
@@ -317,8 +317,8 @@ impl Worker {
 
     /// Hands the UI the mark of `reading` and whether the battery is empty, and wakes its loop
     /// only when either changed: the segments or the bolt, or the empty screen, not each reading
-    /// of the voltage. `level` is the mark last shown from
-    /// the voltage; the one to pass next is returned, none while the charger decides the mark.
+    /// of the percent. `level` is the mark last shown from
+    /// the percent; the one to pass next is returned, none while the charger decides the mark.
     fn show_battery(&self, level: Option<Mark>, reading: &Battery) -> Option<Mark> {
         let mark = Mark::next(level, reading);
         let packed = Mark::pack(mark);

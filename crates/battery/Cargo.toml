@@ -5,6 +5,3 @@ edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
 publish = false
-
-[dependencies]
-embedded-hal = "1.0.0"
