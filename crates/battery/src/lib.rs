@@ -76,7 +76,7 @@ impl Mark {
     /// is the voltage's, and `shown`, the mark last shown from the voltage, holds it steady: the
     /// segments change only when the level is past a boundary by `HYSTERESIS_PERCENT`, in the
     /// direction of the change, so a reading near a boundary does not flip the mark and
-    /// refresh the panel each minute. With no `shown`, which is at the start and on the first
+    /// refresh the panel at each reading. With no `shown`, which is at the start and on the first
     /// mark after the charger decided, the level maps directly.
     pub fn next(shown: Option<Mark>, reading: &Battery) -> Option<Mark> {
         let mv = reading.millivolts?;
