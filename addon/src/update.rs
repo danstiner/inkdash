@@ -126,7 +126,9 @@ impl Offering {
                     log::error!("update: {device}: {why}");
                 }
             }
-            Why::Avoided(_) | Why::AppDiffers => log::debug!("update: {device}: {why}"),
+            Why::Avoided(_) | Why::AppDiffers | Why::LowBattery => {
+                log::debug!("update: {device}: {why}");
+            }
             Why::NoReport | Why::Off | Why::UpToDate | Why::NotSettled => {
                 log::trace!("update: {device}: {why}");
             }
@@ -446,6 +448,7 @@ mod tests {
             app,
             locale: Held::Empty,
             using: Using::BuiltIn(protocol::Why::NoPack),
+            battery: None,
         }
     }
 
@@ -585,6 +588,7 @@ mod tests {
             app: NEW,
             locale: Held::Checking,
             using: Using::BuiltIn(protocol::Why::Updating),
+            battery: None,
         }
     }
 

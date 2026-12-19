@@ -7,6 +7,7 @@ name = "addon"
 version = "0.1.0"
 dependencies = [
  "appimage",
+ "battery",
  "futures-util",
  "icu_casemap",
  "icu_datetime",
@@ -2587,6 +2588,7 @@ name = "link"
 version = "0.1.0"
 dependencies = [
  "appimage",
+ "battery",
  "localepack",
  "log",
  "logstore",

@@ -2748,6 +2748,7 @@ name = "link"
 version = "0.1.0"
 dependencies = [
  "appimage",
+ "battery",
  "localepack",
  "log",
  "protocol",

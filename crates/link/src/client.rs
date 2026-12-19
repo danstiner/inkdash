@@ -80,7 +80,10 @@ impl Updates for Idle {
     fn restart(&mut self) {}
 
     fn facts(&mut self) -> Facts {
-        Facts { pending: true }
+        Facts {
+            pending: true,
+            low_battery: false,
+        }
     }
 
     fn parts(&mut self) -> Parts<'_, Idle> {

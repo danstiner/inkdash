@@ -131,11 +131,14 @@ fn stamped(state: &[u8], context: Context) -> Vec<u8> {
 }
 
 /// The line logged for a device's report: its builds and its locale pack, nothing of the house.
-/// The report's text is fixed words, hex and a tag the decoder checked. The device name and
+/// The report's text is fixed words, hex, a tag the decoder checked, and the battery as a voltage and states. The device name and
 /// firmware come from request headers, which cannot hold a line break.
 fn describe(hello: &Hello, report: &Report) -> String {
+    let battery = report
+        .battery
+        .map_or_else(|| "battery unknown".to_owned(), |b| b.to_string());
     format!(
-        "device {}: firmware {}, {report}",
+        "device {}: firmware {}, {report}, {battery}",
         hello.device, hello.firmware
     )
 }
@@ -430,7 +433,10 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
-    use protocol::{AppSlot, Held, Id, Invalid, SlotState, Tag, TimeZone, Using, UtcMillis, Why};
+    use protocol::{
+        AppSlot, Battery, Charge, Held, Id, Invalid, SlotState, Tag, TimeZone, Using, UtcMillis,
+        Why,
+    };
 
     #[test]
     fn the_largest_log_fits_the_incoming_limit() {
@@ -482,6 +488,7 @@ mod tests {
             app: Id::new([0xab; 16]),
             locale: pack_held(),
             using: Using::Pack,
+            battery: None,
         }
     }
 
@@ -490,7 +497,19 @@ mod tests {
         assert_eq!(
             describe(&hello(), &report()),
             "device inkdash-a1b2c3: firmware 0.4.0, app abababababababab on ota_1, confirmed; \
-             locale en format 1 cdcdcdcdcdcdcdcd, in use"
+             locale en format 1 cdcdcdcdcdcdcdcd, in use, battery unknown"
+        );
+        let charging = Report {
+            battery: Some(Battery {
+                millivolts: Some(3920),
+                charge: Some(Charge::FastCharge),
+                power_good: Some(true),
+            }),
+            ..report()
+        };
+        assert!(
+            describe(&hello(), &charging)
+                .ends_with("in use, battery 3.92 V, charging (fast), power good")
         );
     }
 
@@ -505,7 +524,7 @@ mod tests {
             describe(&hello(), &report),
             "device inkdash-a1b2c3: firmware 0.4.0, app abababababababab on ota_1, \
              no rollback state; locale built-in (bad font), partition holds en format 1 \
-             cdcdcdcdcdcdcdcd"
+             cdcdcdcdcdcdcdcd, battery unknown"
         );
         let empty = Report {
             locale: Held::Empty,
@@ -514,14 +533,15 @@ mod tests {
         };
         assert!(
             describe(&hello(), &empty)
-                .ends_with("locale built-in (no pack), partition holds nothing")
+                .ends_with("locale built-in (no pack), partition holds nothing, battery unknown")
         );
         let damaged = Report {
             locale: Held::Invalid(Invalid::Hash),
             ..empty
         };
         assert!(
-            describe(&hello(), &damaged).ends_with("partition holds a pack that does not hash")
+            describe(&hello(), &damaged)
+                .ends_with("partition holds a pack that does not hash, battery unknown")
         );
     }
 

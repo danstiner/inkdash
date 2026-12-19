@@ -1,7 +1,8 @@
 //! What to offer a device next: a pure function of its report, the release, the house's language
 //! and the `updates` setting. It only says what comes next; the caller does not ask again while
 //! an offer stands, and logs what it is told when there is nothing to offer. When the device
-//! takes the offer is its own business: nothing here knows about its battery or its slot.
+//! takes the offer is its own business, except that a battery it reports as low and unplugged
+//! holds offers back; nothing here knows about its slot.
 
 use std::fmt;
 
@@ -80,6 +81,9 @@ pub enum Why {
     Avoided(Id),
     /// The release has no pack for the house's language, nor for `en`: worth one warning.
     NoPack,
+    /// The device reports a battery under [`battery::UPDATE_MIN_PERCENT`] and no power. It is
+    /// offered again once it has charge; this is never a refusal.
+    LowBattery,
 }
 
 impl fmt::Display for Why {
@@ -93,6 +97,7 @@ impl fmt::Display for Why {
             Why::Unusable(id) => write!(f, "the device holds pack {id} and cannot use it"),
             Why::Avoided(id) => write!(f, "not offering {id} again"),
             Why::NoPack => write!(f, "the release has no pack for the house's language"),
+            Why::LowBattery => write!(f, "the battery is low and not charging"),
         }
     }
 }
@@ -153,8 +158,27 @@ pub fn pick<'r>(release: &'r Release, language: &str) -> Option<&'r Image> {
     find("en")
 }
 
-/// What to offer a device that last reported `report`.
+/// What to offer a device that last reported `report`. A battery that is low and unplugged
+/// holds back what would be offered.
 pub fn decide<'r>(
+    report: Option<&Report>,
+    release: &'r Release,
+    language: &str,
+    updates: Updates,
+    history: &History,
+) -> Decision<'r> {
+    let decision = next(report, release, language, updates, history);
+    let low = report
+        .and_then(|r| r.battery)
+        .is_some_and(|b| battery::holds_updates(b.millivolts, b.power_good));
+    match decision {
+        Decision::Offer(_) if low => Decision::Nothing(Why::LowBattery),
+        decision => decision,
+    }
+}
+
+/// What to offer, whatever the battery.
+fn next<'r>(
     report: Option<&Report>,
     release: &'r Release,
     language: &str,
@@ -205,7 +229,7 @@ pub fn decide<'r>(
 
 #[cfg(test)]
 mod tests {
-    use protocol::{AppSlot, Invalid, Kind, Offer, SlotState, Tag};
+    use protocol::{AppSlot, Battery, Invalid, Kind, Offer, SlotState, Tag};
 
     use super::*;
 
@@ -249,7 +273,16 @@ mod tests {
             app: APP,
             locale: held(EN, "en"),
             using: Using::Pack,
+            battery: None,
         }
+    }
+
+    fn battery(millivolts: Option<u16>, power_good: Option<bool>) -> Option<Battery> {
+        Some(Battery {
+            millivolts,
+            charge: None,
+            power_good,
+        })
     }
 
     fn held(id: Id, tag: &str) -> Held {
@@ -546,6 +579,78 @@ mod tests {
                 report: Some(|r| r.locale = Held::Empty),
                 ..row("packs offers a pack", Pack(EN))
             },
+            // The battery.
+            Row {
+                report: Some(|r| {
+                    r.locale = Held::Empty;
+                    r.battery = battery(Some(3570), Some(false));
+                }),
+                ..row("a pack waits for a low battery", Nothing(Why::LowBattery))
+            },
+            Row {
+                report: Some(|r| {
+                    r.app = OLD_APP;
+                    r.battery = battery(Some(3570), Some(false));
+                }),
+                ..row("an app waits for a low battery", Nothing(Why::LowBattery))
+            },
+            Row {
+                report: Some(|r| {
+                    r.locale = Held::Empty;
+                    r.battery = battery(Some(3570), Some(true));
+                }),
+                ..row("a low battery that is plugged in is offered", Pack(EN))
+            },
+            Row {
+                report: Some(|r| {
+                    r.locale = Held::Empty;
+                    r.battery = battery(Some(3580), Some(false));
+                }),
+                ..row("30 percent unplugged is offered", Pack(EN))
+            },
+            Row {
+                report: Some(|r| {
+                    r.app = OLD_APP;
+                    r.battery = battery(Some(3580), Some(false));
+                }),
+                ..row("30 percent unplugged is offered the app", App)
+            },
+            Row {
+                report: Some(|r| {
+                    r.locale = Held::Empty;
+                    r.battery = None;
+                }),
+                ..row("no battery is offered", Pack(EN))
+            },
+            Row {
+                report: Some(|r| {
+                    r.locale = Held::Empty;
+                    r.battery = battery(None, None);
+                }),
+                ..row("a battery of nothing known is offered", Pack(EN))
+            },
+            Row {
+                report: Some(|r| {
+                    r.locale = Held::Empty;
+                    r.battery = battery(Some(3000), None);
+                }),
+                ..row("low with power unknown is offered", Pack(EN))
+            },
+            Row {
+                report: Some(|r| r.battery = battery(Some(3570), Some(false))),
+                ..row(
+                    "nothing to offer is not a low battery",
+                    Nothing(Why::UpToDate),
+                )
+            },
+            Row {
+                report: Some(|r| {
+                    r.locale = Held::Empty;
+                    r.using = Using::BuiltIn(protocol::Why::Updating);
+                    r.battery = battery(Some(3570), Some(false));
+                }),
+                ..row("an update boot waits too", Nothing(Why::LowBattery))
+            },
         ];
         for row in rows {
             let mut report = report();
@@ -564,6 +669,32 @@ mod tests {
             ));
             assert_eq!(got, row.want, "{}", row.name);
         }
+    }
+
+    #[test]
+    fn a_low_battery_waits_and_is_not_a_refusal() {
+        let release = full();
+        let history = History::default();
+        let mut report = report();
+        report.locale = Held::Empty;
+        report.battery = battery(Some(3570), Some(false));
+        let low = || decide(Some(&report), &release, "en", Updates::All, &history);
+        assert!(matches!(low(), Decision::Nothing(Why::LowBattery)));
+        // Asking again changes nothing, and the history holds nothing.
+        assert!(matches!(low(), Decision::Nothing(Why::LowBattery)));
+        assert!(history.is_empty());
+        // Once the device is plugged in, the same image is offered.
+        report.battery = battery(Some(3570), Some(true));
+        assert_eq!(
+            expect(decide(
+                Some(&report),
+                &release,
+                "en",
+                Updates::All,
+                &history
+            )),
+            Expect::Pack(EN)
+        );
     }
 
     #[test]

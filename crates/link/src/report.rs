@@ -1,9 +1,9 @@
 //! The device's report of itself, made from the facts the firmware reads.
 
-use protocol::{AppSlot, FRAME_LIMIT, Held, ID_LEN, Id, Report, SlotState, Using};
+use protocol::{AppSlot, Charge, FRAME_LIMIT, Held, ID_LEN, Id, Report, SlotState, Using};
 
 /// Room for any encoded report: the one frame the protocol allows a message. The largest
-/// report is 68 bytes, which a test pins.
+/// report is 74 bytes, which a test pins.
 pub const REPORT_BYTES: usize = FRAME_LIMIT;
 
 /// What the bootloader says of a slot, in the words of ESP-IDF's OTA library.
@@ -126,6 +126,22 @@ pub struct Facts {
     /// What the device draws with; `Using::BuiltIn(Why::NotSettled)` before the UI installs
     /// its fonts.
     pub using: Using,
+    /// The latest battery reading, none before the first.
+    pub battery: Option<battery::Battery>,
+}
+
+/// The battery as the report says it.
+pub fn battery_report(reading: battery::Battery) -> protocol::Battery {
+    protocol::Battery {
+        millivolts: reading.millivolts,
+        charge: reading.status.map(|status| match status.charge {
+            battery::Charge::NotCharging => Charge::NotCharging,
+            battery::Charge::PreCharge => Charge::PreCharge,
+            battery::Charge::FastCharge => Charge::FastCharge,
+            battery::Charge::Done => Charge::Done,
+        }),
+        power_good: reading.status.map(|status| status.power_good),
+    }
 }
 
 pub fn report(facts: &Facts) -> Report {
@@ -135,6 +151,7 @@ pub fn report(facts: &Facts) -> Report {
         app: facts.running.app,
         locale: facts.locale,
         using: facts.using,
+        battery: facts.battery.map(battery_report),
     }
 }
 
@@ -165,6 +182,7 @@ mod tests {
             running,
             locale: pack(),
             using: Using::Pack,
+            battery: None,
         }
     }
 
@@ -179,8 +197,62 @@ mod tests {
                 app: Id::new(sha[..ID_LEN].try_into().unwrap()),
                 locale: pack(),
                 using: Using::Pack,
+                battery: None,
             }
         );
+    }
+
+    #[test]
+    fn the_battery_passes_through_with_unknown_parts_left_unknown() {
+        let mut f = facts(running(Boot::Valid).unwrap());
+        f.battery = Some(battery::Battery {
+            millivolts: Some(3920),
+            status: Some(battery::Status {
+                charge: battery::Charge::FastCharge,
+                power_good: true,
+            }),
+        });
+        assert_eq!(
+            report(&f).battery,
+            Some(protocol::Battery {
+                millivolts: Some(3920),
+                charge: Some(Charge::FastCharge),
+                power_good: Some(true),
+            })
+        );
+        f.battery = Some(battery::Battery {
+            millivolts: None,
+            status: None,
+        });
+        assert_eq!(
+            report(&f).battery,
+            Some(protocol::Battery {
+                millivolts: None,
+                charge: None,
+                power_good: None,
+            })
+        );
+    }
+
+    #[test]
+    fn every_charge_state_keeps_its_name() {
+        let charges = [
+            (battery::Charge::NotCharging, Charge::NotCharging),
+            (battery::Charge::PreCharge, Charge::PreCharge),
+            (battery::Charge::FastCharge, Charge::FastCharge),
+            (battery::Charge::Done, Charge::Done),
+        ];
+        for (from, to) in charges {
+            let reading = battery::Battery {
+                millivolts: None,
+                status: Some(battery::Status {
+                    charge: from,
+                    power_good: false,
+                }),
+            };
+            assert_eq!(battery_report(reading).charge, Some(to));
+            assert_eq!(from.to_string(), to.to_string());
+        }
     }
 
     #[test]
@@ -238,7 +310,7 @@ mod tests {
         assert_eq!(none.state(), SlotState::NoRollbackState);
     }
 
-    /// The protocol pins this report at 68 bytes, within its frame limit; the buffer is that
+    /// The protocol pins this report at 74 bytes, within its frame limit; the buffer is that
     /// limit, so no guess of ours can fall behind.
     #[test]
     fn the_biggest_report_fits_and_reads_back() {
@@ -252,10 +324,15 @@ mod tests {
                 id: Id::new([0xff; ID_LEN]),
             },
             using: Using::BuiltIn(Why::NotSettled),
+            battery: Some(protocol::Battery {
+                millivolts: Some(u16::MAX),
+                charge: Some(Charge::Done),
+                power_good: Some(true),
+            }),
         };
         let mut buf = [0; REPORT_BYTES];
         let n = encode_into(&FromDevice::Report(r), &mut buf).unwrap();
-        assert_eq!(n, 68);
+        assert_eq!(n, 74);
         assert!(matches!(
             decode::<FromDevice>(&buf[..n]),
             Ok(Read::Message(FromDevice::Report(back))) if back == r

@@ -140,6 +140,18 @@ pub fn percent(millivolts: u16) -> u8 {
     high
 }
 
+/// The charge, in percent, below which updates wait while nothing is plugged in. An update
+/// restarts the device and writes flash for a while, which a battery near empty may not see
+/// through.
+pub const UPDATE_MIN_PERCENT: u8 = 30;
+
+/// Whether updates should wait for charge: the voltage is known and its [`percent`] is below
+/// [`UPDATE_MIN_PERCENT`], and the input supply is known to be off. A part that is not known
+/// never holds an update back.
+pub fn holds_updates(millivolts: Option<u16>, power_good: Option<bool>) -> bool {
+    millivolts.is_some_and(|mv| percent(mv) < UPDATE_MIN_PERCENT) && power_good == Some(false)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -302,5 +314,28 @@ mod tests {
             assert!(p >= last, "{mv} mV");
             last = p;
         }
+    }
+
+    #[test]
+    fn a_low_battery_that_is_unplugged_holds_updates() {
+        // 3570 mV is 29 %, and 3580 mV is 30 %.
+        assert_eq!(percent(3570), UPDATE_MIN_PERCENT - 1);
+        assert_eq!(percent(3580), UPDATE_MIN_PERCENT);
+        assert!(holds_updates(Some(3570), Some(false)));
+        assert!(holds_updates(Some(0), Some(false)));
+    }
+
+    #[test]
+    fn power_or_enough_charge_lets_updates_through() {
+        assert!(!holds_updates(Some(3570), Some(true)));
+        assert!(!holds_updates(Some(3580), Some(false)));
+        assert!(!holds_updates(Some(4100), Some(false)));
+    }
+
+    #[test]
+    fn a_part_that_is_not_known_never_holds_updates() {
+        assert!(!holds_updates(None, Some(false)));
+        assert!(!holds_updates(Some(3000), None));
+        assert!(!holds_updates(None, None));
     }
 }

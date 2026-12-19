@@ -265,6 +265,38 @@ pub struct Report {
     /// What the device draws with.
     #[n(4)]
     pub using: Using,
+    /// The battery, as far as the device knows it. Reports from firmware that does not read
+    /// the battery have no such item and decode as `None`.
+    #[n(5)]
+    pub battery: Option<Battery>,
+}
+
+/// The device's battery. A part the device could not read is `None`, which says nothing of the
+/// battery's state.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Encode, Decode)]
+pub struct Battery {
+    /// The battery's voltage. It reads high while the charger is running.
+    #[n(0)]
+    pub millivolts: Option<u16>,
+    #[n(1)]
+    pub charge: Option<Charge>,
+    /// Whether the input supply is good, which is to say, whether something is plugged in.
+    #[n(2)]
+    pub power_good: Option<bool>,
+}
+
+/// What the charger is doing.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Encode, Decode)]
+#[cbor(index_only)]
+pub enum Charge {
+    #[n(0)]
+    NotCharging,
+    #[n(1)]
+    PreCharge,
+    #[n(2)]
+    FastCharge,
+    #[n(3)]
+    Done,
 }
 
 impl fmt::Display for AppSlot {
@@ -309,6 +341,41 @@ impl fmt::Display for Why {
             Why::Guard => "guard",
             Why::Updating => "updating",
             Why::NotSettled => "not settled",
+        })
+    }
+}
+
+impl fmt::Display for Charge {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Charge::NotCharging => "not charging",
+            Charge::PreCharge => "charging (pre-charge)",
+            Charge::FastCharge => "charging (fast)",
+            Charge::Done => "charge done",
+        })
+    }
+}
+
+/// `battery 3.92 V, charging (fast), power good`, with `voltage unknown`, `charge unknown` or
+/// `power unknown` for a part that is not known, and `battery unknown` when none is.
+impl fmt::Display for Battery {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if self.millivolts.is_none() && self.charge.is_none() && self.power_good.is_none() {
+            return f.write_str("battery unknown");
+        }
+        f.write_str("battery ")?;
+        match self.millivolts {
+            Some(mv) => write!(f, "{:.2} V", f32::from(mv) / 1000.0)?,
+            None => f.write_str("voltage unknown")?,
+        }
+        match self.charge {
+            Some(charge) => write!(f, ", {charge}")?,
+            None => f.write_str(", charge unknown")?,
+        }
+        f.write_str(match self.power_good {
+            Some(true) => ", power good",
+            Some(false) => ", no power",
+            None => ", power unknown",
         })
     }
 }

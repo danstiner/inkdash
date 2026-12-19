@@ -51,6 +51,12 @@ struct Shared {
     stats: Stats,
 }
 
+impl Shared {
+    fn latest_battery(&self) -> Option<Battery> {
+        *self.battery.lock().unwrap_or_else(|e| e.into_inner())
+    }
+}
+
 /// The UI thread's end of the report queue and the shared state: it takes reports and asks for
 /// readings.
 pub struct Io {
@@ -78,6 +84,11 @@ impl Waker {
 }
 
 impl Waker {
+    /// The latest battery reading: none before the first, and unknown parts inside it.
+    pub fn battery(&self) -> Option<Battery> {
+        self.shared.latest_battery()
+    }
+
     /// Says whether the add-on is out of reach, and wakes the UI loop if that changed.
     pub fn set_offline(&self, offline: bool) {
         if self.shared.offline.swap(offline, Ordering::AcqRel) != offline {
@@ -176,11 +187,7 @@ impl Io {
     /// The latest battery reading: none before the first, and unknown parts inside it.
     #[expect(dead_code, reason = "no screen reads the battery yet")]
     pub fn battery(&self) -> Option<Battery> {
-        *self
-            .shared
-            .battery
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
+        self.shared.latest_battery()
     }
 
     /// Asks for a reading now, which the thread takes at once unless the sensor has just failed.
