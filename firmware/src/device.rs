@@ -49,7 +49,7 @@ impl std::fmt::Display for Shown {
 enum Supply {
     /// Powered and initialised.
     Up,
-    /// Cut on purpose (`power_down`).
+    /// Cut on purpose (`power_down`). Only `power_up` leaves it.
     #[expect(dead_code, reason = "nothing powers the controller down yet")]
     Off,
     /// A power-up failed: the controller may be on but is not initialised. The next command
@@ -94,11 +94,15 @@ impl<'a> Device<'a> {
 
     /// Cuts the controller's and the panel's power. The panel keeps its image. Call it with
     /// nothing in flight, once the last update has been shown.
+    ///
+    /// The controller's pins are parked before the rails go, and the rails are cut even if
+    /// parking failed. The first error is returned.
     #[expect(dead_code, reason = "nothing powers the controller down yet")]
     pub fn power_down(&mut self) -> anyhow::Result<()> {
         self.supply = Supply::Off;
-        self.board.power.off()?;
-        board::park(&mut self.board.panel)
+        let parked = board::park(&mut self.board.panel);
+        let cut = self.board.power.off();
+        parked.and(cut)
     }
 
     /// Powers the controller and the panel the way the start does, and initialises the
@@ -131,11 +135,11 @@ impl<'a> Device<'a> {
             Supply::Off => false,
             Supply::Failed(retry) if retry.ready(Instant::now()) => match self.power_up() {
                 Ok(took) => {
-                    log::info!("battery empty: controller on, {} ms", took.as_millis());
+                    log::info!("controller powered up again, {} ms", took.as_millis());
                     true
                 }
                 Err(e) => {
-                    log::error!("battery empty: controller on: {e:?}");
+                    log::error!("controller power-up failed: {e:?}");
                     false
                 }
             },
@@ -144,11 +148,14 @@ impl<'a> Device<'a> {
     }
 
     fn try_power_up(&mut self) -> anyhow::Result<()> {
-        // Chip select and reset stay low until `init`. The ready line's pull-up waits for the
-        // rails, so that it does not feed the controller while it is unpowered.
+        // Parked before the rails are cut, so a retry never cycles them with chip select and
+        // reset high or the ready pull-up on. Chip select and reset stay low until `init`, and
+        // the pull-up waits for the rails, so that it does not feed the controller while it is
+        // unpowered.
+        board::park(&mut self.board.panel)?;
         self.board.power.cycle()?;
-        board::unpark()?;
-        let info = self.board.panel.init(1400, self.declared)?;
+        board::unpark(&mut self.board.panel)?;
+        let info = self.board.panel.init(board::VCOM_MV, self.declared)?;
         self.running = None;
         self.sent = None;
         self.stream_failed = false;
@@ -164,16 +171,17 @@ impl<'a> Device<'a> {
     }
 
     /// Fails unless the controller is initialised. After a failed power-up it tries again once
-    /// the backoff has passed, and on success still fails once, as a failed stream does, so
-    /// that the caller's recovery sends the whole screen to the controller's empty memory.
+    /// the backoff has passed, and on success the command that asked still fails, once, as a
+    /// failed command does, so that the caller's recovery sends the whole screen to the
+    /// controller's empty memory. Every command goes through here, so none misses it, and the
+    /// next one finds the controller up with nothing left over.
     fn ensure_up(&mut self) -> anyhow::Result<()> {
         match self.supply {
             Supply::Up => Ok(()),
             Supply::Off => anyhow::bail!("the controller is off"),
             Supply::Failed(retry) if retry.ready(Instant::now()) => {
                 self.power_up()?;
-                self.stream_failed = true;
-                Ok(())
+                anyhow::bail!("the controller was powered up again and its memory is empty")
             }
             Supply::Failed(_) => anyhow::bail!("the controller is not up; waiting to try again"),
         }
@@ -441,6 +449,8 @@ impl render::Controller for Device<'_> {
         self.start.elapsed()
     }
 
+    /// Not busy while the controller is not up, because nothing runs on it: that is no proof
+    /// that an update shown before it went down has finished (see `render::Controller::busy`).
     fn busy(&mut self) -> bool {
         if !matches!(self.supply, Supply::Up) {
             return false;

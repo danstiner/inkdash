@@ -340,7 +340,7 @@ const FALLBACK_C: u16 = 20;
 fn init_panel(board: &mut board::Board) {
     log::debug!("panel init starts");
     let t = Instant::now();
-    match board.panel.init(1400, FALLBACK_C) {
+    match board.panel.init(board::VCOM_MV, FALLBACK_C) {
         Ok(info) => log::info!(
             "panel up in {} ms, {}x{}, firmware {}, waveform {}, {FALLBACK_C} C declared",
             t.elapsed().as_millis(),
