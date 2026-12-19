@@ -70,7 +70,7 @@ impl HoldWatch {
 
 #[cfg(test)]
 mod tests {
-    use battery::{Charge, Status};
+    use battery::Charger;
 
     use super::*;
 
@@ -100,11 +100,12 @@ mod tests {
         }));
     }
 
-    fn reading(millivolts: Option<u16>, power_good: Option<bool>) -> Option<Battery> {
+    fn reading(percent: Option<u8>, power_good: Option<bool>) -> Option<Battery> {
         Some(Battery {
-            millivolts,
-            status: power_good.map(|power_good| Status {
-                charge: Charge::NotCharging,
+            percent,
+            charger: power_good.map(|power_good| Charger {
+                charging: false,
+                full: false,
                 power_good,
             }),
         })
@@ -112,10 +113,7 @@ mod tests {
 
     /// A reading of `percent`, unplugged or plugged.
     fn at(percent: u8, plugged: bool) -> Option<Battery> {
-        let millivolts = (3000..=4200)
-            .find(|&mv| battery::percent(mv) == percent)
-            .unwrap();
-        reading(Some(millivolts), Some(plugged))
+        reading(Some(percent), Some(plugged))
     }
 
     #[test]
@@ -157,14 +155,14 @@ mod tests {
         assert!(watch.flipped(at(10, false)));
         assert!(watch.flipped(reading(None, Some(false))));
         assert!(!watch.flipped(None));
-        assert!(!watch.flipped(reading(Some(3000), None)));
+        assert!(!watch.flipped(reading(Some(0), None)));
         assert!(!watch.held());
     }
 
     #[test]
     fn a_first_reading_that_is_low_flips() {
         let mut watch = HoldWatch::default();
-        assert!(watch.flipped(reading(Some(3000), Some(false))));
+        assert!(watch.flipped(reading(Some(0), Some(false))));
         assert!(watch.held());
     }
 }

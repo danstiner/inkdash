@@ -130,16 +130,15 @@ pub struct Facts {
     pub battery: Option<battery::Battery>,
 }
 
-/// What the report says of the battery: charging when input power is good, else the estimate
-/// from the voltage. `None` for no reading, a charger that could not be read, or no voltage
-/// while unplugged.
+/// What the report says of the battery: charging when input power is good, else the percent.
+/// `None` for no reading, a charger that could not be read, or no percent while unplugged.
 pub fn battery_report(reading: Option<battery::Battery>) -> Option<protocol::Battery> {
     let reading = reading?;
-    if reading.status?.power_good {
+    if reading.charger?.power_good {
         Some(protocol::Battery::Charging)
     } else {
         Some(protocol::Battery::Discharging {
-            percent: battery::percent(reading.millivolts?),
+            percent: reading.percent?,
         })
     }
 }
@@ -202,11 +201,12 @@ mod tests {
         );
     }
 
-    fn reading(millivolts: Option<u16>, power_good: Option<bool>) -> Option<battery::Battery> {
+    fn reading(percent: Option<u8>, power_good: Option<bool>) -> Option<battery::Battery> {
         Some(battery::Battery {
-            millivolts,
-            status: power_good.map(|power_good| battery::Status {
-                charge: battery::Charge::FastCharge,
+            percent,
+            charger: power_good.map(|power_good| battery::Charger {
+                charging: true,
+                full: false,
                 power_good,
             }),
         })
@@ -215,23 +215,23 @@ mod tests {
     #[test]
     fn a_battery_is_charging_or_discharging_with_an_estimate() {
         use protocol::Battery::{Charging, Discharging};
-        // Power good is charging, whatever the voltage says, or whether it is known.
+        // Power good is charging, whatever the percent says, or whether it is known.
         assert_eq!(
-            battery_report(reading(Some(4200), Some(true))),
+            battery_report(reading(Some(100), Some(true))),
             Some(Charging)
         );
         assert_eq!(battery_report(reading(None, Some(true))), Some(Charging));
-        // Unplugged, the estimate is the curve's, unsmoothed.
+        // Unplugged, the estimate is the percent, unsmoothed.
         assert_eq!(
-            battery_report(reading(Some(3580), Some(false))),
+            battery_report(reading(Some(30), Some(false))),
             Some(Discharging { percent: 30 })
         );
         assert_eq!(
-            battery_report(reading(Some(3000), Some(false))),
+            battery_report(reading(Some(0), Some(false))),
             Some(Discharging { percent: 0 })
         );
         assert_eq!(
-            battery_report(reading(Some(4300), Some(false))),
+            battery_report(reading(Some(100), Some(false))),
             Some(Discharging { percent: 100 })
         );
     }
@@ -239,7 +239,7 @@ mod tests {
     #[test]
     fn what_cannot_be_told_is_not_reported() {
         assert_eq!(battery_report(None), None);
-        assert_eq!(battery_report(reading(Some(3900), None)), None);
+        assert_eq!(battery_report(reading(Some(78), None)), None);
         assert_eq!(battery_report(reading(None, Some(false))), None);
         assert_eq!(battery_report(reading(None, None)), None);
     }
@@ -247,7 +247,7 @@ mod tests {
     #[test]
     fn the_report_carries_the_battery() {
         let mut f = facts(running(Boot::Valid).unwrap());
-        f.battery = reading(Some(3580), Some(false));
+        f.battery = reading(Some(30), Some(false));
         assert_eq!(
             report(&f).battery,
             Some(protocol::Battery::Discharging { percent: 30 })

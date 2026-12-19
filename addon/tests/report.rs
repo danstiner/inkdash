@@ -76,9 +76,10 @@ async fn a_devices_report_is_logged_at_info() {
         },
         using: Using::Pack,
         battery: Some(battery::Battery {
-            millivolts: Some(3850),
-            status: Some(battery::Status {
-                charge: battery::Charge::FastCharge,
+            percent: Some(70),
+            charger: Some(battery::Charger {
+                charging: true,
+                full: false,
                 power_good: false,
             }),
         }),
