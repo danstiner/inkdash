@@ -1,6 +1,6 @@
 //! The GT911 read on its interrupt line instead of on a timer.
 
-use std::future::{Future, poll_fn};
+use std::future::poll_fn;
 use std::pin::pin;
 #[cfg(feature = "taps")]
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -12,14 +12,15 @@ use esp_idf_svc::hal::i2c::I2cDriver;
 use esp_idf_svc::hal::task::asynch::Notification;
 use esp_idf_svc::hal::task::block_on;
 use esp_idf_svc::sys::EspError;
-use esp_idf_svc::timer::{EspAsyncTimer, EspTaskTimerService};
+use esp_idf_svc::timer::EspAsyncTimer;
 use gt911::{Gt911, Report, Trigger};
+
+use crate::io::poll_wake_or_limit;
 
 pub struct Touch {
     gt: Gt911,
     int: PinDriver<'static, Input>,
     edge: InterruptType,
-    timer: EspAsyncTimer,
 }
 
 impl Touch {
@@ -46,32 +47,24 @@ impl Touch {
             "GT911 ready at 0x{:02x}, INT on GPIO {number} ({name})",
             gt.address
         );
-        Ok(Touch {
-            gt,
-            int,
-            edge,
-            timer: EspTaskTimerService::new()?.timer_async()?,
-        })
+        Ok(Touch { gt, int, edge })
     }
 
     /// Waits up to `timeout` for the interrupt or a `wake`, then reads the report; `None` when
     /// nothing is ready. The wait is armed before the first read, so a report that is already
     /// pending is read at once and one that arrives during the read raises the next wait. A
     /// timeout reads once more, which catches an edge that came while no wait was armed. A report
-    /// is stamped as the task wakes, before the transfers.
+    /// is stamped as the task wakes, before the transfers. The timer is the I/O thread's, lent
+    /// for this wait.
     pub fn next(
         &mut self,
         i2c: &mut I2cDriver<'static>,
+        timer: &mut EspAsyncTimer,
         timeout: Duration,
         wake: &Notification,
         stats: &Stats,
     ) -> Result<Option<Stamped>, TouchError> {
-        let Touch {
-            gt,
-            int,
-            edge,
-            timer,
-        } = self;
+        let Touch { gt, int, edge } = self;
         block_on(async {
             let mut wait = pin!(int.wait_for(*edge));
             // Polling once arms the interrupt (an already-active level completes here).
@@ -87,10 +80,7 @@ impl Touch {
                 if let Poll::Ready(r) = wait.as_mut().poll(cx) {
                     return Poll::Ready(r);
                 }
-                if wake.poll_wait(cx).is_ready() {
-                    return Poll::Ready(Ok(()));
-                }
-                limit.as_mut().poll(cx)
+                poll_wake_or_limit(cx, wake, limit.as_mut())
             })
             .await?;
             read(gt, i2c, stats)

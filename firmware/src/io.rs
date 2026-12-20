@@ -2,16 +2,21 @@
 //! controller on its interrupt and the temperature sensor on a schedule, and hands both to the
 //! UI thread, which never touches the bus.
 
+use std::future::{Future, poll_fn};
+use std::pin::{Pin, pin};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
+use std::task::{Context, Poll};
 use std::time::{Duration, Instant};
 
 use embedded_hal::i2c::I2c;
 use esp_idf_svc::hal::cpu;
 use esp_idf_svc::hal::gpio::AnyInputPin;
-use esp_idf_svc::hal::i2c::I2cDriver;
+use esp_idf_svc::hal::i2c::{I2cDriver, I2cError};
 use esp_idf_svc::hal::task::asynch::Notification;
-use esp_idf_svc::sys;
+use esp_idf_svc::hal::task::block_on;
+use esp_idf_svc::sys::{self, EspError};
+use esp_idf_svc::timer::{EspAsyncTimer, EspTaskTimerService};
 use gt911::Gt911;
 use link::{NOTE_EVERY, Note, Streak};
 use render::{Mailbox, Queue};
@@ -21,7 +26,7 @@ use crate::live::Update;
 use crate::touch::{Stamped, Stats, Touch};
 
 /// Above Wi-Fi's 23: a late touch is felt, and Wi-Fi tolerates a few milliseconds. The task
-/// sleeps on the touch interrupt and runs a few short I2C transfers per wake.
+/// sleeps on the touch interrupt, when there is one, and runs a few short I2C transfers per wake.
 const PRIORITY: u32 = 24;
 const _: () = assert!(PRIORITY < sys::configMAX_PRIORITIES);
 /// 128 holds 1.28 s of reports at one per 10 ms; past that the oldest are dropped and counted.
@@ -33,7 +38,8 @@ struct Shared {
     /// The latest reading and when it was taken.
     celsius: Mutex<Option<(f32, Instant)>>,
     asked: AtomicBool,
-    /// Wakes the thread when the UI asks, so it sleeps until the edge or its next deadline.
+    /// Wakes the thread when the UI asks, so it sleeps until the touch interrupt (when there is
+    /// one) or its next deadline.
     wake: Notification,
     /// Touch reports, oldest first.
     reports: Queue<Stamped>,
@@ -186,46 +192,61 @@ impl Io {
 
 impl Worker {
     /// Runs on the main task, which ESP-IDF pins to core 0 (`CONFIG_ESP_MAIN_TASK_AFFINITY`):
-    /// the touch interrupt is installed from here, so its handler runs there.
-    pub fn run(mut self, mut i2c: I2cDriver<'static>, gt: Gt911, pin: AnyInputPin<'static>) -> ! {
+    /// the touch interrupt is installed from here, so its handler runs there. Without a touch
+    /// controller the thread still runs the sensor schedule. If the controller is found but
+    /// fails to start, touch stays off until a restart: there is no retry.
+    pub fn run(
+        mut self,
+        mut i2c: I2cDriver<'static>,
+        found: Result<(Gt911, AnyInputPin<'static>), I2cError>,
+    ) -> ! {
         // SAFETY: a null handle names the calling task, and the priority is below
         // configMAX_PRIORITIES (asserted above).
         unsafe { sys::vTaskPrioritySet(std::ptr::null_mut(), PRIORITY) };
         // SAFETY: a null handle names the calling task.
         let priority = unsafe { sys::uxTaskPriorityGet(std::ptr::null_mut()) };
         log::info!("io thread on core {:?}, priority {priority}", cpu::core());
-        let mut touch = match Touch::new(&mut i2c, pin, gt) {
-            Ok(touch) => touch,
+        // One timer serves every wait of this thread; without it the thread cannot keep its
+        // schedule, so it idles.
+        let mut timer = match EspTaskTimerService::new().and_then(|service| service.timer_async()) {
+            Ok(timer) => timer,
             Err(e) => {
-                log::error!("touch: {e:?}");
+                log::error!("io thread timer: {e:?}");
                 crate::idle();
             }
         };
+        let mut touch = start_touch(&mut i2c, found);
         let shared = self.shared.clone();
         // The first reading is taken now, so the UI has one before the first minute is out.
         let epoch = Instant::now();
         let mut sht = Schedule::new(Duration::ZERO);
         let mut failing = Streak::new(NOTE_EVERY);
+        let mut waiting = Streak::new(NOTE_EVERY);
         loop {
-            let wait = sht.deadline().saturating_sub(epoch.elapsed());
-            match touch.next(&mut i2c, wait, &shared.wake, &shared.stats) {
-                Ok(report) => {
-                    if let Some(n) = failing.recovered() {
-                        log::info!("touch working again after {n} errors");
-                    }
-                    if let Some(report) = report {
-                        self.send(report);
+            let due = sht.deadline().saturating_sub(epoch.elapsed());
+            match &mut touch {
+                Some(touch) => {
+                    match touch.next(&mut i2c, &mut timer, due, &shared.wake, &shared.stats) {
+                        Ok(report) => {
+                            if let Some(n) = failing.recovered() {
+                                log::info!("touch working again after {n} errors");
+                            }
+                            if let Some(report) = report {
+                                self.send(report);
+                            }
+                        }
+                        Err(e) => {
+                            match failing.failed(Instant::now()) {
+                                Some(Note::First) => log::error!("touch: {e:?}"),
+                                Some(still) => log::error!("touch still failing, {still}"),
+                                None => {}
+                            }
+                            // A failing bus returns at once; do not spin on it.
+                            std::thread::sleep(Duration::from_millis(10));
+                        }
                     }
                 }
-                Err(e) => {
-                    match failing.failed(Instant::now()) {
-                        Some(Note::First) => log::error!("touch: {e:?}"),
-                        Some(still) => log::error!("touch still failing, {still}"),
-                        None => {}
-                    }
-                    // A failing bus returns at once; do not spin on it.
-                    std::thread::sleep(Duration::from_millis(10));
-                }
+                None => wait(&mut timer, due, &shared.wake, &mut waiting),
             }
             sht = self.step(sht, &mut i2c, epoch);
         }
@@ -272,6 +293,63 @@ impl Worker {
         }
         next
     }
+}
+
+/// Starts the touch controller, if one was found. A controller that fails to start is logged
+/// and left off: touch then stays off until a restart.
+fn start_touch(
+    i2c: &mut I2cDriver<'static>,
+    found: Result<(Gt911, AnyInputPin<'static>), I2cError>,
+) -> Option<Touch> {
+    let (gt, pin) = match found {
+        Ok(found) => found,
+        Err(e) => {
+            log::info!("touch: no controller found ({e:?}); the I/O thread runs without touch");
+            return None;
+        }
+    };
+    match Touch::new(i2c, pin, gt) {
+        Ok(touch) => Some(touch),
+        Err(e) => {
+            log::error!("touch: {e:?}; the I/O thread runs without touch");
+            None
+        }
+    }
+}
+
+/// Waits up to `timeout` or until another thread's `wake`: the I/O thread's wait when it has no
+/// touch interrupt to wait on. A timer that fails ends the wait at once, so the failure is noted
+/// in `failing` and the thread sleeps a moment rather than spin.
+fn wait(timer: &mut EspAsyncTimer, timeout: Duration, wake: &Notification, failing: &mut Streak) {
+    let mut limit = pin!(timer.after(timeout));
+    match block_on(poll_fn(|cx| poll_wake_or_limit(cx, wake, limit.as_mut()))) {
+        Ok(()) => {
+            if let Some(n) = failing.recovered() {
+                log::info!("wait timer working again after {n} errors");
+            }
+        }
+        Err(e) => {
+            match failing.failed(Instant::now()) {
+                Some(Note::First) => log::error!("wait timer: {e:?}"),
+                Some(still) => log::error!("wait timer still failing, {still}"),
+                None => {}
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+}
+
+/// Ready when the `wake` fires or the timeout `limit` ends, whichever is first. Every wait of the
+/// I/O thread ends through this one poll.
+pub(crate) fn poll_wake_or_limit(
+    cx: &mut Context<'_>,
+    wake: &Notification,
+    limit: Pin<&mut impl Future<Output = Result<(), EspError>>>,
+) -> Poll<Result<(), EspError>> {
+    if wake.poll_wait(cx).is_ready() {
+        return Poll::Ready(Ok(()));
+    }
+    limit.poll(cx)
 }
 
 /// Logs the most of the main task's stack used so far.

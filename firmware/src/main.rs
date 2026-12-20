@@ -44,7 +44,7 @@ use std::time::{Duration, Instant};
 
 use esp_idf_svc::hal::cpu::Core;
 use esp_idf_svc::hal::delay::FreeRtos;
-use esp_idf_svc::hal::i2c::I2cDriver;
+use esp_idf_svc::hal::i2c::{I2cDriver, I2cError};
 use esp_idf_svc::hal::peripherals::Peripherals;
 use esp_idf_svc::hal::task::thread::ThreadSpawnConfiguration;
 use esp_idf_svc::sys;
@@ -180,12 +180,12 @@ fn start() -> anyhow::Result<()> {
     #[cfg(not(feature = "bench"))]
     ota::watch(networked, waker)?;
     let board::I2cSide { mut i2c, touch_int } = i2c.open()?;
-    let Some(gt) = find_touch(&mut i2c) else {
-        // The UI runs without touch; this task only keeps the bus.
-        idle();
-    };
-    log::debug!("touch controller found");
-    worker.run(i2c, gt, touch_int)
+    // Without touch the UI still runs, and this task still reads the sensor.
+    let touch = find_touch(&mut i2c).map(|gt| (gt, touch_int));
+    if touch.is_ok() {
+        log::debug!("touch controller found");
+    }
+    worker.run(i2c, touch)
 }
 
 /// Starts Wi-Fi and the link when both groups of settings are there; otherwise stays offline.
@@ -206,20 +206,18 @@ fn start_net(
 }
 
 /// Looks for the touch controller, a few times: it may still be starting after the rail cycle.
-fn find_touch(i2c: &mut I2cDriver<'static>) -> Option<gt911::Gt911> {
+/// Gives back the last error when it finds none.
+fn find_touch(i2c: &mut I2cDriver<'static>) -> Result<gt911::Gt911, I2cError> {
     let mut tries = 0;
     loop {
         match gt911::Gt911::find(i2c) {
-            Ok(gt) => return Some(gt),
+            Ok(gt) => return Ok(gt),
             Err(e) if tries < 5 => {
                 tries += 1;
                 log::debug!("touch: {e:?}; looking again");
                 FreeRtos::delay_ms(20);
             }
-            Err(e) => {
-                log::error!("touch: {e:?}; running without touch");
-                return None;
-            }
+            Err(e) => return Err(e),
         }
     }
 }
