@@ -17,7 +17,9 @@ pub struct Radio {
     wanted: AtomicBool,
     running: AtomicBool,
     joined: AtomicBool,
-    lock: Mutex<()>,
+    /// Counts the changes made and the nudges, so a waiter can tell that one landed while it was
+    /// away from the lock.
+    lock: Mutex<u32>,
     changed: Condvar,
 }
 
@@ -49,7 +51,7 @@ impl Radio {
             wanted: AtomicBool::new(true),
             running: AtomicBool::new(false),
             joined: AtomicBool::new(false),
-            lock: Mutex::new(()),
+            lock: Mutex::new(0),
             changed: Condvar::new(),
         }
     }
@@ -70,7 +72,8 @@ impl Radio {
     /// either already marked running when this returns or sees the request.
     pub fn set(&self, wanted: bool) {
         {
-            let _guard = self.lock.lock().unwrap_or_else(PoisonError::into_inner);
+            let mut generation = self.lock.lock().unwrap_or_else(PoisonError::into_inner);
+            *generation = generation.wrapping_add(1);
             self.wanted.store(wanted, Ordering::Release);
         }
         self.changed.notify_all();
@@ -82,28 +85,37 @@ impl Radio {
         self.nudge();
     }
 
-    /// Wakes a waiter to look again, as when the network's state has changed. Taking the lock
-    /// first means a waiter between its check and its sleep cannot miss it.
+    /// Wakes a waiter to look again, as when the network's state has changed. The count it
+    /// raises under the lock means a waiter between its check and its sleep cannot miss it.
     pub fn nudge(&self) {
-        drop(self.lock.lock().unwrap_or_else(PoisonError::into_inner));
+        {
+            let mut generation = self.lock.lock().unwrap_or_else(PoisonError::into_inner);
+            *generation = generation.wrapping_add(1);
+        }
         self.changed.notify_all();
     }
 
     /// Blocks until the radio is not wanted or `up` is false, and says which. `up` runs on each
-    /// wake and must change only before a `nudge`.
+    /// wake and must change only before a `nudge`. It runs with the lock released, so it may call
+    /// into a driver whose own callbacks nudge; a nudge that lands while it runs makes the wait
+    /// check again instead of sleeping.
     pub fn wait_while_up(&self, up: impl Fn() -> bool) -> Woke {
-        let mut guard = self.lock.lock().unwrap_or_else(PoisonError::into_inner);
         loop {
             if !self.wanted() {
                 return Woke::Off;
             }
+            let seen = *self.lock.lock().unwrap_or_else(PoisonError::into_inner);
             if !up() {
                 return Woke::Dropped;
             }
-            guard = self
-                .changed
-                .wait(guard)
-                .unwrap_or_else(PoisonError::into_inner);
+            let guard = self.lock.lock().unwrap_or_else(PoisonError::into_inner);
+            if *guard == seen && self.wanted() {
+                drop(
+                    self.changed
+                        .wait(guard)
+                        .unwrap_or_else(PoisonError::into_inner),
+                );
+            }
         }
     }
 
@@ -196,6 +208,24 @@ mod tests {
         radio.nudge();
         assert_eq!(rx.recv_timeout(Duration::from_secs(5)), Ok(Woke::Dropped));
         t.join().unwrap();
+    }
+
+    #[test]
+    fn a_nudge_that_lands_while_the_check_runs_is_not_missed() {
+        let radio = Radio::new();
+        let calls = std::cell::Cell::new(0);
+        let woke = radio.wait_while_up(|| {
+            calls.set(calls.get() + 1);
+            if calls.get() == 1 {
+                // The network drops and the callback nudges while the check is under way.
+                radio.nudge();
+                true
+            } else {
+                false
+            }
+        });
+        assert_eq!(woke, Woke::Dropped);
+        assert_eq!(calls.get(), 2);
     }
 
     #[test]

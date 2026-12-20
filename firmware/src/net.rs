@@ -58,8 +58,8 @@ pub fn quiet_idf() {
 ///
 /// The link thread's connect waits here until the radio is wanted and Wi-Fi is joined, and
 /// counts no attempt while it waits. That holds at boot too: the first join is the Wi-Fi
-/// thread's, and it counts its own failed joins (`ota::attempt_failed`), so the add-on being out
-/// of reach still restarts the clock and grows the backoff.
+/// thread's, and it counts its own failed joins, starts and sessions (`ota::attempt_failed`), so
+/// the add-on being out of reach still restarts the clock and grows the backoff.
 static RADIO: Radio = Radio::new();
 
 /// Asks for the radio and the link to go off (`false`) or come back (`true`). It returns at
@@ -68,8 +68,9 @@ pub fn want_radio(wanted: bool) {
     RADIO.set(wanted);
 }
 
-/// Whether the radio is off and the link idle, which is when the empty-battery screen has asked
-/// for it and the Wi-Fi thread has done it.
+/// Whether the radio is off, which is when the empty-battery screen has asked for it and the
+/// Wi-Fi thread has stopped the driver. An open link session ends when Wi-Fi goes down, on its
+/// own I/O error.
 pub fn radio_is_off() -> bool {
     RADIO.is_off()
 }
@@ -373,10 +374,11 @@ fn serve(modem: Modem<'static>, wifi: &Wifi, ready: &Sender<Ready>) {
     }
 }
 
-/// Counts a start or session that failed and logs it, in full the first time and then
-/// summarised.
+/// Counts a start or session that failed, as a failed attempt for the out-of-reach clock, and
+/// logs it, in full the first time and then summarised.
 fn failed(failures: &mut u32, failing: &mut Streak, what: &str, e: &EspError) {
     *failures += 1;
+    ota::attempt_failed();
     match failing.failed(Instant::now()) {
         Some(Note::First) => {
             log::error!(
