@@ -13,7 +13,7 @@ use battery::{Battery, Mark};
 use embedded_hal::i2c::I2c;
 use esp_idf_svc::hal::cpu;
 use esp_idf_svc::hal::gpio::AnyInputPin;
-use esp_idf_svc::hal::i2c::I2cDriver;
+use esp_idf_svc::hal::i2c::{I2cDriver, I2cError};
 use esp_idf_svc::hal::task::asynch::Notification;
 use esp_idf_svc::hal::task::block_on;
 use esp_idf_svc::sys::{self, EspError};
@@ -28,7 +28,7 @@ use crate::live::Update;
 use crate::touch::{Stamped, Stats, Touch};
 
 /// Above Wi-Fi's 23: a late touch is felt, and Wi-Fi tolerates a few milliseconds. The task
-/// sleeps on the touch interrupt and runs a few short I2C transfers per wake.
+/// sleeps on the touch interrupt, when there is one, and runs a few short I2C transfers per wake.
 const PRIORITY: u32 = 24;
 const _: () = assert!(PRIORITY < sys::configMAX_PRIORITIES);
 /// 128 holds 1.28 s of reports at one per 10 ms; past that the oldest are dropped and counted.
@@ -45,7 +45,8 @@ struct Shared {
     /// UI loop only when this changes, not at each reading.
     mark: AtomicU8,
     asked: AtomicBool,
-    /// Wakes the thread when the UI asks, so it sleeps until the edge or its next deadline.
+    /// Wakes the thread when the UI asks, so it sleeps until the touch interrupt (when there is
+    /// one) or its next deadline.
     wake: Notification,
     /// Touch reports, oldest first.
     reports: Queue<Stamped>,
@@ -222,7 +223,7 @@ impl Worker {
     pub fn run(
         mut self,
         mut i2c: I2cDriver<'static>,
-        found: Option<(Gt911, AnyInputPin<'static>)>,
+        found: Result<(Gt911, AnyInputPin<'static>), I2cError>,
         mut battery: Monitor,
     ) -> ! {
         // SAFETY: a null handle names the calling task, and the priority is below
@@ -246,6 +247,7 @@ impl Worker {
         let epoch = Instant::now();
         let mut sht = Schedule::new(Duration::ZERO);
         let mut failing = Streak::new(NOTE_EVERY);
+        let mut waiting = Streak::new(NOTE_EVERY);
         // The battery is read now too, after a check that the charger is the part we expect.
         battery.check_charger(&mut i2c);
         let mut battery_due = Duration::ZERO;
@@ -278,7 +280,7 @@ impl Worker {
                         }
                     }
                 }
-                None => wait(&mut timer, due, &shared.wake),
+                None => wait(&mut timer, due, &shared.wake, &mut waiting),
             }
             let (next, sensor_turn) = self.step(sht, &mut i2c, epoch);
             sht = next;
@@ -380,11 +382,14 @@ impl Worker {
 /// and left off: touch then stays off until a restart.
 fn start_touch(
     i2c: &mut I2cDriver<'static>,
-    found: Option<(Gt911, AnyInputPin<'static>)>,
+    found: Result<(Gt911, AnyInputPin<'static>), I2cError>,
 ) -> Option<Touch> {
-    let Some((gt, pin)) = found else {
-        log::info!("touch: no controller found; the I/O thread runs without touch");
-        return None;
+    let (gt, pin) = match found {
+        Ok(found) => found,
+        Err(e) => {
+            log::info!("touch: no controller found ({e:?}); the I/O thread runs without touch");
+            return None;
+        }
     };
     match Touch::new(i2c, pin, gt) {
         Ok(touch) => Some(touch),
@@ -396,10 +401,25 @@ fn start_touch(
 }
 
 /// Waits up to `timeout` or until another thread's `wake`: the I/O thread's wait when it has no
-/// touch interrupt to wait on.
-fn wait(timer: &mut EspAsyncTimer, timeout: Duration, wake: &Notification) {
+/// touch interrupt to wait on. A timer that fails ends the wait at once, so the failure is noted
+/// in `failing` and the thread sleeps a moment rather than spin.
+fn wait(timer: &mut EspAsyncTimer, timeout: Duration, wake: &Notification, failing: &mut Streak) {
     let mut limit = pin!(timer.after(timeout));
-    let _ = block_on(poll_fn(|cx| poll_wake_or_limit(cx, wake, limit.as_mut())));
+    match block_on(poll_fn(|cx| poll_wake_or_limit(cx, wake, limit.as_mut()))) {
+        Ok(()) => {
+            if let Some(n) = failing.recovered() {
+                log::info!("wait timer working again after {n} errors");
+            }
+        }
+        Err(e) => {
+            match failing.failed(Instant::now()) {
+                Some(Note::First) => log::error!("wait timer: {e:?}"),
+                Some(still) => log::error!("wait timer still failing, {still}"),
+                None => {}
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
 }
 
 /// Ready when the `wake` fires or the timeout `limit` ends, whichever is first. Every wait of the
