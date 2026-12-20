@@ -57,6 +57,24 @@ enum Supply {
     Failed(Retry),
 }
 
+/// The error of the command that found the controller powered up again, after its power-up had
+/// failed. The controller's memory is empty and the caller's picture of the panel is wrong, so
+/// the caller does not count this as a failure of the panel and sends the whole screen
+/// (`Runner::refresh`) before anything else. Raised by `ensure_up`, once per successful retried
+/// power-up, for whichever command came first: every command that needs the controller goes
+/// through it (`clear`, `read_area`, `wait`, `wait_quiet`, `load`, `load_look`, `show`,
+/// `fast_table`, `check_stream`).
+#[derive(Debug)]
+pub struct PoweredUp;
+
+impl std::fmt::Display for PoweredUp {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("the controller was powered up again and its memory is empty")
+    }
+}
+
+impl std::error::Error for PoweredUp {}
+
 pub struct Device<'a> {
     board: &'a mut Board,
     io: &'a Io,
@@ -99,6 +117,9 @@ impl<'a> Device<'a> {
     /// parking failed. The first error is returned.
     #[expect(dead_code, reason = "nothing powers the controller down yet")]
     pub fn power_down(&mut self) -> anyhow::Result<()> {
+        if let Some((_, what, area, _)) = self.running.take() {
+            log::debug!("{what} on {area:?} was still running when the controller went down");
+        }
         self.supply = Supply::Off;
         let parked = board::park(&mut self.board.panel);
         let cut = self.board.power.off();
@@ -114,13 +135,17 @@ impl<'a> Device<'a> {
     pub fn power_up(&mut self) -> anyhow::Result<Duration> {
         let t = Instant::now();
         if let Err(e) = self.try_power_up() {
-            self.supply = match self.supply {
-                Supply::Failed(mut retry) => {
-                    retry.failed(Instant::now());
-                    Supply::Failed(retry)
-                }
-                _ => Supply::Failed(Retry::first_failure(Instant::now()).0),
+            let now = Instant::now();
+            let mut retry = match self.supply {
+                Supply::Failed(retry) => retry,
+                _ => Retry::new(now),
             };
+            let wait = retry.failed(now);
+            log::warn!(
+                "controller power-up failed; next try in {} ms",
+                wait.as_millis()
+            );
+            self.supply = Supply::Failed(retry);
             return Err(e);
         }
         Ok(t.elapsed())
@@ -171,17 +196,19 @@ impl<'a> Device<'a> {
     }
 
     /// Fails unless the controller is initialised. After a failed power-up it tries again once
-    /// the backoff has passed, and on success the command that asked still fails, once, as a
-    /// failed command does, so that the caller's recovery sends the whole screen to the
-    /// controller's empty memory. Every command goes through here, so none misses it, and the
-    /// next one finds the controller up with nothing left over.
+    /// the backoff has passed. When that works, the command that asked still fails, once, with
+    /// `PoweredUp`: the caller's recovery, which sends the whole screen to the controller's
+    /// empty memory and starts the waveform tables from the real one (the runner's `refresh`),
+    /// must run before anything else is sent, and the next command finds the controller up
+    /// with nothing left over. A failed power-up returns its own error, which is a hardware
+    /// failure.
     fn ensure_up(&mut self) -> anyhow::Result<()> {
         match self.supply {
             Supply::Up => Ok(()),
             Supply::Off => anyhow::bail!("the controller is off"),
             Supply::Failed(retry) if retry.ready(Instant::now()) => {
                 self.power_up()?;
-                anyhow::bail!("the controller was powered up again and its memory is empty")
+                Err(PoweredUp.into())
             }
             Supply::Failed(_) => anyhow::bail!("the controller is not up; waiting to try again"),
         }

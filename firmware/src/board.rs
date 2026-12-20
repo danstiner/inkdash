@@ -259,14 +259,14 @@ impl Power {
 }
 
 /// Sets the controller's pins to a state that drives nothing into it, for while its rails are
-/// off: chip select and reset low, the ready line an input with no pull. A pin held high, or
-/// pulled up, would feed the unpowered controller through its protection diodes. The SPI
-/// clock and data lines idle low and stay with the SPI driver. This is not measured: it needs
-/// the current meter.
+/// off: reset and chip select low, in that order, the ready line an input with no pull. A pin
+/// held high, or pulled up, would feed the unpowered controller through its protection diodes.
+/// The SPI clock and data lines idle low and stay with the SPI driver. This is not measured: it
+/// needs the current meter.
 pub fn park(panel: &mut Panel) -> anyhow::Result<()> {
     let (cs, _, reset) = panel.pins();
-    cs.set_low()?;
     reset.set_low()?;
+    cs.set_low()?;
     ready_pull(panel, gpio_pull_mode_t_GPIO_FLOATING)
 }
 

@@ -53,7 +53,7 @@ use link::{NOTE_EVERY, Note, Streak};
 use render::{E1003, PressTiming, Runner};
 use slint::ComponentHandle;
 
-use device::Device;
+use device::{Device, PoweredUp};
 
 #[cfg(any(feature = "bench", feature = "count-allocs"))]
 #[global_allocator]
@@ -423,16 +423,23 @@ fn serve(board: &mut board::Board, io: &io::Io, declared: u16) -> anyhow::Result
             Ok(step) => step,
             Err(e) => {
                 // Back off on every failure, longer as they repeat, and send the whole
-                // screen only for the first few.
-                failures += 1;
-                match failing.failed(Instant::now()) {
-                    Some(Note::First) => log::error!("panel step: {e:?}"),
-                    Some(still) => log::error!("panel step: still failing, {still}"),
-                    None => {}
+                // screen only for the first few. A controller powered up again is no failure
+                // of the panel: it is neither counted nor held to that limit, and the screen
+                // is always sent whole, as its memory is empty.
+                let powered_up = e.is::<PoweredUp>();
+                if powered_up {
+                    log::debug!("panel step: {e}");
+                } else {
+                    failures += 1;
+                    match failing.failed(Instant::now()) {
+                        Some(Note::First) => log::error!("panel step: {e:?}"),
+                        Some(still) => log::error!("panel step: still failing, {still}"),
+                        None => {}
+                    }
                 }
                 let before = runner.looks();
-                if failures <= REFRESHES {
-                    match runner.refresh() {
+                if powered_up || failures <= REFRESHES {
+                    match refresh(&mut runner) {
                         Err(e) => log::error!("panel refresh: {e:?}"),
                         Ok(()) if looks.waiting.is_none() => looks.page(before, "refresh"),
                         Ok(()) => {}
@@ -499,6 +506,15 @@ fn serve(board: &mut board::Board, io: &io::Io, declared: u16) -> anyhow::Result
             BRIEFLY
         };
         listen(&mut runner, timeout);
+    }
+}
+
+/// `Runner::refresh`, once more if the controller was powered up again by the refresh's own
+/// first command: the first try then sent nothing, and the second finds the controller up.
+fn refresh(runner: &mut Runner<ui::App, Device>) -> anyhow::Result<()> {
+    match runner.refresh() {
+        Err(e) if e.is::<PoweredUp>() => runner.refresh(),
+        done => done,
     }
 }
 
