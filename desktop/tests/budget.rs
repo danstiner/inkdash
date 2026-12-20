@@ -99,6 +99,7 @@ fn a_minute_tick() {
         now: Some(UtcMillis(minute * 60_000)),
         offline: false,
         updating: false,
+        battery: None,
     };
     let mut model = Model::new(E1003);
     let mut pipe = Pipeline::new(E1003, ui::INK_BLEED, || show(View::Dashboard));

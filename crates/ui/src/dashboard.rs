@@ -29,6 +29,8 @@ pub struct Seen<'a> {
     pub offline: bool,
     /// An update is being fetched or installed.
     pub updating: bool,
+    /// What the battery mark shows, none when the battery is unknown.
+    pub battery: Option<battery::Mark>,
 }
 
 /// The clock's text: the time, and the day the add-on sent.
@@ -226,8 +228,15 @@ fn sample_seen<'a>(home: &'a DashState<'a>, minutes: i64) -> Seen<'a> {
         now: Some(UtcMillis(home.context.now.0 + minutes * 60_000)),
         offline: false,
         updating: false,
+        battery: Some(SAMPLE_BATTERY),
     }
 }
+
+/// The battery in the sample: 70 percent, not charging.
+const SAMPLE_BATTERY: battery::Mark = battery::Mark {
+    segments: 3,
+    charging: false,
+};
 
 /// What the clock says in `sample_state` at 13:05, for a device to time `clock_text` on at
 /// start-up.
@@ -268,10 +277,27 @@ pub fn show(
     status.set_offline(seen.offline);
     status.set_updating(seen.updating);
     status.set_clock(has_clock);
+    show_battery(app, seen.battery);
     weather.update(weather_view(seen).as_ref());
     weather.apply(app);
     calendars.update(seen, &layout, &|text| app.body_width(text));
     calendars.apply(app);
+}
+
+/// Sets the battery mark's properties when its segments or its bolt differ from what they are,
+/// and says whether it did: Slint redraws the mark only then.
+pub fn show_battery(app: &App, mark: Option<battery::Mark>) -> bool {
+    let status = app.global::<crate::Status>();
+    let (segments, charging) = match mark {
+        Some(mark) => (i32::from(mark.segments), mark.charging),
+        None => (-1, false),
+    };
+    let changed = status.get_battery() != segments || status.get_charging() != charging;
+    if changed {
+        status.set_battery(segments);
+        status.set_charging(charging);
+    }
+    changed
 }
 
 /// Sets the rows of the app's model that differ from `layout`: the model keeps its nine rows.
@@ -537,6 +563,7 @@ mod tests {
             now: Some(UtcMillis(WEDNESDAY + now)),
             offline: false,
             updating: false,
+            battery: None,
         }
     }
 
@@ -559,6 +586,7 @@ mod tests {
             now: Some(UtcMillis(now)),
             offline: false,
             updating: false,
+            battery: None,
         };
         let local = |s: &Seen| local_date(s).unwrap();
         // WEDNESDAY is the local midnight: 23:00 UTC, an hour ahead.
