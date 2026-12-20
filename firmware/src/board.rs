@@ -1,9 +1,12 @@
 //! The E1003's pins, power-up and buses.
 
+use crate::gauge::Meter;
+
+use esp_idf_svc::hal::adc::ADC1;
 use esp_idf_svc::hal::delay::{Delay, FreeRtos};
 use esp_idf_svc::hal::gpio::{
-    AnyInputPin, AnyOutputPin, Gpio2, Gpio7, Gpio8, Gpio9, Gpio10, Gpio12, Gpio13, Gpio19, Gpio20,
-    Input, Output, PinDriver, Pull,
+    AnyInputPin, AnyOutputPin, Gpio1, Gpio2, Gpio7, Gpio8, Gpio9, Gpio10, Gpio12, Gpio13, Gpio19,
+    Gpio20, Gpio40, Input, Output, PinDriver, Pull,
 };
 use esp_idf_svc::hal::i2c::{I2C0, I2cConfig, I2cDriver};
 use esp_idf_svc::hal::modem::Modem;
@@ -145,24 +148,32 @@ pub struct Board {
     pub twdt: Option<esp_idf_svc::hal::task::watchdog::TWDT<'static>>,
 }
 
-/// The I2C bus and the touch INT pin, which the main task opens once the UI thread is away. The
-/// controller reads its I2C address from the INT level while it resets, and `Touch` leaves a
-/// pull on the pin, so a later controller reset must reconfigure it first.
+/// The I2C bus, the touch INT pin and the battery's ADC pin and load switch, which the main
+/// task opens once the UI thread is away. The controller reads its I2C address from the INT
+/// level while it resets, and `Touch` leaves a pull on the pin, so a later controller reset
+/// must reconfigure it first.
 pub struct I2cParts {
     i2c: I2C0<'static>,
     sda: Gpio19<'static>,
     scl: Gpio20<'static>,
     touch_int: Gpio2<'static>,
+    adc: ADC1<'static>,
+    battery_pin: Gpio1<'static>,
+    battery_switch: Gpio40<'static>,
 }
 
-/// The I2C bus and the touch INT pin, for the I/O thread.
+/// The I2C bus, the touch INT pin and the battery's meter, for the I/O thread.
 pub struct I2cSide {
     pub i2c: I2cDriver<'static>,
     pub touch_int: AnyInputPin<'static>,
+    /// None if the voltage's meter could not be set up; the battery's voltage is then unknown.
+    pub meter: Option<Meter>,
 }
 
 impl I2cParts {
-    /// Opens the I2C bus; on the main task, so the bus's interrupt is on core 0.
+    /// Opens the I2C bus and the battery's meter; on the main task, so the bus's interrupt is on
+    /// core 0. A meter that fails to set up is logged once and left out: the dashboard still
+    /// starts.
     pub fn open(self) -> anyhow::Result<I2cSide> {
         let i2c = I2cDriver::new(
             self.i2c,
@@ -170,9 +181,17 @@ impl I2cParts {
             self.scl,
             &I2cConfig::new().baudrate(400.kHz().into()),
         )?;
+        let meter = match Meter::new(self.adc, self.battery_pin, self.battery_switch) {
+            Ok(meter) => Some(meter),
+            Err(e) => {
+                log::error!("battery: voltage meter: {e:?}; the voltage stays unknown");
+                None
+            }
+        };
         Ok(I2cSide {
             i2c,
             touch_int: self.touch_int.degrade_input(),
+            meter,
         })
     }
 }
@@ -243,6 +262,9 @@ pub fn split(p: Peripherals) -> anyhow::Result<(Rails, PanelParts, I2cParts, Mod
         sda: p.pins.gpio19,
         scl: p.pins.gpio20,
         touch_int: p.pins.gpio2,
+        adc: p.adc1,
+        battery_pin: p.pins.gpio1,
+        battery_switch: p.pins.gpio40,
     };
     Ok((rails, panel, i2c, p.modem))
 }
