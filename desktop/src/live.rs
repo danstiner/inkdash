@@ -272,6 +272,7 @@ impl Window {
             now: Some(now),
             offline,
             updating: false,
+            battery: None,
         };
         dashboard::show(
             &self.app,
@@ -517,7 +518,10 @@ mod tests {
         let bytes = encode(&ToDevice::State(home));
         let now = UtcMillis(home_now(&bytes) + (9 * 60 + 41) * 60_000);
         let image = Window::new().render(&bytes, false, now).unwrap();
-        assert!(image == Image::of(&crate::draw(ui::View::Dashboard)));
+        // Above the bottom margin: the gallery's sample has a battery, which this client has not.
+        let above = render::Rect::new(0, 0, 1872, 1372);
+        let gallery = Image::of(&crate::draw(ui::View::Dashboard));
+        assert!(image.crop(above) == gallery.crop(above));
     }
 
     /// The state's own time, the sample's origin.

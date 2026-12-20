@@ -96,6 +96,40 @@ pub const ICONS: [(&str, &str); 25] = [
     ),
 ];
 
+/// A battery's body, 34 x 18 with a 4 x 8 nub, drawn in a 38 x 18 box with each of `segment`
+/// filled: a 5 x 10 block, 2 px inside the outline and 2 px from the next.
+macro_rules! battery {
+    ($($segment:literal)*) => {
+        concat!(
+            "v1 38 18;s2 M4 1L30 1Q33 1 33 4L33 14Q33 17 30 17L4 17Q1 17 1 14L1 4Q1 1 4 1Z",
+            ";f M34 5L38 5L38 13L34 13Z"
+            $(, ";f ", $segment)*
+        )
+    };
+}
+
+/// The battery mark's icons, which the tray draws at their view box's size and the gallery does
+/// not show: the body with its nub and `n` of its four segments lit, then the charging bolt in
+/// its own box. The outline is a stroke as wide as the caller says, 2 px at the tray's size.
+pub const MARKS: [(&str, &str); 6] = [
+    ("battery-0", battery!()),
+    ("battery-1", battery!("M4 4L9 4L9 14L4 14Z")),
+    (
+        "battery-2",
+        battery!("M4 4L9 4L9 14L4 14Z" "M11 4L16 4L16 14L11 14Z"),
+    ),
+    (
+        "battery-3",
+        battery!("M4 4L9 4L9 14L4 14Z" "M11 4L16 4L16 14L11 14Z" "M18 4L23 4L23 14L18 14Z"),
+    ),
+    (
+        "battery-4",
+        battery!("M4 4L9 4L9 14L4 14Z" "M11 4L16 4L16 14L11 14Z" "M18 4L23 4L23 14L18 14Z" "M25 4L30 4L30 14L25 14Z"),
+    ),
+    // An upright bolt, 10 x 18, with a unit of room each side.
+    ("bolt", "v1 12 18;f M7 0L1 10L5.5 10L4.5 18L11 7L6.5 7Z"),
+];
+
 /// The weather conditions' icons are the last fifteen of `ICONS`, in the protocol's order. An
 /// icon's name is `weather-` and the protocol condition's name in kebab case (`PartlyCloudy` is
 /// `weather-partly-cloudy`); nothing derives it from Home Assistant's words.
@@ -315,8 +349,9 @@ pub struct Mark {
     pub levels: Vec<u8>,
 }
 
-/// The update icon as the tray draws it alone, which the layout centres across the screen and on
-/// the bottom margin's middle (see `layouts/overview.slint`): a test holds the two together.
+/// The update icon as the tray draws it alone, in its place in the tray (see `StatusTray` in
+/// `widgets/status.slint`): the slint tests `the_update_boot_draws_the_tray_s_icon` and
+/// `the_update_icon_is_where_the_update_boot_draws_it_beside_the_battery` hold the two together.
 pub fn update_mark() -> Mark {
     let panel = render::E1003;
     let (_, text) = ICONS
@@ -331,8 +366,11 @@ pub fn update_mark() -> Mark {
         TRAY_STROKE,
         &mut Scratch::new(),
     );
-    // The margin is 32 px; the tray's x is the centre, rounded down to the panel's 4-px columns.
-    let x = (u32::from(panel.width) - TRAY_ICON) / 8 * 4;
+    // The battery's 38-px body is centred across the screen, rounded down to the panel's 4-px
+    // columns. The tray's icons start 76 px after its own left edge, which is 20 px before the
+    // body, and the update icon is the second of them, 32 px on. The margin is 32 px.
+    let body = (u32::from(panel.width) - 38) / 8 * 4;
+    let x = body - 20 + 76 + 32;
     let y = u32::from(panel.height) - 32 / 2 - TRAY_ICON / 2;
     let side = TRAY_ICON + 2 * MARK_PAD;
     let paper = panel.levels - 1;
@@ -369,7 +407,7 @@ impl Cache {
         if let Some(image) = self.drawn.get(&key) {
             return image.clone();
         }
-        let Some((_, text)) = ICONS.iter().find(|(n, _)| *n == name) else {
+        let Some((_, text)) = ICONS.iter().chain(&MARKS).find(|(n, _)| *n == name) else {
             return Image::default();
         };
         let Ok(icon) = parse(text) else {

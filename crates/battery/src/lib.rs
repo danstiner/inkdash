@@ -3,6 +3,8 @@
 
 #![no_std]
 #![forbid(unsafe_code)]
+#[cfg(test)]
+extern crate std;
 
 /// The latest reading. What could not be read is `None`, never a guess.
 ///
@@ -14,6 +16,35 @@ pub struct Battery {
     /// while the charger runs, so consumers decide from the charger first.
     pub percent: Option<u8>,
     pub charger: Option<Charger>,
+}
+
+impl Battery {
+    /// The charger's say on the mark, when it has one: pre-charge or fast charge is an outline
+    /// and a bolt with no segments, and charge done with the supply still good is four segments
+    /// and no bolt. Otherwise the mark is the percent's level.
+    fn charger_mark(&self) -> Option<Mark> {
+        match self.charger? {
+            Charger { charging: true, .. } => Some(Mark {
+                segments: 0,
+                charging: true,
+            }),
+            Charger {
+                full: true,
+                power_good: true,
+                ..
+            } => Some(Mark {
+                segments: 4,
+                charging: false,
+            }),
+            _ => None,
+        }
+    }
+
+    /// Whether the charger decides the mark, so the percent, which reads high while it runs, does
+    /// not.
+    pub fn charger_decides(&self) -> bool {
+        self.percent.is_some() && self.charger_mark().is_some()
+    }
 }
 
 /// What the charger says about itself.
@@ -33,6 +64,85 @@ pub fn with_charger(last: Battery, checked: Option<Charger>) -> Battery {
     Battery {
         charger: checked,
         ..last
+    }
+}
+
+/// What the battery mark draws: lit segments of four, and whether a bolt says it is charging.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Mark {
+    /// 0 to 4, one per 20 percent above the first 20.
+    pub segments: u8,
+    /// The charger is pre-charging or fast charging. Done and not charging show no bolt.
+    pub charging: bool,
+}
+
+impl Mark {
+    /// The mark to show for `reading`, or none when the percent is unknown.
+    ///
+    /// The charger decides while it charges or is done (see `charger_mark`). Otherwise the level
+    /// is the percent's, and `shown`, the mark last shown from the percent, holds it steady: the
+    /// segments change only when the level is past a boundary by `HYSTERESIS_PERCENT`, in the
+    /// direction of the change, so a reading near a boundary does not flip the mark and
+    /// refresh the panel at each reading. With no `shown`, which is at the start and on the first
+    /// mark after the charger decided, the level maps directly.
+    pub fn next(shown: Option<Mark>, reading: &Battery) -> Option<Mark> {
+        let level = reading.percent?;
+        if let Some(fixed) = reading.charger_mark() {
+            return Some(fixed);
+        }
+        let segments = match shown {
+            Some(shown) => held(shown.segments.min(4), level),
+            None => segments(level),
+        };
+        Some(Mark {
+            segments,
+            charging: false,
+        })
+    }
+
+    /// The mark, or none, in one byte for a thread to hand on in an atomic: 0 is none, and
+    /// otherwise 1 plus the segments, plus 5 when charging.
+    pub fn pack(mark: Option<Mark>) -> u8 {
+        mark.map_or(0, |m| {
+            1 + m.segments.min(4) + if m.charging { 5 } else { 0 }
+        })
+    }
+
+    /// The mark `pack` made `byte` of.
+    pub fn unpack(byte: u8) -> Option<Mark> {
+        let n = byte.checked_sub(1).filter(|&n| n < 10)?;
+        Some(Mark {
+            segments: n % 5,
+            charging: n >= 5,
+        })
+    }
+}
+
+/// How far past a segment boundary the level must be, in percent, for the segments to change.
+pub const HYSTERESIS_PERCENT: u8 = 3;
+
+/// The segments after `shown` at `level` percent: up when the level is more than
+/// `HYSTERESIS_PERCENT` over the boundary above, down when it is that far under the boundary below.
+fn held(shown: u8, level: u8) -> u8 {
+    let mut now = shown;
+    while now < 4 && level > 20 * (now + 1) + HYSTERESIS_PERCENT {
+        now += 1;
+    }
+    while now > 0 && level + HYSTERESIS_PERCENT <= 20 * now {
+        now -= 1;
+    }
+    now
+}
+
+/// The segments lit at `percent`: 4 above 80, 3 above 60, 2 above 40, 1 above 20, and none at 20
+/// and below.
+pub fn segments(percent: u8) -> u8 {
+    match percent {
+        0..=20 => 0,
+        21..=40 => 1,
+        41..=60 => 2,
+        61..=80 => 3,
+        _ => 4,
     }
 }
 
@@ -169,5 +279,161 @@ mod tests {
             assert!(p >= last, "{mv} mV");
             last = p;
         }
+    }
+
+    #[test]
+    fn segments_step_at_every_fifth_of_the_charge() {
+        let at = |p| segments(p);
+        assert_eq!(
+            [0, 20, 21, 40, 41, 60, 61, 80, 81, 100].map(at),
+            [0, 0, 1, 1, 2, 2, 3, 3, 4, 4]
+        );
+    }
+
+    #[test]
+    fn a_mark_packs_into_a_byte_and_back() {
+        assert_eq!(Mark::pack(None), 0);
+        assert_eq!(Mark::unpack(0), None);
+        for segments in 0..=4 {
+            for charging in [false, true] {
+                let mark = Some(Mark { segments, charging });
+                assert_eq!(Mark::unpack(Mark::pack(mark)), mark);
+            }
+        }
+        // Every mark has its own byte.
+        let bytes: std::vec::Vec<u8> = (0..=4)
+            .flat_map(|segments| {
+                [false, true].map(|charging| Mark::pack(Some(Mark { segments, charging })))
+            })
+            .collect();
+        assert_eq!(
+            bytes
+                .iter()
+                .collect::<std::collections::BTreeSet<_>>()
+                .len(),
+            10
+        );
+        assert_eq!(Mark::unpack(11), None);
+    }
+
+    fn reading(percent: Option<u8>, charger: Option<Charger>) -> Battery {
+        Battery { percent, charger }
+    }
+
+    /// The charger with the input supply good, in the state its flags give.
+    const fn plugged(charging: bool, full: bool) -> Option<Charger> {
+        Some(Charger {
+            charging,
+            full,
+            power_good: true,
+        })
+    }
+
+    const FAST: Option<Charger> = plugged(true, false);
+    const DONE: Option<Charger> = plugged(false, true);
+    const IDLE: Option<Charger> = plugged(false, false);
+
+    fn mark(shown: Option<Mark>, percent: Option<u8>, charger: Option<Charger>) -> Option<Mark> {
+        Mark::next(shown, &reading(percent, charger))
+    }
+
+    fn level(segments: u8) -> Option<Mark> {
+        Some(Mark {
+            segments,
+            charging: false,
+        })
+    }
+
+    #[test]
+    fn the_mark_is_hidden_when_the_percent_is_unknown() {
+        assert_eq!(mark(None, None, FAST), None);
+        assert_eq!(mark(level(2), None, None), None);
+    }
+
+    #[test]
+    fn the_first_mark_takes_the_level_from_the_percent() {
+        assert_eq!(mark(None, Some(70), None), level(3));
+        assert_eq!(mark(None, Some(5), None), level(0));
+        assert_eq!(mark(None, Some(100), None), level(4));
+    }
+
+    #[test]
+    fn charging_is_a_bolt_with_no_segments() {
+        let bolt = Some(Mark {
+            segments: 0,
+            charging: true,
+        });
+        for shown in [None, level(3), bolt] {
+            assert_eq!(mark(shown, Some(97), FAST), bolt);
+        }
+    }
+
+    #[test]
+    fn done_and_plugged_in_is_four_segments_and_no_bolt() {
+        assert_eq!(mark(None, Some(70), DONE), level(4));
+        assert_eq!(mark(level(1), Some(70), DONE), level(4));
+    }
+
+    #[test]
+    fn not_charging_shows_the_level() {
+        assert_eq!(mark(None, Some(70), IDLE), level(3));
+        // Done with nothing plugged in is a level too.
+        let unplugged = Battery {
+            percent: Some(70),
+            charger: Some(Charger {
+                charging: false,
+                full: true,
+                power_good: false,
+            }),
+        };
+        assert_eq!(Mark::next(None, &unplugged), level(3));
+        assert!(!unplugged.charger_decides());
+        assert!(reading(Some(70), FAST).charger_decides());
+    }
+
+    #[test]
+    fn a_wobble_across_a_boundary_never_changes_the_mark() {
+        for (low, high, seg) in [(19, 21, 0), (39, 41, 1), (59, 61, 2), (79, 81, 3)] {
+            for start in [seg, seg + 1] {
+                let mut shown = level(start);
+                for p in [low, high, low, high, low, high] {
+                    shown = mark(shown, Some(p), None);
+                    assert_eq!(shown, level(start), "{p} percent from {start}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_clear_move_changes_the_mark_in_both_directions() {
+        // Up from 60 percent's two segments: 63 holds, 64 lights the third.
+        assert_eq!(mark(level(2), Some(63), None), level(2));
+        assert_eq!(mark(level(2), Some(64), None), level(3));
+        // Down from three: 58 holds, 57 drops to two.
+        assert_eq!(mark(level(3), Some(58), None), level(3));
+        assert_eq!(mark(level(3), Some(57), None), level(2));
+        // The ends, and a jump over several boundaries.
+        assert_eq!(mark(level(4), Some(10), None), level(0));
+        assert_eq!(mark(level(0), Some(100), None), level(4));
+        assert_eq!(mark(level(0), Some(23), None), level(0));
+        assert_eq!(mark(level(0), Some(24), None), level(1));
+    }
+
+    #[test]
+    fn the_percent_settling_after_unplugging_only_steps_down_past_the_margins() {
+        // On the charger, then off: the first mark maps directly, from a high reading.
+        let on = mark(level(2), Some(70), FAST);
+        assert_eq!(on.map(|m| m.charging), Some(true));
+        let off = mark(None, Some(66), None);
+        assert_eq!(off, level(3));
+        // Settling to 62 and then 58 stays; 57 steps down.
+        assert_eq!(mark(off, Some(62), None), level(3));
+        assert_eq!(mark(off, Some(58), None), level(3));
+        assert_eq!(mark(off, Some(57), None), level(2));
+    }
+
+    #[test]
+    fn the_hysteresis_is_three_percent() {
+        assert_eq!(HYSTERESIS_PERCENT, 3);
     }
 }
