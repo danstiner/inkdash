@@ -1,0 +1,10 @@
+[package]
+name = "sy6974b"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish = false
+
+[dependencies]
+embedded-hal = "1.0.0"
