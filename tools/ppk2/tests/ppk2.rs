@@ -67,13 +67,7 @@ fn regulator_bytes() {
 }
 
 #[test]
-fn decoder_converts_and_survives_split_words() {
-    assert_eq!(
-        unpack(u32::from_le_bytes(word(0x1234, 3, 0xA5))),
-        (0x1234, 3, 0xA5)
-    );
-    // A range above 4 is clamped.
-    assert_eq!(unpack(7 << 14).1, 4);
+fn decoder_converts_survives_split_words_and_clamps_the_range() {
     let mut bytes = Vec::new();
     bytes.extend(word(100, 0, 0x01));
     bytes.extend(word(2500, 4, 0x80));
@@ -87,6 +81,13 @@ fn decoder_converts_and_survives_split_words() {
     assert_eq!(got[0].logic, 0x01);
     assert!((got[1].microamps - 2500.0).abs() < 1e-6);
     assert_eq!(got[1].logic, 0x80);
+
+    assert_eq!(
+        unpack(u32::from_le_bytes(word(0x1234, 3, 0xA5))),
+        (0x1234, 3, 0xA5)
+    );
+    // A range above 4 is clamped.
+    assert_eq!(unpack(7 << 14).1, 4);
 }
 
 #[test]
@@ -120,7 +121,7 @@ fn start_and_stop_send_the_command_sequence_in_each_mode() {
 }
 
 #[test]
-fn metadata_arrives_in_pieces_and_a_silent_device_fails() {
+fn metadata_needs_r_and_o_arrives_in_pieces_and_a_silent_device_fails() {
     assert!(Calibration::parse("R0: 1\nEND").is_err(), "needs R and O");
     let m = meta();
     let mut port = FakePort::default();
