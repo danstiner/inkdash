@@ -3,8 +3,9 @@
 //! firmware's UI code and the Mac's clock. It takes no updates. The offline mark follows the
 //! firmware's rule (`link::confirm::offline`) on the failed connection attempts seen here.
 //!
-//! A line "x y" on standard input is a click at that pixel of the panel: on a calendar widget
-//! it opens the calendar page, and on the page's Close it goes back to the dashboard.
+//! With `--clicks`, a line "x y" on standard input is a click at that pixel of the panel: on a
+//! calendar widget it opens the calendar page, and on the page's Close it goes back to the
+//! dashboard.
 
 use std::cell::Cell;
 use std::io::{self, BufRead};
@@ -68,11 +69,15 @@ pub fn run(args: &[String]) -> ExitCode {
     }
     log::info!("takes no updates: every offer waits, no image is transferred");
     let (states, heard) = channel();
-    let clicks = states.clone();
-    std::thread::Builder::new()
-        .name("clicks".into())
-        .spawn(move || read_clicks(io::stdin().lock(), &clicks))
-        .expect("the clicks thread starts");
+    // Clicks have a channel of their own, so that the link thread's end still ends the client.
+    let clicks = args.clicks.then(|| {
+        let (to, from) = channel();
+        std::thread::Builder::new()
+            .name("clicks".into())
+            .spawn(move || read_clicks(io::stdin().lock(), &to))
+            .expect("the clicks thread starts");
+        from
+    });
     let reach = Arc::new(Reach::new());
     let settings = Settings {
         host: args.host,
@@ -87,7 +92,7 @@ pub fn run(args: &[String]) -> ExitCode {
         .name("link".into())
         .spawn(move || hold(&settings, &states, &link_reach))
         .expect("the link thread starts");
-    match watch(&heard, &reach, &mut Output::new(args.out)) {
+    match watch(&heard, clicks.as_ref(), &reach, &mut Output::new(args.out)) {
         Ok(never) => match never {},
         Err(problem) => {
             eprintln!("desktop: {problem}");
@@ -96,7 +101,11 @@ pub fn run(args: &[String]) -> ExitCode {
     }
 }
 
-const USAGE: &str = "desktop live --host <host> --options <file> [--port <port>] [--out <file>]";
+const USAGE: &str =
+    "desktop live --host <host> --options <file> [--port <port>] [--out <file>] [--clicks]";
+
+/// How long a wait for a state lasts at most while clicks are read, so a click shows soon.
+const CLICK_POLL: Duration = Duration::from_millis(250);
 
 /// What the command line says.
 #[derive(Debug, PartialEq, Eq)]
@@ -106,12 +115,15 @@ struct Args {
     /// The JSON file with the add-on's `device_token`.
     options: PathBuf,
     out: PathBuf,
+    /// Read clicks from standard input.
+    clicks: bool,
 }
 
 impl Args {
     /// The arguments after `live`.
     fn parse(args: &[String]) -> Result<Args, String> {
         let (mut host, mut port, mut options, mut out) = (None, DEFAULT_PORT, None, None);
+        let mut clicks = false;
         let mut args = args.iter();
         while let Some(flag) = args.next() {
             let mut value = || {
@@ -128,6 +140,7 @@ impl Args {
                 }
                 "--options" => options = Some(PathBuf::from(value()?)),
                 "--out" => out = Some(PathBuf::from(value()?)),
+                "--clicks" => clicks = true,
                 other => return Err(format!("unknown argument {other}")),
             }
         }
@@ -136,6 +149,7 @@ impl Args {
             port,
             options: options.ok_or("--options is needed")?,
             out: out.unwrap_or_else(|| PathBuf::from("out/live.png")),
+            clicks,
         })
     }
 }
@@ -162,7 +176,8 @@ fn token_in(text: &str) -> Result<Secret, &'static str> {
 /// and when the offline mark changes. The clock and the mark are looked at every `POLL` at
 /// most. Returns only with an error.
 fn watch(
-    heard: &Receiver<Heard>,
+    heard: &Receiver<Vec<u8>>,
+    clicks: Option<&Receiver<(u16, u16)>>,
     reach: &Reach,
     output: &mut Output,
 ) -> Result<std::convert::Infallible, String> {
@@ -176,6 +191,11 @@ fn watch(
             Some(_) => dashboard::wait_until(due, now()).min(POLL),
             None => POLL,
         };
+        let wait = if clicks.is_some() {
+            wait.min(CLICK_POLL)
+        } else {
+            wait
+        };
         let heard = match heard.recv_timeout(wait) {
             Ok(bytes) => Some(bytes),
             Err(RecvTimeoutError::Timeout) => None,
@@ -183,15 +203,12 @@ fn watch(
         };
         let now = now();
         let offline = reach.offline(Instant::now());
-        let picture = match (heard, &state) {
-            (Some(Heard::Click(x, y)), Some(bytes)) => {
-                window.click(x, y);
-                window
-                    .render(bytes, offline, now)
-                    .map(|image| (image, Cause::Click))
-            }
-            (Some(Heard::Click(..)), None) => None,
-            (Some(Heard::State(bytes)), _) => match window.render(&bytes, offline, now) {
+        // A click waits for the next turn when a state came with it.
+        let click = clicks
+            .filter(|_| heard.is_none())
+            .and_then(|c| c.try_recv().ok());
+        let picture = match (heard, click, &state) {
+            (Some(bytes), _, _) => match window.render(&bytes, offline, now) {
                 Some(image) => {
                     state = Some(bytes);
                     Some((image, Cause::State))
@@ -201,7 +218,13 @@ fn watch(
                     None
                 }
             },
-            (None, Some(bytes)) if offline != shown || now.seconds() >= due => {
+            (None, Some((x, y)), Some(bytes)) => {
+                window.click(x, y);
+                window
+                    .render(bytes, offline, now)
+                    .map(|image| (image, Cause::Click))
+            }
+            (None, _, Some(bytes)) if offline != shown || now.seconds() >= due => {
                 let cause = if offline != shown {
                     Cause::Offline
                 } else {
@@ -211,7 +234,7 @@ fn watch(
                     .render(bytes, offline, now)
                     .map(|image| (image, cause))
             }
-            (None, _) => None,
+            (None, ..) => None,
         };
         if let Some((image, cause)) = picture {
             shown = offline;
@@ -226,20 +249,12 @@ fn watch(
     }
 }
 
-/// What the main thread hears from the others.
-enum Heard {
-    /// The add-on sent a state frame.
-    State(Vec<u8>),
-    /// A click at a pixel of the panel.
-    Click(u16, u16),
-}
-
 /// Sends each line "x y" of `input` as a click; a line that is not one is skipped.
-fn read_clicks(input: impl BufRead, to: &Sender<Heard>) {
+fn read_clicks(input: impl BufRead, to: &Sender<(u16, u16)>) {
     for line in input.lines().map_while(Result::ok) {
         let mut at = line.split_whitespace().map(str::parse::<u16>);
         if let (Some(Ok(x)), Some(Ok(y)), None) = (at.next(), at.next(), at.next())
-            && to.send(Heard::Click(x, y)).is_err()
+            && to.send((x, y)).is_err()
         {
             return;
         }
@@ -308,6 +323,7 @@ impl Window {
         let calendars = Calendars::new(&app, None);
         let asked = Rc::new(Cell::new(None));
         let events = app.global::<PageEvents>();
+        events.set_armed(true);
         let open = Rc::clone(&asked);
         events.on_open_calendar(move |slot| {
             open.set(usize::try_from(slot).ok().map(Ask::OpenCalendar));
@@ -441,7 +457,7 @@ fn utc(at: UtcMillis) -> String {
 }
 
 /// The link thread: keeps the session to the add-on, and sends each state frame to `states`.
-fn hold(settings: &Settings, states: &Sender<Heard>, reach: &Reach) -> ! {
+fn hold(settings: &Settings, states: &Sender<Vec<u8>>, reach: &Reach) -> ! {
     let timing = Timing::default();
     let connect = |s: &Settings| {
         link::plain(s, &timing).inspect_err(|e| {
@@ -454,7 +470,7 @@ fn hold(settings: &Settings, states: &Sender<Heard>, reach: &Reach) -> ! {
     let sink = |change: Change, link: &Link| match change {
         Change::State => {
             // The receiver ends with the process.
-            let _ = states.send(Heard::State(link.state_bytes().to_vec()));
+            let _ = states.send(link.state_bytes().to_vec());
         }
         Change::Connected => {
             if reach.reached() {
@@ -577,6 +593,7 @@ mod tests {
                 port: 8766,
                 options: "o.json".into(),
                 out: "out/live.png".into(),
+                clicks: false,
             })
         );
     }
@@ -663,13 +680,7 @@ mod tests {
         let (to, from) = channel();
         read_clicks("10 20\nnope\n1 2 3\n 7   9 \n70000 1\n".as_bytes(), &to);
         drop(to);
-        let got: Vec<_> = from
-            .iter()
-            .map(|h| match h {
-                Heard::Click(x, y) => (x, y),
-                Heard::State(_) => unreachable!(),
-            })
-            .collect();
+        let got: Vec<_> = from.iter().collect();
         assert_eq!(got, [(10, 20), (7, 9)]);
     }
 

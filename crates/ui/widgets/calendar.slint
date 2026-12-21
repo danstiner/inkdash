@@ -102,7 +102,7 @@ component OpenLabel inherits Rectangle {
         };
         box-width: root.width;
         box-height: root.height;
-        enabled: root.visible;
+        enabled: root.visible && PageEvents.armed;
         clicked => { PageEvents.open-calendar(root.slot); }
     }
 }

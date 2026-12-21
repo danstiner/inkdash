@@ -104,8 +104,10 @@ pub struct Live {
     asked: Rc<Cell<Option<Ask>>>,
     /// The calendar page's texts, the ones on the panel while it is open.
     page: CalendarPage,
-    /// When the open page next changes by itself, as of the last look.
+    /// When the open page next changes by itself, and the instant of its last look, both as of
+    /// that look.
     page_due: Option<UtcSeconds>,
+    page_looked: Option<UtcSeconds>,
     /// The dashboard is to be drawn whole: a page just closed over it.
     back: bool,
 }
@@ -123,6 +125,7 @@ impl Live {
         });
         let close = Rc::clone(&asked);
         events.on_close(move || close.set(Some(Ask::Close)));
+        events.set_armed(true);
         Live {
             held: Update::new(),
             stated: false,
@@ -143,6 +146,7 @@ impl Live {
             asked,
             page: CalendarPage::new(),
             page_due: None,
+            page_looked: None,
             back: false,
         }
     }
@@ -163,7 +167,6 @@ impl Live {
             std::mem::swap(&mut self.held, &mut self.spare);
             self.stated = self.held.state().is_some();
         }
-        // Read after the take: a post that ends the mark has cleared it already.
         let mono = self.started.elapsed();
         match self.asked.take() {
             Some(Ask::OpenCalendar(slot)) => self.open_calendar(runner, slot, now, mono),
@@ -183,6 +186,7 @@ impl Live {
                 return;
             }
         }
+        // Read after the take: a post that ends the mark has cleared it already.
         let offline = io.offline();
         let updating = io.updating();
         let battery = io.mark();
@@ -261,10 +265,15 @@ impl Live {
         let t = Instant::now();
         let mut show = |app: &ui::App| dashboard::show(app, &seen, widest, shown, calendars);
         if back {
-            runner.redraw(|app| {
+            let draw = |app: &ui::App| {
                 app.set_view(View::Dashboard);
                 show(app);
-            });
+            };
+            if crate::CLEAR_GHOST {
+                runner.redraw_clearing(draw);
+            } else {
+                runner.redraw(draw);
+            }
         } else {
             runner.change(show);
         }
@@ -285,7 +294,8 @@ impl Live {
         if marked {
             log::debug!("status marks: render {ms} ms");
         }
-        if midnight {
+        // After a page the dashboard was drawn whole, so it needs no cleanup.
+        if midnight && !back {
             // One pass: the digits and the names, and with them everything left in DU or black
             // and white since the last night.
             let clock = dashboard::clock_slot(runner.next());
@@ -320,12 +330,19 @@ impl Live {
         };
         self.pages.open(PageKind::Calendar { slot }, mono);
         self.page_due = Some(look.due);
+        self.page_looked = Some(now.seconds());
         let page = &mut self.page;
         let t = Instant::now();
-        runner.redraw(|app| {
+        runner.controller().refresh_temperature();
+        let draw = |app: &ui::App| {
             app.set_view(View::CalendarPage);
             page.apply(app);
-        });
+        };
+        if crate::CLEAR_GHOST {
+            runner.redraw_clearing(draw);
+        } else {
+            runner.redraw(draw);
+        }
         log::debug!(
             "calendar page {slot}: render {} ms",
             t.elapsed().as_millis()
@@ -342,7 +359,9 @@ impl Live {
         posted: bool,
     ) {
         let at = now.map(UtcMillis::seconds);
-        if !posted && !at.zip(self.page_due).is_some_and(|(at, due)| at >= due) {
+        // As the dashboard's: the page looks again when its time comes or the clock was set
+        // back from the last look.
+        if !posted && !dashboard::needs_draw(self.page_due, self.page_looked, at) {
             return;
         }
         let size = calendar_screen::room_and_line(runner.next());
@@ -356,9 +375,11 @@ impl Live {
             return;
         };
         self.page_due = Some(look.due);
+        self.page_looked = at;
         if look.changed {
             let page = &mut self.page;
             let t = Instant::now();
+            runner.controller().refresh_temperature();
             runner.change(|app| page.apply(app));
             log::debug!(
                 "calendar page {slot}: render {} ms",

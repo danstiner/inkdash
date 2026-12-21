@@ -462,6 +462,9 @@ fn two_calendars() -> DashState<'static> {
 pub fn a_calendar_widget_is_one_control_over_its_slot() -> Result<(), String> {
     let mut board = board(MIDDLE_1);
     board.say(&two_calendars(), 9 * 60);
+    // Inert until something handles it, as in the gallery.
+    eq(ui::controls(&board.app).len(), 0)?;
+    board.app.global::<ui::PageEvents>().set_armed(true);
     let places = slots(&board.app);
     let controls = ui::controls(&board.app);
     eq(controls.len(), 2)?;
@@ -504,6 +507,7 @@ pub fn a_tap_on_a_calendar_widget_asks_for_its_page() -> Result<(), String> {
     board.say(&two_calendars(), 9 * 60);
     let asked = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
     let log = asked.clone();
+    board.app.global::<ui::PageEvents>().set_armed(true);
     board
         .app
         .global::<ui::PageEvents>()
