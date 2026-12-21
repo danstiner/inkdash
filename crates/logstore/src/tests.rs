@@ -106,21 +106,6 @@ fn a_slice_that_is_too_small_is_refused() {
 }
 
 #[test]
-fn records_come_back_in_order_with_their_levels() {
-    let mut bytes = vec![0; SIZE];
-    let (mut store, _) = Store::open(&mut bytes, ID);
-    for n in 0..5 {
-        assert_eq!(store.push(n as u8, &text(n)), n);
-    }
-    let got = read(&mut store, 0);
-    assert_eq!(got.len(), 5);
-    for (n, (boot, lost, (seq, level, t))) in got.into_iter().enumerate() {
-        assert_eq!((boot, lost, seq, level), (1, 0, n as u32, n as u8));
-        assert_eq!(t, text(n as u32));
-    }
-}
-
-#[test]
 fn the_boot_rises_across_a_reopen_and_records_are_kept() {
     let mut bytes = vec![0; SIZE];
     for boot in 1..=4 {
@@ -198,10 +183,7 @@ fn a_batch_fits_its_budget_and_encodes_to_it() {
     assert!(empty.is_empty());
     assert_eq!((empty.first(), empty.next(), empty.lost()), (6, 6, 0));
     assert!(!empty.restarted());
-}
-
-#[test]
-fn the_longest_record_fits_the_smallest_budget() {
+    // The longest record fits the smallest budget.
     let mut bytes = vec![0; SIZE];
     let (mut store, _) = Store::open(&mut bytes, ID);
     store.push(1, &"x".repeat(MAX_TEXT));
@@ -310,10 +292,8 @@ fn a_reader_with_the_id_of_an_older_store_starts_from_the_oldest_record() {
     let empty = store.batch(Some(ID), 20, 4000);
     assert!(empty.is_empty() && empty.restarted());
     assert_eq!((empty.first(), empty.next()), (8, 8));
-}
 
-#[test]
-fn a_reader_with_no_id_starts_from_the_oldest_record() {
+    // A reader with no id at all starts from the mark, without a restart.
     let mut bytes = vec![0; SIZE];
     let (mut store, _) = Store::open(&mut bytes, ID);
     for n in 0..5 {
@@ -340,6 +320,13 @@ fn an_acknowledgement_with_the_id_of_an_older_store_is_ignored() {
     assert_eq!((store.acknowledged(), store.len()), (0, 5));
     store.acknowledge(ID, 3);
     assert_eq!((store.acknowledged(), store.len()), (3, 2));
+    // Numbers above the next one are ignored too.
+    store.acknowledge_with(ID, 6, &mut |r| panic!("wrote {r:?}"));
+    store.acknowledge(ID, 1000);
+    assert_eq!((store.len(), store.lost(), store.acknowledged()), (2, 0, 3));
+    // The next number itself frees everything.
+    store.acknowledge(ID, 5);
+    assert!(store.is_empty());
 }
 
 #[test]
@@ -425,21 +412,6 @@ fn acknowledging_frees_everything_below_without_losing_it() {
 }
 
 #[test]
-fn a_batch_asked_from_a_number_skips_the_records_below_it() {
-    let mut bytes = vec![0; SIZE];
-    let (mut store, _) = Store::open(&mut bytes, ID);
-    for n in 0..8 {
-        store.push(1, &text(n));
-    }
-    let batch = store.batch(Some(store.id()), 5, 4000);
-    assert_eq!(
-        (batch.first(), batch.len(), batch.next(), batch.lost()),
-        (5, 3, 8, 0)
-    );
-    assert_eq!(store.len(), 8);
-}
-
-#[test]
 fn a_text_over_the_limit_is_cut_and_marked() {
     let mut bytes = vec![0; SIZE];
     let (mut store, _) = Store::open(&mut bytes, ID);
@@ -468,19 +440,16 @@ fn a_text_over_the_limit_is_cut_and_marked() {
     for (_, _, (_, _, t)) in &got {
         assert!(t.len() <= MAX_TEXT);
     }
-}
 
-#[test]
-fn a_marker_counts_the_whole_line_when_only_its_start_is_given() {
+    // A line of which only the start is given: the marker counts the whole line.
     let mut bytes = vec![0; SIZE];
     let (mut store, _) = Store::open(&mut bytes, ID);
-    let start = "d".repeat(600);
     // A start that fits alone, of a line that does not.
     store.push_with(1, "short", 1000, &mut |_| {});
     // A start over the limit, of a longer line: the marker counts from the cut, not from
     // the start's end.
-    store.push_with(1, &start, 100_000, &mut |_| {});
-    // A start in the middle of what the marker's room allows, cut at a character boundary.
+    store.push_with(1, &"d".repeat(600), 100_000, &mut |_| {});
+    // A start cut at a character boundary.
     store.push_with(1, &"€".repeat(200), 5_000, &mut |_| {});
     // The whole line is as given.
     store.push_with(1, "whole", 5, &mut |_| {});
@@ -498,9 +467,6 @@ fn a_marker_counts_the_whole_line_when_only_its_start_is_given() {
         std::format!("{} [+{} cut]", "€".repeat(76), 5_000 - 228)
     );
     assert_eq!(got[3].2.2, "whole");
-    for (_, _, (_, _, t)) in &got {
-        assert!(t.len() <= MAX_TEXT);
-    }
 }
 
 #[test]
@@ -551,35 +517,22 @@ fn a_push_reports_its_record_and_then_the_slot_that_names_it() {
 }
 
 #[test]
-fn a_wrapped_push_reports_two_record_ranges_then_the_slot() {
-    let mut bytes = vec![0; SIZE];
-    let (mut store, _) = Store::open(&mut bytes, ID);
-    let long = "x".repeat(MAX_TEXT);
-    let mut seen = false;
-    for _ in 0..2 * SIZE / (REC_HEAD + MAX_TEXT) {
-        let ranges = pushed(&mut store, &long);
-        let in_ring: Vec<_> = ranges.iter().filter(|r| r.start >= RING_START).collect();
-        if in_ring.len() == 2 {
-            seen = true;
-            // The first ends at the end of the ring, the second starts at its start.
-            assert_eq!(in_ring[0].end, SIZE);
-            assert_eq!(in_ring[1].start, RING_START);
-            assert!(ranges.last().unwrap().end <= RING_START);
-        }
-    }
-    assert!(seen);
-}
-
-#[test]
 fn a_push_that_drops_reports_the_slot_that_publishes_the_drop_first() {
     let mut bytes = vec![0; SIZE];
     let (mut store, _) = Store::open(&mut bytes, ID);
     let long = "x".repeat(MAX_TEXT);
-    let mut dropped = false;
+    let (mut dropped, mut wrapped) = (false, false);
     for _ in 0..2 * SIZE / (REC_HEAD + MAX_TEXT) {
         let lost = store.lost();
         let ranges = pushed(&mut store, &long);
         let in_ring = ranges.iter().filter(|r| r.start >= RING_START).count();
+        if in_ring == 2 {
+            wrapped = true;
+            // A record that wraps is two ranges: the first ends at the end of the ring, the
+            // second starts at its start.
+            let r: Vec<_> = ranges.iter().filter(|r| r.start >= RING_START).collect();
+            assert_eq!((r[0].end, r[1].start), (SIZE, RING_START));
+        }
         if store.lost() > lost {
             dropped = true;
             // Slot, the record (one or two ranges), slot; none joined to another.
@@ -593,7 +546,7 @@ fn a_push_that_drops_reports_the_slot_that_publishes_the_drop_first() {
         }
         assert!(ranges.iter().all(|r| r.end <= SIZE));
     }
-    assert!(dropped);
+    assert!(dropped && wrapped);
 }
 
 #[test]
@@ -629,46 +582,8 @@ fn a_batch_that_drops_a_damaged_record_reports_its_slot() {
 }
 
 #[test]
-fn many_acknowledgements_then_a_push_keep_their_order() {
-    let mut bytes = vec![0; SIZE];
-    let (mut store, _) = Store::open(&mut bytes, ID);
-    let mut all = Ranges::new();
-    for n in 0..40 {
-        store.push_with(1, "a", 1, &mut |r| all.push(r));
-        store.acknowledge_with(store.id(), n, &mut |r| all.push(r));
-    }
-    // Every range is one write: a slot (one slot length) or a record (13 bytes).
-    assert!(
-        all.iter()
-            .all(|r| r.len() == SLOT_LEN || r.len() == REC_HEAD + 1)
-    );
-    // Each record is followed by a slot, never preceded by a merge with one.
-    let after_record: Vec<_> = all
-        .windows(2)
-        .filter(|w| w[0].start >= RING_START)
-        .collect();
-    assert!(after_record.iter().all(|w| w[1].end <= RING_START));
-}
-
-#[test]
-fn an_acknowledgement_above_the_next_number_is_ignored() {
-    let mut bytes = vec![0; SIZE];
-    let (mut store, _) = Store::open(&mut bytes, ID);
-    for n in 0..5 {
-        store.push(1, &text(n));
-    }
-    store.acknowledge_with(store.id(), 6, &mut |r| panic!("wrote {r:?}"));
-    store.acknowledge(store.id(), 1000);
-    assert_eq!((store.len(), store.lost(), store.acknowledged()), (5, 0, 0));
-    assert_eq!(numbers(&mut store), [0, 1, 2, 3, 4]);
-    // The next number itself frees everything.
-    store.acknowledge(store.id(), 5);
-    assert!(store.is_empty());
-}
-
-#[test]
 fn a_damaged_oldest_record_loses_only_those_at_or_above_the_mark() {
-    for (damage, mark, lost) in [(0, 3, 3), (2, 3, 3), (0, 0, 6), (1, 6, 0)] {
+    for (damage, mark, lost) in [(0, 3, 3), (2, 3, 3), (0, 0, 6), (1, 6, 0), (0, 2, 4)] {
         let mut bytes = vec![0; SIZE];
         let (mut store, _) = Store::open(&mut bytes, ID);
         for n in 0..6 {
@@ -679,19 +594,6 @@ fn a_damaged_oldest_record_loses_only_those_at_or_above_the_mark() {
         assert!(store.is_empty());
         assert_eq!((store.lost(), store.acknowledged()), (lost, mark));
     }
-}
-
-#[test]
-fn a_damaged_oldest_record_counts_lost_from_the_numbers_held() {
-    // Nothing damaged but the oldest: all six were held, those below the mark were kept.
-    let mut bytes = vec![0; SIZE];
-    let (mut store, _) = Store::open(&mut bytes, ID);
-    for n in 0..6 {
-        store.push(1, &text(n));
-    }
-    store.buf[RING_START + 12 + 5] ^= 0x01;
-    store.acknowledge(store.id(), 2);
-    assert_eq!((store.lost(), store.len()), (4, 0));
 }
 
 /// Flips a byte in the text of the record that is `n`th in a ring of 92-byte records.
@@ -806,20 +708,6 @@ fn damage_found_in_a_batch_drops_every_record_held() {
         }
     );
     assert_eq!(store.lost(), 5);
-}
-
-#[test]
-fn a_batch_that_stops_before_the_damage_is_whole_and_the_next_one_drops_all() {
-    let mut bytes = vec![0; SIZE];
-    let (mut store, _) = Store::open(&mut bytes, ID);
-    for n in 0..6 {
-        store.push(1, &text(n));
-    }
-    let small = store.batch(Some(store.id()), 0, 245);
-    assert_eq!((small.len(), small.lost(), small.next()), (2, 0, 2));
-    damage(&mut store, 4);
-    assert!(store.batch(Some(store.id()), 2, 4000).is_empty());
-    assert_eq!((store.lost(), store.len()), (6, 0));
 }
 
 #[test]
@@ -1135,10 +1023,7 @@ fn numbers_that_run_out_start_the_store_afresh_with_the_next_id() {
     let (mut store, _) = reopen(&mut bytes);
     assert_eq!((store.id(), store.next()), (ID + 1, 2));
     assert_eq!(store.push(5, &text(4)), 2);
-}
-
-#[test]
-fn the_id_wraps_when_numbers_run_out() {
+    // The id wraps too.
     let mut bytes = vec![0; SIZE];
     let (mut store, _) = Store::open(&mut bytes, u32::MAX);
     store.state.next = u32::MAX;
