@@ -231,6 +231,7 @@ mod tests {
             .err()
             .unwrap();
         assert!(message.starts_with("the option widgets"), "{message}");
+        assert!(!message.contains("hidden_house"), "{message}");
         // The default in config.yaml.
         let default = with_widgets(r#"[{"widget": "clock"}]"#).unwrap();
         assert_eq!(default.widgets, Widgets::default());

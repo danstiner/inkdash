@@ -335,8 +335,8 @@ mod tests {
         let l = ClockLabels::at(&zone("America/New_York"), at("2025-03-09T12:00:00Z"));
         let c = l.clock();
         assert_eq!(c.tomorrow.starts.0 - c.today.starts.0, 23 * 3_600);
-        // And 25 hours when they go back.
-        let l = ClockLabels::at(&zone("America/New_York"), at("2025-11-02T12:00:00Z"));
+        // And 25 hours when they go back, in a zone whose midnight happens twice.
+        let l = ClockLabels::at(&rule_zone(), at("2025-11-02T12:00:00Z"));
         let c = l.clock();
         assert_eq!(c.tomorrow.starts.0 - c.today.starts.0, 25 * 3_600);
     }
@@ -378,7 +378,13 @@ mod tests {
 
     #[test]
     fn the_offset_and_its_next_change() {
-        let tz = context(&zone("America/New_York"), at("2025-03-09T06:00:00Z")).tz;
+        let now = at("2025-03-09T06:00:00Z");
+        // The context carries now, in milliseconds.
+        assert_eq!(
+            context(&zone("America/New_York"), now).now,
+            UtcMillis(now.as_millisecond())
+        );
+        let tz = context(&zone("America/New_York"), now).tz;
         assert_eq!(tz.offset_s, -5 * 3600);
         assert_eq!(
             tz.next,
@@ -395,9 +401,9 @@ mod tests {
         // Four local days from the 6th end at the 10th's midnight; the change is three days on.
         let tz = context(&z, at("2025-03-06T12:00:00Z")).tz;
         assert_eq!(tz.next.unwrap().at, secs(at("2025-03-09T07:00:00Z")));
-        // From the 5th the window ends at the 9th's midnight, which is the instant of the
-        // change: it is not sent.
+        // From the 5th the window ends at the 9th's midnight, before the change.
         assert_eq!(context(&z, at("2025-03-05T12:00:00Z")).tz.next, None);
+        // In the rule zone the change is at that midnight's instant: it is not sent.
         assert_eq!(
             context(&rule_zone(), at("2025-03-05T12:00:00Z")).tz.next,
             None

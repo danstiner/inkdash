@@ -348,6 +348,14 @@ mod tests {
         for i in 0..DEVICES_MAX {
             logs.admit(&format!("device-{i}"), &batch);
         }
+        // Every insert past the cap makes room: nothing grows.
+        for i in DEVICES_MAX..DEVICES_MAX * 2 {
+            logs.admit(&format!("device-{i}"), &batch);
+            assert_eq!(logs.kept.lock().unwrap().map.len(), DEVICES_MAX);
+        }
+        for i in 0..DEVICES_MAX {
+            logs.admit(&format!("device-{i}"), &batch);
+        }
         // The oldest is seen again, so the next oldest goes.
         logs.admit("device-0", &batch);
         logs.admit("newcomer", &batch);

@@ -264,6 +264,9 @@ async fn a_null_or_empty_forecast_means_none_and_a_new_one_replaces_it() {
         let fake = Fake::start(vec![Serve]).await;
         let (_task, home, mut forecast) = start_forecast(&fake);
         has_periods(&mut forecast).await;
+        // A changed forecast replaces the one held.
+        fake.push_forecast("forecast_changed");
+        periods_are(&mut forecast, |p| p.len() == 1).await;
         fake.push_forecast(fixture);
         forecast_is(&mut forecast, Option::is_none).await;
         fake.push_forecast("forecast_changed");

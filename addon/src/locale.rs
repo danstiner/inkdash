@@ -511,6 +511,22 @@ mod tests {
         assert_eq!(t("KK:mm").as_deref(), Some("{KK}:{mm}"));
         assert_eq!(t("K:mm").as_deref(), Some("{K}:{mm}"));
         assert_eq!(t("HH 'h' mm").as_deref(), Some("{HH} h {mm}"));
+        // Every hour format has a clock format and a template.
+        for hours in HourFormat::ALL {
+            let field = format!("{hours:?}");
+            let pattern = format!("{field}:mm");
+            assert_eq!(
+                t(&pattern).as_deref(),
+                Some(format!("{{{field}}}:{{mm}}").as_str()),
+                "{pattern}"
+            );
+            assert_eq!(
+                clock_of(&pattern),
+                Some((hours, ":".to_owned())),
+                "{pattern}"
+            );
+        }
+        assert_eq!(HourFormat::ALL.len(), 8);
         // Fields no token writes.
         assert_eq!(t("HH:mm:ss"), None);
     }
