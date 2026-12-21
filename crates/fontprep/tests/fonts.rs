@@ -263,14 +263,20 @@ fn checksums_and_aggregates_are_valid() {
             assert_eq!(h.advance_width_max().to_u16(), width, "{file}");
             assert_eq!(
                 h.min_left_side_bearing().to_i16(),
-                *lsbs.iter().min().unwrap()
+                *lsbs.iter().min().unwrap(),
+                "{file}"
             );
             assert_eq!(
                 h.min_right_side_bearing().to_i16(),
-                *rsbs.iter().min().unwrap()
+                *rsbs.iter().min().unwrap(),
+                "{file}"
             );
-            assert_eq!(h.x_max_extent().to_i16(), *extents.iter().max().unwrap());
-            assert_eq!(h.number_of_h_metrics(), count(&font));
+            assert_eq!(
+                h.x_max_extent().to_i16(),
+                *extents.iter().max().unwrap(),
+                "{file}"
+            );
+            assert_eq!(h.number_of_h_metrics(), count(&font), "{file}");
         }
     }
 }
@@ -533,13 +539,17 @@ fn kerning_keeps_the_other_features_and_tables() {
 
 #[test]
 fn a_character_that_is_not_there_is_an_error() {
-    let medium = load("ZenKakuGothicAntique-Medium.ttf");
+    let zen_medium = load("ZenKakuGothicAntique-Medium.ttf");
+    let shippori_medium = load("ShipporiMinchoB1-Medium.ttf");
     // An advance edit for a character the font lacks.
     let edits = Edits {
         advances: vec![('€', 500)],
         ..Edits::default()
     };
-    assert!(patch(&load(ALL[3].0), &edits).is_err());
+    assert!(matches!(
+        patch(&shippori_medium, &edits),
+        Err(fontprep::Error::Missing('€'))
+    ));
     // A copy of a character the source lacks.
     let source = std::fs::read(format!("{FONTS}source/SourceSans3[wght].ttf")).unwrap();
     let edits = Edits {
@@ -551,11 +561,11 @@ fn a_character_that_is_not_there_is_an_error() {
         ..Edits::default()
     };
     assert!(matches!(
-        patch(&medium, &edits),
+        patch(&zen_medium, &edits),
         Err(fontprep::Error::Missing('\u{E000}'))
     ));
     // A kerning pair naming a character the font lacks.
-    let mut plan = Plan::new(&medium).unwrap();
+    let mut plan = Plan::new(&shippori_medium).unwrap();
     assert!(matches!(
         plan.add_kerning(&[("T", "o\u{E123}", -60)]),
         Err(fontprep::Error::Missing('\u{E123}'))
@@ -610,6 +620,11 @@ fn kerning_reaches_a_glyph_copied_in_the_same_patch() {
     let out = patch(&load("ShipporiMinchoB1-Medium.ttf"), &edits).unwrap();
     let font = FontRef::new(&out).unwrap();
     assert_eq!(kern_of(&font, 'Ŵ', 'o'), -60);
+    // The added glyph keeps the last id.
+    assert_eq!(
+        gid(&font, 'Ŵ').unwrap().to_u32(),
+        u32::from(count(&font)) - 1
+    );
 }
 
 #[test]
