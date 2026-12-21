@@ -39,4 +39,11 @@
     ("pack_calendar_no_title", "No title"),
     ("pack_calendar_more", "+{} more"),
     ("pack_calendar_until", " until {}"),
+    // The cooking picker: its title, the two labels of its first page, the row that lists every
+    // recipe, and the last row of a list that ran out, where `{}` is the number left.
+    ("pack_cook_title", "What's cooking?"),
+    ("pack_cook_planned", "Planned today"),
+    ("pack_cook_browse", "Browse"),
+    ("pack_cook_all", "All recipes"),
+    ("pack_cook_more", "+{} more"),
 ]
