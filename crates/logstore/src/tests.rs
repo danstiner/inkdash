@@ -324,6 +324,7 @@ fn an_acknowledgement_with_the_id_of_an_older_store_is_ignored() {
     store.acknowledge_with(ID, 6, &mut |r| panic!("wrote {r:?}"));
     store.acknowledge(ID, 1000);
     assert_eq!((store.len(), store.lost(), store.acknowledged()), (2, 0, 3));
+    assert_eq!(numbers(&mut store), [3, 4]);
     // The next number itself frees everything.
     store.acknowledge(ID, 5);
     assert!(store.is_empty());
@@ -563,6 +564,23 @@ fn an_acknowledgement_reports_its_slot_only_when_it_writes() {
     // Nothing new to free: nothing is written, or reported.
     store.acknowledge_with(store.id(), 2, &mut |r| panic!("wrote {r:?}"));
     store.acknowledge_with(store.id(), 1, &mut |r| panic!("wrote {r:?}"));
+
+    // Alternating pushes and acknowledgements: every range is one write, a slot or a record,
+    // and each record is followed by its slot, never joined to it.
+    let mut bytes = vec![0; SIZE];
+    let (mut store, _) = Store::open(&mut bytes, ID);
+    let mut all = Ranges::new();
+    for n in 0..40 {
+        store.push_with(1, "a", 1, &mut |r| all.push(r));
+        store.acknowledge_with(store.id(), n, &mut |r| all.push(r));
+    }
+    assert!(
+        all.iter()
+            .all(|r| r.len() == SLOT_LEN || r.len() == REC_HEAD + 1)
+    );
+    for w in all.windows(2).filter(|w| w[0].start >= RING_START) {
+        assert!(w[1].end <= RING_START && w[1].len() == SLOT_LEN, "{w:?}");
+    }
 }
 
 #[test]
