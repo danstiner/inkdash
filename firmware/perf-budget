@@ -30,6 +30,12 @@ device.page.controls.cold_us 1234917
 device.page.controls.warm_us 345964
 device.page.controls.turn_ms 1745
 
+# TODO: the calendar page's numbers are 0 until a device bench measures them (the measure plus
+# 15 %, the cold draw plus 30 %); until then scripts/budget-check.sh fails on them.
+device.page.calendar-page.cold_us 0
+device.page.calendar-page.warm_us 0
+device.page.calendar-page.turn_ms 0
+
 device.page.dashboard.cold_us 1521242
 device.page.dashboard.warm_us 446460
 device.page.dashboard.turn_ms 2101
