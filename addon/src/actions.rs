@@ -17,6 +17,8 @@ use std::time::Duration;
 use protocol::cooking::{Cookbook, List};
 use protocol::{Act, ActResult, Acted, Action, Date, encode};
 use std::collections::HashMap;
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
 
 use protocol::ToDevice;
 use tokio::sync::{mpsc, watch};
@@ -33,14 +35,50 @@ pub const READ_WITHIN: Duration = Duration::from_secs(30);
 /// What a handler returns: the action's answer.
 pub type Handled = Pin<Box<dyn Future<Output = ActResult> + Send>>;
 
-/// A handler's way to send a message to its device, ahead of its answer.
+/// A handler's way to send a message to its device, ahead of its answer. It belongs to one
+/// action: once that action is answered, even `TimedOut`, or its device has gone, sends are
+/// dropped at once and never block.
+///
+/// The connection writes a state published before the answer, and bulk messages sent before
+/// it, ahead of `Done`; it does not wait for a state a handler has yet to publish. A handler
+/// that changes the house must itself wait until the change shows in the published state before
+/// it returns `Done`.
 #[derive(Clone)]
-pub struct Bulk(mpsc::Sender<Vec<u8>>);
+pub struct Bulk {
+    tx: mpsc::Sender<Vec<u8>>,
+    closed: watch::Receiver<bool>,
+}
 
 impl Bulk {
-    /// Queues `message` for the device; false when the device is gone.
+    /// Queues `message` for the device; false when it was dropped.
     pub async fn send(&self, message: &ToDevice<'_>) -> bool {
-        self.0.send(encode(message)).await.is_ok()
+        let mut closed = self.closed.clone();
+        tokio::select! {
+            biased;
+            _ = closed.wait_for(|closed| *closed) => {
+                log::debug!("actions: a message was dropped, its action is over");
+                false
+            }
+            sent = self.tx.send(encode(message)) => sent.is_ok(),
+        }
+    }
+}
+
+/// What outlives a device's connections: the line for each target and the count of work
+/// still running, since a write is not stopped when the device goes.
+#[derive(Default)]
+pub struct Device {
+    /// For each busy target, closed when its latest action's work has ended.
+    tails: Mutex<HashMap<Target, watch::Receiver<()>>>,
+    working: AtomicUsize,
+}
+
+/// Counts one piece of work while it lives.
+struct Working(Arc<Device>);
+
+impl Drop for Working {
+    fn drop(&mut self) {
+        self.0.working.fetch_sub(1, SeqCst);
     }
 }
 
@@ -189,6 +227,8 @@ pub enum Event {
 struct Flight {
     task: Id,
     seq: u16,
+    /// Set when the action is answered, which ends its [`Bulk`].
+    closed: watch::Sender<bool>,
 }
 
 /// Stops a read's task when dropped, which detached a write's would not.
@@ -206,22 +246,21 @@ pub struct Running<'a> {
     device: &'a str,
     tasks: JoinSet<Acted>,
     flights: Vec<Flight>,
-    /// For each busy target, closed when its latest action's work has ended.
-    tails: HashMap<Target, watch::Receiver<()>>,
-    bulk: Bulk,
+    device_state: Arc<Device>,
+    bulk: mpsc::Sender<Vec<u8>>,
     bulks: mpsc::Receiver<Vec<u8>>,
 }
 
 impl<'a> Running<'a> {
-    pub fn new(actions: &'a Actions, device: &'a str) -> Self {
+    pub fn new(actions: &'a Actions, device: &'a str, state: Arc<Device>) -> Self {
         let (tx, bulks) = mpsc::channel(MAX_RUNNING);
         Running {
             actions,
             device,
             tasks: JoinSet::new(),
             flights: Vec::new(),
-            tails: HashMap::new(),
-            bulk: Bulk(tx),
+            device_state: state,
+            bulk: tx,
             bulks,
         }
     }
@@ -247,16 +286,25 @@ impl<'a> Running<'a> {
             log::info!("actions: {} {kind:?} refused: no TLS", self.device);
             return answer(ActResult::NotAllowed);
         }
-        if self.flights.len() >= MAX_RUNNING {
+        if self.device_state.working.fetch_add(1, SeqCst) >= MAX_RUNNING {
+            self.device_state.working.fetch_sub(1, SeqCst);
             log::info!("actions: {} {kind:?} refused: too many", self.device);
             return answer(ActResult::NotAllowed);
         }
         let until = Instant::now() + kind.within();
         // The place in line is taken here, in arrival order.
-        self.tails.retain(|_, tail| tail.has_changed().is_ok());
         let (done, tail) = watch::channel(());
-        let before = self.tails.insert(target, tail);
-        let bulk = self.bulk.clone();
+        let before = {
+            let mut tails = self.device_state.tails.lock().expect("tails lock");
+            tails.retain(|_, tail| tail.has_changed().is_ok());
+            tails.insert(target, tail)
+        };
+        let (closed, closed_rx) = watch::channel(false);
+        let bulk = Bulk {
+            tx: self.bulk.clone(),
+            closed: closed_rx,
+        };
+        let working = Working(self.device_state.clone());
         let device = self.device.to_owned();
         let work = tokio::spawn(async move {
             if let Some(mut before) = before {
@@ -268,7 +316,7 @@ impl<'a> Running<'a> {
             } else {
                 (handler.run)(action, bulk).await
             };
-            drop(done);
+            drop((done, working));
             result
         });
         let stop = kind.is_read().then(|| StopOnDrop(work.abort_handle()));
@@ -278,7 +326,7 @@ impl<'a> Running<'a> {
             let result = match timeout_at(until, &mut work).await {
                 Ok(Ok(result)) => result,
                 Ok(Err(e)) => {
-                    // A bug here, not the home's doing: the device sees no answer came.
+                    // A bug here, not the home's doing: the device is told it timed out.
                     log::error!("actions: {device} a {kind:?} handler panicked: {e}");
                     ActResult::TimedOut
                 }
@@ -289,6 +337,7 @@ impl<'a> Running<'a> {
         self.flights.push(Flight {
             task: task.id(),
             seq,
+            closed,
         });
         None
     }
@@ -319,6 +368,7 @@ impl<'a> Running<'a> {
                 continue;
             };
             let flight = flights.remove(at);
+            flight.closed.send_replace(true);
             let acted = outcome.unwrap_or_else(|e| {
                 log::error!("actions: {device} an answer task failed: {e}");
                 Acted {

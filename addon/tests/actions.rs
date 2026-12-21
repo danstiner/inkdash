@@ -48,7 +48,13 @@ async fn connect(actions: Actions) -> Client {
     connect_on(actions, rx).await
 }
 
+type Rig = Arc<Server<fn(&Hello, &Secret) -> bool, fn() -> Context>>;
+
 async fn connect_on(actions: Actions, rx: watch::Receiver<Encoded>) -> Client {
+    join(&rig(actions, rx)).await
+}
+
+fn rig(actions: Actions, rx: watch::Receiver<Encoded>) -> Rig {
     fn allow(_: &Hello, token: &Secret) -> bool {
         token_matches(&Secret::new(TOKEN), token)
     }
@@ -59,6 +65,12 @@ async fn connect_on(actions: Actions, rx: watch::Receiver<Encoded>) -> Client {
         TIMING,
     )
     .actions(actions);
+    Arc::new(server)
+}
+
+/// A new connection of the same device to `server`.
+async fn join(server: &Rig) -> Client {
+    let server = server.clone();
     let (near, far) = duplex(64 * 1024);
     tokio::spawn(async move { server.handle(far).await });
     let hello = Hello {
@@ -439,4 +451,93 @@ fn a_kind_registered_twice_panics() {
     let _ = Actions::canned(false).on(Kind::Cookbook, false, |_, _| {
         Box::pin(async { ActResult::Done })
     });
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_write_that_sends_after_its_timeout_sends_nothing_and_frees_its_target() {
+    let actions = Actions::new(false)
+        .on(Kind::Pause, false, |_, bulk| {
+            Box::pin(async move {
+                sleep(secs(12)).await;
+                for _ in 0..10 {
+                    bulk.send(&ToDevice::Heartbeat(context())).await;
+                }
+                ActResult::Done
+            })
+        })
+        .on(Kind::Dismiss, false, |_, _| {
+            Box::pin(async { ActResult::Done })
+        });
+    let mut ws = connect(actions).await;
+    let start = Instant::now();
+    ask(&mut ws, 1, Action::Pause { id: 3 }).await;
+    let (first, _) = answer(&mut ws, start).await;
+    assert_eq!(first.result, ActResult::TimedOut);
+    sleep(secs(4)).await;
+    ask(&mut ws, 2, Action::Dismiss { id: 3 }).await;
+    // The only frames are heartbeats from the clock, never ten from the old write.
+    let mut beats = 0;
+    let second = loop {
+        let Message::Binary(bytes) = ws.next().await.unwrap().unwrap() else {
+            continue;
+        };
+        match decode::<ToDevice>(&bytes) {
+            Ok(Read::Message(ToDevice::Acted(a))) => break a,
+            Ok(Read::Message(ToDevice::Heartbeat(_))) => beats += 1,
+            _ => {}
+        }
+    };
+    assert_eq!((second.seq, second.result), (2, ActResult::Done));
+    assert_eq!(beats, 0, "nothing from the over action reached the device");
+}
+
+#[tokio::test(start_paused = true)]
+async fn after_a_reconnect_a_retried_write_waits_for_the_one_still_running() {
+    let starts = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let seen = starts.clone();
+    let actions = Actions::new(false).on(Kind::Pause, false, move |_, _| {
+        let seen = seen.clone();
+        Box::pin(async move {
+            seen.lock().unwrap().push(Instant::now());
+            sleep(secs(5)).await;
+            ActResult::Done
+        })
+    });
+    let (states, rx) = watch::channel(None);
+    let server = rig(actions, rx);
+    let start = Instant::now();
+    let mut first = join(&server).await;
+    ask(&mut first, 1, Action::Pause { id: 1 }).await;
+    sleep(secs(1)).await;
+    drop(first);
+    sleep(secs(1)).await;
+    let mut second = join(&server).await;
+    ask(&mut second, 1, Action::Pause { id: 1 }).await;
+    let (acted, _) = answer(&mut second, start).await;
+    assert_eq!(acted.result, ActResult::Done);
+    let starts = starts.lock().unwrap().clone();
+    assert_eq!(
+        starts.iter().map(|s| *s - start).collect::<Vec<_>>(),
+        [secs(0), secs(5)],
+        "the retry began when the old write ended"
+    );
+    drop(states);
+}
+
+#[tokio::test(start_paused = true)]
+async fn work_that_never_ends_fills_the_limit_after_its_answers_are_sent() {
+    let actions =
+        Actions::new(false).on(Kind::Pause, false, |_, _| Box::pin(std::future::pending()));
+    let mut ws = connect(actions).await;
+    let start = Instant::now();
+    for id in 0..8 {
+        ask(&mut ws, id, Action::Pause { id }).await;
+    }
+    for _ in 0..8 {
+        assert_eq!(answer(&mut ws, start).await.0.result, ActResult::TimedOut);
+    }
+    ask(&mut ws, 9, Action::Pause { id: 9 }).await;
+    let (acted, at) = answer(&mut ws, start).await;
+    assert_eq!((acted.seq, acted.result), (9, ActResult::NotAllowed));
+    assert_eq!(at, WRITE_WITHIN, "refused at once, not after waiting");
 }
