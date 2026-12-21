@@ -157,20 +157,22 @@ fn a_length_that_cannot_be_right_is_refused() {
 
 #[test]
 fn another_format_is_reported_by_peek_and_refused_by_parse_whatever_the_format_1_fields_hold() {
-    let mut bytes = sample();
-    let before = peek(&bytes).unwrap();
-    bytes[40..42].copy_from_slice(&2u16.to_le_bytes());
-    // A count the length cannot hold, and tag and build that are not text.
-    bytes[42..44].copy_from_slice(&u16::MAX.to_le_bytes());
-    bytes[44..60].fill(0xff);
-    bytes[60..84].fill(0xff);
-    let h = peek(&bytes).unwrap();
-    assert_eq!(h.format, 2);
-    assert_eq!(h.length, bytes.len());
-    assert_eq!(h.hash, before.hash);
-    assert_eq!(&bytes[..4], &MAGIC);
-    rehash(&mut bytes);
-    assert_eq!(parse(&bytes).unwrap_err(), Error::Format(2));
+    for format in [2_u16, 0xfffe] {
+        let mut bytes = sample();
+        let before = peek(&bytes).unwrap();
+        bytes[40..42].copy_from_slice(&format.to_le_bytes());
+        // A count the length cannot hold, and tag and build that are not text.
+        bytes[42..44].copy_from_slice(&u16::MAX.to_le_bytes());
+        bytes[44..60].fill(0xff);
+        bytes[60..84].fill(0xff);
+        let h = peek(&bytes).unwrap();
+        assert_eq!(h.format, format);
+        assert_eq!(h.length, bytes.len());
+        assert_eq!(h.hash, before.hash);
+        assert_eq!(&bytes[..4], &MAGIC);
+        rehash(&mut bytes);
+        assert_eq!(parse(&bytes).unwrap_err(), Error::Format(format));
+    }
 }
 
 /// A pack with one entry rewritten and the hash made right again.
@@ -188,30 +190,50 @@ fn set(bytes: &mut [u8], at: usize, v: u32) {
 #[test]
 fn a_malformed_entry_is_an_error() {
     let past = with_entry(0, |e| set(e, 4, 4096 - 1));
-    assert_eq!(parse(&past).unwrap_err(), Error::Entry(0));
+    assert_eq!(parse(&past).unwrap_err(), Error::Entry(0), "past the pack");
     let long = with_entry(0, |e| set(e, 8, u32::MAX));
-    assert_eq!(parse(&long).unwrap_err(), Error::Entry(0));
+    assert_eq!(parse(&long).unwrap_err(), Error::Entry(0), "too long");
     let wrap = with_entry(0, |e| {
         set(e, 4, u32::MAX);
         set(e, 8, 8);
     });
-    assert_eq!(parse(&wrap).unwrap_err(), Error::Entry(0));
+    assert_eq!(
+        parse(&wrap).unwrap_err(),
+        Error::Entry(0),
+        "offset and length wrap"
+    );
     // Inside the header or the directory.
     let early = with_entry(0, |e| set(e, 4, 0));
-    assert_eq!(parse(&early).unwrap_err(), Error::Entry(0));
+    assert_eq!(
+        parse(&early).unwrap_err(),
+        Error::Entry(0),
+        "offset 0 inside the header"
+    );
     let early = with_entry(0, |e| set(e, 4, HEADER as u32));
-    assert_eq!(parse(&early).unwrap_err(), Error::Entry(0));
+    assert_eq!(
+        parse(&early).unwrap_err(),
+        Error::Entry(0),
+        "offset inside the directory"
+    );
     let name = with_entry(2, |e| e[12..14].copy_from_slice(&[0xff, 0xfe]));
-    assert_eq!(parse(&name).unwrap_err(), Error::Entry(2));
+    assert_eq!(parse(&name).unwrap_err(), Error::Entry(2), "name not text");
     // Only padding after the name's first nul.
     let bad = with_entry(0, |e| e[12 + 10] = b'x');
-    assert_eq!(parse(&bad).unwrap_err(), Error::Entry(0));
+    assert_eq!(
+        parse(&bad).unwrap_err(),
+        Error::Entry(0),
+        "name text after the nul"
+    );
     // An unknown kind that is malformed is still refused.
     let bad = with_entry(1, |e| {
         e[..2].copy_from_slice(&99u16.to_le_bytes());
         set(e, 8, u32::MAX);
     });
-    assert_eq!(parse(&bad).unwrap_err(), Error::Entry(1));
+    assert_eq!(
+        parse(&bad).unwrap_err(),
+        Error::Entry(1),
+        "unknown kind, malformed"
+    );
     // The reserved field must be zero, in every entry.
     for i in 0..3 {
         let bad = with_entry(i, |e| e[2] = 1);
@@ -221,7 +243,11 @@ fn a_malformed_entry_is_an_error() {
     }
     // A font of no bytes.
     let bad = with_entry(0, |e| set(e, 8, 0));
-    assert_eq!(parse(&bad).unwrap_err(), Error::Entry(0));
+    assert_eq!(
+        parse(&bad).unwrap_err(),
+        Error::Entry(0),
+        "font of no bytes"
+    );
 }
 
 #[test]
@@ -268,7 +294,7 @@ fn a_malformed_strings_table_is_an_error() {
         t[at] = 0xff;
     });
     assert_eq!(parse(&utf8).unwrap_err(), Error::Strings);
-    // A slot of offset zero has no length; (0, 0) is absent, as the sample's key 1 shows.
+    // A slot of offset zero has no length; (0, 0) is absent, as in `strings_are_found_by_key`.
     let bad = with_table(|t| set(t, 16, 1));
     assert_eq!(parse(&bad).unwrap_err(), Error::Strings);
     // An entry too short for its count, and one with no room for a count.
@@ -302,20 +328,34 @@ fn the_builder_refuses_what_does_not_fit() {
         let font = Font { name, bytes: b"f" };
         pack(tag, build, &[font], &[]).unwrap_err()
     };
-    assert_eq!(err(&"x".repeat(17), "", "emoji"), BuildError::Text("tag"));
+    assert_eq!(
+        err(&"x".repeat(17), "", "emoji"),
+        BuildError::Text("tag"),
+        "tag too long"
+    );
     assert_eq!(
         err("en", &"x".repeat(25), "emoji"),
-        BuildError::Text("build")
+        BuildError::Text("build"),
+        "build too long"
     );
-    assert_eq!(err("e\0n", "", "emoji"), BuildError::Text("tag"));
-    assert_eq!(err("en", "", &"x".repeat(33)), BuildError::Text("name"));
+    assert_eq!(
+        err("e\0n", "", "emoji"),
+        BuildError::Text("tag"),
+        "nul in tag"
+    );
+    assert_eq!(
+        err("en", "", &"x".repeat(33)),
+        BuildError::Text("name"),
+        "name too long"
+    );
     let empty = Font {
         name: "sans-400",
         bytes: b"",
     };
     assert_eq!(
         pack("en", "", &[empty], &[]).unwrap_err(),
-        BuildError::Empty
+        BuildError::Empty,
+        "font of no bytes"
     );
     // A name that fills its field, with no nul, reads back.
     let name = "x".repeat(NAME);
@@ -324,7 +364,11 @@ fn the_builder_refuses_what_does_not_fit() {
         bytes: b"f",
     };
     let bytes = pack("en", "", &[font], &[]).unwrap();
-    assert_eq!(parse(&bytes).unwrap().font(&name), Some(&b"f"[..]));
+    assert_eq!(
+        parse(&bytes).unwrap().font(&name),
+        Some(&b"f"[..]),
+        "name fills its field"
+    );
     // A tag of 16 bytes fills its field and reads back.
     let tag = "x".repeat(16);
     let bytes = pack(&tag, &"y".repeat(24), &[], &[]).unwrap();

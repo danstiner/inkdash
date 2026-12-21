@@ -284,7 +284,7 @@ fn the_plan_for_each_size() {
 }
 
 #[test]
-fn refusals_leave_the_partition_invalid() {
+fn every_install_refusal_is_an_error() {
     let (old, new) = (small("en", 1), small("de", 2));
 
     // Wrong id.
