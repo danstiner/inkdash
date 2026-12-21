@@ -307,3 +307,58 @@ fn the_calendar_widget_keeps_every_state_without_allocating() {
     }
     assert_eq!(calls(), before);
 }
+
+#[test]
+fn opening_a_recipe_and_reading_its_pages_allocates_nothing() {
+    use protocol::cooking::{Durations, Ingredient, List, Recipe, RecipeId, Step};
+    use protocol::{Read, ToDevice, decode, encode};
+    use ui::recipe::{Layout as Pages, Ticks};
+
+    let ingredients = [Ingredient {
+        heading: false,
+        quantity: "2½ cups",
+        text: "plain flour, sifted",
+    }; 40];
+    let steps = [Step {
+        heading: false,
+        continues: false,
+        text: "Bring a large pot of salted water to the boil.",
+        durations: Durations::new(&[480, 900]).unwrap(),
+    }; 48];
+    let sent = ToDevice::Recipe(Recipe {
+        id: RecipeId([3; 16]),
+        rev: 9,
+        name: "Pasta",
+        meta: "Serves 4",
+        photo: None,
+        ingredients: List::from(&ingredients[..]),
+        steps: List::from(&steps[..]),
+        more: 0,
+    });
+    // The recipe is read in place from its bytes, as the device reads it.
+    let bytes = encode(&sent);
+    let Ok(Read::Message(ToDevice::Recipe(recipe))) = decode::<ToDevice>(&bytes) else {
+        panic!("the recipe reads back");
+    };
+    let mut pages = Pages::new();
+    let before = calls();
+    for _ in 0..2 {
+        pages.open(&recipe, |_| 2, |_| 5, |_| 150);
+        let mut seen = 0;
+        for page in 0..pages.ingredients.pages() {
+            let ticks = pages.toggle_tick(&recipe, Ticks::NONE, 1);
+            seen += pages
+                .ingredients_on(&recipe, page, ticks)
+                .filter(|r| r.ticked || !r.text.is_empty())
+                .count();
+        }
+        for page in 0..pages.steps.pages() {
+            seen += pages
+                .steps_on(&recipe, page)
+                .map(|s| s.chips.as_slice().len())
+                .sum::<usize>();
+        }
+        assert!(seen > 0);
+    }
+    assert_eq!(calls(), before);
+}
