@@ -46,10 +46,12 @@ pub const STEP_MAX: usize = 300;
 pub const DURATIONS_MAX: usize = 3;
 /// The shortest timer, in seconds: the countdown shows minutes.
 pub const DURATION_MIN_S: u32 = 60;
+/// The longest timer, in seconds: a day.
+pub const DURATION_MAX_S: u32 = 24 * 60 * 60;
 
 /// The recipes to browse and the meals planned, with what was left out.
 ///
-/// Encoded as `[date, rev, partial, planned, categories, recipes, more]`.
+/// Encoded as `[date, rev, partial, planned, categories, more_categories, recipes, more]`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Cookbook<'a> {
     /// The house's date. The first day of `planned` is that day, the second the next, so the device shows
@@ -60,11 +62,21 @@ pub struct Cookbook<'a> {
     /// The home may have more recipes than it was asked for.
     pub partial: bool,
     /// Each day's meals, at most two days: breakfast, lunch, dinner, then the rest.
-    pub planned: List<'a, List<'a, Planned<'a>, PLANNED_MAX>, PLANNED_DAYS>,
+    pub planned: List<'a, Day<'a>, PLANNED_DAYS>,
     pub categories: List<'a, Category<'a>, CATEGORIES_MAX>,
+    /// The categories left out by the cap.
+    pub more_categories: u16,
     /// In the order they are shown, A to Z. Each names the categories it is in by bit.
     pub recipes: List<'a, Entry<'a>, RECIPES_MAX>,
     /// The recipes left out by a cap or an id that is no UUID.
+    pub more: u16,
+}
+
+/// One day of the plan: `[meals, more]`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Day<'a> {
+    pub meals: List<'a, Planned<'a>, PLANNED_MAX>,
+    /// The meals left out by the cap.
     pub more: u16,
 }
 
@@ -130,7 +142,7 @@ pub struct Step<'a> {
     pub durations: Durations,
 }
 
-/// The timers a step offers, in seconds, each at least [`DURATION_MIN_S`].
+/// The timers a step offers, in seconds, each from [`DURATION_MIN_S`] to [`DURATION_MAX_S`].
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Durations {
     secs: [u32; DURATIONS_MAX],
@@ -138,9 +150,14 @@ pub struct Durations {
 }
 
 impl Durations {
-    /// `None` for more than [`DURATIONS_MAX`] or one under [`DURATION_MIN_S`].
+    /// `None` for more than [`DURATIONS_MAX`] or one outside [`DURATION_MIN_S`] to
+    /// [`DURATION_MAX_S`].
     pub fn new(secs: &[u32]) -> Option<Self> {
-        if secs.len() > DURATIONS_MAX || secs.iter().any(|s| *s < DURATION_MIN_S) {
+        if secs.len() > DURATIONS_MAX
+            || secs
+                .iter()
+                .any(|s| !(DURATION_MIN_S..=DURATION_MAX_S).contains(s))
+        {
             return None;
         }
         let mut all = [0; DURATIONS_MAX];
@@ -164,7 +181,8 @@ pub struct List<'a, T, const N: usize>(Repr<'a, T>);
 #[derive(Clone, Copy)]
 enum Repr<'a, T> {
     Slice(&'a [T]),
-    Wire(&'a [u8]),
+    /// The encoded array and the items in it, counted once when it was read.
+    Wire(&'a [u8], usize),
 }
 
 /// What a list holds: it checks itself when it is read and when it is written.
@@ -176,7 +194,7 @@ impl<'a, T: Item<'a>, const N: usize> List<'a, T, N> {
     pub fn iter(&self) -> impl Iterator<Item = T> + use<'a, T, N> {
         match self.0 {
             Repr::Slice(items) => Iter::Slice(items.iter()),
-            Repr::Wire(bytes) => {
+            Repr::Wire(bytes, _) => {
                 let mut d = Decoder::new(bytes);
                 match d.array() {
                     Ok(len) => Iter::Wire { d, len, read: 0 },
@@ -189,10 +207,7 @@ impl<'a, T: Item<'a>, const N: usize> List<'a, T, N> {
     pub fn len(&self) -> usize {
         match self.0 {
             Repr::Slice(items) => items.len(),
-            Repr::Wire(bytes) => match Decoder::new(bytes).array() {
-                Ok(Some(n)) => n as usize,
-                _ => self.iter().count(),
-            },
+            Repr::Wire(_, n) => n,
         }
     }
 
@@ -286,13 +301,19 @@ impl<'b, T: Item<'b>, const N: usize, C> Decode<'b, C> for List<'b, T, N> {
         if len.is_none() {
             d.skip()?;
         }
-        Ok(List(Repr::Wire(&d.input()[start..d.position()])))
+        Ok(List(Repr::Wire(
+            &d.input()[start..d.position()],
+            read as usize,
+        )))
     }
 }
 
 impl Cookbook<'_> {
     /// No recipe is in a category the cookbook does not list.
     fn categories_listed(&self) -> Result<(), &'static str> {
+        if self.categories.len() > CATEGORIES_MAX {
+            return Err("too many categories");
+        }
         let known = (1_u64 << self.categories.len()) - 1;
         if self
             .recipes
@@ -300,6 +321,41 @@ impl Cookbook<'_> {
             .any(|r| u64::from(r.categories) & !known != 0)
         {
             return Err("recipe in a category that is not listed");
+        }
+        Ok(())
+    }
+}
+
+impl Recipe<'_> {
+    /// A part that continues has a step before it that is not a heading, as the page numbers
+    /// and joins them.
+    fn steps_follow(&self) -> Result<(), &'static str> {
+        let mut before_is_step = false;
+        for step in self.steps.iter() {
+            if step.continues && !before_is_step {
+                return Err("step continues from no step");
+            }
+            before_is_step = !step.heading;
+        }
+        Ok(())
+    }
+}
+
+impl Ingredient<'_> {
+    /// A heading is text alone: the page draws no quantity for it.
+    fn heading_is_text(&self) -> Result<(), &'static str> {
+        if self.heading && !self.quantity.is_empty() {
+            return Err("heading with a quantity");
+        }
+        Ok(())
+    }
+}
+
+impl Step<'_> {
+    /// A heading is text alone: it has no number to continue and no timer to start.
+    fn heading_is_alone(&self) -> Result<(), &'static str> {
+        if self.heading && (self.continues || !self.durations.as_slice().is_empty()) {
+            return Err("heading that continues or has timers");
         }
         Ok(())
     }
@@ -364,25 +420,43 @@ macro_rules! record {
 record!(
     Cookbook,
     "cookbook is short",
-    [date, rev, partial, planned, categories, recipes, more],
+    [
+        date,
+        rev,
+        partial,
+        planned,
+        categories,
+        more_categories,
+        recipes,
+        more
+    ],
     [],
     categories_listed
 );
+record!(Day, "day is short", [meals, more], []);
 record!(Entry, "entry is short", [id, name, categories], [name: NAME_MAX]);
 record!(Planned, "planned meal is short", [id, name], [name: NAME_MAX]);
 record!(
     Recipe,
     "recipe is short",
     [id, rev, name, meta, photo, ingredients, steps, more],
-    [name: TITLE_MAX, meta: TITLE_MAX]
+    [name: TITLE_MAX, meta: TITLE_MAX],
+    steps_follow
 );
 record!(
     Ingredient,
     "ingredient is short",
     [heading, quantity, text],
-    [quantity: QUANTITY_MAX, text: INGREDIENT_MAX]
+    [quantity: QUANTITY_MAX, text: INGREDIENT_MAX],
+    heading_is_text
 );
-record!(Step, "step is short", [heading, continues, text, durations], [text: STEP_MAX]);
+record!(
+    Step,
+    "step is short",
+    [heading, continues, text, durations],
+    [text: STEP_MAX],
+    heading_is_alone
+);
 
 impl<C> Encode<C> for Category<'_> {
     fn encode<W: Write>(
@@ -441,7 +515,7 @@ impl<C> Encode<C> for Durations {
     }
 }
 
-/// Reads up to three timers, none under a minute. More is refused, not skipped: a timer left
+/// Reads up to three timers, each from a minute to a day. More is refused, not skipped: a timer left
 /// out would be a chip missing.
 impl<'b, C> Decode<'b, C> for Durations {
     fn decode(d: &mut Decoder<'b>, _: &mut C) -> Result<Self, decode::Error> {
@@ -460,7 +534,7 @@ impl<'b, C> Decode<'b, C> for Durations {
             d.skip()?;
         }
         Durations::new(&secs[..n])
-            .ok_or_else(|| decode::Error::message("timer under a minute").at(start))
+            .ok_or_else(|| decode::Error::message("timer outside a minute to a day").at(start))
     }
 }
 
