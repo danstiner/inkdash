@@ -110,7 +110,8 @@ impl<'b, C> Decode<'b, C> for Widget<'b> {
         } else if kind == i128::from(KIND_CALENDAR) {
             Widget::Calendar(d.decode()?)
         } else if kind == i128::from(KIND_COOK) {
-            d.skip()?;
+            // The body is null for now; anything else is a fault, as for the known kinds.
+            d.null()?;
             Widget::Cook
         } else {
             d.skip()?;
@@ -374,6 +375,24 @@ pub struct DashState<'a> {
     #[b(4)]
     #[cbor(skip_if = "no_timers")]
     pub kitchen: Option<Kitchen<'a>>,
+}
+
+impl DashState<'_> {
+    /// What the layout of the bytes cannot check: a running timer ends no later than a day
+    /// after the state's own `now`.
+    pub(crate) fn check(&self) -> Result<(), &'static str> {
+        let Some(kitchen) = &self.kitchen else {
+            return Ok(());
+        };
+        let now = self.context.now.0.div_euclid(1000);
+        let latest = now.saturating_add(i64::from(crate::cooking::DURATION_MAX_S));
+        for timer in kitchen.timers.iter() {
+            if matches!(timer.state, crate::TimerState::Running { ends } if ends.0 > latest) {
+                return Err("timer ends over a day from now");
+            }
+        }
+        Ok(())
+    }
 }
 
 fn no_timers(kitchen: &Option<Kitchen<'_>>) -> bool {

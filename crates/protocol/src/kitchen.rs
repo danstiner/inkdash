@@ -10,14 +10,15 @@ use minicbor::decode::{self, Decoder};
 use minicbor::encode::{self, Encoder, Write};
 use minicbor::{Decode, Encode};
 
-use crate::cooking::{DURATION_MAX_S, List, RecipeId};
+use crate::cooking::{DURATION_MAX_S, List, RecipeId, STEPS_MAX};
 use crate::state::{has_item, skip_rest};
 use crate::time::UtcSeconds;
 
 /// The most timers at once: the four places of the cook page.
 pub const TIMERS_MAX: usize = 4;
 
-/// The kitchen's timers: `[timers]`. A state with none leaves the kitchen out.
+/// The kitchen's timers: `[timers]`. A state with none leaves the kitchen out, and an empty
+/// kitchen is refused on read. No two timers share a place or an id.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Kitchen<'a> {
     pub timers: List<'a, Timer, TIMERS_MAX>,
@@ -61,6 +62,9 @@ impl Timer {
         if usize::from(self.place) >= TIMERS_MAX {
             return Err("timer place not from 0 to 3");
         }
+        if usize::from(self.step) >= STEPS_MAX {
+            return Err("timer step past the recipe's steps");
+        }
         match self.state {
             TimerState::Paused { left_s } if !(1..=DURATION_MAX_S).contains(&left_s) => {
                 Err("timer paused with no time left, or over a day")
@@ -85,12 +89,37 @@ pub fn timer_key(recipe: RecipeId, step: u8, seconds: u32) -> u32 {
     })
 }
 
+impl Kitchen<'_> {
+    /// Each timer has its own place and its own id. Nothing is allocated: a bit a place,
+    /// and at most four timers to compare.
+    fn distinct(&self) -> Result<(), &'static str> {
+        let mut places = 0_u8;
+        for (i, timer) in self.timers.iter().enumerate() {
+            let bit = 1_u8.checked_shl(u32::from(timer.place)).unwrap_or(0);
+            if places & bit != 0 {
+                return Err("two timers in one place");
+            }
+            places |= bit;
+            if self
+                .timers
+                .iter()
+                .take(i)
+                .any(|before| before.id == timer.id)
+            {
+                return Err("two timers with one id");
+            }
+        }
+        Ok(())
+    }
+}
+
 impl<C> Encode<C> for Kitchen<'_> {
     fn encode<W: Write>(
         &self,
         e: &mut Encoder<W>,
         _: &mut C,
     ) -> Result<(), encode::Error<W::Error>> {
+        self.distinct().map_err(encode::Error::message)?;
         e.array(1)?.encode(self.timers)?;
         Ok(())
     }
@@ -103,9 +132,16 @@ impl<'b, C> Decode<'b, C> for Kitchen<'b> {
         if !has_item(d, len, 0)? {
             return Err(decode::Error::message("kitchen is short").at(start));
         }
-        let timers = d.decode()?;
+        let timers: List<'b, Timer, TIMERS_MAX> = d.decode()?;
         skip_rest(d, len, 1)?;
-        Ok(Kitchen { timers })
+        let kitchen = Kitchen { timers };
+        if kitchen.timers.is_empty() {
+            return Err(decode::Error::message("kitchen has no timers").at(start));
+        }
+        kitchen
+            .distinct()
+            .map_err(|m| decode::Error::message(m).at(start))?;
+        Ok(kitchen)
     }
 }
 

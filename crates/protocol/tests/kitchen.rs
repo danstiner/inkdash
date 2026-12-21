@@ -1,9 +1,9 @@
 use minicbor::{Decode, Encoder};
-use protocol::cooking::{DURATION_MAX_S, RecipeId};
+use protocol::cooking::{DURATION_MAX_S, RecipeId, STEPS_MAX};
 use protocol::{
     Context, DashState, FRAME_TARGET, Kitchen, LayoutId, Locale, Read, Slot, SlotId, Slots,
     TIMERS_MAX, TimeZone, Timer, TimerState, ToDevice, UtcMillis, UtcSeconds, Widget, decode,
-    encode, overview, timer_key,
+    encode, encode_into, overview, timer_key,
 };
 
 fn running(id: u16, place: u8, ends: i64) -> Timer {
@@ -149,7 +149,7 @@ fn the_largest_kitchen_stays_within_80_bytes() {
             id: u16::MAX - i,
             place: i as u8,
             key: u32::MAX,
-            step: u8::MAX,
+            step: STEPS_MAX as u8 - 1,
             state: TimerState::Paused {
                 left_s: DURATION_MAX_S,
             },
@@ -366,3 +366,84 @@ fn hex(bytes: &[u8]) -> String {
 
 const PINNED_KEY: u32 = 3_592_818_688;
 const PINNED_KITCHEN: &str = "81828501001aaabbccdd031a6937eda88619012c031aaabbccdd03f6185a";
+
+fn kitchen_bytes(timers: &[Timer]) -> Vec<u8> {
+    let mut e = Encoder::new(Vec::new());
+    e.array(1).unwrap().array(timers.len() as u64).unwrap();
+    for t in timers {
+        e.encode(t).unwrap();
+    }
+    e.into_writer()
+}
+
+#[test]
+fn two_timers_in_one_place_are_refused_both_ways() {
+    let timers = [running(1, 2, 5), running(2, 2, 5)];
+    assert!(
+        minicbor::to_vec(Kitchen {
+            timers: timers[..].into()
+        })
+        .is_err()
+    );
+    assert!(minicbor::decode::<Kitchen>(&kitchen_bytes(&timers)).is_err());
+    let apart = [running(1, 2, 5), running(2, 3, 5)];
+    assert!(minicbor::decode::<Kitchen>(&kitchen_bytes(&apart)).is_ok());
+}
+
+#[test]
+fn two_timers_with_one_id_are_refused_both_ways() {
+    let timers = [running(7, 0, 5), paused(7, 1, 60)];
+    assert!(
+        minicbor::to_vec(Kitchen {
+            timers: timers[..].into()
+        })
+        .is_err()
+    );
+    assert!(minicbor::decode::<Kitchen>(&kitchen_bytes(&timers)).is_err());
+}
+
+#[test]
+fn an_empty_kitchen_is_refused_on_read() {
+    assert!(minicbor::decode::<Kitchen>(&kitchen_bytes(&[])).is_err());
+}
+
+#[test]
+fn a_step_past_the_recipes_steps_is_refused_both_ways() {
+    let last = STEPS_MAX as u8 - 1;
+    let timer = |step| Timer {
+        step,
+        ..running(1, 0, 5)
+    };
+    assert!(minicbor::to_vec(timer(last)).is_ok());
+    assert!(minicbor::to_vec(timer(last + 1)).is_err());
+    let mut bytes = minicbor::to_vec(timer(last)).unwrap();
+    let at = bytes.iter().position(|&b| b == last).unwrap();
+    bytes[at] = last + 1;
+    assert!(minicbor::decode::<Timer>(&bytes).is_err());
+}
+
+#[test]
+fn a_running_timer_ending_over_a_day_from_now_is_refused_both_ways() {
+    let now = 1_765_272_900;
+    let latest = now + i64::from(DURATION_MAX_S);
+    let written = |ends| {
+        let timers = [running(1, 0, ends)];
+        encode_into(&ToDevice::State(state(&timers)), &mut [0; 256]).is_ok()
+    };
+    assert!(written(latest));
+    assert!(!written(latest + 1));
+    // Read: the same bytes with the end moved one second on.
+    let bytes = state_bytes(&[running(1, 0, latest)]);
+    let from = minicbor::to_vec(UtcSeconds(latest)).unwrap();
+    let to = minicbor::to_vec(UtcSeconds(latest + 1)).unwrap();
+    let at = bytes.windows(from.len()).position(|w| w == from).unwrap();
+    let mut later = bytes.clone();
+    later[at..at + to.len()].copy_from_slice(&to);
+    assert!(decode::<ToDevice>(&bytes).is_ok());
+    assert!(decode::<ToDevice>(&later).is_err());
+}
+
+#[test]
+fn the_cook_widget_with_a_body_is_an_error() {
+    assert!(minicbor::decode::<Widget>(&[0x82, 0x04, 0x01]).is_err());
+}
