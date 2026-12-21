@@ -223,7 +223,7 @@ mod tests {
     }
 
     #[test]
-    fn a_finger_is_read_and_the_report_cleared() {
+    fn fingers_are_read_and_counted_and_the_report_cleared() {
         let mut bus = FakeBus::at(0x5d)
             .with(0x814E, &[0x81])
             .with(0x8150, &[0x34, 0x12, 0x78, 0x56]);
@@ -257,8 +257,10 @@ mod tests {
                 fingers: 2,
                 x: 1,
                 y: 2
-            })
+            }),
+            "two fingers"
         );
+        assert_eq!(bus.byte(0x814E), 0, "two fingers");
     }
 
     #[test]
