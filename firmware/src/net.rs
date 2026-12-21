@@ -59,7 +59,9 @@ pub fn quiet_idf() {
 /// The link thread's connect waits here until the radio is wanted and Wi-Fi is joined, and
 /// counts no attempt while it waits. That holds at boot too: the first join is the Wi-Fi
 /// thread's, and it counts its own failed joins, starts and sessions (`ota::attempt_failed`), so
-/// the add-on being out of reach still restarts the clock and grows the backoff.
+/// the add-on being out of reach still restarts the clock and grows the backoff. While the radio
+/// is off the out-of-reach clock is held (`ota::not_trying`), so a connect that was under way
+/// when it went off counts nothing.
 static RADIO: Radio = Radio::new();
 
 /// Asks for the radio and the link to go off (`false`) or come back (`true`). It returns at
@@ -306,7 +308,13 @@ fn serve(modem: Modem<'static>, wifi: &Wifi, ready: &Sender<Ready>) {
     let mut failures = 0;
     let mut failing = Streak::new(NOTE_EVERY);
     loop {
+        // The link is not trying while the radio is off, so none of it counts against the
+        // add-on's being out of reach; `trying` ends this once the radio is wanted again.
+        if !RADIO.wanted() {
+            ota::not_trying();
+        }
         let running = RADIO.start_when_wanted();
+        ota::trying();
         // SAFETY: this thread makes one session at a time, and the one before was dropped before
         // the next is made, on every path: `down` for a session, and for a start that fails the
         // `?` in `up`, whose `EspWifi` drop deinitialises the driver and drops its netifs before
@@ -316,7 +324,6 @@ fn serve(modem: Modem<'static>, wifi: &Wifi, ready: &Sender<Ready>) {
             Ok(Some(net)) => net,
             Ok(None) => {
                 // Turned off before or during the join, and the radio is stopped.
-                ota::not_trying();
                 continue;
             }
             Err(e) => {
@@ -363,9 +370,7 @@ fn serve(modem: Modem<'static>, wifi: &Wifi, ready: &Sender<Ready>) {
         RADIO.set_joined(false);
         down(net);
         match ended {
-            // The link is not trying while the radio is off, so none of it counts against the
-            // add-on's being out of reach.
-            None => ota::not_trying(),
+            None => {}
             Some(e) => {
                 failed(&mut failures, &mut failing, "session", &e);
                 RADIO.sleep_while_wanted(link::backoff(failures));

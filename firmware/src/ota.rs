@@ -69,6 +69,9 @@ pub fn take_facts_changed() -> bool {
 /// Seconds after boot, plus one, when attempts to reach the add-on began failing; 0 for none.
 static FAILING_SINCE: AtomicU32 = AtomicU32::new(0);
 
+/// Set while the radio is off by request: failed attempts then count for nothing.
+static NOT_TRYING: AtomicBool = AtomicBool::new(false);
+
 /// The reboots in a row without contact, kept in RTC memory that a software reset leaves
 /// alone and flash never sees. The top 24 bits are `RTC_MAGIC` and the low 8 the count; a
 /// power-on leaves anything there, so a word without the magic reads as 0. Only plain loads and
@@ -238,16 +241,27 @@ pub fn connected() {
 }
 
 /// The radio is off by request, so nothing is trying to reach the add-on: the time spent so does
-/// not count as the add-on being out of reach.
+/// not count as the add-on being out of reach. Until `trying`, an attempt that was already under
+/// way and fails late counts nothing either.
 pub fn not_trying() {
-    FAILING_SINCE.store(0, Ordering::Release);
+    NOT_TRYING.store(true, Ordering::SeqCst);
+    FAILING_SINCE.store(0, Ordering::SeqCst);
+}
+
+/// The radio is wanted again: attempts count from here.
+pub fn trying() {
+    NOT_TRYING.store(false, Ordering::SeqCst);
 }
 
 /// An attempt to reach the add-on failed (a Wi-Fi join, a connect or a lost link). Starts the
-/// clock if it is not running; time without attempts never counts.
+/// clock if it is not running; time without attempts, or with the radio off, never counts.
 pub fn attempt_failed() {
     let at = uptime().as_secs() as u32 + 1;
-    let _ = FAILING_SINCE.compare_exchange(0, at, Ordering::AcqRel, Ordering::Acquire);
+    let _ = FAILING_SINCE.compare_exchange(0, at, Ordering::SeqCst, Ordering::SeqCst);
+    // `not_trying` may have run between the start and here; it sets the flag before it clears.
+    if NOT_TRYING.load(Ordering::SeqCst) {
+        FAILING_SINCE.store(0, Ordering::SeqCst);
+    }
 }
 
 /// Whether the running slot awaits confirmation, as the bootloader has it.
