@@ -1,12 +1,11 @@
 //! What the cooking picker says: today's plan, the categories, the recipe lists and their pages.
 //! No drawing.
 
-use std::fmt;
-
 use localepack::Strings;
 use protocol::cooking::{CATEGORIES_MAX, Cookbook, Day, Entry, PLANNED_DAYS, PLANNED_MAX, Planned};
 use protocol::{TimeZone, UtcSeconds};
 
+use crate::calendar::More;
 use crate::days;
 use crate::strings::{Key, text};
 
@@ -79,10 +78,13 @@ pub fn view<'a>(
     let mut top = room.top;
     if scope == Scope::Home {
         if let Some(plan) = &plan {
-            top += room.label + room.row * plan.meals().count() as u16;
-            top += plan.more.map_or(0, |_| room.label) + room.gap;
+            let rows = room.row.saturating_mul(plan.meals().count() as u16);
+            let more = plan.more.map_or(0, |_| room.label);
+            top = [room.label, rows, more, room.gap]
+                .into_iter()
+                .fold(top, u16::saturating_add);
         }
-        top += room.label;
+        top = top.saturating_add(room.label);
     }
     // A category's list has no "+N more": the recipes left out may be in any of them.
     let total = if browsing_categories {
@@ -119,24 +121,33 @@ pub fn view<'a>(
     })
 }
 
-/// When the view next changes by itself, after `now`: the next local midnight, which moves
-/// today's plan a day on; the day a cookbook dated ahead becomes today's; and going stale.
-/// `None` without a cookbook.
+/// When the view next changes by itself, after `now`: the local midnight that moves the plan to a
+/// day whose plan differs from today's (or that has one), as the plan covers only the cookbook's
+/// own two days; for a cookbook dated ahead, the midnight that makes it current. `None` without a
+/// cookbook, or when no later midnight changes the view. It may name a time at which the view
+/// turns out the same, but never one later than a change.
 pub fn changes_at(
     book: Option<&Cookbook<'_>>,
     zone: &TimeZone,
     now: UtcSeconds,
 ) -> Option<UtcSeconds> {
     let book = book?;
-    let mut at = zone.next_day_start(now);
-    let stale = days::stale_at(book.date, zone);
-    if now < stale {
-        at = at.min(stale);
+    let today = days::today_index(book.date, zone, now);
+    let start = |day: i64| zone.day_start(book.date.saturating_add(day));
+    if today < 0 {
+        return Some(start(0));
     }
-    if days::today_index(book.date, zone, now) < 0 {
-        at = at.min(zone.day_start(book.date));
-    }
-    Some(at)
+    (today + 1..=PLANNED_DAYS as i64)
+        .find(|&day| plans(book, day - 1) || plans(book, day))
+        .map(start)
+}
+
+/// The cookbook's day `day` (0 is its date) has a plan to show.
+fn plans(book: &Cookbook<'_>, day: i64) -> bool {
+    usize::try_from(day)
+        .ok()
+        .and_then(|day| book.planned.iter().nth(day))
+        .is_some_and(|day| !day.meals.is_empty() || day.more > 0)
 }
 
 /// The cookbook covers today: a plan can be shown. When it does not, a fresh cookbook is wanted.
@@ -151,9 +162,10 @@ pub struct View<'a> {
     pub title: &'a str,
     /// The cookbook may be missing recipes: the page shows `cloud-off`.
     pub partial: bool,
-    /// Today's plan, on the first page, when there is one.
+    /// Today's plan, on every page of Home, so a page turn changes only the list; `None` when
+    /// there is none.
     pub plan: Option<Plan<'a>>,
-    /// The label over the list, on the first page.
+    /// The label over the list, on every page of Home.
     pub browse: Option<&'a str>,
     /// Where the list's first row starts, in px.
     pub top: u16,
@@ -248,7 +260,7 @@ pub enum Row<'a> {
 #[derive(Clone, Copy, Debug)]
 pub struct Plan<'a> {
     pub label: &'a str,
-    /// How many rows are listed: at most [`PLAN_ROWS`].
+    /// The listed meals, at most [`PLAN_ROWS`], the rest empty.
     meals: [Option<Planned<'a>>; PLAN_ROWS],
     /// The meals not listed: those past the rows and those the cookbook left out.
     pub more: Option<More<'a>>,
@@ -258,26 +270,6 @@ impl<'a> Plan<'a> {
     /// The listed meals, in the order planned.
     pub fn meals(&self) -> impl Iterator<Item = Planned<'a>> + '_ {
         self.meals.iter().flatten().copied()
-    }
-}
-
-/// How many items a list leaves out, written through [`Display`](fmt::Display) with the pack's
-/// pattern: each `{}` is replaced by the number. A pattern with no `{}` is written as it is.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct More<'a> {
-    pattern: &'a str,
-    pub count: usize,
-}
-
-impl fmt::Display for More<'_> {
-    fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
-        for (i, part) in self.pattern.split("{}").enumerate() {
-            if i > 0 {
-                write!(out, "{}", self.count)?;
-            }
-            out.write_str(part)?;
-        }
-        Ok(())
     }
 }
 
@@ -292,6 +284,7 @@ fn plan<'a>(
         .ok()
         .filter(|i| *i < PLANNED_DAYS)
         .and_then(|i| book.planned.iter().nth(i))?;
+    debug_assert!(day.meals.len() <= PLANNED_MAX);
     let mut meals = [None; PLAN_ROWS];
     let mut listed = 0;
     for (slot, meal) in meals.iter_mut().zip(day.meals.iter()) {
@@ -299,7 +292,6 @@ fn plan<'a>(
         listed += 1;
     }
     let left = day.meals.len() - listed + usize::from(day.more);
-    debug_assert!(day.meals.len() <= PLANNED_MAX);
     if listed == 0 && left == 0 {
         return None;
     }

@@ -182,7 +182,7 @@ fn no_cookbook_or_a_category_it_does_not_list_gives_no_view() {
 fn the_plan_is_the_day_the_house_clock_is_on_and_goes_when_the_cookbook_is_two_days_old() {
     let parts = Parts::new(4, 0).plan(0, 2, 0).plan(1, 1, 0);
     let book = parts.book(false, 0, 0);
-    // (days after the cookbook's date, the plan shown, whether it covers today)
+    // (days after the cookbook's date, the plan shown)
     let table: [(i64, Option<Vec<&str>>); 5] = [
         (-1, None),
         (0, Some(vec!["Porridge", "Soup"])),
@@ -334,18 +334,18 @@ fn all_recipes_ends_in_the_more_row_and_a_partial_cookbook_says_so() {
 
 #[test]
 fn a_list_over_a_page_has_a_pager_and_turns_forward_and_back_without_losing_a_row() {
-    // Room: 11 rows without a pager and 9 with, with the first label and no plan, as designed.
+    // From y 240 under BROWSE with no plan: 13 rows above the pager.
     let parts = Parts::new(RECIPES_MAX, CATEGORIES_MAX);
     let book = parts.book(false, 3, 0);
     let first = look(&book, noon(5), Scope::Home, 0);
-    // 32 categories, "All recipes", and no more row.
+    // 32 categories and "All recipes", and no more row.
     assert_eq!(first.top, 240);
-    assert_eq!(first.pages, 34usize.div_ceil(15));
+    assert_eq!(first.pages, 33usize.div_ceil(13));
     let mut seen = Vec::new();
     for page in 0..first.pages {
         let v = look(&book, noon(5), Scope::Home, page);
         assert_eq!(v.page, page);
-        assert!(v.rows().count() <= 15);
+        assert!(v.rows().count() <= 13);
         seen.extend(texts(&v));
     }
     assert_eq!(seen.len(), 33);
@@ -402,15 +402,51 @@ fn a_page_is_given_at_least_a_row_whatever_the_room() {
 }
 
 #[test]
-fn it_changes_at_midnight_when_the_cookbook_goes_stale_or_when_a_dated_ahead_one_comes_due() {
-    let parts = Parts::new(1, 0);
-    let book = parts.book(false, 0, 0);
+fn it_wakes_only_for_a_midnight_that_changes_the_page_or_brings_a_dated_ahead_cookbook_due() {
     let midnight = |days: i64| UtcSeconds((i64::from(DATE.0) + days) * 86_400);
     assert_eq!(changes_at(None, &UTC, noon(0)), None);
-    assert_eq!(changes_at(Some(&book), &UTC, noon(0)), Some(midnight(1)));
-    assert_eq!(changes_at(Some(&book), &UTC, noon(1)), Some(midnight(2)));
-    assert_eq!(changes_at(Some(&book), &UTC, noon(-3)), Some(midnight(-2)));
-    assert_eq!(changes_at(Some(&book), &UTC, noon(-1)), Some(midnight(0)));
+    // (meals today, meals tomorrow, now in days, the wake in days)
+    let table = [
+        (1, 0, 0, Some(1)),
+        (1, 0, 1, None),
+        (0, 1, 0, Some(1)),
+        (0, 1, 1, Some(2)),
+        (1, 1, 2, None),
+        (1, 1, 30, None),
+        (0, 0, 0, None),
+        (0, 0, 1, None),
+        // A cookbook dated ahead wakes the page when it comes due, whatever it plans.
+        (1, 0, -3, Some(0)),
+        (0, 0, -1, Some(0)),
+    ];
+    for (today, tomorrow, now, wake) in table {
+        let mut parts = Parts::new(1, 0);
+        if today > 0 {
+            parts = parts.plan(0, today, 0);
+        }
+        if tomorrow > 0 {
+            parts = parts.plan(1, tomorrow, 0);
+        }
+        let book = parts.book(false, 0, 0);
+        assert_eq!(
+            changes_at(Some(&book), &UTC, noon(now)),
+            wake.map(midnight),
+            "{today} and {tomorrow} meals, day {now}"
+        );
+    }
+}
+
+#[test]
+fn a_page_turn_keeps_the_plan_and_where_the_list_starts() {
+    let parts = Parts::new(RECIPES_MAX, CATEGORIES_MAX).plan(0, 4, 0);
+    let book = parts.book(false, 0, 0);
+    let first = look(&book, noon(0), Scope::Home, 0);
+    assert!(first.pages > 1);
+    for page in 1..first.pages {
+        let v = look(&book, noon(0), Scope::Home, page);
+        assert_eq!(plan_texts(&v), plan_texts(&first));
+        assert_eq!((v.top, v.browse), (first.top, first.browse));
+    }
 }
 
 #[test]
