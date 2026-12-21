@@ -323,6 +323,10 @@ fn the_release_is_on_the_real_table_and_nothing_stays_under_driven() {
     assert!(r.m.under_driven() > 0);
     r.steps(None);
     assert_eq!((r.said().as_str(), r.m.under_driven()), (TAP, 0));
+    // Another control tapped after that one settled: the same sequence, and the panel as it began.
+    r.run(&[(1500, BY_B), (1800, Lift)]);
+    assert_eq!(r.said(), format!("{TAP} B:Du real B:load B:Du B:load fast"));
+    assert_eq!((r.m.under_driven(), r.m.panel.hash()), (0, r.began));
 }
 
 #[test]
@@ -453,7 +457,10 @@ fn a_new_control_waits_for_an_overlapping_stale_one_still_on_the_panel() {
     r.run(&[(400, Touch(250, 340)), (900, Lift)]);
     let said = r.said();
     let (c_release, d_press) = (said.find("C:Du"), said.find("D:Du"));
-    assert!(c_release < d_press && d_press.is_some(), "{said}");
+    assert!(
+        matches!((c_release, d_press), (Some(c), Some(d)) if c < d),
+        "{said}"
+    );
     assert!(r.is_as_expected() && r.s.settled());
 }
 
@@ -824,7 +831,7 @@ type Settled = (usize, &'static [Waveform]);
 fn queued_updates_merge_by_what_they_meet_and_how_they_end() {
     // Each case queues its updates in order, settles, and counts the loads and lists the shows
     // of the areas that are not a control's.
-    let cases: [(&str, &[Queued], Settled); 8] = [
+    let cases: [(&str, &[Queued], Settled); 10] = [
         (
             "a grey change that spans an earlier DU one",
             &[(SPANNING, false, Some(DU)), (GREY_OUT, false, Some(GC16))],
@@ -869,22 +876,20 @@ fn queued_updates_merge_by_what_they_meet_and_how_they_end() {
             &[(SPANNING, false, None), (BESIDE, true, None)],
             (1, &[DU, GC16]),
         ),
+        (
+            "a clear-ghost one that holds a later one keeps it",
+            &[(SPANNING, true, None), (BESIDE, false, None)],
+            (1, &[DU, GC16]),
+        ),
+        (
+            "a clear-ghost one replaced by a later one that holds it",
+            &[(BESIDE, true, None), (SPANNING, false, None)],
+            (1, &[DU, GC16]),
+        ),
     ];
     for (name, updates, (loads, shows)) in cases {
         run_queued(name, updates, (loads, shows));
     }
-    // A clear-ghost one that holds a later one keeps it.
-    run_queued(
-        "a clear-ghost one with a later one dropped into it",
-        &[(SPANNING, true, None), (BESIDE, false, None)],
-        (1, &[DU, GC16]),
-    );
-    // A clear-ghost one replaced by a later one that holds it.
-    run_queued(
-        "a clear-ghost one replaced by a later one",
-        &[(BESIDE, true, None), (SPANNING, false, None)],
-        (1, &[DU, GC16]),
-    );
 }
 
 fn run_queued(name: &str, updates: &[Queued], (loads, shows): (usize, &[Waveform])) {

@@ -894,6 +894,19 @@ mod tests {
             reduce(&[0, 8, 9, 127, 128, 246, 247, 255], 0, 0, &Zones::default()),
             [0, 0, 1, 7, 8, 14, 15, 15]
         );
+        for v in 0..=255u8 {
+            let level = reduce(&[v], 0, 0, &Zones::default())[0];
+            assert!(
+                (level as i32 * 17 - v as i32).abs() <= 8,
+                "grey {v} became {level}"
+            );
+        }
+        // The sixteen exact levels pass through a picture zone unchanged.
+        for n in 0..16u8 {
+            for y in 0..4 {
+                assert_eq!(reduce(&[n * 17; 8], 0, y, &pictures(&[PICTURE])), [n; 8]);
+            }
+        }
     }
 
     #[test]

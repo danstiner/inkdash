@@ -647,6 +647,8 @@ mod tests {
             (u.area, u.waveform),
             (Rect::new(32, 11, 4, 1), Waveform::Du)
         );
+        // Equal pixels over all four rows change nothing.
+        assert_eq!(diff(&E1003, AREA, &old, &old), None);
     }
 
     /// Compares two rows given one level a byte.

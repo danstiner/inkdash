@@ -165,7 +165,15 @@ fn a_rect_lands_on_its_pixels() -> Result<(), String> {
 
 fn a_grey_between_levels_is_flat_until_a_picture_zone_dithers_it() -> Result<(), String> {
     let (surface, _scene) = scene();
-    let flat = page(&surface, &Zones::default()).crop(SQUARE);
+    let plain = page(&surface, &Zones::default());
+    // The ramp's sixteen columns are the sixteen exact levels.
+    for n in 0..16u16 {
+        let column = plain.crop(Rect::new(RAMP.x + 24 * n, RAMP.y, 24, RAMP.h));
+        if column.grey.iter().any(|&g| g != 17 * n as u8) {
+            return Err(format!("column {n}"));
+        }
+    }
+    let flat = plain.crop(SQUARE);
     eq(flat.grey.iter().all(|&g| g == 6 * 17), true)?;
     let dithered = page(
         &surface,

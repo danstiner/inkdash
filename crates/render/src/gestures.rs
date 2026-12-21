@@ -246,7 +246,13 @@ mod tests {
             let events = drag(&mut g, from, to);
             assert_eq!(events.last(), Some(&last), "{from:?} to {to:?}");
             // A drag past the slop never taps.
-            assert!(!events.iter().any(|e| matches!(e, Event::Tap(_))));
+            assert!(
+                !events.iter().any(|e| matches!(e, Event::Tap(_))),
+                "{from:?} to {to:?}"
+            );
+            if matches!(last, Event::Swipe(_)) {
+                assert_eq!(events[1], Event::Strayed, "{from:?} to {to:?}");
+            }
         }
     }
 }
