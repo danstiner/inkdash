@@ -20,7 +20,7 @@ fn img(grey: &[u8]) -> Image {
 const A: [u8; 6] = [0, 17, 34, 51, 68, 255];
 
 #[test]
-fn a_changed_pixel_is_counted_and_located() {
+fn compare_matches_equal_images_and_counts_and_locates_changed_pixels() {
     assert_eq!(compare(&img(&A), &img(&A)), Ok(()));
     let mut b = A;
     b[5] = 0;
@@ -120,8 +120,11 @@ fn an_image_of_a_frame() {
 }
 
 #[test]
-fn update_repairs_a_golden_that_cannot_be_read() {
+fn update_creates_a_missing_golden_and_repairs_an_unreadable_one() {
     let d = dir("repair");
+    let new = d.join("new/g.png");
+    check(&img(&A), &new, &d.join("out"), Mode::Update).unwrap();
+    assert_eq!(read_png(&new).unwrap(), img(&A));
     std::fs::write(d.join("g.png"), b"not a png").unwrap();
     check(&img(&A), &d.join("g.png"), &d.join("out"), Mode::Update).unwrap();
     assert_eq!(read_png(&d.join("g.png")).unwrap(), img(&A));
