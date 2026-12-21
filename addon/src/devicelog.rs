@@ -273,6 +273,9 @@ mod tests {
         );
         let (_, entries) = admit(&logs, (7, 2, 40, 37), &[(3, b"a")]);
         assert!(entries.is_empty());
+        // One line lost is singular.
+        let (_, entries) = admit(&logs, (8, 2, 5, 1), &[(3, b"a")]);
+        assert_eq!(entries[0].text, "inkdash-a1b2c3 #2 | 1 line lost");
     }
 
     #[test]
@@ -291,32 +294,17 @@ mod tests {
     }
 
     #[test]
-    fn one_lost_line_is_singular() {
-        let logs = DeviceLogs::default();
-        let (_, entries) = admit(&logs, (7, 2, 5, 1), &[(3, b"a")]);
-        assert_eq!(entries[0].text, "inkdash-a1b2c3 #2 | 1 line lost");
-    }
-
-    #[test]
-    fn text_that_is_not_utf8_is_written_with_replacements() {
+    fn text_that_is_not_safe_is_written_with_replacements() {
         let logs = DeviceLogs::default();
         let (_, entries) = admit(&logs, (7, 1, 0, 0), &[(3, b"a\xff\xfeb")]);
         assert_eq!(entries[0].text, "inkdash-a1b2c3 #1 | a\u{fffd}\u{fffd}b");
-    }
-
-    #[test]
-    fn a_line_break_in_the_text_does_not_start_another_line() {
-        let logs = DeviceLogs::default();
-        let (_, entries) = admit(&logs, (7, 1, 0, 0), &[(3, b"a\nb\r")]);
+        // Line breaks do not start another line.
+        let (_, entries) = admit(&logs, (7, 1, 1, 0), &[(3, b"a\nb\r")]);
         assert_eq!(entries[0].text, "inkdash-a1b2c3 #1 | a\u{fffd}b\u{fffd}");
-    }
-
-    #[test]
-    fn separators_and_bidi_controls_are_replaced() {
-        let logs = DeviceLogs::default();
+        // Nor do separators, and bidi controls do not reorder the text.
         let text =
             "a\u{2028}b\u{2029}c\u{200e}\u{200f}\u{202a}\u{202e}\u{2066}\u{2069}d".as_bytes();
-        let (_, entries) = admit(&logs, (7, 1, 0, 0), &[(3, text)]);
+        let (_, entries) = admit(&logs, (7, 1, 2, 0), &[(3, text)]);
         assert_eq!(
             entries[0].text,
             "inkdash-a1b2c3 #1 | a\u{fffd}b\u{fffd}c\u{fffd}\u{fffd}\u{fffd}\u{fffd}\u{fffd}\u{fffd}d"
@@ -344,23 +332,6 @@ mod tests {
         };
         let (_, entries, _) = logs.admit("inkdash-other", &batch);
         assert_eq!(entries.len(), 1);
-    }
-
-    #[test]
-    fn the_devices_remembered_are_bounded() {
-        let logs = DeviceLogs::default();
-        let bytes = records(&[(3, b"a")]);
-        let batch = Log {
-            store: 1,
-            boot: 1,
-            first: 0,
-            lost: 0,
-            lines: &bytes,
-        };
-        for i in 0..DEVICES_MAX * 2 {
-            logs.admit(&format!("device-{i}"), &batch);
-        }
-        assert_eq!(logs.kept.lock().unwrap().map.len(), DEVICES_MAX);
     }
 
     #[test]

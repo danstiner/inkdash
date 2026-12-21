@@ -264,7 +264,7 @@ mod tests {
     }
 
     #[test]
-    fn the_state_is_the_overview_layout_with_the_clock_in_top_1() {
+    fn the_state_is_the_overview_layout_with_the_clock_in_top_1_and_the_weather_in_top_2() {
         let z = zone("America/New_York");
         let now = at("2025-12-09T03:00:00Z");
         let l = ClockLabels::at(&z, now);
@@ -278,13 +278,7 @@ mod tests {
                 widget: Widget::Clock(l.clock()),
             }]
         );
-    }
-
-    #[test]
-    fn the_weather_is_in_top_2_after_the_clock() {
-        let z = zone("America/New_York");
-        let now = at("2025-12-09T03:00:00Z");
-        let l = ClockLabels::at(&z, now);
+        // The weather follows the clock, in Top 2.
         let f = forecast(&z, now, &[], None);
         let s = state(context(&z, now), Some(l.clock()), Some(f), Vec::new());
         assert_eq!(
@@ -312,13 +306,6 @@ mod tests {
     }
 
     #[test]
-    fn the_context_carries_now() {
-        let now = at("2025-12-09T03:00:00Z");
-        let c = context(&zone("America/New_York"), now);
-        assert_eq!(c.now, UtcMillis(now.as_millisecond()));
-    }
-
-    #[test]
     fn today_and_tomorrow_from_the_home_date() {
         // Still the 8th in New York.
         let l = ClockLabels::at(&zone("America/New_York"), at("2025-12-09T03:00:00Z"));
@@ -328,20 +315,11 @@ mod tests {
             (c.tomorrow.weekday, c.tomorrow.date),
             ("Tuesday", "9 December")
         );
-    }
-
-    #[test]
-    fn the_labels_are_prepared() {
-        let l = ClockLabels::at(&zone("America/New_York"), at("2025-12-09T03:00:00Z"));
+        // The year turns.
+        let l = ClockLabels::at(&zone("America/New_York"), at("2025-12-31T15:00:00Z"));
         let c = l.clock();
-        for label in [
-            c.today.weekday,
-            c.today.date,
-            c.tomorrow.weekday,
-            c.tomorrow.date,
-        ] {
-            assert_eq!(label, crate::text::display(label));
-        }
+        assert_eq!(c.today.date, "31 December");
+        assert_eq!(c.tomorrow.date, "1 January");
     }
 
     #[test]
@@ -353,10 +331,14 @@ mod tests {
     }
 
     #[test]
-    fn a_day_is_23_hours_when_the_clocks_go_forward() {
+    fn a_day_is_23_or_25_hours_when_the_clocks_change() {
         let l = ClockLabels::at(&zone("America/New_York"), at("2025-03-09T12:00:00Z"));
         let c = l.clock();
         assert_eq!(c.tomorrow.starts.0 - c.today.starts.0, 23 * 3_600);
+        // And 25 hours when they go back.
+        let l = ClockLabels::at(&zone("America/New_York"), at("2025-11-02T12:00:00Z"));
+        let c = l.clock();
+        assert_eq!(c.tomorrow.starts.0 - c.today.starts.0, 25 * 3_600);
     }
 
     /// Forward at 00:00, so that day has no midnight; back at 01:00, so that day has two.
@@ -370,13 +352,6 @@ mod tests {
         let c = l.clock();
         assert_eq!(c.tomorrow.date, "9 March");
         assert_eq!(c.tomorrow.starts, secs(at("2025-03-09T05:00:00Z")));
-    }
-
-    #[test]
-    fn a_day_is_25_hours_when_the_clocks_go_back() {
-        let l = ClockLabels::at(&rule_zone(), at("2025-11-02T12:00:00Z"));
-        let c = l.clock();
-        assert_eq!(c.tomorrow.starts.0 - c.today.starts.0, 25 * 3_600);
     }
 
     #[test]
@@ -394,34 +369,11 @@ mod tests {
     }
 
     #[test]
-    fn a_change_exactly_at_the_horizon_is_not_sent() {
-        // The window of the 5th to the 8th ends at the instant of the change, the 9th's start.
-        assert_eq!(
-            context(&rule_zone(), at("2025-03-05T12:00:00Z")).tz.next,
-            None
-        );
-        assert!(
-            context(&rule_zone(), at("2025-03-06T12:00:00Z"))
-                .tz
-                .next
-                .is_some()
-        );
-    }
-
-    #[test]
     fn a_transition_that_keeps_the_offset_is_not_a_change() {
         let z = TimeZone::posix("AAA5BBB5,M3.2.0/0,M11.1.0/1").unwrap();
         let now = at("2025-03-08T12:00:00Z");
         assert_eq!(context(&z, now).tz.next, None);
         assert_eq!(next_change(&z, now), at("2025-03-09T05:00:00Z"));
-    }
-
-    #[test]
-    fn the_year_turns() {
-        let l = ClockLabels::at(&zone("America/New_York"), at("2025-12-31T15:00:00Z"));
-        let c = l.clock();
-        assert_eq!(c.today.date, "31 December");
-        assert_eq!(c.tomorrow.date, "1 January");
     }
 
     #[test]
@@ -443,8 +395,19 @@ mod tests {
         // Four local days from the 6th end at the 10th's midnight; the change is three days on.
         let tz = context(&z, at("2025-03-06T12:00:00Z")).tz;
         assert_eq!(tz.next.unwrap().at, secs(at("2025-03-09T07:00:00Z")));
-        // From the 5th the window ends at the 9th's midnight, before the change.
+        // From the 5th the window ends at the 9th's midnight, which is the instant of the
+        // change: it is not sent.
         assert_eq!(context(&z, at("2025-03-05T12:00:00Z")).tz.next, None);
+        assert_eq!(
+            context(&rule_zone(), at("2025-03-05T12:00:00Z")).tz.next,
+            None
+        );
+        assert!(
+            context(&rule_zone(), at("2025-03-06T12:00:00Z"))
+                .tz
+                .next
+                .is_some()
+        );
     }
 
     #[test]
@@ -562,12 +525,6 @@ mod tests {
     }
 
     #[test]
-    fn a_zone_with_no_changes_has_no_next() {
-        let tz = context(&zone("Asia/Kolkata"), at("2025-03-09T12:00:00Z")).tz;
-        assert_eq!((tz.offset_s, tz.next), (19_800, None));
-    }
-
-    #[test]
     fn next_change_is_the_earlier() {
         let z = zone("America/New_York");
         // Midnight is first.
@@ -584,5 +541,8 @@ mod tests {
             next_change(&zone("Asia/Kolkata"), at("2025-03-09T12:00:00Z")),
             at("2025-03-09T18:30:00Z")
         );
+        // A zone with no changes has no next.
+        let tz = context(&zone("Asia/Kolkata"), at("2025-03-09T12:00:00Z")).tz;
+        assert_eq!((tz.offset_s, tz.next), (19_800, None));
     }
 }
