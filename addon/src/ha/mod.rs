@@ -3,6 +3,7 @@
 pub mod calendar;
 pub mod call;
 pub mod forecast;
+pub mod mealie;
 pub mod session;
 pub mod states;
 
