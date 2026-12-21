@@ -151,15 +151,33 @@ fn the_load_is_the_frames_bytes() {
         d.load(area(8, 0, 400, 50), &words, || between += 1)
             .unwrap();
         assert_eq!(fake.pixel_bytes(), bytes, "mirror {mirror}");
-        assert_eq!(fake.pixel_writes(), [4092, 4092, 1816]);
-        // The caller's turn comes after every chunk.
+        assert_eq!(fake.pixel_writes(), [4092, 4092, 1816], "mirror {mirror}");
+        // The caller's turn comes after every chunk, and all chunks share one frame.
         assert_eq!(between, 3, "mirror {mirror}");
+        assert_eq!(fake.pixel_frames(), 1, "mirror {mirror}");
         // A mirrored panel is sent the mirrored x, to load and to show.
         let x = if mirror { 1872 - 8 - 400 } else { 8 };
         assert_eq!(fake.pairs()[2], (0, x), "mirror {mirror}");
         fake.clear_events();
         d.start(area(8, 0, 400, 50), Mode::Du).unwrap();
         assert_eq!(fake.pairs()[1], (0, x), "mirror {mirror}");
+
+        // Several rows, with chunk edges inside rows, land at their mirrored places.
+        let fake = Fake::new();
+        let mut d = ready_driver(&fake).mirror_x(mirror);
+        let px = levels(400 * 100);
+        d.load(area(8, 3, 400, 100), &pack(&px, 400, mirror), || {})
+            .unwrap();
+        let memory = fake.memory();
+        for (i, level) in px.iter().enumerate() {
+            let (row, col) = (i / 400, 8 + i % 400);
+            let col = if mirror { 1872 - 1 - col } else { col };
+            assert_eq!(
+                memory[(3 + row) * 1872 + col],
+                *level,
+                "mirror {mirror} pixel {i}"
+            );
+        }
     }
     // The words a mirrored frame keeps for levels 0 to 7 at x 16 to 23, as render's
     // `a_frame_is_packed_as_the_controller_takes_it` has them.
