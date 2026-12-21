@@ -19,18 +19,22 @@ use esp_idf_svc::hal::task::block_on;
 use esp_idf_svc::sys::{self, EspError};
 use esp_idf_svc::timer::{EspAsyncTimer, EspTaskTimerService};
 use gt911::Gt911;
-use link::{NOTE_EVERY, Note, Streak};
+use link::{NOTE_EVERY, Note, Outbox, Refused, Streak};
+use protocol::{Act, Acted};
 use render::{Mailbox, Queue};
 use sht4x::schedule::{Schedule, Step};
 
 use crate::gauge::{self, Monitor};
-use crate::live::Update;
+use crate::live::{Bulk, Update};
 use crate::touch::{Stamped, Stats, Touch};
+use crate::waking::Event;
 
 /// Above Wi-Fi's 23: a late touch is felt, and Wi-Fi tolerates a few milliseconds. The task
 /// sleeps on the touch interrupt, when there is one, and runs a few short I2C transfers per wake.
 const PRIORITY: u32 = 24;
 const _: () = assert!(PRIORITY < sys::configMAX_PRIORITIES);
+/// The add-on's answers to the UI's actions wait here, as many as there are pendings.
+const ACTED: usize = 8;
 /// 128 holds 1.28 s of reports at one per 10 ms; past that the oldest are dropped and counted.
 pub const QUEUE: usize = 128;
 const ERROR_EVERY: Duration = Duration::from_secs(1);
@@ -52,6 +56,15 @@ struct Shared {
     reports: Queue<Stamped>,
     /// What the link thread last posted, for the UI loop.
     mail: Mailbox<Update>,
+    /// The add-on's answers, oldest first.
+    acted: Queue<Acted>,
+    /// What the link thread last posted as a bulk message, for the UI loop.
+    bulk: Mailbox<Bulk>,
+    /// The `Act`s the UI has put, for the link to write.
+    outbox: Outbox,
+    /// Ends the link's read when an `Act` is put; none if the system could not make one, and
+    /// then an `Act` leaves with the read's timeout.
+    event: Option<Arc<Event>>,
     /// Whether the dashboard says the add-on is out of reach. Beside the mailbox because a post
     /// must carry a whole `Update`, which the watcher has not got.
     offline: AtomicBool,
@@ -87,6 +100,34 @@ impl Waker {
 }
 
 impl Waker {
+    /// Where the UI's `Act`s wait for the link.
+    pub fn outbox(&self) -> Outbox {
+        self.shared.outbox.clone()
+    }
+
+    /// The event the link's read also waits on.
+    pub fn event(&self) -> Option<Arc<Event>> {
+        self.shared.event.clone()
+    }
+
+    /// Queues the add-on's answer for the UI loop and wakes it. The oldest goes when eight wait.
+    pub fn acted(&self, acted: Acted) {
+        if self.shared.acted.push(acted).is_some() {
+            log::warn!("an answer from the add-on was dropped: the UI has not taken eight");
+        }
+        self.shared.reports.wake();
+    }
+
+    /// Copies a bulk message into the mailbox, replacing one the UI has not taken, and wakes
+    /// the UI loop.
+    pub fn post_bulk(&self, frame: &[u8]) {
+        self.shared.bulk.post(|bulk| {
+            bulk.bytes.clear();
+            bulk.bytes.extend_from_slice(frame);
+        });
+        self.shared.reports.wake();
+    }
+
     /// Says whether the add-on is out of reach, and wakes the UI loop if that changed.
     pub fn set_offline(&self, offline: bool) {
         if self.shared.offline.swap(offline, Ordering::AcqRel) != offline {
@@ -109,6 +150,33 @@ impl Waker {
     }
 }
 
+/// The UI's way to the outbox: an `Act` put here is on the wire at once, not at the link's
+/// next pass.
+#[derive(Clone)]
+pub struct Actions {
+    outbox: Outbox,
+    event: Option<Arc<Event>>,
+}
+
+#[allow(dead_code, reason = "the cooking pages use it in a later change")]
+impl Actions {
+    /// Puts `act` in the outbox and wakes the link; it is never written after `expires`.
+    pub fn put(&self, act: Act, expires: Instant) -> Result<(), Refused> {
+        self.outbox.put(act, expires)?;
+        #[cfg(feature = "bench")]
+        crate::bench_boot::tapped();
+        if let Some(event) = &self.event {
+            event.signal();
+        }
+        Ok(())
+    }
+
+    /// Takes back an `Act` that has not been written; see `Outbox::cancel`.
+    pub fn cancel(&self, seq: u16) -> bool {
+        self.outbox.cancel(seq)
+    }
+}
+
 /// The I/O thread's end of the report queue and the shared state: it sends reports and readings.
 pub struct Worker {
     shared: Arc<Shared>,
@@ -125,6 +193,13 @@ pub fn pair() -> (Io, Worker) {
         wake: Notification::new(),
         reports: Queue::new(QUEUE),
         mail: Mailbox::new(Update::new()),
+        acted: Queue::new(ACTED),
+        bulk: Mailbox::new(Bulk::new()),
+        outbox: Outbox::new(),
+        event: Event::new()
+            .inspect_err(|e| log::error!("link wake: {e}; actions leave with the read timeout"))
+            .ok()
+            .map(Arc::new),
         offline: AtomicBool::new(false),
         updating: AtomicBool::new(false),
         stats: Stats::default(),
@@ -152,6 +227,27 @@ impl Io {
     /// Swaps the link's last post for `into`, if there is one the UI has not taken.
     pub fn take_update(&self, into: &mut Update) -> bool {
         self.shared.mail.take(into)
+    }
+
+    /// The UI's end of the outbox.
+    #[allow(dead_code, reason = "the cooking pages use it in a later change")]
+    pub fn actions(&self) -> Actions {
+        Actions {
+            outbox: self.shared.outbox.clone(),
+            event: self.shared.event.clone(),
+        }
+    }
+
+    /// The oldest answer the add-on gave to an action, if any.
+    #[allow(dead_code, reason = "the cooking pages use it in a later change")]
+    pub fn next_acted(&self) -> Option<Acted> {
+        self.shared.acted.pop()
+    }
+
+    /// Swaps the link's last bulk message for `into`, if there is one the UI has not taken.
+    #[allow(dead_code, reason = "the cooking pages use it in a later change")]
+    pub fn take_bulk(&self, into: &mut Bulk) -> bool {
+        self.shared.bulk.take(into)
     }
 
     /// Whether the add-on is out of reach, as the watcher last said.

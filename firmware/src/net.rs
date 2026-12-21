@@ -25,7 +25,8 @@ use link::{Change, Link, NOTE_EVERY, Note, Settings, Status, Streak, Timing, UiA
 use log::LevelFilter;
 
 use crate::io::Waker;
-use crate::live::STATE_BYTES;
+use crate::live::{BULK_BYTES, STATE_BYTES};
+use crate::waking::Waking;
 use crate::{clock, fonts, heap, kept_log, ota, update_boot};
 
 // Stacks are the measured high-water mark times 1.5, rounded up to 8 KB: the net thread used
@@ -273,7 +274,7 @@ fn hold(settings: &Settings, up_now: &AtomicBool, waker: &Waker, updates: impl l
             return Err(io::ErrorKind::NotConnected.into());
         }
         let began = Instant::now();
-        match link::plain(s, &timing) {
+        match link::plain(s, &timing).and_then(|tcp| Waking::new(tcp, waker.event())) {
             Ok(stream) => {
                 crate::ota::connected();
                 if let Some(n) = failing.recovered() {
@@ -338,8 +339,16 @@ fn hold(settings: &Settings, up_now: &AtomicBool, waker: &Waker, updates: impl l
                 return;
             }
             Change::Time | Change::Heard => return,
-            // The cooking pages take these in a later change.
-            Change::Acted(_) | Change::Bulk | Change::BulkRefused => return,
+            Change::Acted(acted) => {
+                waker.acted(acted);
+                return;
+            }
+            Change::Bulk => {
+                waker.post_bulk(link.bulk());
+                return;
+            }
+            // The link has said so already, and `Link::bulk` is empty.
+            Change::BulkRefused => return,
             Change::Status(_) | Change::State => {}
         }
         log::info!("link {change:?}");
@@ -370,7 +379,9 @@ fn hold(settings: &Settings, up_now: &AtomicBool, waker: &Waker, updates: impl l
         // the feed is to ride on the add-on's frames (`Mode::Riding`), so the log wakes nothing.
         link::Feed::new(kept_log::Source::default(), link::Mode::Eager),
         sink,
-        Link::new(STATE_BYTES),
+        Link::new(STATE_BYTES)
+            .with_bulk(BULK_BYTES)
+            .with_outbox(waker.outbox()),
     )
 }
 
