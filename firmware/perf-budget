@@ -32,9 +32,9 @@ device.page.controls.cold_us 1234917
 device.page.controls.warm_us 345964
 device.page.controls.turn_ms 1745
 
-device.page.calendar-page.cold_us 669218
-device.page.calendar-page.warm_us 262076
-device.page.calendar-page.turn_ms 1641
+device.page.calendar-page.cold_us 1125012
+device.page.calendar-page.warm_us 392484
+device.page.calendar-page.turn_ms 1952
 
 device.page.dashboard.cold_us 1521242
 device.page.dashboard.warm_us 446460
