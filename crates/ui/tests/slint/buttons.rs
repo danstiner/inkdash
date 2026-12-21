@@ -55,11 +55,8 @@ fn pressed_circle_as(name: &str, other: &str) -> Result<(), String> {
     )
 }
 
-pub fn pressed_circle() -> Result<(), String> {
-    pressed_circle_as("circle", "circle-on")
-}
-
-pub fn pressed_circle_on() -> Result<(), String> {
+pub fn pressed_circles() -> Result<(), String> {
+    pressed_circle_as("circle", "circle-on")?;
     pressed_circle_as("circle-on", "circle")
 }
 

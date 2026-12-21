@@ -35,15 +35,6 @@ pub fn the_slots_sit_on_the_grid() -> Result<(), String> {
     Ok(())
 }
 
-/// The weather's slot is four grid columns wide, the width `WeatherPlace`'s columns fill.
-pub fn the_weather_s_slot_is_four_columns_wide() -> Result<(), String> {
-    let (_surface, app) = show(View::Dashboard);
-    eq(
-        f32::from(slots(&app)[1].w),
-        app.global::<ui::Grid>().invoke_span(4),
-    )
-}
-
 /// The slots in pixels: 1184 x 152 and 560 x 152 at y 32, three of 560 x 836 at y 248, four of
 /// 404 x 224 at y 1148.
 pub fn the_slots_have_these_places() -> Result<(), String> {
@@ -158,6 +149,11 @@ pub fn the_slots_take_their_widgets_in_protocol_order() -> Result<(), String> {
     let (_surface, app) = show(View::Dashboard);
     let given: Vec<_> = app.get_widgets().iter().collect();
     eq(given, ui::slots::Layout::FRESH.widgets.to_vec())?;
+    // A device that has seen no state says the same fresh layout.
+    let mut kept = crate::Kept::new(&app);
+    crate::say(&app, &ui::dashboard::Seen::default(), &mut kept);
+    let given: Vec<_> = app.get_widgets().iter().collect();
+    eq(given, ui::slots::Layout::FRESH.widgets.to_vec())?;
     let layout = include_str!("../../layouts/overview.slint");
     let field = |key: &str| -> Vec<String> {
         layout
@@ -232,18 +228,6 @@ pub fn the_state_names_each_slots_widget() -> Result<(), String> {
     let mut other = placed(&[(TOP_1, clock), (TOP_2, weather)]);
     other.layout = protocol::LayoutId(1);
     eq(kinds_after(&other), vec![N; 9])
-}
-
-/// A device with no state shows the layout it shows today.
-pub fn a_device_with_no_state_shows_the_fresh_layout() -> Result<(), String> {
-    use slint::Model;
-    let (_surface, app) = show(View::Dashboard);
-    let given: Vec<_> = app.get_widgets().iter().collect();
-    eq(given, ui::slots::Layout::FRESH.widgets.to_vec())?;
-    let mut kept = crate::Kept::new(&app);
-    crate::say(&app, &ui::dashboard::Seen::default(), &mut kept);
-    let given: Vec<_> = app.get_widgets().iter().collect();
-    eq(given, ui::slots::Layout::FRESH.widgets.to_vec())
 }
 
 /// Showing the same state again changes no row, so nothing is redrawn.

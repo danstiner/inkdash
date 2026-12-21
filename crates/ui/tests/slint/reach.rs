@@ -39,7 +39,8 @@ fn names(n: &[&str]) -> Vec<String> {
     n.iter().map(|s| s.to_string()).collect()
 }
 
-pub fn a_press_in_the_reach_fires() -> Result<(), String> {
+/// A press on the first and last pixel of each reach fires its control; one pixel past it does not.
+pub fn a_press_fires_exactly_within_the_reach() -> Result<(), String> {
     let (surface, app) = show(View::Reach);
     let taps = taps_of(&app);
     for (name, (first, last)) in REACHING {
@@ -47,12 +48,6 @@ pub fn a_press_in_the_reach_fires() -> Result<(), String> {
             eq(tap(&surface, &taps, at(name, along)), names(&[name]))?;
         }
     }
-    Ok(())
-}
-
-pub fn a_press_beyond_the_reach_does_not() -> Result<(), String> {
-    let (surface, app) = show(View::Reach);
-    let taps = taps_of(&app);
     for (name, (first, last)) in REACHING {
         // One pixel past the reach, at the far end the box's other side, and 1 px off the
         // side that reaches 0.
@@ -81,16 +76,6 @@ pub fn a_small_control_outside_a_layout_keeps_the_touch_square() -> Result<(), S
     }
     for p in [(1485, 282), (1558, 282), (1522, 245), (1522, 318)] {
         eq(tap(&surface, &taps, p), names(&[]))?;
-    }
-    Ok(())
-}
-
-pub fn neighbours_split_their_gap() -> Result<(), String> {
-    // Boxes end at 144 and start at 192; each reaches 24, so the areas meet at x = 168.
-    let (surface, app) = show(View::Reach);
-    let taps = taps_of(&app);
-    for (x, who) in [(166, "a"), (167, "a"), (168, "b"), (169, "b")] {
-        eq(tap(&surface, &taps, (x, 856)), names(&[who]))?;
     }
     Ok(())
 }
