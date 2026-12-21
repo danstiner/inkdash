@@ -13,7 +13,6 @@ use std::time::Duration;
 use esp_idf_svc::hal::cpu::Core;
 use esp_idf_svc::hal::delay::FreeRtos;
 use esp_idf_svc::hal::peripherals::Peripherals;
-use esp_idf_svc::hal::reset;
 use esp_idf_svc::hal::task::thread::ThreadSpawnConfiguration;
 use link::Pulled;
 use link::bench_boot::{self as rules, Boot, CheckIn, Decision, Run, Why};
@@ -100,7 +99,7 @@ fn restart(why: Why) -> ! {
     log::info!("bench boot: {what}");
     fonts::settled();
     rtc::set_bench_words(why.words());
-    reset::restart()
+    crate::net::restart()
 }
 
 /// Uptime in milliseconds, plus one, of an event; 0 for none yet. (A 32-bit word: the chip has no

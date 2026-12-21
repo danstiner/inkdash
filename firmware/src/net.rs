@@ -8,6 +8,7 @@
 use std::cell::{Cell, RefCell};
 use std::io;
 use std::net::ToSocketAddrs;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Sender, channel};
 use std::time::{Duration, Instant};
 
@@ -61,6 +62,26 @@ pub fn quiet_idf() {
 /// thread's, and it counts its own failed joins, starts and sessions (`ota::attempt_failed`), so
 /// the add-on being out of reach still restarts the clock and grows the backoff.
 static RADIO: Radio = Radio::new();
+
+/// Set once the device is restarting; see [`restart`].
+static RESTARTING: AtomicBool = AtomicBool::new(false);
+
+/// Restarts the device. Every software restart goes through here: ESP-IDF's shutdown handlers
+/// stop Wi-Fi, and the Wi-Fi thread, told first, treats that as no drop, failure or retry.
+pub fn restart() -> ! {
+    RESTARTING.store(true, Ordering::SeqCst);
+    esp_idf_svc::hal::reset::restart()
+}
+
+/// Waits for the restart to land if one has begun; otherwise returns at once.
+fn wait_if_restarting() {
+    if RESTARTING.load(Ordering::SeqCst) {
+        log::debug!("wifi thread stops for the restart");
+        loop {
+            std::thread::park();
+        }
+    }
+}
 
 /// Asks for the radio and the link to go off (`false`) or come back (`true`). It returns at
 /// once; the Wi-Fi thread acts as soon as it runs, or in the time a join takes.
@@ -176,6 +197,7 @@ impl Net {
                     return true;
                 }
                 Err(e) => {
+                    wait_if_restarting();
                     failures += 1;
                     crate::ota::attempt_failed();
                     let wait = link::backoff(failures);
@@ -345,7 +367,9 @@ fn serve(modem: Modem<'static>, wifi: &Wifi, ready: &Sender<Ready>) {
         RADIO.set_joined(true);
         // How the session ended: `None` for the radio going off, an error otherwise.
         let ended = loop {
-            match net.wait_for_drop() {
+            let dropped = net.wait_for_drop();
+            wait_if_restarting();
+            match dropped {
                 Ok(Dropped::Network) => {}
                 Ok(Dropped::Radio) => break None,
                 Err(e) => break Some(e),
@@ -379,6 +403,7 @@ fn serve(modem: Modem<'static>, wifi: &Wifi, ready: &Sender<Ready>) {
 /// Counts a start or session that failed, as a failed attempt for the out-of-reach clock, and
 /// logs it, in full the first time and then summarised.
 fn failed(failures: &mut u32, failing: &mut Streak, what: &str, e: &EspError) {
+    wait_if_restarting();
     *failures += 1;
     ota::attempt_failed();
     match failing.failed(Instant::now()) {

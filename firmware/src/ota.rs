@@ -17,7 +17,6 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::Duration;
 
-use esp_idf_svc::hal::reset;
 use esp_idf_svc::ota::{EspOta, Slot, SlotState};
 use esp_idf_svc::partition::EspPartition;
 use esp_idf_svc::sys::{self, EspError};
@@ -318,7 +317,7 @@ pub fn watch(networked: bool, waker: Waker) -> std::io::Result<()> {
                                 show(wait(next, FIRST, MAX))
                             );
                         }
-                        reset::restart()
+                        crate::net::restart()
                     }
                 }
             }
@@ -374,7 +373,7 @@ pub fn fail(why: &str) {
                     log::error!("marking the slot invalid: {e}; resetting")
                 }
             }
-            reset::restart()
+            crate::net::restart()
         }
         Ok(false) => log::error!("{why}; nothing pending to roll back"),
         Err(e) => log::error!("{why}; slot state: {e:?}"),
@@ -455,7 +454,7 @@ impl link::Updates for Updates {
         // first frame is not drawn yet, is not a crash's.
         crate::fonts::settled();
         crate::rtc::request_update();
-        reset::restart()
+        crate::net::restart()
     }
 
     /// The `Outcome` has been flushed, or the flush failed and the add-on sees the link close.
@@ -479,7 +478,7 @@ impl link::Updates for Updates {
         // not.
         #[cfg(feature = "bench")]
         crate::bench_boot::pull_written();
-        reset::restart()
+        crate::net::restart()
     }
 }
 

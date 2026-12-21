@@ -12,7 +12,6 @@ use std::time::{Duration, Instant};
 use esp_idf_svc::hal::cpu::Core;
 use esp_idf_svc::hal::delay::FreeRtos;
 use esp_idf_svc::hal::peripherals::Peripherals;
-use esp_idf_svc::hal::reset;
 use esp_idf_svc::hal::task::thread::ThreadSpawnConfiguration;
 use esp_idf_svc::sys::EspError;
 use link::update_boot::{Decision, Seen, Why, decide};
@@ -87,7 +86,7 @@ pub fn run() -> anyhow::Result<()> {
         (Some(wifi), Some(addon)) => net::start(modem, wifi, addon, waker, net::Mode::Update)?,
         _ => {
             log::error!("update boot without the settings to reach the add-on; restarting");
-            reset::restart()
+            crate::net::restart()
         }
     }
     loop {
@@ -117,7 +116,7 @@ pub fn run() -> anyhow::Result<()> {
                         )
                     }
                 }
-                reset::restart()
+                crate::net::restart()
             }
         }
     }
