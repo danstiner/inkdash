@@ -169,7 +169,7 @@ fn messages_have_the_bytes_the_wire_pins() {
             &[0x82, 0, 0x80, 0x82, 0, 0x80],
         ])
     );
-    // Charging is `[0, []]`; discharging at 72 % is `[1, [72]]`.
+    // Charging is the code 101; discharging at 72 % is the number 72, and 5 % the single byte 5.
     let charging = Report {
         battery: Some(Battery::Charging),
         ..bare
@@ -178,10 +178,15 @@ fn messages_have_the_bytes_the_wire_pins() {
         battery: Some(Battery::Discharging { percent: 72 }),
         ..bare
     };
+    let low = Report {
+        battery: Some(Battery::Discharging { percent: 5 }),
+        ..bare
+    };
     for (report, battery) in [
-        (charging, &[0x82, 0, 0x80][..]),
-        // 72 does not fit in the byte of a small number, so it takes a second.
-        (discharging, &[0x82, 1, 0x81, 0x18, 0x48][..]),
+        (charging, &[0x18, 0x65][..]),
+        // 24 and over do not fit in the byte of a small number, so they take a second.
+        (discharging, &[0x18, 0x48][..]),
+        (low, &[0x05][..]),
     ] {
         let bytes = cat(&[
             &[0x84, 1, 0, 0, 0x86, 1, 1],
@@ -827,25 +832,6 @@ fn a_report_with_a_battery_reads_in_the_add_on_before_it() {
     }
 }
 
-#[test]
-fn a_battery_with_more_items_than_this_build_knows_still_reads() {
-    let bytes = envelope(0, |e| {
-        e.array(6).unwrap();
-        e.encode(AppSlot::Ota1).unwrap();
-        e.encode(SlotState::Pending).unwrap();
-        e.encode(id(1)).unwrap();
-        e.encode(report().locale).unwrap();
-        e.encode(report().using).unwrap();
-        // Discharging at 72 % with a second item from a later build.
-        e.array(2).unwrap().u8(1).unwrap();
-        e.array(2).unwrap().u8(72).unwrap().str("later").unwrap();
-    });
-    let Ok(Read::Message(FromDevice::Report(read))) = from_device(&bytes) else {
-        panic!("a battery with an extra item does not read");
-    };
-    assert_eq!(read.battery, Some(Battery::Discharging { percent: 72 }));
-}
-
 /// A report whose battery item is written by `battery`, then an item of a later build.
 fn report_with_battery(battery: impl FnOnce(&mut Encoder<&mut Vec<u8>>)) -> Vec<u8> {
     envelope(0, |e| {
@@ -872,27 +858,48 @@ fn battery_read(bytes: &[u8]) -> Option<Battery> {
 }
 
 #[test]
-fn a_battery_over_100_percent_reads_as_none() {
-    let at = |percent: u8| {
-        report_with_battery(|e| {
-            e.array(2).unwrap().u8(1).unwrap();
-            e.array(1).unwrap().u8(percent).unwrap();
-        })
-    };
+fn battery_codes_read_as_charging_a_percent_or_none() {
+    let code = |number: u64| report_with_battery(|e| drop(e.u64(number)));
+    assert_eq!(battery_read(&code(101)), Some(Battery::Charging));
     assert_eq!(
-        battery_read(&at(100)),
+        battery_read(&code(100)),
         Some(Battery::Discharging { percent: 100 })
     );
-    assert_eq!(battery_read(&at(101)), None);
+    assert_eq!(
+        battery_read(&code(0)),
+        Some(Battery::Discharging { percent: 0 })
+    );
+    for charging in [128, 0x80 | 65, 255] {
+        assert_eq!(battery_read(&code(charging)), Some(Battery::Charging));
+    }
+    for unknown in [102, 127, 256, u64::MAX] {
+        assert_eq!(battery_read(&code(unknown)), None);
+    }
 }
 
 #[test]
-fn a_battery_state_this_build_does_not_know_reads_as_none() {
-    let bytes = report_with_battery(|e| {
-        e.array(2).unwrap().u8(2).unwrap();
-        e.array(1).unwrap().u8(50).unwrap();
-    });
-    assert_eq!(battery_read(&bytes), None);
+fn a_battery_that_is_not_a_small_number_reads_as_none() {
+    let items: [fn(&mut Encoder<&mut Vec<u8>>); 4] = [
+        |e| drop(e.i8(-1)),
+        |e| drop(e.str("72")),
+        |e| drop(e.array(1).and_then(|e| e.u8(72))),
+        |e| drop(e.null()),
+    ];
+    for item in items {
+        assert_eq!(battery_read(&report_with_battery(item)), None);
+    }
+}
+
+#[test]
+fn a_percent_over_100_does_not_encode() {
+    let report = Report {
+        battery: Some(Battery::Discharging { percent: 101 }),
+        ..report()
+    };
+    assert_eq!(
+        encode_into(&FromDevice::Report(report), &mut [0; 128]),
+        Err(EncodeError::Invalid)
+    );
 }
 
 #[test]

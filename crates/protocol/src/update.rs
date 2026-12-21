@@ -267,54 +267,73 @@ pub struct Report {
     pub using: Using,
     /// The battery, as far as the device knows it. Reports from firmware that does not read
     /// the battery have no such item and decode as `None`; so does an item this build cannot
-    /// read, such as a state it does not know.
+    /// read, such as a code it does not know.
     #[n(5)]
     #[cbor(decode_with = "decode_battery")]
     pub battery: Option<Battery>,
 }
 
 /// What the device says of its battery: charging, or discharging with an estimate. A battery
-/// the device cannot tell is not reported at all. On the wire: `[0, []]` for charging,
-/// `[1, [percent]]` for discharging. A report's battery is read through `decode_battery`,
-/// which also checks the percent.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Encode, Decode)]
+/// the device cannot tell is not reported at all. On the wire it is one unsigned number:
+/// `0..=100` is discharging, the percent; `CHARGING` (101) is charging, no estimate. `102..=127`
+/// are for later states, which this build reads as no battery. Bit 7 is for a board that can
+/// measure the percent while charging, as `0x80 | percent`: this build reads any code with it
+/// set as charging and ignores the rest.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Battery {
     /// Input power is good. No estimate goes with it: the voltage reads high while charging.
-    #[n(0)]
     Charging,
     /// Input power is not good. `percent` is the estimate from the voltage, from 0 to 100.
-    #[n(1)]
-    Discharging {
-        #[n(0)]
-        percent: u8,
-    },
+    Discharging { percent: u8 },
 }
 
-/// The most `percent` a battery reports.
-const PERCENT_MAX: u8 = 100;
+/// The wire code for charging with no estimate, just past the percents.
+const CHARGING: u8 = 101;
 
-/// Reads the report's battery item. One that a later build wrote, which this build cannot read
-/// (a state it does not know, or a percent over 100), is skipped and reads as `None`, so the
-/// rest of the report still reads.
-fn decode_battery<C>(d: &mut Decoder<'_>, ctx: &mut C) -> Result<Option<Battery>, decode::Error> {
-    let read = d.probe().decode_with::<C, Battery>(ctx);
-    match read {
-        Ok(battery) => {
-            d.skip()?;
-            Ok(match battery {
-                Battery::Discharging { percent } if percent > PERCENT_MAX => None,
-                battery => Some(battery),
-            })
-        }
-        Err(_) if d.datatype()? == minicbor::data::Type::Null => {
-            d.null()?;
-            Ok(None)
-        }
-        Err(_) => {
-            d.skip()?;
-            Ok(None)
+/// The bit that marks charging with a percent in the low bits, which this build ignores.
+const CHARGING_WITH_PERCENT: u8 = 0x80;
+
+impl Battery {
+    /// The wire code, or `None` for a percent over 100, which no code stands for.
+    fn code(self) -> Option<u8> {
+        match self {
+            Battery::Charging => Some(CHARGING),
+            Battery::Discharging { percent } => (percent < CHARGING).then_some(percent),
         }
     }
+
+    /// The battery a wire code stands for, or `None` for one this build does not know.
+    fn from_code(code: u8) -> Option<Battery> {
+        match code {
+            CHARGING => Some(Battery::Charging),
+            percent if percent < CHARGING => Some(Battery::Discharging { percent }),
+            code if code & CHARGING_WITH_PERCENT != 0 => Some(Battery::Charging),
+            _ => None,
+        }
+    }
+}
+
+impl<C> Encode<C> for Battery {
+    fn encode<W: Write>(
+        &self,
+        e: &mut Encoder<W>,
+        _: &mut C,
+    ) -> Result<(), encode::Error<W::Error>> {
+        let code = self
+            .code()
+            .ok_or_else(|| encode::Error::message("battery percent over 100"))?;
+        e.u8(code)?;
+        Ok(())
+    }
+}
+
+/// Reads the report's battery item. One that a later build wrote, which this build cannot read
+/// (a code it does not know, or not a small number at all), is skipped and reads as `None`, so
+/// the rest of the report still reads.
+fn decode_battery<C>(d: &mut Decoder<'_>, _: &mut C) -> Result<Option<Battery>, decode::Error> {
+    let code = d.probe().u8().ok();
+    d.skip()?;
+    Ok(code.and_then(Battery::from_code))
 }
 
 impl fmt::Display for AppSlot {

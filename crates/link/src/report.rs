@@ -327,7 +327,7 @@ mod tests {
         };
         let mut buf = [0; REPORT_BYTES];
         let n = encode_into(&FromDevice::Report(r), &mut buf).unwrap();
-        assert_eq!(n, 73);
+        assert_eq!(n, 70);
         assert!(matches!(
             decode::<FromDevice>(&buf[..n]),
             Ok(Read::Message(FromDevice::Report(back))) if back == r

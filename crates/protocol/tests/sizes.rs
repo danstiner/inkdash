@@ -85,7 +85,7 @@ fn report() {
         battery: Some(Battery::Discharging { percent: 100 }),
     }))
     .len();
-    assert_eq!(n, 73);
+    assert_eq!(n, 70);
     // Over the target on purpose: it is rare, and it still fits one frame of the hard limit.
     assert!(n > FRAME_TARGET && n <= FRAME_LIMIT);
 }
