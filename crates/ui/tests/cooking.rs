@@ -57,7 +57,8 @@ impl Rig {
 
     fn ended(&mut self, result: Option<ActResult>, s: u64) -> Settled {
         let ended = self.answer(result, s).unwrap();
-        self.view.ended(ended, &mut self.pages, at(s).up)
+        self.view
+            .ended(ended, &mut self.actions, &mut self.pages, at(s))
     }
 
     fn arrived(&mut self, target: Target, rev: u32, s: u64) -> Arrival {
@@ -107,7 +108,7 @@ fn a_page_without_data_waits_then_opens_on_arrival() {
 
 #[test]
 fn a_late_answer_changes_nothing() {
-    // (how the switch ended, the late copy's target)
+    // Whether Close or a failure ended the switch before the copy came.
     for close in [false, true] {
         let mut r = Rig::new();
         r.tap(R1, Held::Nothing, 0);
@@ -161,7 +162,7 @@ fn a_full_set_of_pendings_ignores_the_tap() {
 
 #[test]
 fn a_stale_cookbook_waits_and_on_failure_opens_from_the_cache_with_no_plan() {
-    // (end, the copy shown afterwards counts as current)
+    // (how the ask ended, whether the page then shows its plan)
     for (end, current) in [
         (Some(ActResult::Home), false),
         (None, false),
@@ -171,7 +172,13 @@ fn a_stale_cookbook_waits_and_on_failure_opens_from_the_cache_with_no_plan() {
         assert_eq!(r.tap(Target::Picker, Held::Stale(4), 0), Tap::Waiting);
         assert_eq!(r.pages.page(), None);
         let s = if end.is_none() { 41 } else { 1 };
-        assert_eq!(r.ended(end, s), Settled::Opened(PageKind::Picker));
+        assert_eq!(
+            r.ended(end, s),
+            Settled::Opened {
+                kind: PageKind::Picker,
+                plan: current
+            }
+        );
         // A copy of rev 4 is a redraw only if the page opened with no plan.
         let again = r.arrived(Target::Picker, 4, s + 1);
         assert_eq!(
@@ -197,7 +204,7 @@ fn a_failed_ask_without_a_cache_lets_go() {
 
 #[test]
 fn a_touched_page_keeps_its_copy() {
-    // (touched, rev arriving, result)
+    // (touched since opening, rev arriving, what it does)
     for (touched, rev, result) in [
         (false, 2, Arrival::Redraw),
         (false, 1, Arrival::Stored),
@@ -309,4 +316,63 @@ fn a_state_without_the_cook_widget_closes_a_cooking_page_and_a_waiting_switch() 
     r.pages.open(PageKind::Calendar, at(2).up);
     r.view.widget_lost(&mut r.pages);
     assert_eq!(r.pages.page(), Some(PageKind::Calendar));
+}
+
+#[test]
+fn a_tap_on_an_ask_made_with_a_dropped_copy_asks_again_when_it_ends() {
+    let mut r = Rig::new();
+    // The quiet ask went out with rev 3 held; the cache then dropped the recipe.
+    r.tap(R1, Held::Fresh(3), 0);
+    r.view.close(&mut r.pages);
+    assert_eq!(r.tap(R1, Held::Nothing, 1), Tap::Waiting);
+    // That ask's `Done` brings no data: the switch keeps waiting and asks again.
+    assert_eq!(r.ended(Some(ActResult::Done), 2), Settled::Nothing);
+    assert_eq!(r.view.waiting(), Some(R1));
+    let act = r.actions.take_unsent().unwrap();
+    assert_eq!(
+        act.action,
+        Action::Recipe {
+            id: RecipeId([1; 16]),
+            held: None
+        }
+    );
+    assert_eq!(r.arrived(R1, 4, 3), Arrival::Opened(PageKind::Recipe));
+}
+
+#[test]
+fn a_switch_ends_when_another_page_opens_over_it() {
+    // (the arrival, or the failure, that comes late)
+    for failure in [false, true] {
+        let mut r = Rig::new();
+        r.tap(R1, Held::Nothing, 0);
+        r.pages.open(PageKind::Calendar, at(1).up);
+        if failure {
+            assert_eq!(r.ended(Some(ActResult::Home), 2), Settled::Nothing);
+        } else {
+            assert_eq!(r.arrived(R1, 5, 2), Arrival::Stored);
+        }
+        assert_eq!(r.pages.page(), Some(PageKind::Calendar));
+        assert_eq!(r.view.waiting(), None);
+    }
+}
+
+#[test]
+fn a_copy_redraws_only_the_page_showing() {
+    let mut r = Rig::new();
+    r.tap(R1, Held::Fresh(1), 0);
+    r.pages.open(PageKind::Calendar, at(1).up);
+    assert_eq!(r.arrived(R1, 2, 2), Arrival::Stored);
+    // An idle close of the calendar keeps no recipe.
+    assert!(r.view.tick(&mut r.pages, at(1 + IDLE_CLOSE.as_secs()).up));
+    assert_eq!(r.view.cook(), Target::Picker);
+}
+
+#[test]
+fn a_lost_widget_leaves_another_page_open_and_ends_the_switch() {
+    let mut r = Rig::new();
+    r.tap(R1, Held::Nothing, 0);
+    r.pages.open(PageKind::Calendar, at(1).up);
+    r.view.widget_lost(&mut r.pages);
+    assert_eq!(r.pages.page(), Some(PageKind::Calendar));
+    assert_eq!(r.view.waiting(), None);
 }

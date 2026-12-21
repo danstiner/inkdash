@@ -342,7 +342,7 @@ fn a_second_look_at_a_cooking_page_allocates_nothing() {
     use protocol::cooking::RecipeId;
     use std::time::{Duration, Instant};
     use ui::actions::Actions;
-    use ui::cooking::{Held, Target, Time, View};
+    use ui::cooking::{Held, Settled, Target, Time, View};
     use ui::pages::{IDLE_CLOSE, Pages};
 
     let mut view = View::new();
@@ -359,9 +359,12 @@ fn a_second_look_at_a_cooking_page_allocates_nothing() {
     view.tap(id, Held::Fresh(1), &mut actions, &mut pages, at);
     view.arrived(id, 2, &mut pages, at.up);
     view.close(&mut pages);
-    // Waiting, then a failure.
+    // Waiting, then silence: every ask ends, and the cookbook's lets go.
     view.tap(Target::Picker, Held::Nothing, &mut actions, &mut pages, at);
-    let ended = actions.tick(at.steady + Duration::from_secs(41)).unwrap();
-    view.ended(ended, &mut pages, at.up);
+    let mut let_go = false;
+    while let Some(ended) = actions.tick(at.steady + Duration::from_secs(41)) {
+        let_go |= view.ended(ended, &mut actions, &mut pages, at) == Settled::LetGo;
+    }
+    assert!(let_go);
     assert_eq!(calls(), before);
 }
