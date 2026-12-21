@@ -143,9 +143,14 @@ pub enum Error<E> {
     Misuse,
 }
 
-/// The body is longer than the kind's [`Kind::capacity`].
+/// Why [`Cache::begin`] refused.
 #[derive(Debug, PartialEq, Eq)]
-pub struct TooLong;
+pub enum Refused {
+    /// The body is longer than the kind's [`Kind::capacity`].
+    TooLong,
+    /// An earlier write is still open: finish it or [`abandon`](Cache::abandon) it.
+    Busy,
+}
 
 /// What a slot says about its message.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -170,10 +175,12 @@ pub struct Cache {
     entries: [Entry; SLOTS],
     /// The write count the next write takes.
     writes: u32,
+    /// A write is open, so no other may start.
+    busy: bool,
 }
 
 /// A write in progress, for [`Cache::step`].
-#[derive(Clone, Copy, Debug)]
+#[derive(Debug)]
 pub struct Write {
     slot: usize,
     header: Header,
@@ -199,6 +206,7 @@ impl Cache {
         let mut cache = Cache {
             entries: [Entry::default(); SLOTS],
             writes: 1,
+            busy: false,
         };
         let mut raw = [0; HEADER];
         for slot in 0..SLOTS {
@@ -215,7 +223,14 @@ impl Cache {
                 .range()
                 .find(|&s| cache.entries[s].used && cache.entries[s].key == h.key);
             if let Some(s) = twin {
-                if cache.entries[s].writes > h.writes {
+                // The loser is erased, so it cannot come back when the winner is evicted.
+                let loser = if cache.entries[s].writes > h.writes {
+                    slot
+                } else {
+                    s
+                };
+                flash.erase(kind.offset(loser)).map_err(Error::Flash)?;
+                if loser == slot {
                     continue;
                 }
                 cache.entries[s].used = false;
@@ -261,15 +276,17 @@ impl Cache {
             .read(kind.offset(slot) + HEADER, out)
             .map_err(Error::Flash)?;
         if crc::crc32(out) != e.crc {
+            // Erased too, or it would come back at every start and hide an older copy.
             self.entries[slot].used = false;
+            flash.erase(kind.offset(slot)).map_err(Error::Flash)?;
             return Ok(None);
         }
         Ok(Some(len))
     }
 
-    /// Starts writing `body` as `key`'s message at `rev`, and drops what the slot it takes
-    /// held. `on_screen` is the message being shown, whose slot is never taken. Nothing is
-    /// written until the first [`step`](Cache::step).
+    /// Starts writing `body` as `key`'s message at `rev`. `on_screen` is the message being
+    /// shown, whose slot is never taken. One write is open at a time. Nothing changes until
+    /// the first [`step`](Cache::step), which drops what the slot held.
     pub fn begin(
         &mut self,
         kind: Kind,
@@ -277,9 +294,12 @@ impl Cache {
         rev: u32,
         body: &[u8],
         on_screen: Option<(Kind, u64)>,
-    ) -> Result<Write, TooLong> {
+    ) -> Result<Write, Refused> {
+        if self.busy {
+            return Err(Refused::Busy);
+        }
         if body.len() > kind.capacity() {
-            return Err(TooLong);
+            return Err(Refused::TooLong);
         }
         let shown = on_screen.and_then(|(k, key)| self.slot_of(k, key));
         let same = self.slot_of(kind, key).filter(|s| Some(*s) != shown);
@@ -291,8 +311,7 @@ impl Cache {
                     .min_by_key(|&s| self.entries[s].writes)
             })
             .expect("a kind has two slots and one is on screen at most");
-        // A twin left in the slot on screen goes when the new one is complete, by its count.
-        self.entries[slot].used = false;
+        self.busy = true;
         let writes = self.writes;
         self.writes = writes.saturating_add(1);
         Ok(Write {
@@ -311,22 +330,45 @@ impl Cache {
         })
     }
 
+    /// Ends a write that will not be finished, so another can begin. The slot may be empty.
+    pub fn abandon(&mut self, _write: Write) {
+        self.busy = false;
+    }
+
     /// Does one sector of the write: erases it and writes its part of `body`, the same one
     /// `begin` was given. The last step writes the header and makes the message findable.
-    /// An error leaves the slot empty or, once the header is written, whole; drop the write.
+    /// An error leaves the slot empty or, once the header is written, whole, and ends the
+    /// write.
     pub fn step<F: Flash>(
         &mut self,
         flash: &mut F,
         write: &mut Write,
         body: &[u8],
     ) -> Result<Step, Error<F::Error>> {
-        let h = write.header;
-        if write.done || body.len() != h.len || crc::crc32(body) != h.body_crc {
+        if write.done || body.len() != write.header.len {
             return Err(Error::Misuse);
         }
+        let r = self.step_inner(flash, write, body);
+        if r.is_err() {
+            write.done = true;
+            self.busy = false;
+        }
+        r
+    }
+
+    fn step_inner<F: Flash>(
+        &mut self,
+        flash: &mut F,
+        write: &mut Write,
+        body: &[u8],
+    ) -> Result<Step, Error<F::Error>> {
+        let h = write.header;
         let at = h.kind.offset(write.slot);
         if write.sector < write.sectors {
             let start = write.sector * SECTOR;
+            if write.sector == 0 {
+                self.entries[write.slot].used = false;
+            }
             flash.erase(at + start).map_err(Error::Flash)?;
             let lo = start.max(HEADER);
             let hi = (start + SECTOR).min(HEADER + h.len);
@@ -338,14 +380,16 @@ impl Cache {
             write.sector += 1;
             return Ok(Step::More);
         }
+        if crc::crc32(body) != h.body_crc {
+            return Err(Error::Misuse);
+        }
         flash.write(at, &encode(&h)).map_err(Error::Flash)?;
         write.done = true;
-        // The slot on screen may still hold the key's older message.
-        for s in h.kind.range() {
-            if self.entries[s].key == h.key {
-                self.entries[s].used = false;
-            }
-        }
+        self.busy = false;
+        let older = h
+            .kind
+            .range()
+            .find(|&s| s != write.slot && self.entries[s].used && self.entries[s].key == h.key);
         self.entries[write.slot] = Entry {
             used: true,
             key: h.key,
@@ -354,6 +398,11 @@ impl Cache {
             writes: h.writes,
             crc: h.body_crc,
         };
+        // The slot that was on screen holds the key's older copy; erased, it cannot return.
+        if let Some(s) = older {
+            self.entries[s].used = false;
+            flash.erase(h.kind.offset(s)).map_err(Error::Flash)?;
+        }
         Ok(Step::Done)
     }
 

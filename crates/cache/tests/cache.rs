@@ -1,6 +1,6 @@
 //! The cache against a fake region that can lose power after any step.
 
-use cache::{Cache, Flash, HEADER, Kind, Meta, SECTOR, Step, USED, Write};
+use cache::{Cache, Flash, HEADER, Kind, Meta, Refused, SECTOR, Step, USED, Write};
 
 #[derive(Debug, PartialEq, Eq)]
 struct PowerLost;
@@ -64,6 +64,20 @@ impl Flash for Fake {
         buf.copy_from_slice(&self.bytes[offset..offset + buf.len()]);
         Ok(())
     }
+}
+
+fn crc32(bytes: &[u8]) -> u32 {
+    !bytes.iter().fold(!0u32, |mut c, &b| {
+        c ^= b as u32;
+        for _ in 0..8 {
+            c = if c & 1 != 0 {
+                0xEDB8_8320 ^ (c >> 1)
+            } else {
+                c >> 1
+            };
+        }
+        c
+    })
 }
 
 fn body(len: usize, seed: u8) -> Vec<u8> {
@@ -277,7 +291,10 @@ fn a_corrupt_header_or_body_or_another_format_reads_as_empty() {
     let slot = |n: usize| 128 * 1024 + n * 32 * 1024;
     f.bytes[slot(0) + 5] ^= 1; // key 1: a header byte
     f.bytes[slot(1) + HEADER + 10] ^= 1; // key 2: a body byte
-    f.bytes[slot(2)] = 2; // key 3: another format (the checksum fails too)
+    // key 3: another format under a valid checksum
+    f.bytes[slot(2)] = 2;
+    let crc = crc32(&f.bytes[slot(2)..slot(2) + HEADER - 4]);
+    f.bytes[slot(2) + HEADER - 4..slot(2) + HEADER].copy_from_slice(&crc.to_le_bytes());
     let mut c = Cache::open(&mut f).unwrap();
     assert_eq!(c.find(Kind::Recipe, 1), None);
     assert_eq!(c.find(Kind::Recipe, 3), None);
@@ -286,6 +303,7 @@ fn a_corrupt_header_or_body_or_another_format_reads_as_empty() {
     assert!(c.find(Kind::Recipe, 2).is_some());
     assert_eq!(get(&mut c, &mut f, Kind::Recipe, 2), None);
     assert_eq!(c.find(Kind::Recipe, 2), None);
+    assert_eq!(Cache::open(&mut f).unwrap().find(Kind::Recipe, 2), None);
     // Empty slots are taken before anything is given up.
     put(&mut c, &mut f, Kind::Recipe, 9, 1, &body(10, 9), None).unwrap();
     assert_eq!(get(&mut c, &mut f, Kind::Recipe, 4), Some(body(200, 4)));
@@ -306,4 +324,64 @@ fn a_region_smaller_than_the_slots_is_refused() {
     let mut f = Fake::new();
     f.bytes.truncate(USED - 1);
     assert!(Cache::open(&mut f).is_err());
+}
+
+#[test]
+fn a_second_write_cannot_begin_until_the_first_ends_and_none_shares_a_slot() {
+    let mut f = Fake::new();
+    let mut c = Cache::open(&mut f).unwrap();
+    let b = body(100, 1);
+    let w = c.begin(Kind::Recipe, 1, 1, &b, None).unwrap();
+    assert_eq!(
+        c.begin(Kind::Recipe, 2, 1, &b, None).unwrap_err(),
+        Refused::Busy
+    );
+    c.abandon(w);
+    let mut w = c.begin(Kind::Recipe, 2, 1, &b, None).unwrap();
+    while c.step(&mut f, &mut w, &b).unwrap() == Step::More {}
+    let mut w = c.begin(Kind::Recipe, 3, 1, &b, None).unwrap();
+    assert_eq!(
+        c.begin(Kind::Recipe, 4, 1, &b, None).unwrap_err(),
+        Refused::Busy
+    );
+    assert_eq!(
+        c.step(&mut f, &mut w, &body(99, 1)),
+        Err(cache::Error::Misuse)
+    );
+    assert!(c.begin(Kind::Recipe, 4, 1, &b, None).is_err());
+    c.abandon(w);
+    c.begin(Kind::Recipe, 4, 1, &b, None).unwrap();
+}
+
+#[test]
+fn an_abandoned_write_hides_nothing_until_its_first_erase() {
+    let mut f = Fake::new();
+    let mut c = Cache::open(&mut f).unwrap();
+    put(&mut c, &mut f, Kind::Recipe, 1, 1, &body(100, 1), None).unwrap();
+    let w = c.begin(Kind::Recipe, 1, 2, &body(100, 2), None).unwrap();
+    c.abandon(w);
+    assert_eq!(get(&mut c, &mut f, Kind::Recipe, 1), Some(body(100, 1)));
+}
+
+#[test]
+fn a_replaced_copy_is_erased_and_does_not_come_back_after_a_cut_or_an_eviction() {
+    let shown = Some((Kind::Recipe, 1));
+    // The new copy is whole after 3 flash steps; the 4th erases the old one.
+    for budget in [3, 4] {
+        let mut f = Fake::new();
+        let mut c = Cache::open(&mut f).unwrap();
+        put(&mut c, &mut f, Kind::Recipe, 1, 1, &body(100, 1), None).unwrap();
+        f.steps = 0;
+        f.budget = budget;
+        let cut = put(&mut c, &mut f, Kind::Recipe, 1, 2, &body(100, 2), shown).is_err();
+        assert_eq!(cut, budget == 3);
+        f.budget = usize::MAX;
+        let mut c = Cache::open(&mut f).unwrap();
+        assert_eq!(c.find(Kind::Recipe, 1), Some(Meta { rev: 2, len: 100 }));
+        // The newer copy goes (slot 1 of the recipes); the older must not return.
+        f.bytes[128 * 1024 + 32 * 1024..][..SECTOR].fill(0xFF);
+        let c2 = Cache::open(&mut f).unwrap();
+        assert_eq!(c2.find(Kind::Recipe, 1), None, "budget {budget}");
+        assert_eq!(get(&mut c, &mut f, Kind::Recipe, 1), None);
+    }
 }
