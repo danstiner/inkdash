@@ -3,6 +3,7 @@
 
 #![forbid(unsafe_code)]
 
+mod actions;
 mod build;
 pub mod calendar;
 /// Public as a module: its `Recipe` and `Entry` are the cook pages', not the dashboard's.
@@ -17,6 +18,7 @@ mod update;
 pub mod weather;
 mod wire;
 
+pub use actions::{Act, ActResult, Acted, Action};
 pub use build::{BUILD_MAX, Build};
 pub use locale::{ClockFormat, HourFormat, Locale, Period, Periods, TimeFormat, write_time};
 pub use log::{LOG_MAX, Log, Logged, Record, Records};
