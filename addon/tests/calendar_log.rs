@@ -76,6 +76,7 @@ async fn no_line_holds_a_title_or_an_entity_id() {
             Vec::new(),
             None,
             Some(calendars),
+            None,
         )
         .await
     });
