@@ -1,7 +1,7 @@
 use std::rc::Rc;
 
 use protocol::calendar::{Calendar, Event as Planned, Events, When};
-use protocol::{Date, TimeZone, UtcSeconds};
+use protocol::{Date, Locale, TimeZone, UtcSeconds};
 use render::{Direction, Event};
 use slint::{ModelRc, VecModel};
 
@@ -29,7 +29,7 @@ pub fn show(app: &App, view: View) {
         show_with(app, view, &mut Sample::new(app));
     } else if view == View::CalendarPage {
         app.set_view(view);
-        show_calendar_page(app);
+        show_calendar_page(app, sample_state().locale.as_ref(), &mut Shown::new());
     } else {
         app.set_view(view);
     }
@@ -37,70 +37,77 @@ pub fn show(app: &App, view: View) {
 
 /// Shows `view` on `app` like `show`, with the dashboard's sample given: one built for `app`
 /// by the caller, which measures and allocates nothing more on each turn. The calendar page's
-/// is built on each turn.
+/// texts are kept in it too, so a turn to it finds nothing changed.
 pub fn show_with(app: &App, view: View, sample: &mut Sample) {
     app.set_view(view);
     if view == View::Dashboard {
         sample.show(app, SAMPLE_MINUTE);
     } else if view == View::CalendarPage {
-        show_calendar_page(app);
+        let (locale, shown) = sample.page();
+        show_calendar_page(app, locale, shown);
     }
 }
 
 /// Gives `app` the calendar page's sample: four days from the sample home's first, at its
-/// 09:41, with a busy day each. The texts are kept by a `Shown` that the app's models outlive.
-fn show_calendar_page(app: &App) {
-    let home = sample_state();
+/// 09:41, with a busy day each. `shown` keeps the texts, so a turn that finds the same page
+/// sets nothing and allocates nothing.
+fn show_calendar_page(app: &App, locale: Option<&Locale<'_>>, shown: &mut Shown) {
     let zone = TimeZone {
         offset_s: 0,
         next: None,
     };
-    let events = page_events();
     let mut calendar = Calendar {
         date: Date(0),
         days: 4,
         event_counts: [0; protocol::calendar::DAYS_MAX],
-        events: Events::from(&events[..]),
+        events: Events::from(&PAGE_EVENTS[..]),
     };
     for i in 0..usize::from(calendar.days) {
         calendar.event_counts[i] = calendar.day_events(i, zone).count() as u16;
     }
     let now = UtcSeconds(SAMPLE_MINUTE * 60);
     let (room, line) = calendar_screen::room_and_line(app);
-    let page = calendar_page::view(
-        Some(&calendar),
-        home.locale.as_ref(),
-        None,
-        &zone,
-        now,
-        room,
-        line,
-    );
-    let mut shown = Shown::new();
-    shown.update(page.as_ref(), home.locale.as_ref());
+    let page = calendar_page::view(Some(&calendar), locale, None, &zone, now, room, line);
+    shown.update(page.as_ref(), locale);
     shown.apply(app);
 }
 
 /// The sample page's events, in the order of the wire: all-day ones across the days, three on
 /// the first day, three at once on the second morning, and one that runs into the next day.
-fn page_events() -> Vec<Planned<'static>> {
-    let all_day = |date: i32, days: u16, tentative: bool, title| Planned {
-        when: When::AllDay {
-            date: Date(date),
-            days,
-        },
-        tentative,
-        title,
-    };
-    let timed = |date: i64, hour: i64, minute: i64, minutes: u32, tentative: bool, title| Planned {
-        when: When::Timed {
-            start: UtcSeconds(date * 86_400 + hour * 3_600 + minute * 60),
-            duration_min: minutes,
-        },
-        tentative,
-        title,
-    };
-    let mut events = vec![
+static PAGE_EVENTS: [Planned<'static>; 24] = {
+    const fn all_day(
+        date: i32,
+        days: u16,
+        tentative: bool,
+        title: &'static str,
+    ) -> Planned<'static> {
+        Planned {
+            when: When::AllDay {
+                date: Date(date),
+                days,
+            },
+            tentative,
+            title,
+        }
+    }
+    const fn timed(
+        date: i64,
+        hour: i64,
+        minute: i64,
+        minutes: u32,
+        tentative: bool,
+        title: &'static str,
+    ) -> Planned<'static> {
+        Planned {
+            when: When::Timed {
+                start: UtcSeconds(date * 86_400 + hour * 3_600 + minute * 60),
+                duration_min: minutes,
+            },
+            tentative,
+            title,
+        }
+    }
+    [
         all_day(0, 1, false, "Garden club"),
         all_day(0, 1, false, "Library books due"),
         all_day(0, 1, false, "Recycling"),
@@ -116,8 +123,8 @@ fn page_events() -> Vec<Planned<'static>> {
         timed(0, 16, 30, 90, false, "Parent evening"),
         timed(0, 22, 0, 750, false, "Night shift"),
         timed(1, 9, 0, 60, false, "Design review"),
-        timed(1, 11, 0, 60, false, "Team sync"),
         timed(1, 11, 0, 60, false, "Interview"),
+        timed(1, 11, 0, 60, false, "Team sync"),
         timed(1, 11, 15, 30, false, "Call with Ines"),
         timed(1, 18, 30, 120, false, "Dinner at Marta's"),
         timed(2, 9, 30, 90, false, "Farmers market"),
@@ -125,10 +132,8 @@ fn page_events() -> Vec<Planned<'static>> {
         timed(2, 15, 0, 180, true, "Birthday party"),
         timed(3, 10, 30, 90, false, "Brunch"),
         timed(3, 13, 0, 240, true, "Hike"),
-    ];
-    events.sort();
-    events
-}
+    ]
+};
 
 impl App {
     /// Shows View::TouchSizes with every target paper, and makes a tap on one flip it (replacing
@@ -222,6 +227,12 @@ impl Gallery {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_sample_page_s_events_are_in_the_order_of_the_wire() {
+        assert!(PAGE_EVENTS.windows(2).all(|pair| pair[0] < pair[1]));
+        assert!(PAGE_EVENTS.len() <= protocol::calendar::EVENTS_MAX);
+    }
 
     #[test]
     fn the_gallery_pages_round_and_back_to_the_first() {

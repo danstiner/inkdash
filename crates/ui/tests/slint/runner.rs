@@ -326,7 +326,8 @@ pub fn every_gallery_control_presses_and_taps_on_the_model() -> Result<(), Strin
             seen += 1;
         }
     }
-    // As many as tests/slint/looks.rs finds, less the pager's down, and the calendar page's Close.
+    // The controls page's, as tests/slint/looks.rs finds them, less the pager's down, and the
+    // calendar page's Close, which that test does not walk.
     eq(seen, 11)
 }
 

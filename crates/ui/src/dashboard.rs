@@ -320,6 +320,9 @@ pub struct Sample {
     widest: Widest,
     weather: Shown,
     calendars: Calendars,
+    /// The gallery's calendar page keeps its texts here, so a turn to it finds them kept.
+    #[cfg(feature = "gallery")]
+    page: crate::calendar_screen::Shown,
 }
 
 impl Sample {
@@ -338,7 +341,20 @@ impl Sample {
             widest: Widest::new(app.measure_clock_digits()),
             weather: Shown::new(),
             calendars,
+            #[cfg(feature = "gallery")]
+            page: crate::calendar_screen::Shown::new(),
         }
+    }
+
+    /// The sample home's locale, and the calendar page's kept texts.
+    #[cfg(feature = "gallery")]
+    pub(crate) fn page(
+        &mut self,
+    ) -> (
+        Option<&protocol::Locale<'static>>,
+        &mut crate::calendar_screen::Shown,
+    ) {
+        (self.home.locale.as_ref(), &mut self.page)
     }
 
     /// Shows the sample on `app` at `minute` of its first day: the same call as a tick.

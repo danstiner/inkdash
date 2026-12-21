@@ -369,14 +369,14 @@ fn the_calendar_page_keeps_its_texts_and_looks_again_without_allocating() {
     let mut shown = Shown::new();
 
     // A first look keeps its texts in the room made at start, so even it needs no more.
-    let page = look(10);
+    let page = look(0);
     let before = calls();
     assert!(shown.update(Some(&page), Some(&locale)));
     assert_eq!(calls(), before);
 
     // The same page, and the same texts a minute later: nothing is kept anew.
-    for hour in [10, 11] {
-        let page = look(hour);
+    for minute in [0, 1] {
+        let page = look(minute);
         let before = calls();
         assert!(!shown.update(Some(&page), Some(&locale)));
         assert_eq!(calls(), before);
