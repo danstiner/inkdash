@@ -6,7 +6,7 @@
 import { CalendarPagePlace as Place, Palette, Size, Space } from "../design/tokens.slint";
 import { Icon } from "../design/icons.slint";
 import { PageClose } from "../design/navigation.slint";
-import { BodyRegular, BodySecondary, Title } from "../design/type.slint";
+import { BodyEmphasized, BodyRegular, BodySecondary } from "../design/type.slint";
 
 // A day's header. A day the calendar does not have keeps its name and shows it is not known.
 export struct CalendarPageColumn {
@@ -44,8 +44,7 @@ component Bar inherits Rectangle {
     y: Place.band-y + root.bar.row * Place.band-row + (Place.band-row - Place.bar-height) / 2;
     width: Place.day-x(root.bar.to) + Place.day-width - self.x;
     height: Place.bar-height;
-    border-width: Size.rule;
-    border-color: Palette.ink;
+    background: Palette.ground;
     if root.bar.tentative: Icon {
         x: Place.bar-inset;
         y: (parent.height - self.height) / 2;
@@ -69,12 +68,23 @@ export component CalendarPage inherits Rectangle {
     property <length> rules-x: Place.day-x(CalendarPageText.rules-from);
     property <length> rules-width: Place.day-x(CalendarPageText.rules-to) + Place.day-width - self.rules-x;
     background: Palette.paper;
-    for column[c] in CalendarPageText.columns: Title {
-        x: Place.day-x(c);
-        y: Place.header-y;
-        width: min(Place.day-width, Place.name-end - self.x);
-        elide: true;
-        text: column.name;
+    // Today's name is bold and ink; the days after it are grey.
+    for column[c] in CalendarPageText.columns: Rectangle {
+        if c == 0: BodyEmphasized {
+            x: Place.day-x(c);
+            y: Place.header-y;
+            width: min(Place.day-width, Place.name-end - self.x);
+            elide: true;
+            text: column.name;
+        }
+        if c != 0: BodyRegular {
+            x: Place.day-x(c);
+            y: Place.header-y;
+            width: min(Place.day-width, Place.name-end - self.x);
+            elide: true;
+            color: Palette.muted;
+            text: column.name;
+        }
     }
     PageClose {
         page-width: root.width;
@@ -98,21 +108,23 @@ export component CalendarPage inherits Rectangle {
             text: more;
         }
     }
-    for label[i] in CalendarPageText.hours: BodySecondary {
-        x: Place.hours-x;
-        y: root.grid-top + i * CalendarPageText.hour-px + (Size.rule - self.height) / 2;
-        width: Place.hours-right - Place.hours-x;
-        horizontal-alignment: right;
-        text: label;
-    }
-    // A rule at the top of each hour, and the last one ending on the grid's bottom.
-    if CalendarPageText.rules-from >= 0 && root.hours > 0: Rectangle {
+    // The hours and their rules are there when some day has a grid. A label is grey, and a rule
+    // is a faint grey at the top of each hour, the last one ending on the grid's bottom.
+    if CalendarPageText.rules-from >= 0: Rectangle {
+        for label[i] in CalendarPageText.hours: BodySecondary {
+            x: Place.hours-x;
+            y: root.grid-top + i * CalendarPageText.hour-px + (Size.rule - self.height) / 2;
+            width: Place.hours-right - Place.hours-x;
+            horizontal-alignment: right;
+            color: Palette.muted;
+            text: label;
+        }
         for i in root.hours + 1: Rectangle {
             x: root.rules-x;
             y: i == root.hours ? Place.grid-bottom - Size.rule : root.grid-top + i * CalendarPageText.hour-px;
             width: root.rules-width;
             height: Size.rule;
-            background: Palette.rule;
+            background: Palette.track;
         }
     }
 }

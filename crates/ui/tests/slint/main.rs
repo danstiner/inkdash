@@ -991,8 +991,8 @@ fn main() {
                 calendar_page::the_last_name_stops_before_closes_tap_area,
             ),
             Case::new(
-                "the_hour_rules_are_exact_black_and_white_rows",
-                calendar_page::the_hour_rules_are_exact_black_and_white_rows,
+                "the_hour_rules_are_exact_faint_grey_rows",
+                calendar_page::the_hour_rules_are_exact_faint_grey_rows,
             ),
             Case::new(
                 "the_grid_ends_on_the_bottom_margin_for_every_hour_count",

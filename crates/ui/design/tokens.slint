@@ -15,6 +15,11 @@ export global Palette {
     out property <color> fill: #fff;
     // The battery mark's light grey: approved for that mark and nothing else.
     out property <color> battery: #aaa;
+    // Greys approved for the calendar page: the fill of an all-day bar, a faint hour rule, and
+    // the quieter text of the hour labels and of the days after today.
+    out property <color> ground: #eee;
+    out property <color> track: #ddd;
+    out property <color> muted: #666;
 }
 
 export global Space {
@@ -151,12 +156,12 @@ export global CalendarPagePlace {
     pure public function day-x(column: int) -> length {
         return self.days-x + column * (self.day-width + self.day-gap);
     }
-    // Where the day names are: a Title box in the header, centred on Close's middle.
-    out property <length> header-y: Grid.margin + (Size.header - Type.title.box-height) / 2;
+    // Where the day names are: a Body box in the header, centred on Close's middle.
+    out property <length> header-y: Grid.margin + (Size.header - Type.body.box-height) / 2;
     // The last name stops this far before Close's tap area, whose left edge is half the gap
     // from Close's box to its neighbour in.
     out property <length> name-end: Screen.width - Grid.margin + (Size.control - Size.icon) / 2 - Size.control - Space.s / 2 - Space.s;
-    // The all-day band's two rows, a bar the height of Body's box less its line's margins.
+    // The all-day band's two rows, a bar a little shorter than its row.
     out property <length> band-y: Grid.margin + Size.header;
     out property <length> band-row: Size.row;
     out property <int> band-rows: 2;

@@ -257,6 +257,26 @@ fn ink_in(p: &Image, r: Rect) -> Option<Rect> {
         .map(|i| Rect::new(r.x + i.x, r.y + i.y, i.w, i.h))
 }
 
+/// The bounds of the pixels of `p` darker than `below`, in `p`'s own px.
+fn dark(p: &Image, below: u8) -> Option<Rect> {
+    let hit = |x: u32, y: u32| p.at(x, y) < below;
+    let (mut x0, mut y0, mut x1, mut y1) = (u32::MAX, u32::MAX, 0, 0);
+    for y in 0..p.height {
+        for x in 0..p.width {
+            if hit(x, y) {
+                (x0, y0, x1, y1) = (x0.min(x), y0.min(y), x1.max(x + 1), y1.max(y + 1));
+            }
+        }
+    }
+    (x1 > 0).then(|| Rect::new(x0 as u16, y0 as u16, (x1 - x0) as u16, (y1 - y0) as u16))
+}
+
+/// A pixel of the faintest grey the page draws is lighter than this, and of the quieter text
+/// no lighter than `QUIET`, with ink below `INK`.
+const FAINT: u8 = 180;
+const QUIET: u8 = 60;
+const INK: u8 = 30;
+
 pub fn the_places_are_the_designs() -> Result<(), String> {
     let (_surface, app) = show(View::CalendarPage);
     let place = app.global::<CalendarPagePlace>();
@@ -280,7 +300,7 @@ pub fn the_places_are_the_designs() -> Result<(), String> {
             DAY_WIDTH,
             HOURS_RIGHT,
             HOURS_X,
-            56,
+            68,
             NAME_END,
             BAND_Y,
             BAND_ROW,
@@ -320,12 +340,15 @@ pub fn the_names_sit_in_their_columns_in_the_header() -> Result<(), String> {
     for c in 0..4 {
         let column = Rect::new(day_x(c), 0, DAY_WIDTH.min(NAME_END - day_x(c)), BAND_Y);
         let ink = ink_in(&p, column).ok_or("no name")?;
-        // Title's box: 56 to 136, and its ink starts at the column's left edge.
+        // Body's box: 68 to 124, and its ink starts at the column's left edge.
         eq(
-            (ink.x >= day_x(c), ink.y >= 56, ink.bottom() <= 136),
+            (ink.x >= day_x(c), ink.y >= 68, ink.bottom() <= 124),
             (true, true, true),
         )?;
         eq(ink.right() <= column.right(), true)?;
+        // Today's name is ink; the others are grey.
+        let darkest = *p.crop(column).grey.iter().min().unwrap_or(&255);
+        eq((c, darkest < INK, darkest >= QUIET), (c, c == 0, c != 0))?;
     }
     Ok(())
 }
@@ -352,7 +375,7 @@ pub fn the_last_name_stops_before_closes_tap_area() -> Result<(), String> {
     Ok(())
 }
 
-pub fn the_hour_rules_are_exact_black_and_white_rows() -> Result<(), String> {
+pub fn the_hour_rules_are_exact_faint_grey_rows() -> Result<(), String> {
     let (_rig, said, p) = looked(&busy())?;
     let hours = said.hours;
     eq((hours.first, hours.end, hours.px), (8, 21, 80))?;
@@ -363,13 +386,14 @@ pub fn the_hour_rules_are_exact_black_and_white_rows() -> Result<(), String> {
         hours.height() + 4 + 8,
     );
     let rules = Rect::new(DAYS_X, 0, 1728, 1404);
+    let rule = p.at(u32::from(DAYS_X), u32::from(rule_y(&hours, 0)));
+    eq((rule < 255, rule > FAINT), (true, true))?;
     let mut rows = Vec::new();
     for y in grid.y..grid.bottom() {
-        // A row is a rule when its whole span is black, and has no ink at all otherwise
-        // outside the labels' column.
+        // A row is a rule when its whole span is the rule's grey, and has nothing at all
+        // otherwise outside the labels' column.
         let row = p.crop(Rect::new(rules.x, y, rules.w, 1));
-        let black = row.grey.iter().all(|&g| g == 0);
-        if black {
+        if row.grey.iter().all(|&g| g == rule) {
             rows.push(y);
         } else {
             eq((y, row.ink()), (y, None))?;
@@ -378,18 +402,7 @@ pub fn the_hour_rules_are_exact_black_and_white_rows() -> Result<(), String> {
     let expected: Vec<u16> = (0..=hours.count())
         .flat_map(|i| [rule_y(&hours, i), rule_y(&hours, i) + 1])
         .collect();
-    eq(rows, expected)?;
-    eq(
-        p.crop(Rect::new(DAYS_X, 0, 1728, 1404))
-            .crop(Rect::new(
-                0,
-                GRID_BOTTOM - hours.height() - 4,
-                1728,
-                hours.height() + 4,
-            ))
-            .is_black_and_white(),
-        true,
-    )
+    eq(rows, expected)
 }
 
 pub fn the_grid_ends_on_the_bottom_margin_for_every_hour_count() -> Result<(), String> {
@@ -434,6 +447,14 @@ pub fn an_hour_label_is_centred_on_its_rule_in_its_column() -> Result<(), String
     let hours = said.hours;
     for i in 0..hours.count() {
         let ink = label_ink(&p, &hours, i).ok_or("no label")?;
+        // Grey, not ink.
+        let darkest = *p
+            .crop(Rect::new(HOURS_X, 0, 48, 1404))
+            .grey
+            .iter()
+            .min()
+            .unwrap_or(&255);
+        eq(darkest >= QUIET, true)?;
         let mid = i32::from(ink.y) + i32::from(ink.h) / 2;
         let rule = i32::from(rule_y(&hours, i)) + 1;
         eq((i, (mid - rule).abs() <= 3), (i, true))?;
@@ -528,32 +549,26 @@ pub fn the_band_draws_each_bar_in_its_box() -> Result<(), String> {
     for (columns, row, title, _) in &said.bars {
         let b = Said::bar_box(*columns, *row);
         let bar = p.crop(b);
-        // A 2 px outline all round, and ink of the title inside it, clear of it.
-        let edge = |x: u16, y: u16| bar.at(x.into(), y.into());
-        for x in 0..b.w {
-            eq(
-                (title, edge(x, 0), edge(x, 1), edge(x, 46), edge(x, 47)),
-                (title, 0, 0, 0, 0),
-            )?;
-        }
-        for y in 0..b.h {
-            eq(
-                (
-                    title,
-                    edge(0, y),
-                    edge(1, y),
-                    edge(b.w - 2, y),
-                    edge(b.w - 1, y),
-                ),
-                (title, 0, 0, 0, 0),
-            )?;
-        }
-        let inside = bar
-            .crop(Rect::new(2, 2, b.w - 4, b.h - 4))
-            .ink()
-            .ok_or("no title")?;
+        // A filled box, no outline: one grey at its corners and edges, paper just outside, and
+        // the title inside it, darker.
+        let ground = bar.at(0, 0);
+        eq((title, ground < 255, ground > FAINT), (title, true, true))?;
+        let at = |x: u16, y: u16| bar.at(x.into(), y.into());
         eq(
-            (title, inside.x >= 10, inside.right() + 10 <= b.w - 4),
+            (
+                title,
+                at(b.w - 1, 0),
+                at(0, b.h - 1),
+                at(b.w - 1, b.h - 1),
+                at(b.w / 2, 0),
+            ),
+            (title, ground, ground, ground, ground),
+        )?;
+        eq(p.at(u32::from(b.x) - 1, u32::from(b.y) + 20), 255)?;
+        eq(p.at(u32::from(b.right()), u32::from(b.y) + 20), 255)?;
+        let inside = dark(&bar, ground).ok_or("no title")?;
+        eq(
+            (title, inside.x >= 10, inside.right() + 10 <= b.w),
             (title, true, true),
         )?;
     }
@@ -565,14 +580,10 @@ pub fn a_long_title_stays_inside_its_bar() -> Result<(), String> {
     let long = "Annual general meeting of the neighbourhood garden allotment society";
     let (_rig, said, p) = looked(&Spec::new(vec![all_day(0, 1, long)]))?;
     let b = Said::bar_box(said.bars[0].0, said.bars[0].1);
-    let inside = p
-        .crop(b)
-        .crop(Rect::new(2, 2, b.w - 4, b.h - 4))
-        .ink()
-        .ok_or("no title")?;
+    let inside = dark(&p.crop(b), 128).ok_or("no title")?;
     // Elided: it fills the box to the text's inset on the right, 12 px, and not past it.
     eq(
-        (inside.right() <= b.w - 4 - 8, inside.right() + 40 > b.w),
+        (inside.right() <= b.w - 8, inside.right() + 40 > b.w),
         (true, true),
     )
 }
@@ -587,18 +598,13 @@ pub fn a_tentative_bar_has_a_ring_before_its_title() -> Result<(), String> {
         vec![true, false],
     )?;
     let b = Said::bar_box((0, 0), 0);
-    // A ring: ink all round its 22 px, and paper in the middle.
+    // A ring: ink all round its 22 px, and the bar's grey in the middle.
     let ring = p.crop(Rect::new(b.x + 12, b.y + 12, 24, 24));
-    let ink = ring.ink().ok_or("no ring")?;
+    let ink = dark(&ring, 128).ok_or("no ring")?;
     eq((ink.w, ink.h), (22, 22))?;
-    eq(ring.at(12, 12) > 200, true)?;
+    eq(ring.at(12, 12) > FAINT, true)?;
     // The title follows it, 32 px later than a plain bar's: the 24 px mark and 8 px.
-    let end = |b: Rect| {
-        p.crop(b)
-            .crop(Rect::new(2, 2, b.w - 4, b.h - 4))
-            .ink()
-            .map(|i| i32::from(i.right()))
-    };
+    let end = |b: Rect| dark(&p.crop(b), 128).map(|i| i32::from(i.right()));
     let plain = Said::bar_box((1, 1), 0);
     eq(end(b).zip(end(plain)).map(|(a, b)| a - b), Some(32))
 }
@@ -700,9 +706,9 @@ pub fn ink_is_only_where_the_view_says() -> Result<(), String> {
     for c in 0..4 {
         allowed.push(Rect::new(
             day_x(c),
-            56,
+            68,
             DAY_WIDTH.min(NAME_END - day_x(c)),
-            80,
+            56,
         ));
         if said.more[c as usize].is_some() {
             allowed.push(Rect::new(
