@@ -86,11 +86,9 @@ impl Hours {
     /// 24 hours of at least a line each.
     fn fitted((first, end): (u8, u8), room: u16) -> Self {
         let count = u16::from(end - first);
-        Hours {
-            first,
-            end,
-            px: room / count / 4 * 4,
-        }
+        let px = room / count / 4 * 4;
+        debug_assert!(px > 0, "{room} px cannot hold {count} hours");
+        Hours { first, end, px }
     }
 
     /// How many hours the grid shows.
@@ -188,9 +186,9 @@ impl<'a> Days<'a> {
     /// The whole hours to show, from first to end.
     ///
     /// They start at the earliest start before 8 and end at the latest of 20, the end of a part
-    /// that ends on the day it starts (midnight is 24), and a start plus an hour; never past 24.
-    /// A part carried over from the day before widens nothing, nor does the cut end of one that
-    /// runs past midnight.
+    /// that ends on the day (midnight is 24), and a start plus an hour; never past 24. A part
+    /// carried over from the day before widens only by its end, as its top is the grid's; the
+    /// cut end of one that runs past midnight widens nothing.
     fn hour_range(&self) -> (u8, u8) {
         let (mut first, mut end) = DEFAULT_HOURS;
         for column in 0..COLUMNS {
@@ -199,16 +197,17 @@ impl<'a> Days<'a> {
             };
             let (_, span) = self.span(i);
             for event in self.calendar.day_events(i, self.zone) {
-                let Part::Timed {
-                    begins: Some(start),
-                    ends,
-                } = Part::of(&event, span, &self.zone)
-                else {
+                let Part::Timed { begins, ends } = Part::of(&event, span, &self.zone) else {
                     continue;
                 };
-                // A day with a clock change can end before it starts by the wall clock.
-                let last = ends.unwrap_or(0).max(start).max(start + 60);
-                first = first.min((start / 60) as u8);
+                let last = match begins {
+                    Some(start) => {
+                        first = first.min((start / 60) as u8);
+                        // A day with a clock change can end before it starts by the wall clock.
+                        ends.unwrap_or(0).max(start + 60)
+                    }
+                    None => ends.unwrap_or(0),
+                };
                 end = end.max(last.div_ceil(60).min(24) as u8);
             }
         }
@@ -497,11 +496,14 @@ mod tests {
     }
 
     #[test]
-    fn a_part_cut_at_midnight_or_carried_over_does_not_widen_the_range() {
+    fn a_part_cut_at_midnight_or_carried_over_widens_the_range_only_by_what_is_on_the_day() {
         // The second day's part, from midnight to 02:00, is not an early start.
         assert_eq!(range(vec![timed(at(0, 21, 0), 300, "")]), (8, 22));
-        // 21:00 to 06:00 widens only by its start's hour.
+        // 18:00 to 06:00: its start plus an hour, and its end the next morning, are both inside
+        // the default.
         assert_eq!(range(vec![timed(at(0, 18, 0), 720, "")]), (8, 20));
+        // 19:00 to 23:00 the next day: the carried part's end must show.
+        assert_eq!(range(vec![timed(at(0, 19, 0), 28 * 60, "")]), (8, 23));
         // Over three days: the middle day is the band, the parts at its ends do not widen.
         assert_eq!(range(vec![timed(at(0, 12, 0), 48 * 60, "")]), (8, 20));
     }
