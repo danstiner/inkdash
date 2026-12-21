@@ -6,16 +6,20 @@
 //! state says. An optimistic [`Mark`] (an ingredient ticked) shows from the tap and is kept
 //! or undone by how the pending ended.
 //!
-//! Everything is made at start and nothing allocates per tap or answer.
+//! The waits run on the steady clock the link uses (`Instant`), so a step of the wall clock
+//! changes none of them. Everything is made at start and nothing allocates per tap or answer.
 
-use protocol::{Act, ActResult, Acted, Action, UtcSeconds};
+use std::time::{Duration, Instant};
+
+use protocol::cooking::RecipeId;
+use protocol::{Act, ActResult, Acted, Action};
 
 /// How many actions may be pending at once.
 pub const PENDING_MAX: usize = 8;
-/// How long a write may wait for its answer, in seconds.
-pub const WRITE_WAIT_S: i64 = 20;
-/// How long a read may wait for its answer, in seconds.
-pub const READ_WAIT_S: i64 = 40;
+/// How long a write may wait for its answer.
+pub const WRITE_WAIT: Duration = Duration::from_secs(20);
+/// How long a read may wait for its answer.
+pub const READ_WAIT: Duration = Duration::from_secs(40);
 
 /// What an optimistic mark stands for, chosen by the page that shows it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -24,7 +28,7 @@ pub struct Mark(pub u32);
 /// Why a tap was not taken. The control stays as it was.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Refused {
-    /// The same action is already waiting for its answer.
+    /// An action on the same target is already waiting for its answer.
     Pending,
     /// All [`PENDING_MAX`] places are taken.
     Full,
@@ -57,7 +61,9 @@ impl Ended {
 struct Pending {
     act: Act,
     mark: Option<Mark>,
-    ends_at: UtcSeconds,
+    /// The order of the taps, so the oldest unsent goes out first.
+    order: u64,
+    ends_at: Instant,
     /// The link has taken the `Act`: it is never taken again.
     sent: bool,
 }
@@ -66,19 +72,17 @@ struct Pending {
 pub struct Actions {
     slots: [Option<Pending>; PENDING_MAX],
     next_seq: u16,
-}
-
-impl Default for Actions {
-    fn default() -> Self {
-        Self::new()
-    }
+    next_order: u64,
 }
 
 impl Actions {
-    pub const fn new() -> Self {
+    /// `first_seq` is the first number sent. The caller seeds it afresh each boot, from a
+    /// random number for example, so an answer from before a restart matches nothing.
+    pub const fn new(first_seq: u16) -> Self {
         Actions {
             slots: [None; PENDING_MAX],
-            next_seq: 0,
+            next_seq: first_seq,
+            next_order: 0,
         }
     }
 
@@ -88,9 +92,10 @@ impl Actions {
         &mut self,
         action: Action,
         mark: Option<Mark>,
-        now: UtcSeconds,
+        now: Instant,
     ) -> Result<u16, Refused> {
         if self.is_pending(&action) {
+            log::debug!("tap refused: {action:?} is already pending");
             return Err(Refused::Pending);
         }
         let Some(place) = self.slots.iter().position(Option::is_none) else {
@@ -98,10 +103,12 @@ impl Actions {
             return Err(Refused::Full);
         };
         let seq = self.fresh_seq();
+        self.next_order += 1;
         self.slots[place] = Some(Pending {
             act: Act { seq, action },
             mark,
-            ends_at: UtcSeconds(now.0.saturating_add(wait_s(&action))),
+            order: self.next_order,
+            ends_at: now + wait(&action),
             sent: false,
         });
         Ok(seq)
@@ -109,18 +116,23 @@ impl Actions {
 
     /// The next `Act` the link has not taken, now taken: it is not offered again.
     pub fn take_unsent(&mut self) -> Option<Act> {
-        let p = self.slots.iter_mut().flatten().find(|p| !p.sent)?;
+        let p = self
+            .slots
+            .iter_mut()
+            .flatten()
+            .filter(|p| !p.sent)
+            .min_by_key(|p| p.order)?;
         p.sent = true;
         Some(p.act)
     }
 
-    /// Ends the pending the answer is for. A late answer, one for a number never sent or one
-    /// already answered, changes nothing.
+    /// Ends the sent pending the answer is for. A late answer, one for an `Act` not yet sent
+    /// or one already answered, changes nothing.
     pub fn acted(&mut self, acted: Acted) -> Option<Ended> {
         let place = self
             .slots
             .iter()
-            .position(|s| s.is_some_and(|p| p.act.seq == acted.seq));
+            .position(|s| s.is_some_and(|p| p.sent && p.act.seq == acted.seq));
         let Some(place) = place else {
             log::debug!("answer {} is for no pending action", acted.seq);
             return None;
@@ -128,23 +140,27 @@ impl Actions {
         self.end(place, End::Answered(acted.result))
     }
 
-    /// Ends one pending whose time is up at `now`; call again until it gives `None`.
-    pub fn tick(&mut self, now: UtcSeconds) -> Option<Ended> {
-        let place = self
-            .slots
-            .iter()
-            .position(|s| s.is_some_and(|p| p.ends_at <= now))?;
+    /// Ends the earliest pending whose time is up at `now`; call again until it gives `None`.
+    pub fn tick(&mut self, now: Instant) -> Option<Ended> {
+        let place = (0..PENDING_MAX)
+            .filter(|&i| self.slots[i].is_some_and(|p| p.ends_at <= now))
+            .min_by_key(|&i| self.slots[i].map(|p| p.ends_at))?;
         self.end(place, End::Silent)
     }
 
     /// When the first pending's time is up: the loop's wait includes it.
-    pub fn expires_at(&self) -> Option<UtcSeconds> {
+    pub fn expires_at(&self) -> Option<Instant> {
         self.slots.iter().flatten().map(|p| p.ends_at).min()
     }
 
-    /// Whether `action` is waiting for its answer: its control shows where it is heading.
+    /// Whether an action on `action`'s target is waiting for its answer: the control shows
+    /// where it is heading and takes no press.
     pub fn is_pending(&self, action: &Action) -> bool {
-        self.slots.iter().flatten().any(|p| p.act.action == *action)
+        let target = target(action);
+        self.slots
+            .iter()
+            .flatten()
+            .any(|p| self::target(&p.act.action) == target)
     }
 
     /// Whether `mark` is shown now: its action is pending.
@@ -174,9 +190,31 @@ impl Actions {
     }
 }
 
-fn wait_s(action: &Action) -> i64 {
+fn wait(action: &Action) -> Duration {
     match action {
-        Action::Cookbook { .. } | Action::Recipe { .. } | Action::Photo { .. } => READ_WAIT_S,
-        _ => WRITE_WAIT_S,
+        Action::Cookbook { .. } | Action::Recipe { .. } | Action::Photo { .. } => READ_WAIT,
+        _ => WRITE_WAIT,
+    }
+}
+
+/// What an action is about: two actions on one target never wait at once.
+#[derive(PartialEq)]
+enum Target {
+    Cookbook,
+    Recipe(RecipeId),
+    Photo(RecipeId),
+    Chip(u32),
+    Timer(u16),
+    Kind(u64),
+}
+
+fn target(action: &Action) -> Target {
+    match *action {
+        Action::Cookbook { .. } => Target::Cookbook,
+        Action::Recipe { id, .. } => Target::Recipe(id),
+        Action::Photo { id, .. } => Target::Photo(id),
+        Action::StartTimer { key, .. } => Target::Chip(key),
+        Action::Pause { id } | Action::Resume { id } | Action::Dismiss { id } => Target::Timer(id),
+        Action::Unknown { kind } => Target::Kind(kind),
     }
 }

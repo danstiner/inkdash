@@ -312,8 +312,8 @@ fn a_tap_an_answer_and_a_tick_allocate_nothing() {
     use protocol::{ActResult, Acted, Action};
     use ui::actions::{Actions, Mark};
 
-    let now = UtcSeconds(1_800_000_000);
-    let mut actions = Actions::new();
+    let now = std::time::Instant::now();
+    let mut actions = Actions::new(0);
     let before = calls();
     for round in 0..40u16 {
         let action = Action::Pause { id: round % 3 };
@@ -329,7 +329,9 @@ fn a_tap_an_answer_and_a_tick_allocate_nothing() {
                 })
                 .unwrap();
         } else {
-            actions.tick(UtcSeconds(now.0 + 60)).unwrap();
+            actions
+                .tick(now + std::time::Duration::from_secs(60))
+                .unwrap();
         }
     }
     assert_eq!(calls(), before);
