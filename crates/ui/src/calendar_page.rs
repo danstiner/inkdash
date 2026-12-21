@@ -87,7 +87,7 @@ impl Hours {
     fn fitted((first, end): (u8, u8), room: u16) -> Self {
         let count = u16::from(end - first);
         let px = room / count / 4 * 4;
-        debug_assert!(px > 0, "{room} px cannot hold {count} hours");
+        assert!(px > 0, "{room} px cannot hold {count} hours");
         Hours { first, end, px }
     }
 
@@ -346,6 +346,24 @@ mod tests {
     /// Monday the 21st of December 2026.
     const MONDAY: Date = Date(20_808);
 
+    /// 23 hours on Monday: the clocks go from 02:00 to 03:00.
+    const SPRING: TimeZone = TimeZone {
+        offset_s: 0,
+        next: Some(protocol::TimeZoneChange {
+            at: UtcSeconds((20_808 * DAY) + 2 * 3600),
+            offset_s: 3600,
+        }),
+    };
+
+    /// 25 hours on Monday: the clocks go from 02:00 back to 01:00.
+    const FALL: TimeZone = TimeZone {
+        offset_s: 3600,
+        next: Some(protocol::TimeZoneChange {
+            at: UtcSeconds((20_808 * DAY) + 3600),
+            offset_s: 0,
+        }),
+    };
+
     /// `hour:minute` of the day `days` after `MONDAY`.
     fn at(days: i64, hour: i64, minute: i64) -> UtcSeconds {
         UtcSeconds((i64::from(MONDAY.0) + days) * DAY + hour * 3600 + minute * 60)
@@ -382,6 +400,17 @@ mod tests {
 
     /// A calendar of `days` days from `first`, its counts what the events give plus `unsent`.
     fn calendar<'a>(first: Date, days: u8, events: &'a [Event<'a>], unsent: u16) -> Calendar<'a> {
+        calendar_in(&UTC, first, days, events, unsent)
+    }
+
+    /// As [`calendar`], its counts by the days of `zone`.
+    fn calendar_in<'a>(
+        zone: &TimeZone,
+        first: Date,
+        days: u8,
+        events: &'a [Event<'a>],
+        unsent: u16,
+    ) -> Calendar<'a> {
         let mut calendar = Calendar {
             date: first,
             days,
@@ -389,7 +418,7 @@ mod tests {
             events: Events::from(events),
         };
         for i in 0..usize::from(days) {
-            calendar.event_counts[i] = calendar.day_events(i, UTC).count() as u16 + unsent;
+            calendar.event_counts[i] = calendar.day_events(i, *zone).count() as u16 + unsent;
         }
         calendar
     }
@@ -663,7 +692,8 @@ mod tests {
     fn bars_and_counts_make_each_days_band_events_over_generated_days() {
         let titles: Vec<String> = (0..60).map(|n| format!("e{n}")).collect();
         let mut rng = Rng(7);
-        for round in 0..400 {
+        for round in 0..600 {
+            let zone = [UTC, SPRING, FALL][round % 3];
             let n = rng.below(14) as usize;
             let events = (0..n)
                 .map(|k| {
@@ -671,10 +701,16 @@ mod tests {
                     if rng.below(2) == 0 {
                         all_day(rng.below(8) as i64 - 3, 1 + rng.below(6) as u16, title)
                     } else {
-                        let start = at(rng.below(6) as i64 - 1, 0, 0) + rng.below(1440) as i64 * 60;
+                        let day = rng.below(6) as i64 - 1;
+                        // A third start at a local midnight, so whole days are covered.
+                        let start = if rng.below(3) == 0 {
+                            zone.day_start(MONDAY.saturating_add(day))
+                        } else {
+                            at(day, 0, 0) + rng.below(1440) as i64 * 60
+                        };
                         timed(
                             start,
-                            [0, 30, 600, 1440, 2000, 3000][rng.below(6) as usize],
+                            [0, 30, 600, 1380, 1440, 1500, 2000, 3000][rng.below(8) as usize],
                             title,
                         )
                     }
@@ -684,25 +720,28 @@ mod tests {
             let days = 1 + rng.below(4) as u8;
             let unsent = rng.below(3) as u16;
             let first = MONDAY.saturating_add(rng.below(3) as i64 - 1);
-            let Some(p) = page(first, days, &events, unsent) else {
+            let calendar = calendar_in(&zone, first, days, &events, unsent);
+            let Some(p) = view(Some(&calendar), None, None, &zone, at(0, 10, 0), ROOM) else {
                 continue;
             };
-            let calendar = calendar(first, days, &events, unsent);
-            let shift = days_since(MONDAY, first);
+            let shift = MONDAY.days_since(first);
             for c in 0..COLUMNS {
                 let band = usize::try_from(shift + c as i64)
                     .ok()
                     .filter(|i| *i < usize::from(days))
                     .map_or(0, |i| {
-                        let from = (i64::from(first.0) + i as i64) * DAY;
-                        let whole = calendar.day_events(i, UTC).filter(|e| match e.when {
+                        // The day's bounds by the zone's clock, not by a fixed length.
+                        let date = first.saturating_add(i as i64);
+                        let (from, to) =
+                            (zone.day_start(date), zone.day_start(date.saturating_add(1)));
+                        let whole = calendar.day_events(i, zone).filter(|e| match e.when {
                             When::AllDay { .. } => true,
                             When::Timed {
                                 start,
                                 duration_min,
                             } => {
-                                let end = start.0 + i64::from(duration_min) * 60;
-                                duration_min > 0 && start.0 <= from && end >= from + DAY
+                                let end = start + i64::from(duration_min) * 60;
+                                duration_min > 0 && start <= from && end >= to
                             }
                         });
                         whole.count() + usize::from(unsent)
@@ -736,9 +775,5 @@ mod tests {
             assert!(h.first <= 8 && h.end >= 20 && h.end <= 24, "round {round}");
             assert_eq!(h.px % 4, 0);
         }
-    }
-
-    fn days_since(a: Date, b: Date) -> i64 {
-        a.days_since(b)
     }
 }
