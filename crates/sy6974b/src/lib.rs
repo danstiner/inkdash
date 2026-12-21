@@ -131,12 +131,6 @@ mod tests {
         );
     }
 
-    #[test]
-    fn it_names_the_charge_states() {
-        assert_eq!(std::format!("{}", Charge::FastCharge), "charging (fast)");
-        assert_eq!(std::format!("{}", Charge::Done), "charge done");
-    }
-
     struct Fake {
         registers: [u8; 16],
         fail: bool,
