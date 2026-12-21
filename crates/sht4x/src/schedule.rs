@@ -126,6 +126,10 @@ mod tests {
         assert_eq!(s, Schedule::Idle(ms(10) + EVERY));
         let (_, did, n) = step(s, &mut bus, ms(5_000), false);
         assert_eq!((did, n), (Step::Waiting, 0));
+        // An ask starts a reading before its time.
+        let (s, did, n) = step(Schedule::Idle(ms(60_000)), &mut bus, ms(1), true);
+        assert_eq!((did, n), (Step::Started, 1));
+        assert_eq!(s, Schedule::Measuring(ms(1)));
     }
 
     #[test]
@@ -146,17 +150,6 @@ mod tests {
                 }
             }
         }
-    }
-
-    #[test]
-    fn an_ask_reads_now() {
-        let mut bus = Bus {
-            transactions: 0,
-            broken: false,
-        };
-        let (s, did, _) = step(Schedule::Idle(ms(60_000)), &mut bus, ms(1), true);
-        assert_eq!(did, Step::Started);
-        assert_eq!(s, Schedule::Measuring(ms(1)));
     }
 
     #[test]
