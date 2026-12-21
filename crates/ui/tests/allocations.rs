@@ -9,8 +9,9 @@ use std::cell::Cell;
 use std::fmt::Write;
 
 use protocol::calendar::{Calendar, DAYS_MAX, Event, Events, When};
+use protocol::cooking::List;
 use protocol::weather::{Condition, Day, Forecast, Reading};
-use protocol::{DashState, Date, Locale, TimeZone, UtcSeconds};
+use protocol::{DashState, Date, Kitchen, Locale, TimeZone, Timer, TimerState, UtcSeconds};
 use ui::calendar::{Line, changes_at};
 use ui::weather::view;
 use ui::weather_widget::Shown;
@@ -306,4 +307,37 @@ fn the_calendar_widget_keeps_every_state_without_allocating() {
         look(state, at(*date, 12));
     }
     assert_eq!(calls(), before);
+}
+
+#[test]
+fn the_timers_view_and_their_wake_up_allocate_nothing() {
+    let now = UtcSeconds(1_000_000);
+    let timer = |id, place, state| Timer {
+        id,
+        place,
+        key: 1,
+        step: 2,
+        state,
+    };
+    let timers = [
+        timer(1, 0, TimerState::Running { ends: now + 700 }),
+        timer(2, 1, TimerState::Paused { left_s: 5500 }),
+        timer(3, 3, TimerState::Running { ends: now + 40_000 }),
+    ];
+    let kitchen = Kitchen {
+        timers: List::from(&timers[..]),
+    };
+    let mut out = String::with_capacity(256);
+
+    let before = calls();
+    for at in [now, now + 300, now + 800] {
+        for place in ui::timers::view(Some(&kitchen), at, None).iter().flatten() {
+            write!(out, "{}{}", place.label, place.left).unwrap();
+        }
+        for open in [true, false] {
+            ui::timers::changes_at(Some(&kitchen), at, open).unwrap();
+        }
+    }
+    assert_eq!(calls(), before);
+    assert!(out.contains("12 min") && out.contains("Done") && out.contains("1 hr 32 min"));
 }

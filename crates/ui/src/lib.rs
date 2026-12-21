@@ -11,6 +11,7 @@ pub mod icons;
 pub mod pages;
 pub mod slots;
 pub mod strings;
+pub mod timers;
 pub mod weather;
 pub mod weather_widget;
 
