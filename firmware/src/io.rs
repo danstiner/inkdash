@@ -298,7 +298,12 @@ impl Worker {
                         charger: None,
                     },
                 );
-                let reading = battery.check(&mut i2c, last);
+                let mut reading = battery.check(&mut i2c, last);
+                // The kept percent may have been read while charging, when the voltage reads
+                // high, so an unplugging takes a fresh read of both before it sets the level.
+                if marks.was_plugged_in() && reading.charger.is_some() && !reading.plugged_in() {
+                    reading = battery.read(&mut i2c);
+                }
                 self.keep(reading);
                 self.show_battery(&mut marks, &reading);
             }
