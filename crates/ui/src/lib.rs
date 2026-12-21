@@ -2,6 +2,7 @@ pub mod actions;
 pub mod calendar;
 pub mod calendar_widget;
 pub mod clock;
+pub mod cooking;
 pub mod dashboard;
 pub mod days;
 pub mod empty_day;

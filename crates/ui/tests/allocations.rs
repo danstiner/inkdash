@@ -336,3 +336,32 @@ fn a_tap_an_answer_and_a_tick_allocate_nothing() {
     }
     assert_eq!(calls(), before);
 }
+
+#[test]
+fn a_second_look_at_a_cooking_page_allocates_nothing() {
+    use protocol::cooking::RecipeId;
+    use std::time::{Duration, Instant};
+    use ui::actions::Actions;
+    use ui::cooking::{Held, Target, Time, View};
+    use ui::pages::{IDLE_CLOSE, Pages};
+
+    let mut view = View::new();
+    let mut actions = Actions::new(0);
+    let mut pages = Pages::new(IDLE_CLOSE);
+    let at = Time {
+        steady: Instant::now(),
+        up: Duration::from_secs(1),
+    };
+    let id = Target::Recipe(RecipeId([3; 16]));
+
+    let before = calls();
+    // From the cache: the page opens, a fresh copy arrives, the page closes.
+    view.tap(id, Held::Fresh(1), &mut actions, &mut pages, at);
+    view.arrived(id, 2, &mut pages, at.up);
+    view.close(&mut pages);
+    // Waiting, then a failure.
+    view.tap(Target::Picker, Held::Nothing, &mut actions, &mut pages, at);
+    let ended = actions.tick(at.steady + Duration::from_secs(41)).unwrap();
+    view.ended(ended, &mut pages, at.up);
+    assert_eq!(calls(), before);
+}
