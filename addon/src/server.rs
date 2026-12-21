@@ -28,6 +28,7 @@ use tokio_tungstenite::tungstenite::http::{self, StatusCode};
 use tokio_tungstenite::tungstenite::protocol::WebSocketConfig;
 use tokio_tungstenite::tungstenite::{Bytes, Message};
 
+use crate::actions::{Actions, Running};
 use crate::devicelog::DeviceLogs;
 use crate::update::{Offering, Reply, Session};
 
@@ -153,6 +154,7 @@ pub struct Server<A, C> {
     refusals: Refusals,
     offering: Option<Offering>,
     logs: DeviceLogs,
+    actions: Actions,
 }
 
 impl<A, C> Server<A, C>
@@ -170,12 +172,19 @@ where
             refusals: Refusals::default(),
             offering: None,
             logs: DeviceLogs::default(),
+            actions: Actions::default(),
         }
     }
 
     /// Offers images to devices that report in.
     pub fn offering(mut self, offering: Offering) -> Self {
         self.offering = Some(offering);
+        self
+    }
+
+    /// Answers devices' actions from this table; without one every action is `Unknown`.
+    pub fn actions(mut self, actions: Actions) -> Self {
+        self.actions = actions;
         self
     }
 
@@ -297,6 +306,7 @@ where
             .offering
             .as_ref()
             .map(|o| Session::new(o, &hello.device));
+        let mut running = Running::new(&self.actions, &hello.device);
         loop {
             if let Some(bytes) = pending.take()
                 && last_sent.as_deref() != Some(&*bytes)
@@ -329,6 +339,14 @@ where
                                         return;
                                     }
                                 }
+                                Ok(Read::Message(FromDevice::Act(act))) => {
+                                    if let Some(acted) = running.start(act) {
+                                        let frame = Message::Binary(encode(&ToDevice::Acted(acted)).into());
+                                        if !send(&mut ws, frame, last_heard + quiet_limit).await {
+                                            return;
+                                        }
+                                    }
+                                }
                                 _ => log::debug!("server: {} sent a binary frame", hello.device),
                             }
                             let reply = session
@@ -356,6 +374,12 @@ where
                     // The read queued a pong for any ping.
                     let flushed = timeout_at(last_heard + quiet_limit, ws.flush()).await;
                     if !flushed.is_ok_and(|r| r.is_ok()) {
+                        return;
+                    }
+                }
+                acted = running.answered(), if !running.is_idle() => {
+                    let frame = Message::Binary(encode(&ToDevice::Acted(acted)).into());
+                    if !send(&mut ws, frame, last_heard + quiet_limit).await {
                         return;
                     }
                 }
@@ -396,7 +420,33 @@ where
     A: Fn(&Hello, &Secret) -> bool + Send + Sync + 'static,
     C: Fn() -> Context + Send + Sync + 'static,
 {
-    let mut server = Server::new(allow, state, context, timing);
+    serve_actions(
+        listener,
+        allow,
+        state,
+        context,
+        timing,
+        offering,
+        Actions::default(),
+    )
+    .await
+}
+
+/// [`serve`], answering actions from `actions`.
+pub async fn serve_actions<A, C>(
+    listener: TcpListener,
+    allow: A,
+    state: watch::Receiver<Encoded>,
+    context: C,
+    timing: Timing,
+    offering: Option<Offering>,
+    actions: Actions,
+) -> Infallible
+where
+    A: Fn(&Hello, &Secret) -> bool + Send + Sync + 'static,
+    C: Fn() -> Context + Send + Sync + 'static,
+{
+    let mut server = Server::new(allow, state, context, timing).actions(actions);
     if let Some(offering) = offering {
         server = server.offering(offering);
     }

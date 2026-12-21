@@ -1,0 +1,311 @@
+//! A device's actions, end to end over a socket: the table, the times, one at a time for a
+//! target, and the home rule.
+
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
+use std::time::Duration;
+
+use addon::actions::{Actions, Handled, Kind, READ_WITHIN, WRITE_WITHIN};
+use addon::server::{Server, Timing, token_matches};
+use futures_util::{SinkExt, StreamExt};
+use protocol::cooking::RecipeId;
+use protocol::{
+    Act, ActResult, Acted, Action, CURRENT, Context, FromDevice, Hello, Read, Secret, TimeZone,
+    ToDevice, UtcMillis, decode, encode,
+};
+use tokio::io::{DuplexStream, duplex};
+use tokio::time::{Instant, sleep, timeout};
+use tokio_tungstenite::tungstenite::Message;
+use tokio_tungstenite::tungstenite::http::Request;
+use tokio_tungstenite::{WebSocketStream, client_async};
+
+const TOKEN: &str = "invented-token-0123456789abcdef0123456789";
+const TIMING: Timing = Timing {
+    heartbeat_every: Duration::from_secs(600),
+    quiet_limit: Duration::from_secs(1800),
+    upgrade_within: Duration::from_secs(10),
+};
+
+type Client = WebSocketStream<DuplexStream>;
+
+fn context() -> Context {
+    Context {
+        now: UtcMillis(7),
+        tz: TimeZone {
+            offset_s: 0,
+            next: None,
+        },
+    }
+}
+
+async fn connect(actions: Actions) -> Client {
+    fn allow(_: &Hello, token: &Secret) -> bool {
+        token_matches(&Secret::new(TOKEN), token)
+    }
+    let (_states, rx) = tokio::sync::watch::channel(None);
+    let server = Server::new(
+        allow as fn(&Hello, &Secret) -> bool,
+        rx,
+        context as fn() -> Context,
+        TIMING,
+    )
+    .actions(actions);
+    let (near, far) = duplex(64 * 1024);
+    tokio::spawn(async move {
+        let _keep = _states;
+        server.handle(far).await
+    });
+    let hello = Hello {
+        protocol: CURRENT,
+        device: "inkdash-a1b2c3".into(),
+        firmware: "0.0.0".into(),
+    };
+    let mut request = Request::builder()
+        .uri("ws://house/live")
+        .header("Host", "house")
+        .header("Connection", "Upgrade")
+        .header("Upgrade", "websocket")
+        .header("Sec-WebSocket-Version", "13")
+        .header(
+            "Sec-WebSocket-Key",
+            tokio_tungstenite::tungstenite::handshake::client::generate_key(),
+        )
+        .header("Authorization", format!("Bearer {TOKEN}"));
+    for (name, value) in hello.headers() {
+        request = request.header(name, value);
+    }
+    client_async(request.body(()).unwrap(), near)
+        .await
+        .expect("upgrade")
+        .0
+}
+
+async fn ask(ws: &mut Client, seq: u16, action: Action) {
+    let frame = encode(&FromDevice::Act(Act { seq, action }));
+    ws.send(Message::Binary(frame.into())).await.unwrap();
+}
+
+/// The next answer, and when it came after `since`.
+async fn answer(ws: &mut Client, since: Instant) -> (Acted, Duration) {
+    loop {
+        let Message::Binary(bytes) = ws.next().await.expect("open").expect("frame") else {
+            continue;
+        };
+        if let Ok(Read::Message(ToDevice::Acted(acted))) = decode::<ToDevice>(&bytes) {
+            return (acted, since.elapsed());
+        }
+    }
+}
+
+/// Whether no answer arrives within `wait`.
+async fn quiet_for(ws: &mut Client, wait: Duration) -> bool {
+    timeout(wait, answer(ws, Instant::now())).await.is_err()
+}
+
+fn recipe(n: u8) -> RecipeId {
+    RecipeId([n; 16])
+}
+
+fn cookbook() -> Action {
+    Action::Cookbook { held: None }
+}
+
+fn after(wait: Duration, result: ActResult) -> impl Fn(Action) -> Handled + Send + Sync {
+    move |_| {
+        Box::pin(async move {
+            sleep(wait).await;
+            result
+        })
+    }
+}
+
+fn secs(n: u64) -> Duration {
+    Duration::from_secs(n)
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_handler_that_works_answers_done() {
+    let mut ws = connect(Actions::canned(false)).await;
+    let start = Instant::now();
+    ask(&mut ws, 7, cookbook()).await;
+    let (acted, at) = answer(&mut ws, start).await;
+    assert_eq!(
+        acted,
+        Acted {
+            seq: 7,
+            result: ActResult::Done
+        }
+    );
+    assert!(at < secs(1));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_handler_that_fails_answers_its_reason() {
+    let mut ws = connect(Actions::canned(false)).await;
+    let start = Instant::now();
+    ask(
+        &mut ws,
+        9,
+        Action::Recipe {
+            id: recipe(1),
+            held: Some(3),
+        },
+    )
+    .await;
+    let (acted, _) = answer(&mut ws, start).await;
+    assert_eq!(
+        acted,
+        Acted {
+            seq: 9,
+            result: ActResult::Home
+        }
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_handler_that_never_answers_is_silent_until_its_time_is_out() {
+    let mut ws = connect(Actions::canned(false)).await;
+    let start = Instant::now();
+    ask(
+        &mut ws,
+        4,
+        Action::Photo {
+            id: recipe(2),
+            rev: 1,
+        },
+    )
+    .await;
+    assert!(
+        quiet_for(&mut ws, READ_WITHIN - secs(1)).await,
+        "nothing before the time"
+    );
+    let (acted, at) = answer(&mut ws, start).await;
+    assert_eq!(acted.result, ActResult::TimedOut);
+    assert_eq!(acted.seq, 4);
+    assert_eq!(at, READ_WITHIN, "a read has 30 s from arrival");
+    assert!(
+        READ_WITHIN < secs(40),
+        "inside the device's wait for a read"
+    );
+    assert!(
+        WRITE_WITHIN < secs(20),
+        "inside the device's wait for a write"
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn two_targets_run_side_by_side() {
+    let actions = Actions::new(false).on(Kind::Pause, false, |action| {
+        let slow = matches!(action, Action::Pause { id: 1 });
+        Box::pin(async move {
+            if slow {
+                sleep(secs(5)).await;
+            }
+            ActResult::Done
+        })
+    });
+    let mut ws = connect(actions).await;
+    let start = Instant::now();
+    ask(&mut ws, 1, Action::Pause { id: 1 }).await;
+    ask(&mut ws, 2, Action::Pause { id: 2 }).await;
+    let (first, at) = answer(&mut ws, start).await;
+    assert_eq!(first.seq, 2, "the quick one does not wait for the slow one");
+    assert!(at < secs(1));
+    let (second, at) = answer(&mut ws, start).await;
+    assert_eq!(second.seq, 1);
+    assert_eq!(at, secs(5));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_second_action_on_one_target_waits_for_the_first() {
+    let actions = Actions::new(false)
+        .on(Kind::Pause, false, after(secs(5), ActResult::Done))
+        .on(Kind::Dismiss, false, after(secs(1), ActResult::Done));
+    let mut ws = connect(actions).await;
+    let start = Instant::now();
+    ask(&mut ws, 1, Action::Pause { id: 3 }).await;
+    ask(&mut ws, 2, Action::Dismiss { id: 3 }).await;
+    let (first, at) = answer(&mut ws, start).await;
+    assert_eq!((first.seq, at), (1, secs(5)));
+    let (second, at) = answer(&mut ws, start).await;
+    assert_eq!((second.seq, at), (2, secs(6)), "it ran after the first");
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_wait_for_a_target_counts_against_the_actions_own_time() {
+    let actions = Actions::new(false)
+        .on(Kind::Pause, false, after(secs(8), ActResult::Done))
+        .on(Kind::Resume, false, after(secs(8), ActResult::Done));
+    let mut ws = connect(actions).await;
+    let start = Instant::now();
+    ask(&mut ws, 1, Action::Pause { id: 3 }).await;
+    ask(&mut ws, 2, Action::Resume { id: 3 }).await;
+    let (first, at) = answer(&mut ws, start).await;
+    assert_eq!((first.seq, first.result, at), (1, ActResult::Done, secs(8)));
+    let (second, at) = answer(&mut ws, start).await;
+    assert_eq!(
+        (second.seq, second.result, at),
+        (2, ActResult::TimedOut, WRITE_WITHIN)
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_home_handler_is_refused_without_tls_and_never_runs() {
+    let ran = Arc::new(AtomicUsize::new(0));
+    let table = |tls| {
+        let ran = ran.clone();
+        Actions::new(tls).on(Kind::StartTimer, true, move |_| {
+            ran.fetch_add(1, SeqCst);
+            Box::pin(async { ActResult::Done })
+        })
+    };
+    let start_timer = Action::StartTimer {
+        key: 5,
+        step: 0,
+        seconds: 60,
+    };
+
+    let mut plain = connect(table(false)).await;
+    ask(&mut plain, 1, start_timer).await;
+    let (acted, _) = answer(&mut plain, Instant::now()).await;
+    assert_eq!(acted.result, ActResult::NotAllowed);
+    assert_eq!(ran.load(SeqCst), 0);
+
+    let mut secure = connect(table(true)).await;
+    ask(&mut secure, 1, start_timer).await;
+    let (acted, _) = answer(&mut secure, Instant::now()).await;
+    assert_eq!(acted.result, ActResult::Done);
+    assert_eq!(ran.load(SeqCst), 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_kind_with_no_handler_and_a_kind_nobody_knows_are_unknown() {
+    let mut ws = connect(Actions::canned(false)).await;
+    ask(&mut ws, 1, Action::Pause { id: 1 }).await;
+    ask(&mut ws, 2, Action::Unknown { kind: 99 }).await;
+    let mut got = [
+        answer(&mut ws, Instant::now()).await.0,
+        answer(&mut ws, Instant::now()).await.0,
+    ];
+    got.sort_by_key(|a| a.seq);
+    assert_eq!(
+        got.map(|a| (a.seq, a.result)),
+        [(1, ActResult::Unknown), (2, ActResult::Unknown)]
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_ninth_running_action_is_refused() {
+    let actions = Actions::new(false).on(Kind::Pause, false, after(secs(5), ActResult::Done));
+    let mut ws = connect(actions).await;
+    let start = Instant::now();
+    for id in 0..9 {
+        ask(&mut ws, id, Action::Pause { id }).await;
+    }
+    let (refused, at) = answer(&mut ws, start).await;
+    assert_eq!((refused.seq, refused.result), (8, ActResult::NotAllowed));
+    assert!(at < secs(1));
+    for _ in 0..8 {
+        assert_eq!(answer(&mut ws, start).await.0.result, ActResult::Done);
+    }
+}
