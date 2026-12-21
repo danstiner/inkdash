@@ -1,6 +1,6 @@
 //! The conversation with Home Assistant, with no socket in it: text in, text and events out.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
 use jiff::Timestamp;
@@ -15,6 +15,10 @@ use super::states::{self, EntityId};
 pub const ANSWER_WITHIN: Duration = Duration::from_secs(30);
 /// How often a ping goes out.
 pub const PING_EVERY: Duration = Duration::from_secs(30);
+/// The limit given to a request whose own would overflow the clock.
+pub const FAR_OFF: Duration = Duration::from_secs(10 * 365 * 24 * 3600);
+/// How long the late answer of a request that timed out is still expected.
+const FORGET_AFTER: Duration = Duration::from_secs(300);
 const PINGS_UNANSWERED: usize = 2;
 /// The wait before a refused forecast subscription is tried again; each refusal doubles it.
 pub const FORECAST_RETRY_FIRST: Duration = Duration::from_secs(30);
@@ -61,6 +65,8 @@ pub enum CallError {
     TimedOut,
     /// The connection ended first; the request may or may not have been carried out.
     Lost,
+    /// The client has stopped, so the request was never sent and may be tried again.
+    Closed,
     /// Home Assistant answered, but not in the shape the request expects.
     Odd,
 }
@@ -158,8 +164,9 @@ pub struct Session<'a> {
     /// The requests that return their answer: by command id, the caller's `call` and when the
     /// time limit ends.
     calls: HashMap<u64, (u64, Instant)>,
-    /// The command ids of requests that timed out; their late answers are dropped.
-    abandoned: HashSet<u64>,
+    /// The command ids of requests that timed out, and when each is forgotten; their late
+    /// answers are dropped until then.
+    abandoned: HashMap<u64, Instant>,
     sign_in_by: Instant,
     ping_at: Instant,
 }
@@ -259,7 +266,7 @@ impl<'a> Session<'a> {
             next_id: 1,
             pending: HashMap::new(),
             calls: HashMap::new(),
-            abandoned: HashSet::new(),
+            abandoned: HashMap::new(),
             sign_in_by: now + ANSWER_WITHIN,
             ping_at: now + PING_EVERY,
         }
@@ -330,7 +337,8 @@ impl<'a> Session<'a> {
             return None;
         }
         let id = self.next_id;
-        self.calls.insert(id, (call, now + within));
+        let due = now.checked_add(within).unwrap_or(now + FAR_OFF);
+        self.calls.insert(id, (call, due));
         Some(self.command(Kind::Call, kind, extra, now))
     }
 
@@ -413,9 +421,10 @@ impl<'a> Session<'a> {
             .filter(|(_, (_, due))| now >= *due)
             .map(|(id, _)| *id)
             .collect();
+        self.abandoned.retain(|_, forget_at| now < *forget_at);
         for id in over {
             self.pending.remove(&id);
-            self.abandoned.insert(id);
+            self.abandoned.insert(id, now + FORGET_AFTER);
             if let Some((call, _)) = self.calls.remove(&id) {
                 let outcome = Err(CallError::TimedOut);
                 step.events.push(Event::Answered { call, outcome });
@@ -690,7 +699,7 @@ impl<'a> Session<'a> {
     fn result(&mut self, message: &Value, now: Instant, step: &mut Step) -> Result<(), Fail> {
         if message["id"]
             .as_u64()
-            .is_some_and(|id| self.abandoned.remove(&id))
+            .is_some_and(|id| self.abandoned.remove(&id).is_some())
         {
             return Ok(());
         }

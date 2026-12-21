@@ -7,6 +7,7 @@ use tokio::sync::{mpsc, oneshot};
 use tokio::time::{Instant, timeout_at};
 
 pub use super::session::CallError;
+use super::session::FAR_OFF;
 
 /// How many requests may wait for a connection; a caller that finds it full waits too.
 const QUEUE: usize = 16;
@@ -72,7 +73,9 @@ impl Client {
         extra: Value,
         within: Duration,
     ) -> Result<Value, CallError> {
-        let due = Instant::now() + within;
+        let due = Instant::now()
+            .checked_add(within)
+            .unwrap_or_else(|| Instant::now() + FAR_OFF);
         let (reply, answer) = oneshot::channel();
         let call = Call {
             kind: kind.into(),
@@ -83,7 +86,7 @@ impl Client {
         timeout_at(due, self.calls.send(call))
             .await
             .map_err(|_| CallError::TimedOut)?
-            .map_err(|_| CallError::Lost)?;
+            .map_err(|_| CallError::Closed)?;
         match timeout_at(due, answer).await {
             Ok(Ok(outcome)) => outcome,
             // The connection dropped the reply with its other open requests.

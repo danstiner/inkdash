@@ -211,6 +211,11 @@ async fn converse(
                 continue;
             }
             Heard::Call(Some(call)) => {
+                // Its caller has been told, or has gone: a service must not run late.
+                if call.reply.is_closed() || call.due <= Instant::now() {
+                    let _ = call.reply.send(Err(CallError::TimedOut));
+                    continue;
+                }
                 let within = call.due.saturating_duration_since(Instant::now());
                 calls_made += 1;
                 let sent = session.request(calls_made, &call.kind, call.extra, within, now);
@@ -231,8 +236,10 @@ async fn converse(
         });
         *read_config |= publish(events.collect(), out, &mut counted, said);
         for text in step.send {
-            // A peer that stops reading must not hang the client.
-            match timeout_at(deadline(&session), tx.send(Message::text(text))).await {
+            // A peer that stops reading must not hang the client. The budget is the send's
+            // own: a request's short limit is not a reason to drop the connection.
+            let budget = Instant::now() + session::ANSWER_WITHIN;
+            match timeout_at(budget, tx.send(Message::text(text))).await {
                 Ok(Ok(())) => {}
                 Ok(Err(e)) => return Err(Fail::Broken(format!("cannot send: {}", kind(&e)))),
                 Err(_) => return Err(Fail::Broken("cannot send: timed out".into())),

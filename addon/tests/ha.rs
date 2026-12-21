@@ -534,3 +534,67 @@ async fn the_config_entry_lookup_gives_none_for_no_loaded_entry_and_odd_for_a_ba
     let odd = client.config_entry("mealie", WITHIN);
     assert_eq!(bounded("the answer", odd).await, Err(CallError::Odd));
 }
+
+#[tokio::test]
+async fn a_call_that_timed_out_while_disconnected_is_never_sent_after_the_reconnect() {
+    let fake = Fake::start(vec![Drop, Serve]).await;
+    fake.set_reply("mealie.get_mealplan", Reply::Result(plan()));
+    let (_task, client) = client(&fake);
+    let call = client.call_service(
+        "mealie",
+        "get_mealplan",
+        json!({}),
+        Duration::from_millis(200),
+    );
+    assert_eq!(bounded("the timeout", call).await, Err(CallError::TimedOut));
+    // The client reconnects after its first wait of 1 s.
+    sleep(Duration::from_millis(2500)).await;
+    assert_eq!(fake.connects.lock().unwrap().len(), 2);
+    assert!(!fake.seen_types().contains(&"call_service".to_string()));
+}
+
+#[tokio::test]
+async fn a_call_dropped_by_its_caller_while_disconnected_is_never_sent() {
+    let fake = Fake::start(vec![Drop, Serve]).await;
+    let (_task, client) = client(&fake);
+    let call = client.call_service("mealie", "get_mealplan", json!({}), WITHIN);
+    drop(tokio::time::timeout(Duration::from_millis(100), call).await);
+    sleep(Duration::from_millis(2500)).await;
+    assert_eq!(fake.connects.lock().unwrap().len(), 2);
+    assert!(!fake.seen_types().contains(&"call_service".to_string()));
+}
+
+#[tokio::test]
+async fn a_very_short_call_limit_does_not_drop_the_connection() {
+    let fake = Fake::start(vec![Serve]).await;
+    fake.set_reply("mealie.get_recipes", Reply::Silence);
+    fake.set_reply("mealie.get_mealplan", Reply::Result(plan()));
+    let (_task, client) = client(&fake);
+    let first = client.call_service("mealie", "get_mealplan", json!({}), WITHIN);
+    assert!(bounded("the first answer", first).await.is_ok());
+    let short = client.call_service("mealie", "get_recipes", json!({}), Duration::from_millis(1));
+    assert_eq!(
+        bounded("the timeout", short).await,
+        Err(CallError::TimedOut)
+    );
+    let next = client.call_service("mealie", "get_mealplan", json!({}), WITHIN);
+    assert!(bounded("the next answer", next).await.is_ok());
+    assert_eq!(fake.connects.lock().unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn a_call_after_the_client_has_stopped_is_closed_not_lost() {
+    let (client, queue) = addon::ha::call::channel();
+    drop(queue);
+    let call = client.call_service("mealie", "get_mealplan", json!({}), WITHIN);
+    assert_eq!(call.await, Err(CallError::Closed));
+}
+
+#[tokio::test]
+async fn a_huge_call_limit_does_not_panic() {
+    let fake = Fake::start(vec![Serve]).await;
+    fake.set_reply("mealie.get_mealplan", Reply::Result(plan()));
+    let (_task, client) = client(&fake);
+    let call = client.call_service("mealie", "get_mealplan", json!({}), Duration::MAX);
+    assert!(bounded("the answer", call).await.is_ok());
+}
