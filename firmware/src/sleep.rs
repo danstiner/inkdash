@@ -58,12 +58,18 @@ pub fn leave(runner: &mut Runner<ui::App, Device>) {
     }
 }
 
-/// Asks the radio to stop and waits, a few seconds at most, until it has.
+/// Asks the radio to stop and waits, a few seconds at most, until it has. A join under way
+/// cannot be cut short and ends when it does, so that is no surprise at boot into the empty
+/// screen: the wait ends with a line at debug, and the radio goes off as the join returns.
 fn radio_off() {
     net::want_radio(false);
     let began = Instant::now();
     while !net::radio_is_off() {
         if began.elapsed() >= RADIO_OFF_WITHIN {
+            if net::radio_is_joining() {
+                log::debug!("battery empty: a join is under way; the radio goes off when it ends");
+                return;
+            }
             log::warn!("battery empty: the radio is not off after {RADIO_OFF_WITHIN:?}");
             return;
         }

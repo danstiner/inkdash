@@ -67,6 +67,12 @@ impl Radio {
         !self.wanted() && !self.running.load(Ordering::Acquire)
     }
 
+    /// Whether the Wi-Fi thread is running and the station has not the network: a join or a
+    /// start is under way, and a request for the radio off takes effect when that attempt ends.
+    pub fn joining(&self) -> bool {
+        self.running.load(Ordering::Acquire) && !self.joined.load(Ordering::Acquire)
+    }
+
     /// Asks for the radio off (`false`) or on (`true`) and wakes a waiter. The store is made
     /// under the lock that `start_when_wanted` checks and marks running under, so a start is
     /// either already marked running when this returns or sees the request.
@@ -179,6 +185,20 @@ mod tests {
     use std::sync::Arc;
     use std::sync::mpsc::channel;
     use std::time::Duration;
+
+    #[test]
+    fn it_is_joining_from_the_start_until_the_station_has_the_network() {
+        let radio = Radio::new();
+        assert!(!radio.joining());
+        let running = radio.start_when_wanted();
+        assert!(radio.joining());
+        radio.set_joined(true);
+        assert!(!radio.joining());
+        radio.set_joined(false);
+        assert!(radio.joining());
+        drop(running);
+        assert!(!radio.joining());
+    }
 
     #[test]
     fn a_request_off_wakes_a_waiter_with_nothing_else_happening() {
