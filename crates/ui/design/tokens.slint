@@ -132,6 +132,47 @@ export global CalendarPlace {
     }
 }
 
+// Where the calendar page puts its parts, in px from the screen's top left. The page has no title:
+// the day names head it, and Close is where `Page` puts it. Four day columns share one hour column
+// and the strip beside it. Below the header band come the all-day band's two rows, then the hour
+// grid, whose bottom is fixed on the bottom margin and whose top comes from the hours shown.
+export global CalendarPagePlace {
+    // The hour column, as wide as the widest two digits need with room to spare, and the strip
+    // after it for the now line's block.
+    out property <length> hours-x: Grid.margin;
+    out property <length> hours-width: 48px;
+    out property <length> strip-width: 32px;
+    // A label's right edge, inside the column.
+    out property <length> hours-right: 76px;
+    // The day columns: four of `day-width`, `day-gap` apart, from `days-x` to the right margin.
+    out property <length> days-x: self.hours-x + self.hours-width + self.strip-width;
+    out property <length> day-width: 420px;
+    out property <length> day-gap: Space.s;
+    pure public function day-x(column: int) -> length {
+        return self.days-x + column * (self.day-width + self.day-gap);
+    }
+    // Where the day names are: a Title box in the header, centred on Close's middle.
+    out property <length> header-y: Grid.margin + (Size.header - Type.title.box-height) / 2;
+    // The last name stops this far before Close's tap area, whose left edge is half the gap
+    // from Close's box to its neighbour in.
+    out property <length> name-end: Screen.width - Grid.margin + (Size.control - Size.icon) / 2 - Size.control - Space.s / 2 - Space.s;
+    // The all-day band's two rows, a bar the height of Body's box less its line's margins.
+    out property <length> band-y: Grid.margin + Size.header;
+    out property <length> band-row: Size.row;
+    out property <int> band-rows: 2;
+    out property <length> bar-height: 48px;
+    out property <length> bar-inset: 12px;
+    // The mark before a tentative title.
+    out property <length> mark: Size.status;
+    // The grid's bottom is the bottom margin, and it is as tall as what lies between the band and
+    // the bottom margin, less a gap of `grid-gap`: 1088 px.
+    out property <length> grid-bottom: Screen.height - Grid.margin;
+    out property <length> grid-gap: 12px;
+    out property <length> grid-room: self.grid-bottom - self.band-y - self.band-rows * self.band-row - self.grid-gap;
+    // A line of text in a box of the grid: no hour is shorter.
+    out property <length> line: 44px;
+}
+
 // Where the weather widget puts its parts in its slot, in px from the slot's left. The slot is
 // four grid columns wide, 560 px. The columns are fixed: each is as wide as the widest text
 // tests/slint/weather.rs checks, and a wider text overlaps its neighbour or runs past the slot.
