@@ -27,7 +27,10 @@ pub fn view<'a>(
     room: u16,
     line: u16,
 ) -> Option<Page<'a>> {
-    debug_assert!(line > 0 && usize::from(room / line) <= LANE_BOXES);
+    assert!(
+        line > 0 && usize::from(room / line) <= LANE_BOXES,
+        "a day holds at most {BLOCKS_MAX} boxes: room {room} px over lines of {line} px is too many"
+    );
     let calendar = calendar::fresh(calendar, zone, now)?;
     let locale = locale.unwrap_or(&Locale::FALLBACK);
     let today = zone.date_at(now);
@@ -58,7 +61,10 @@ pub fn view<'a>(
 }
 
 /// The page: its columns, one hour range for all of them, the all-day band, and the events.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+///
+/// It holds the instant it was made for, so two pages that look alike are not equal; compare
+/// what is drawn, not the page.
+#[derive(Clone, Copy, Debug)]
 pub struct Page<'a> {
     pub columns: [Column<'a>; COLUMNS],
     pub hours: Hours,
@@ -85,6 +91,10 @@ impl<'a> Page<'a> {
             let Part::Timed { begins, ends } = Part::of(&event, span, &self.days.zone) else {
                 continue;
             };
+            assert!(
+                n < EVENTS_MAX,
+                "a day has more than EVENTS_MAX ({EVENTS_MAX}) parts"
+            );
             let part = self.block(event, begins, ends);
             let mut at = n;
             while at > 0 && parts[at - 1].top > part.top {
@@ -108,34 +118,32 @@ impl<'a> Page<'a> {
     }
 
     /// The next instant at which the page looks different because time passed, never later
-    /// than the real one: the next 5-minute mark while the now line shows, or will, or an event
-    /// of today is yet to end; else the next local midnight.
+    /// than the real one. The earliest of: the mark at which a box of today that ends today
+    /// becomes past; the now line's next move (the next mark within the hours, or the first
+    /// hour's start before them); the house's next offset change; and the next local midnight.
     pub fn changes_at(&self) -> UtcSeconds {
         let zone = &self.days.zone;
         let midnight = zone.next_day_start(self.now);
+        let mut at = midnight;
+        if let Some(change) = zone.next.map(|c| c.at).filter(|c| *c > self.now) {
+            at = at.min(change);
+        }
         let Some(minute) = self.mark_minute() else {
-            return midnight;
+            return at;
         };
         let mark = mark_at(zone, self.now);
         let first = u16::from(self.hours.first) * 60;
-        let unended = self
-            .day(0)
-            .is_some_and(|d| d.blocks().iter().any(|b| !b.past));
-        let next = if unended || (first..u16::from(self.hours.end) * 60).contains(&minute) {
-            mark + MARK_S
+        if (first..u16::from(self.hours.end) * 60).contains(&minute) {
+            at = at.min(mark + MARK_S);
         } else if minute < first {
-            mark + i64::from(first - minute) * 60
-        } else {
-            return midnight;
-        };
-        // The house's offset may change before it, which moves the marks.
-        let change = zone.next.map_or(UtcSeconds(i64::MAX), |c| c.at);
-        let next = if change > self.now {
-            next.min(change)
-        } else {
-            next
-        };
-        next.min(midnight)
+            at = at.min(mark + i64::from(first - minute) * 60);
+        }
+        for block in self.day(0).iter().flat_map(|d| d.blocks().iter()) {
+            if !block.past && block.ends < midnight {
+                at = at.min(mark_at_or_after(zone, block.ends));
+            }
+        }
+        at
     }
 
     /// The local minute of the day at the latest 5-minute mark, if today's column is known.
@@ -553,10 +561,10 @@ fn title_of<'a>(event: &Event<'a>, pack: Option<Strings<'a>>) -> &'a str {
 /// The seconds between the house clock's marks.
 const MARK_S: i64 = 300;
 
-/// The latest 5-minute mark of the house's clock at or before `at`.
+/// The latest 5-minute mark of the house's clock at or before `at`, by its local seconds.
 fn mark_at(zone: &TimeZone, at: UtcSeconds) -> UtcSeconds {
-    let late = i64::from(zone.minute_of_day_at(at) % 5) * 60;
-    UtcSeconds(at.0.div_euclid(60) * 60 - late)
+    let local = at.0 + zone.offset_s_at(at);
+    UtcSeconds(at.0 - local.rem_euclid(MARK_S))
 }
 
 /// The first mark at or after `at`.
@@ -1223,6 +1231,19 @@ mod tests {
     }
 
     #[test]
+    fn marks_go_by_the_local_seconds_of_the_zone() {
+        let odd = TimeZone {
+            offset_s: 30,
+            next: None,
+        };
+        // 09:32:00Z is 09:32:30 local, after the 09:30:00 local mark, which is 09:29:30Z.
+        assert_eq!(mark_at(&odd, at(0, 9, 32)), at(0, 9, 29) + 30);
+        assert_eq!(mark_at_or_after(&odd, at(0, 9, 29) + 30), at(0, 9, 29) + 30);
+        assert_eq!(mark_at_or_after(&odd, at(0, 9, 30)), at(0, 9, 34) + 30);
+        assert_eq!(mark_at(&UTC, at(0, 9, 34) + 59), at(0, 9, 30));
+    }
+
+    #[test]
     fn the_now_line_is_at_the_mark_in_todays_column_within_the_hours() {
         let y = |h, m| page_in(&UTC, &[], at(0, h, m)).now_y();
         // 10:05 is 125 minutes into the grid.
@@ -1250,10 +1271,33 @@ mod tests {
         // Before the hours, the first hour; after them, midnight.
         assert_eq!(next(6, 3, 0).0, 117 * 60);
         assert_eq!(next(20, 1, 0).1, at(1, 0, 0));
-        // An event of today that has not ended keeps the marks coming.
-        let events = [timed(at(0, 23, 0), 120, "late")];
-        let p = page_in(&UTC, &events, at(0, 21, 1));
-        assert_eq!(p.changes_at(), at(0, 21, 5));
+        // An event of today that has not ended does not wake the page before its time.
+        let events = [timed(at(0, 9, 0), 60, "a")];
+        assert_eq!(
+            page_in(&UTC, &events, at(0, 6, 3)).changes_at(),
+            at(0, 8, 0)
+        );
+        // An event that runs past midnight never becomes past today.
+        let events = [timed(at(0, 22, 0), 240, "late")];
+        let p = page_in(&UTC, &events, at(0, 23, 10));
+        assert_eq!(p.hours.end, 23);
+        assert_eq!(p.changes_at(), at(1, 0, 0));
+        // An event that ends today thins its bar at the mark at or after its end.
+        let events = [timed(at(0, 9, 0), 62, "a")];
+        assert_eq!(
+            page_in(&UTC, &events, at(0, 20, 1)).changes_at(),
+            at(1, 0, 0)
+        );
+        let events = [timed(at(0, 21, 0), 62, "a")];
+        assert_eq!(
+            page_in(&UTC, &events, at(0, 20, 1)).changes_at(),
+            at(0, 20, 5)
+        );
+        let events = [timed(at(0, 19, 0), 62, "a")];
+        assert_eq!(
+            page_in(&UTC, &events, at(0, 19, 1)).changes_at(),
+            at(0, 19, 5)
+        );
     }
 
     /// 23 hours on Monday: the clocks go from 02:00 to 03:00.
@@ -1359,11 +1403,17 @@ mod tests {
                     (rng.below(5) as i64 - 1, 0, 96, 900)
                 };
                 let start = at(day, hour, 0) + rng.below(slots) as i64 * step;
+                // Some starts fall in or beside a clock change's skipped or repeated hour.
+                let start = match zone.next {
+                    Some(change) if rng.below(2) == 0 => {
+                        change.at + (rng.below(25) as i64 - 12) * 900
+                    }
+                    _ => start,
+                };
                 let minutes = [0, 5, 30, 30, 60, 90, 600, 1500][rng.below(8) as usize];
                 timed(start, minutes, titles[k].as_str())
             })
             .collect();
-        let _ = zone;
         (
             sorted(events),
             at(0, 0, 0) + rng.below(1440) as i64 * 60 + rng.below(60) as i64,
@@ -1443,6 +1493,27 @@ mod tests {
                 );
                 t = (t + 61).min(at - 1).max(t + 1);
             }
+        }
+    }
+
+    #[test]
+    fn the_page_looks_different_at_changes_at_unless_it_is_midnight_or_an_offset_change() {
+        let titles: Vec<String> = (0..80).map(|n| format!("e{n}")).collect();
+        let mut rng = Rng(9);
+        for round in 0..300 {
+            let zone = [UTC, SPRING, FALL][round % 3];
+            let (events, now) = generated(&mut rng, &titles, &zone);
+            let events: Vec<_> = events.into_iter().take(12).collect();
+            let at = page_in(&zone, &events, now).changes_at();
+            if at == zone.next_day_start(now) || zone.next.is_some_and(|c| c.at == at) {
+                continue;
+            }
+            let before = look(&page_in(&zone, &events, at - 1));
+            assert_ne!(
+                look(&page_in(&zone, &events, at)),
+                before,
+                "round {round} at {at}"
+            );
         }
     }
 }
