@@ -99,9 +99,6 @@ impl Waker {
         self.shared.latest_battery()
     }
 
-    /// Whether the latest battery reading has a charger that says input power is good: the
-    /// reading the report carries. False before the first reading, and for a charger that could
-    /// not be read.
     pub fn plugged_in(&self) -> bool {
         link::plugged_in(self.battery())
     }

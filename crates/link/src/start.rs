@@ -55,8 +55,6 @@ impl PlugWatch {
     }
 }
 
-/// Whether `reading` says the device is plugged in: its charger says input power is good. False
-/// before the first reading, and for a charger that could not be read.
 pub fn plugged_in(reading: Option<Battery>) -> bool {
     reading
         .and_then(|r| r.charger)
