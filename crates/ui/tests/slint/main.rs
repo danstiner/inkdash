@@ -382,6 +382,10 @@ fn main() {
                 checkbox::pressed_checkbox_checked,
             ),
             Case::new(
+                "the_whole_row_takes_the_press",
+                checkbox::the_whole_row_takes_the_press,
+            ),
+            Case::new(
                 "the_box_is_smaller_than_the_row",
                 checkbox::the_box_is_smaller_than_the_row,
             ),
@@ -431,6 +435,10 @@ fn main() {
             Case::new(
                 "a_small_control_outside_a_layout_keeps_the_touch_square",
                 reach::a_small_control_outside_a_layout_keeps_the_touch_square,
+            ),
+            Case::new(
+                "neighbours_split_their_gap",
+                reach::neighbours_split_their_gap,
             ),
             Case::new(
                 "a_press_in_the_reach_looks_pressed_only_in_the_box",

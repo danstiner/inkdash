@@ -80,6 +80,16 @@ pub fn a_small_control_outside_a_layout_keeps_the_touch_square() -> Result<(), S
     Ok(())
 }
 
+pub fn neighbours_split_their_gap() -> Result<(), String> {
+    // Boxes end at 144 and start at 192; each reaches 24, so the areas meet at x = 168.
+    let (surface, app) = show(View::Reach);
+    let taps = taps_of(&app);
+    for (x, who) in [(166, "a"), (167, "a"), (168, "b"), (169, "b")] {
+        eq(tap(&surface, &taps, (x, 856)), names(&[who]))?;
+    }
+    Ok(())
+}
+
 pub fn a_press_in_the_reach_looks_pressed_only_in_the_box() -> Result<(), String> {
     // The left control's box is (240, 424) 112 square; press in its reach, 20 px left of it.
     let (surface, _app) = show(View::Reach);

@@ -324,6 +324,13 @@ mod tests {
         let v = view_at(&f, &EST, utc(2026, 12, 11, 5, 0)).unwrap();
         assert_eq!(v.today.high.to_string(), "11°");
         assert_eq!(v.rows[0].unwrap().weekday, "Sat");
+        // The 9th ends at 05:00Z on the 10th: the second before it is still the 9th.
+        let f = forecast(dec(9), &days(4), None);
+        let midnight = utc(2026, 12, 10, 5, 0);
+        let before = view_at(&f, &EST, midnight - 1).unwrap();
+        let after = view_at(&f, &EST, midnight).unwrap();
+        assert_eq!(before.today.high.to_string(), "10°");
+        assert_eq!(after.today.high.to_string(), "11°");
     }
 
     #[test]

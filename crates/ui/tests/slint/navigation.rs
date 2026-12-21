@@ -246,7 +246,8 @@ pub fn pressed_chevrons() -> Result<(), String> {
             name,
             centre(r),
             r,
-        )?;
+        )
+        .map_err(|e| format!("{name}: {e}"))?;
         eq((name, press.changed), (name, r))?;
         filled(&press, whole(r)).map_err(|e| format!("{name}: {e}"))?;
     }

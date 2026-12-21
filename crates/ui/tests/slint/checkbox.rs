@@ -41,6 +41,13 @@ pub fn pressed_checkbox_checked() -> Result<(), String> {
     filled(&press, INSIDE)
 }
 
+pub fn the_whole_row_takes_the_press() -> Result<(), String> {
+    let (surface, app) = show(View::Controls);
+    let taps = taps_of(&app);
+    tap_last(&surface, row(0));
+    eq(taps.borrow().clone(), vec!["checkbox".to_string()])
+}
+
 pub fn the_box_is_smaller_than_the_row() -> Result<(), String> {
     let (surface, _app) = show(View::Controls);
     // The unchecked row's left end; its text starts at x 84.

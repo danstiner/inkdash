@@ -56,8 +56,8 @@ fn pressed_circle_as(name: &str, other: &str) -> Result<(), String> {
 }
 
 pub fn pressed_circles() -> Result<(), String> {
-    pressed_circle_as("circle", "circle-on")?;
-    pressed_circle_as("circle-on", "circle")
+    pressed_circle_as("circle", "circle-on").map_err(|e| format!("circle: {e}"))?;
+    pressed_circle_as("circle-on", "circle").map_err(|e| format!("circle-on: {e}"))
 }
 
 /// View::SizedButtons at `STATE_SIZE`, its four buttons `enabled` and `pending` as given.

@@ -322,8 +322,6 @@ fn render(icon: &Icon, size: u32, tall: u32, stroke: f32, scratch: &mut Scratch)
     out
 }
 
-/// `text` drawn `size` px wide in a box `tall` px high, its strokes `stroke` px wide: one coverage
-/// byte per pixel.
 /// The update icon's size in the status tray, and its line.
 const TRAY_ICON: u32 = 24;
 const TRAY_STROKE: f32 = 2.0;

@@ -109,9 +109,11 @@ mod tests {
     fn closes_when_the_idle_time_is_up() {
         let idle = s(900);
         // (now, closed by tick)
+        let ms = Duration::from_millis;
         for (now, closed) in [
             (s(100), false),
             (s(100 + 899), false),
+            (s(100 + 899) + ms(999), false),
             (s(100 + 900), true),
             (s(100 + 901), true),
         ] {
