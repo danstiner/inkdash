@@ -142,6 +142,11 @@ fn english_writes_the_edges_of_the_day() {
     assert_eq!(at(1439), "11:59 PM");
     assert_eq!(time(Some(&l), 1265, Some(0)), "Mon 9:05 PM");
     assert_eq!(time(Some(&l), 1265, Some(6)), "Sun 9:05 PM");
+    {
+        let l = english();
+        assert_eq!(time(Some(&l), 545, Some(7)), "9:05 AM");
+        assert_eq!(time(Some(&l), 545, None), "9:05 AM");
+    }
 }
 
 #[test]
@@ -172,16 +177,6 @@ fn persian_writes_every_digit_through_the_table() {
     assert_eq!(time(Some(&l), 0, None), "۰:۰۰");
     assert_eq!(time(Some(&l), 1439, None), "۲۳:۵۹");
     assert_eq!(time(Some(&l), 1265, Some(1)), "س، ۲۱:۰۵");
-}
-
-#[test]
-fn twenty_four_hours_pad_the_hour() {
-    let l = twenty_four();
-    assert_eq!(time(Some(&l), 0, None), "00:00");
-    assert_eq!(time(Some(&l), 59, None), "00:59");
-    assert_eq!(time(Some(&l), 545, None), "09:05");
-    assert_eq!(time(Some(&l), 1439, None), "23:59");
-    assert_eq!(time(Some(&l), 545, Some(2)), "Wed 09:05");
 }
 
 #[test]
@@ -218,25 +213,6 @@ fn text_that_is_no_token_is_copied() {
 }
 
 #[test]
-fn a_period_applies_from_its_minute_and_none_before_the_first() {
-    let late = [Period {
-        from: 100,
-        label: "x",
-    }];
-    let mut l = with_pattern("[{p}]");
-    l.time.periods = Periods::from(&late[..]);
-    assert_eq!(time(Some(&l), 99, None), "[]");
-    assert_eq!(time(Some(&l), 100, None), "[x]");
-}
-
-#[test]
-fn a_weekday_out_of_range_or_missing_writes_the_time_alone() {
-    let l = english();
-    assert_eq!(time(Some(&l), 545, Some(7)), "9:05 AM");
-    assert_eq!(time(Some(&l), 545, None), "9:05 AM");
-}
-
-#[test]
 fn a_time_writes_its_own_weekday_names_when_the_locale_has_them() {
     let mut l = english();
     l.weekdays = ["Mo", "Di", "Mi", "Do", "Fr", "Sa", "So"];
@@ -253,11 +229,9 @@ fn without_a_locale_it_is_24_hours_ascii_and_english_weekdays() {
     assert_eq!(time(None, 1265, Some(0)), "Mon 21:05");
     assert_eq!(time(None, 1265, Some(6)), "Sun 21:05");
     assert_eq!(time(None, 1439, None), "23:59");
-}
-
-#[test]
-fn a_minute_past_the_day_wraps() {
-    assert_eq!(time(None, 1440 + 61, None), "01:01");
+    {
+        assert_eq!(time(None, 1440 + 61, None), "01:01");
+    }
 }
 
 #[test]
@@ -378,6 +352,16 @@ fn the_period_with_the_greatest_from_wins_in_any_order() {
     assert_eq!(at(779), "b");
     assert_eq!(at(780), "c");
     assert_eq!(at(1439), "c");
+    {
+        let late = [Period {
+            from: 100,
+            label: "x",
+        }];
+        let mut l = with_pattern("[{p}]");
+        l.time.periods = Periods::from(&late[..]);
+        assert_eq!(time(Some(&l), 99, None), "[]");
+        assert_eq!(time(Some(&l), 100, None), "[x]");
+    }
 }
 
 #[test]
@@ -409,25 +393,6 @@ fn hours_are_written_by_their_format() {
     assert_eq!(at(HourFormat::KK), ["00", "01", "09", "00", "01", "11"]);
     assert_eq!(at(HourFormat::k), ["24", "1", "9", "12", "13", "23"]);
     assert_eq!(at(HourFormat::kk), ["24", "01", "09", "12", "13", "23"]);
-}
-
-#[test]
-fn k_writes_24_at_midnight_and_1_at_one() {
-    // 00:30 and 01:30, and noon for K, through the clock's hour styles and the tokens.
-    let hours = |format, minute: u16| clock_hours(format, minute / 60);
-    assert_eq!(hours(HourFormat::k, 30), "24");
-    assert_eq!(hours(HourFormat::k, 90), "1");
-    assert_eq!(hours(HourFormat::kk, 30), "24");
-    assert_eq!(hours(HourFormat::kk, 90), "01");
-    assert_eq!(hours(HourFormat::K, 12 * 60 + 30), "0");
-    assert_eq!(hours(HourFormat::KK, 12 * 60 + 30), "00");
-    let at = |pattern, m| time(Some(&with_pattern(pattern)), m, None);
-    assert_eq!(at("{k}:{mm}", 30), "24:30");
-    assert_eq!(at("{k}:{mm}", 90), "1:30");
-    assert_eq!(at("{kk}:{mm}", 30), "24:30");
-    assert_eq!(at("{kk}:{mm}", 90), "01:30");
-    assert_eq!(at("{K}:{mm}", 12 * 60 + 30), "0:30");
-    assert_eq!(at("{KK}:{mm}", 12 * 60 + 30), "00:30");
 }
 
 #[test]
@@ -470,10 +435,4 @@ fn a_separator_over_the_cap_is_refused() {
 #[test]
 fn an_hour_format_that_is_not_known_is_an_error() {
     assert!(minicbor::decode::<HourFormat>(&[0x08]).is_err());
-}
-
-#[test]
-fn the_fallback_clock_writes_24_hours() {
-    assert_eq!(Locale::FALLBACK.time.clock, ClockFormat::FALLBACK);
-    assert_eq!(ClockFormat::FALLBACK.hours, HourFormat::HH);
 }

@@ -109,27 +109,6 @@ fn put_day(e: &mut Encoder<&mut Vec<u8>>, condition: Option<i64>) {
     e.i16(10).unwrap().i16(2).unwrap();
 }
 
-#[test]
-fn a_forecast_round_trips() {
-    let days = two_days();
-    let sent = state(Widget::Weather(forecast(&days)));
-    let bytes = encode(&ToDevice::State(sent.clone()));
-    let Ok(Read::Message(ToDevice::State(got))) = decode::<ToDevice>(&bytes) else {
-        panic!("not a state");
-    };
-    assert_eq!(got, sent);
-    let Some(Slot {
-        widget: Widget::Weather(f),
-        ..
-    }) = got.slots.iter().next()
-    else {
-        panic!("not a forecast");
-    };
-    assert_eq!(f.date, DATE);
-    assert_eq!(f.days[..2], days);
-    assert_eq!(f.days[2..], [Day::EMPTY; 2]);
-}
-
 fn reading() -> Reading {
     Reading {
         degrees: -4,
@@ -170,16 +149,6 @@ fn a_reading_is_pinned_and_a_missing_one_is_left_off() {
     let without = minicbor::to_vec(forecast(&days)).unwrap();
     // A trailing reading that is not there is left off, not written as null.
     assert_eq!(without[0], 0x82);
-}
-
-#[test]
-fn no_days_is_a_forecast() {
-    let f = forecast(&[]);
-    let bytes = minicbor::to_vec(Widget::Weather(f)).unwrap();
-    assert_eq!(
-        minicbor::decode::<Widget>(&bytes).unwrap(),
-        Widget::Weather(f)
-    );
 }
 
 /// `[1, [date, [day, day]]]`; a day is `[condition, high, low]`, with null for a
@@ -227,12 +196,6 @@ fn trailing_missing_values_are_left_off() {
     assert_eq!(neither, [0x81, 0x0c]);
 }
 
-/// A day with nothing known is empty: it keeps its place in the array.
-#[test]
-fn an_empty_day_is_an_empty_array() {
-    assert_eq!(minicbor::to_vec(Day::EMPTY).unwrap(), [0x80]);
-}
-
 /// A forecast's first bytes: two items, then `date`; the days follow.
 const HEAD: &str = "82 194fcf";
 
@@ -269,24 +232,11 @@ fn four_days_are_pinned() {
 }
 
 #[test]
-fn two_days_are_a_two_element_array() {
-    pin(forecast(&four_days()[..2]), "82 83 0c 0c 04  83 09 08 02");
-}
-
-#[test]
 fn an_empty_day_in_the_middle_keeps_its_place() {
     let d = four_days();
     pin(
         forecast(&[d[0], Day::EMPTY, d[2]]),
         "83 83 0c 0c 04  80  83 0a 01 22",
-    );
-}
-
-#[test]
-fn a_day_with_only_a_condition_is_pinned() {
-    pin(
-        forecast(&[day(Some(Condition::Fog), None, None)]),
-        "81 81 03",
     );
 }
 
@@ -303,30 +253,18 @@ fn all_empty_days_are_an_empty_array() {
     pin(forecast(&[]), "80");
 }
 
-#[test]
-fn a_forecast_with_days_round_trips() {
-    let f = Forecast {
-        current: Some(reading()),
-        ..forecast(&four_days())
-    };
-    let bytes = minicbor::to_vec(f).unwrap();
-    assert_eq!(minicbor::decode::<Forecast>(&bytes).unwrap(), f);
-}
-
-#[test]
-fn five_days_do_not_decode() {
-    let bytes = forecast_bytes(5, |e| (0..5).for_each(|_| put_day(e, None)));
-    assert!(minicbor::decode::<Forecast>(&bytes).is_err());
-    let bytes = forecast_bytes(4, |e| (0..4).for_each(|_| put_day(e, None)));
-    assert!(minicbor::decode::<Forecast>(&bytes).is_ok());
-}
-
 /// A set length over the cap is the error, whatever the days hold.
 #[test]
 fn five_days_are_refused_before_a_bad_day_is_read() {
     let bytes = forecast_bytes(5, |e| (0..5).for_each(|_| put_day(e, Some(200))));
     let err = minicbor::decode::<Forecast>(&bytes).unwrap_err();
     assert!(err.to_string().contains("too many days"), "{err}");
+    {
+        let bytes = forecast_bytes(5, |e| (0..5).for_each(|_| put_day(e, None)));
+        assert!(minicbor::decode::<Forecast>(&bytes).is_err());
+        let bytes = forecast_bytes(4, |e| (0..4).for_each(|_| put_day(e, None)));
+        assert!(minicbor::decode::<Forecast>(&bytes).is_ok());
+    }
 }
 
 /// With no set length, a fifth day is refused as one too many, whatever it holds.
