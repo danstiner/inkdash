@@ -4,16 +4,23 @@
 //! with its own time from arrival, but one at a time for a target: a second action on a busy
 //! target waits its turn, inside its own time. A handler that acts on the home is answered
 //! `NotAllowed` on a link without TLS, and never runs.
+//!
+//! A handler sends its bulk messages through its [`Bulk`]; the connection writes them, and any
+//! changed state, before the `Acted`, so `Done` is visible. A write runs to its end even when
+//! its time is out or its device is gone; only its answer is dropped. A read is stopped then.
 
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
 use std::time::Duration;
 
-use protocol::cooking::RecipeId;
-use protocol::{Act, ActResult, Acted, Action};
-use tokio::sync::Mutex;
-use tokio::task::{Id, JoinSet};
+use protocol::cooking::{Cookbook, List};
+use protocol::{Act, ActResult, Acted, Action, Date, encode};
+use std::collections::HashMap;
+
+use protocol::ToDevice;
+use tokio::sync::{mpsc, watch};
+use tokio::task::{AbortHandle, Id, JoinSet};
 use tokio::time::{Instant, timeout_at};
 
 /// How many actions one device may have running; the device itself sends at most eight.
@@ -25,6 +32,17 @@ pub const READ_WITHIN: Duration = Duration::from_secs(30);
 
 /// What a handler returns: the action's answer.
 pub type Handled = Pin<Box<dyn Future<Output = ActResult> + Send>>;
+
+/// A handler's way to send a message to its device, ahead of its answer.
+#[derive(Clone)]
+pub struct Bulk(mpsc::Sender<Vec<u8>>);
+
+impl Bulk {
+    /// Queues `message` for the device; false when the device is gone.
+    pub async fn send(&self, message: &ToDevice<'_>) -> bool {
+        self.0.send(encode(message)).await.is_ok()
+    }
+}
 
 /// An action's kind, the key of the table.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -53,20 +71,25 @@ impl Kind {
         })
     }
 
+    fn is_read(self) -> bool {
+        matches!(self, Kind::Cookbook | Kind::Recipe | Kind::Photo)
+    }
+
     fn within(self) -> Duration {
-        match self {
-            Kind::Cookbook | Kind::Recipe | Kind::Photo => READ_WITHIN,
-            _ => WRITE_WITHIN,
+        if self.is_read() {
+            READ_WITHIN
+        } else {
+            WRITE_WITHIN
         }
     }
 }
 
 /// What an action works on; two actions with the same target never run together.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 enum Target {
     Cookbook,
-    Recipe(RecipeId),
-    Photo(RecipeId),
+    Recipe([u8; 16]),
+    Photo([u8; 16]),
     /// A recipe step's chip.
     Chip(u32),
     Timer(u16),
@@ -76,8 +99,8 @@ impl Target {
     fn of(action: &Action) -> Option<Target> {
         Some(match *action {
             Action::Cookbook { .. } => Target::Cookbook,
-            Action::Recipe { id, .. } => Target::Recipe(id),
-            Action::Photo { id, .. } => Target::Photo(id),
+            Action::Recipe { id, .. } => Target::Recipe(id.0),
+            Action::Photo { id, .. } => Target::Photo(id.0),
             Action::StartTimer { key, .. } => Target::Chip(key),
             Action::Pause { id } | Action::Resume { id } | Action::Dismiss { id } => {
                 Target::Timer(id)
@@ -90,7 +113,7 @@ impl Target {
 struct Handler {
     /// Whether it changes the home, which a link without TLS does not allow.
     home: bool,
-    run: Box<dyn Fn(Action) -> Handled + Send + Sync>,
+    run: Box<dyn Fn(Action, Bulk) -> Handled + Send + Sync>,
 }
 
 /// The table of handlers, and whether the link to devices has TLS.
@@ -108,28 +131,46 @@ impl Actions {
         }
     }
 
-    /// Handles `kind` with `run`. `home` says it changes the home. A later `on` for the same
-    /// kind is never reached.
+    /// Handles `kind` with `run`. `home` says it changes the home.
+    ///
+    /// # Panics
+    /// When `kind` already has a handler.
     pub fn on(
         mut self,
         kind: Kind,
         home: bool,
-        run: impl Fn(Action) -> Handled + Send + Sync + 'static,
+        run: impl Fn(Action, Bulk) -> Handled + Send + Sync + 'static,
     ) -> Self {
+        assert!(self.handler(kind).is_none(), "{kind:?} has a handler");
         let run = Box::new(run);
         self.table.push((kind, Arc::new(Handler { home, run })));
         self
     }
 
-    /// Handlers with fixed answers, for tests and the bench: a cookbook read works, a recipe
-    /// read fails, and a photo never answers.
+    /// Handlers with fixed answers, for tests and the bench: a cookbook read sends an empty
+    /// cookbook and works, a recipe read fails, and a photo never answers.
     pub fn canned(tls: bool) -> Self {
         Actions::new(tls)
-            .on(Kind::Cookbook, false, |_| {
-                Box::pin(async { ActResult::Done })
+            .on(Kind::Cookbook, false, |_, bulk| {
+                Box::pin(async move {
+                    let empty = Cookbook {
+                        date: Date(0),
+                        rev: 1,
+                        partial: false,
+                        planned: List::from(&[][..]),
+                        categories: List::from(&[][..]),
+                        more_categories: 0,
+                        recipes: List::from(&[][..]),
+                        more: 0,
+                    };
+                    bulk.send(&ToDevice::Cookbook(empty)).await;
+                    ActResult::Done
+                })
             })
-            .on(Kind::Recipe, false, |_| Box::pin(async { ActResult::Home }))
-            .on(Kind::Photo, false, |_| Box::pin(std::future::pending()))
+            .on(Kind::Recipe, false, |_, _| {
+                Box::pin(async { ActResult::Home })
+            })
+            .on(Kind::Photo, false, |_, _| Box::pin(std::future::pending()))
     }
 
     fn handler(&self, kind: Kind) -> Option<&Arc<Handler>> {
@@ -137,30 +178,51 @@ impl Actions {
     }
 }
 
-/// One running action.
+/// What a device's running actions produce.
+pub enum Event {
+    /// An encoded message for the device, to go out before the answer.
+    Bulk(Vec<u8>),
+    Answer(Acted),
+}
+
+/// One action waiting for its answer.
 struct Flight {
     task: Id,
     seq: u16,
-    target: Target,
-    /// Held while the action runs.
-    turn: Arc<Mutex<()>>,
 }
 
-/// One device's running actions. Dropping it ends them.
+/// Stops a read's task when dropped, which detached a write's would not.
+struct StopOnDrop(AbortHandle);
+
+impl Drop for StopOnDrop {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
+}
+
+/// One device's running actions. Dropping it drops their answers.
 pub struct Running<'a> {
     actions: &'a Actions,
     device: &'a str,
     tasks: JoinSet<Acted>,
     flights: Vec<Flight>,
+    /// For each busy target, closed when its latest action's work has ended.
+    tails: HashMap<Target, watch::Receiver<()>>,
+    bulk: Bulk,
+    bulks: mpsc::Receiver<Vec<u8>>,
 }
 
 impl<'a> Running<'a> {
     pub fn new(actions: &'a Actions, device: &'a str) -> Self {
+        let (tx, bulks) = mpsc::channel(MAX_RUNNING);
         Running {
             actions,
             device,
             tasks: JoinSet::new(),
             flights: Vec::new(),
+            tails: HashMap::new(),
+            bulk: Bulk(tx),
+            bulks,
         }
     }
 
@@ -189,35 +251,63 @@ impl<'a> Running<'a> {
             log::info!("actions: {} {kind:?} refused: too many", self.device);
             return answer(ActResult::NotAllowed);
         }
-        let turn = match self.flights.iter().find(|f| f.target == target) {
-            Some(busy) => busy.turn.clone(),
-            None => Arc::default(),
-        };
-        let held = turn.clone();
         let until = Instant::now() + kind.within();
-        let run = async move {
-            let result = timeout_at(until, async {
-                let _turn = held.lock().await;
-                (handler.run)(action).await
-            })
-            .await
-            .unwrap_or(ActResult::TimedOut);
+        // The place in line is taken here, in arrival order.
+        self.tails.retain(|_, tail| tail.has_changed().is_ok());
+        let (done, tail) = watch::channel(());
+        let before = self.tails.insert(target, tail);
+        let bulk = self.bulk.clone();
+        let device = self.device.to_owned();
+        let work = tokio::spawn(async move {
+            if let Some(mut before) = before {
+                // Closed when the earlier action's work ends.
+                let _ = before.changed().await;
+            }
+            let result = if Instant::now() >= until {
+                ActResult::TimedOut
+            } else {
+                (handler.run)(action, bulk).await
+            };
+            drop(done);
+            result
+        });
+        let stop = kind.is_read().then(|| StopOnDrop(work.abort_handle()));
+        let task = self.tasks.spawn(async move {
+            let _stop = stop;
+            let mut work = work;
+            let result = match timeout_at(until, &mut work).await {
+                Ok(Ok(result)) => result,
+                Ok(Err(e)) => {
+                    // A bug here, not the home's doing: the device sees no answer came.
+                    log::error!("actions: {device} a {kind:?} handler panicked: {e}");
+                    ActResult::TimedOut
+                }
+                Err(_) => ActResult::TimedOut,
+            };
             Acted { seq, result }
-        };
-        let task = self.tasks.spawn(run).id();
+        });
         self.flights.push(Flight {
-            task,
+            task: task.id(),
             seq,
-            target,
-            turn,
         });
         None
     }
 
-    /// The next answer of a running action; waits for one. Call only when not idle.
-    pub async fn answered(&mut self) -> Acted {
+    /// The next thing a handler produced: a queued message first, else an answer. Waits for
+    /// one; call only when not idle.
+    pub async fn next(&mut self) -> Event {
+        tokio::select! {
+            biased;
+            Some(frame) = self.bulks.recv() => Event::Bulk(frame),
+            acted = Self::answer(&mut self.tasks, &mut self.flights, self.device) => {
+                Event::Answer(acted)
+            }
+        }
+    }
+
+    async fn answer(tasks: &mut JoinSet<Acted>, flights: &mut Vec<Flight>, device: &str) -> Acted {
         loop {
-            let Some(joined) = self.tasks.join_next_with_id().await else {
+            let Some(joined) = tasks.join_next_with_id().await else {
                 std::future::pending::<()>().await;
                 unreachable!("nothing is running")
             };
@@ -225,19 +315,24 @@ impl<'a> Running<'a> {
                 Ok((task, acted)) => (task, Ok(acted)),
                 Err(e) => (e.id(), Err(e)),
             };
-            let Some(at) = self.flights.iter().position(|f| f.task == task) else {
+            let Some(at) = flights.iter().position(|f| f.task == task) else {
                 continue;
             };
-            let flight = self.flights.remove(at);
+            let flight = flights.remove(at);
             let acted = outcome.unwrap_or_else(|e| {
-                log::error!("actions: {} a handler failed: {e}", self.device);
+                log::error!("actions: {device} an answer task failed: {e}");
                 Acted {
                     seq: flight.seq,
-                    result: ActResult::Home,
+                    result: ActResult::TimedOut,
                 }
             });
-            log::info!("actions: {} answered {:?}", self.device, acted.result);
+            log::info!("actions: {device} answered {:?}", acted.result);
             return acted;
         }
+    }
+
+    /// What handlers have queued, without waiting.
+    pub fn queued(&mut self) -> Vec<Vec<u8>> {
+        std::iter::from_fn(|| self.bulks.try_recv().ok()).collect()
     }
 }

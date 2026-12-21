@@ -13,8 +13,8 @@ use std::time::Duration;
 
 use futures_util::{SinkExt, StreamExt};
 use protocol::{
-    ADDON_HEADER, CURRENT, Context, FromDevice, Hello, Read, Report, Secret, ToDevice, decode,
-    encode,
+    ADDON_HEADER, Acted, CURRENT, Context, FromDevice, Hello, Read, Report, Secret, ToDevice,
+    decode, encode,
 };
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::TcpListener;
@@ -28,7 +28,7 @@ use tokio_tungstenite::tungstenite::http::{self, StatusCode};
 use tokio_tungstenite::tungstenite::protocol::WebSocketConfig;
 use tokio_tungstenite::tungstenite::{Bytes, Message};
 
-use crate::actions::{Actions, Running};
+use crate::actions::{Actions, Event, Running};
 use crate::devicelog::DeviceLogs;
 use crate::update::{Offering, Reply, Session};
 
@@ -307,7 +307,12 @@ where
             .as_ref()
             .map(|o| Session::new(o, &hello.device));
         let mut running = Running::new(&self.actions, &hello.device);
+        // Answers wait here until what they promise has gone out.
+        let mut owed: Vec<Acted> = Vec::new();
         loop {
+            if state.has_changed().unwrap_or(false) {
+                pending = state.borrow_and_update().clone();
+            }
             if let Some(bytes) = pending.take()
                 && last_sent.as_deref() != Some(&*bytes)
             {
@@ -316,6 +321,22 @@ where
                     return;
                 }
                 last_sent = Some(bytes);
+            }
+            if !owed.is_empty() {
+                // `Done` comes after the bulk messages and the state it promises.
+                let mut frames: Vec<Vec<u8>> = running.queued();
+                frames.extend(owed.drain(..).map(|a| encode(&ToDevice::Acted(a))));
+                for frame in frames {
+                    if !send(
+                        &mut ws,
+                        Message::Binary(frame.into()),
+                        last_heard + quiet_limit,
+                    )
+                    .await
+                    {
+                        return;
+                    }
+                }
             }
             tokio::select! {
                 frame = ws.next() => {
@@ -340,12 +361,7 @@ where
                                     }
                                 }
                                 Ok(Read::Message(FromDevice::Act(act))) => {
-                                    if let Some(acted) = running.start(act) {
-                                        let frame = Message::Binary(encode(&ToDevice::Acted(acted)).into());
-                                        if !send(&mut ws, frame, last_heard + quiet_limit).await {
-                                            return;
-                                        }
-                                    }
+                                    owed.extend(running.start(act));
                                 }
                                 _ => log::debug!("server: {} sent a binary frame", hello.device),
                             }
@@ -377,12 +393,14 @@ where
                         return;
                     }
                 }
-                acted = running.answered(), if !running.is_idle() => {
-                    let frame = Message::Binary(encode(&ToDevice::Acted(acted)).into());
-                    if !send(&mut ws, frame, last_heard + quiet_limit).await {
-                        return;
+                event = running.next(), if !running.is_idle() => match event {
+                    Event::Bulk(frame) => {
+                        if !send(&mut ws, Message::Binary(frame.into()), last_heard + quiet_limit).await {
+                            return;
+                        }
                     }
-                }
+                    Event::Answer(acted) => owed.push(acted),
+                },
                 changed = state.changed(), if state_open => {
                     if changed.is_ok() {
                         pending = state.borrow_and_update().clone();

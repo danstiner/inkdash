@@ -5,8 +5,8 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
 use std::time::Duration;
 
-use addon::actions::{Actions, Handled, Kind, READ_WITHIN, WRITE_WITHIN};
-use addon::server::{Server, Timing, token_matches};
+use addon::actions::{Actions, Bulk, Handled, Kind, READ_WITHIN, WRITE_WITHIN};
+use addon::server::{Encoded, Server, Timing, token_matches};
 use futures_util::{SinkExt, StreamExt};
 use protocol::cooking::RecipeId;
 use protocol::{
@@ -14,6 +14,7 @@ use protocol::{
     ToDevice, UtcMillis, decode, encode,
 };
 use tokio::io::{DuplexStream, duplex};
+use tokio::sync::watch;
 use tokio::time::{Instant, sleep, timeout};
 use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::tungstenite::http::Request;
@@ -39,10 +40,18 @@ fn context() -> Context {
 }
 
 async fn connect(actions: Actions) -> Client {
+    let (states, rx) = watch::channel(None);
+    tokio::spawn(async move {
+        let _states = states;
+        std::future::pending::<()>().await
+    });
+    connect_on(actions, rx).await
+}
+
+async fn connect_on(actions: Actions, rx: watch::Receiver<Encoded>) -> Client {
     fn allow(_: &Hello, token: &Secret) -> bool {
         token_matches(&Secret::new(TOKEN), token)
     }
-    let (_states, rx) = tokio::sync::watch::channel(None);
     let server = Server::new(
         allow as fn(&Hello, &Secret) -> bool,
         rx,
@@ -51,10 +60,7 @@ async fn connect(actions: Actions) -> Client {
     )
     .actions(actions);
     let (near, far) = duplex(64 * 1024);
-    tokio::spawn(async move {
-        let _keep = _states;
-        server.handle(far).await
-    });
+    tokio::spawn(async move { server.handle(far).await });
     let hello = Hello {
         protocol: CURRENT,
         device: "inkdash-a1b2c3".into(),
@@ -110,8 +116,8 @@ fn cookbook() -> Action {
     Action::Cookbook { held: None }
 }
 
-fn after(wait: Duration, result: ActResult) -> impl Fn(Action) -> Handled + Send + Sync {
-    move |_| {
+fn after(wait: Duration, result: ActResult) -> impl Fn(Action, Bulk) -> Handled + Send + Sync {
+    move |_, _| {
         Box::pin(async move {
             sleep(wait).await;
             result
@@ -195,7 +201,7 @@ async fn a_handler_that_never_answers_is_silent_until_its_time_is_out() {
 
 #[tokio::test(start_paused = true)]
 async fn two_targets_run_side_by_side() {
-    let actions = Actions::new(false).on(Kind::Pause, false, |action| {
+    let actions = Actions::new(false).on(Kind::Pause, false, |action, _| {
         let slow = matches!(action, Action::Pause { id: 1 });
         Box::pin(async move {
             if slow {
@@ -254,7 +260,7 @@ async fn a_home_handler_is_refused_without_tls_and_never_runs() {
     let ran = Arc::new(AtomicUsize::new(0));
     let table = |tls| {
         let ran = ran.clone();
-        Actions::new(tls).on(Kind::StartTimer, true, move |_| {
+        Actions::new(tls).on(Kind::StartTimer, true, move |_, _| {
             ran.fetch_add(1, SeqCst);
             Box::pin(async { ActResult::Done })
         })
@@ -308,4 +314,129 @@ async fn a_ninth_running_action_is_refused() {
     for _ in 0..8 {
         assert_eq!(answer(&mut ws, start).await.0.result, ActResult::Done);
     }
+}
+
+/// The kinds of the next `n` frames after the first state: `'b'` bulk, `'s'` state, `'a'` answer.
+async fn frames(ws: &mut Client, n: usize) -> Vec<char> {
+    let mut seen = Vec::new();
+    while seen.len() < n {
+        let Message::Binary(bytes) = ws.next().await.expect("open").expect("frame") else {
+            continue;
+        };
+        match decode::<ToDevice>(&bytes) {
+            Ok(Read::Message(ToDevice::Cookbook(_))) => seen.push('b'),
+            Ok(Read::Message(ToDevice::State(_))) => seen.push('s'),
+            Ok(Read::Message(ToDevice::Acted(_))) => seen.push('a'),
+            _ => {}
+        }
+    }
+    seen
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_handlers_bulk_message_arrives_before_its_done() {
+    let mut ws = connect(Actions::canned(false)).await;
+    ask(&mut ws, 1, cookbook()).await;
+    assert_eq!(frames(&mut ws, 2).await, ['b', 'a']);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_state_changed_by_a_write_arrives_before_its_done() {
+    let (tx, rx) = watch::channel(None::<Arc<[u8]>>);
+    let tx = Arc::new(tx);
+    let actions = Actions::new(false).on(Kind::Pause, false, move |_, _| {
+        let tx = tx.clone();
+        Box::pin(async move {
+            let next = protocol::DashState {
+                context: context(),
+                layout: protocol::LayoutId(2),
+                slots: protocol::Slots::from(Vec::new()),
+                locale: None,
+            };
+            tx.send_replace(Some(encode(&ToDevice::State(next)).into()));
+            ActResult::Done
+        })
+    });
+    let mut ws = connect_on(actions, rx).await;
+    ask(&mut ws, 1, Action::Pause { id: 1 }).await;
+    assert_eq!(frames(&mut ws, 2).await, ['s', 'a']);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_timed_out_write_keeps_its_target_until_it_ends() {
+    let order = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let first = order.clone();
+    let second = order.clone();
+    let actions = Actions::new(false)
+        .on(Kind::Pause, false, move |_, _| {
+            let first = first.clone();
+            Box::pin(async move {
+                sleep(secs(12)).await;
+                first.lock().unwrap().push("pause ended");
+                ActResult::Done
+            })
+        })
+        .on(Kind::Dismiss, false, move |_, _| {
+            let second = second.clone();
+            Box::pin(async move {
+                second.lock().unwrap().push("dismiss ran");
+                ActResult::Done
+            })
+        });
+    let mut ws = connect(actions).await;
+    let start = Instant::now();
+    ask(&mut ws, 1, Action::Pause { id: 3 }).await;
+    ask(&mut ws, 2, Action::Dismiss { id: 3 }).await;
+    let (a, at) = answer(&mut ws, start).await;
+    assert_eq!(
+        (a.seq, a.result, at),
+        (1, ActResult::TimedOut, WRITE_WITHIN)
+    );
+    let (b, _) = answer(&mut ws, start).await;
+    assert_eq!((b.seq, b.result), (2, ActResult::TimedOut));
+    sleep(secs(5)).await;
+    assert_eq!(
+        *order.lock().unwrap(),
+        ["pause ended"],
+        "the write ran to its end, and the late one never ran"
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_write_runs_to_its_end_when_the_device_goes() {
+    let ended = Arc::new(AtomicUsize::new(0));
+    let flag = ended.clone();
+    let actions = Actions::new(false).on(Kind::Pause, false, move |_, _| {
+        let flag = flag.clone();
+        Box::pin(async move {
+            sleep(secs(3)).await;
+            flag.fetch_add(1, SeqCst);
+            ActResult::Done
+        })
+    });
+    let mut ws = connect(actions).await;
+    ask(&mut ws, 1, Action::Pause { id: 1 }).await;
+    sleep(secs(1)).await;
+    drop(ws);
+    sleep(secs(5)).await;
+    assert_eq!(ended.load(SeqCst), 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_panicking_handler_is_not_blamed_on_the_home() {
+    let actions = Actions::new(false).on(Kind::Pause, false, |_, _| {
+        Box::pin(async { panic!("a bug") })
+    });
+    let mut ws = connect(actions).await;
+    ask(&mut ws, 1, Action::Pause { id: 1 }).await;
+    let (acted, _) = answer(&mut ws, Instant::now()).await;
+    assert_eq!(acted.result, ActResult::TimedOut);
+}
+
+#[test]
+#[should_panic(expected = "has a handler")]
+fn a_kind_registered_twice_panics() {
+    let _ = Actions::canned(false).on(Kind::Cookbook, false, |_, _| {
+        Box::pin(async { ActResult::Done })
+    });
 }
