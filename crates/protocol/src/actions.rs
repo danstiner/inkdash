@@ -221,7 +221,7 @@ pub enum ActResult {
     /// The home refused or failed.
     Home,
     TimedOut,
-    /// The home took the request but did not show the change.
+    /// The request may have reached the home, but the change did not show in time.
     Unconfirmed,
     /// A result a later minor added, a failure. Only a number past the known ones is sent:
     /// `Other(0)` would read as `Done`.
