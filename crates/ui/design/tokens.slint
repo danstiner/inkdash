@@ -190,6 +190,23 @@ export global CalendarPagePlace {
     out property <length> grid-room: self.grid-bottom - self.band-y - self.band-rows * self.band-row - self.grid-gap;
     // A line of text in a box of the grid: no hour is shorter.
     out property <length> line: 44px;
+    // An event's box is a lane wide, and a whole column wide when it has no neighbour. It stops
+    // `box-gap` short of its end, so back-to-back events do not touch, and has a thin ink bar
+    // down its left, the title after `box-inset` more and the room that is left of it.
+    out property <length> lane-gap: 8px;
+    out property <length> lane-width: (self.day-width - self.lane-gap) / 2;
+    out property <length> box-gap: 4px;
+    out property <length> box-bar: 3px;
+    out property <length> box-inset: 12px;
+    out property <length> box-inset-right: 8px;
+    // A box this tall or taller wraps its title at spaces onto as many whole lines as fit.
+    out property <length> box-wrap: 100px;
+    // The now line: a line across today's column, and a block in the strip, both centred on the
+    // time, with the line under the boxes.
+    out property <length> now-line: 4px;
+    out property <length> now-block-width: 24px;
+    out property <length> now-block-height: 12px;
+    out property <length> now-block-x: self.hours-x + self.hours-width + 4px;
 }
 
 // Where the weather widget puts its parts in its slot, in px from the slot's left. The slot is

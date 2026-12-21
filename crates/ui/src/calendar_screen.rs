@@ -9,8 +9,10 @@ use protocol::{ClockFormat, Locale};
 use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
 
 use crate::App;
-use crate::calendar_page::{BARS_MAX, COLUMNS, Page};
-use crate::{CalendarPageBar, CalendarPageColumn, CalendarPagePlace, CalendarPageText};
+use crate::calendar_page::{BARS_MAX, BLOCKS_MAX, Block, Body, COLUMNS, Page};
+use crate::{
+    CalendarPageBar, CalendarPageBlock, CalendarPageColumn, CalendarPagePlace, CalendarPageText,
+};
 
 /// The bytes made at start for a name, a title, a count and an hour. A longer text grows its
 /// buffer once.
@@ -18,6 +20,9 @@ const ROOM: usize = 64;
 
 /// The most hours the grid shows.
 const HOURS_MAX: usize = 24;
+
+/// The most boxes the grid shows: a day's, in each column.
+const BOXES_MAX: usize = COLUMNS * BLOCKS_MAX;
 
 /// The grid's room and the height of a line, px, from the tokens: what
 /// [`calendar_page::view`](crate::calendar_page::view) is given.
@@ -36,6 +41,10 @@ pub struct Shown {
     bars: Vec<Bar>,
     bars_len: usize,
     more: [Kept; COLUMNS],
+    boxes: Vec<Boxed>,
+    boxes_len: usize,
+    /// The now line's px below the grid's top, if today has one.
+    now_y: Option<u16>,
     /// The first and last column that has its day, or -1 for none.
     rules: (i32, i32),
     models: Models,
@@ -52,6 +61,7 @@ struct Models {
     hours: Rc<VecModel<SharedString>>,
     bars: Rc<VecModel<CalendarPageBar>>,
     more: Rc<VecModel<SharedString>>,
+    boxes: Rc<VecModel<CalendarPageBlock>>,
 }
 
 impl Shown {
@@ -65,12 +75,16 @@ impl Shown {
             bars: (0..BARS_MAX).map(|_| Bar::new()).collect(),
             bars_len: 0,
             more: std::array::from_fn(|_| Kept::new()),
+            boxes: (0..BOXES_MAX).map(|_| Boxed::new()).collect(),
+            boxes_len: 0,
+            now_y: None,
             rules: (-1, -1),
             models: Models {
                 columns: Rc::new(VecModel::from(vec![CalendarPageColumn::default(); COLUMNS])),
                 hours: Rc::new(VecModel::from(Vec::with_capacity(HOURS_MAX))),
                 bars: Rc::new(VecModel::from(Vec::with_capacity(BARS_MAX))),
                 more: Rc::new(VecModel::from(vec![SharedString::default(); COLUMNS])),
+                boxes: Rc::new(VecModel::from(Vec::with_capacity(BOXES_MAX))),
             },
             ascii: String::with_capacity(ROOM),
             scratch: String::with_capacity(ROOM),
@@ -91,6 +105,7 @@ impl Shown {
         }
         changed |= self.keep_hours(page, locale);
         changed |= self.keep_bars(page);
+        changed |= self.keep_boxes(page);
         for (c, more) in self.more.iter_mut().enumerate() {
             self.scratch.clear();
             if let Some(m) = page.and_then(|p| p.band.more[c]) {
@@ -164,6 +179,33 @@ impl Shown {
         changed
     }
 
+    /// Keeps the boxes of `page`'s days and its now line.
+    fn keep_boxes(&mut self, page: Option<&Page<'_>>) -> bool {
+        let mut len = 0;
+        let mut changed = false;
+        for c in 0..COLUMNS {
+            for block in page.and_then(|p| p.day(c)).iter().flat_map(|d| d.blocks()) {
+                if let Some(kept) = self.boxes.get_mut(len) {
+                    self.scratch.clear();
+                    changed |= kept.keep(c as u8, block, &mut self.scratch);
+                    len += 1;
+                } else {
+                    debug_assert!(false, "the days have more boxes than the page can hold");
+                }
+            }
+        }
+        if self.boxes_len != len {
+            self.boxes_len = len;
+            changed = true;
+        }
+        let now_y = page.and_then(|p| p.now_y());
+        if self.now_y != now_y {
+            self.now_y = now_y;
+            changed = true;
+        }
+        changed
+    }
+
     /// Gives the app what `update` kept since the last time. It does nothing when nothing
     /// changed.
     pub fn apply(&mut self, app: &App) {
@@ -174,6 +216,7 @@ impl Shown {
             text.set_hours(ModelRc::from(self.models.hours.clone()));
             text.set_bars(ModelRc::from(self.models.bars.clone()));
             text.set_more(ModelRc::from(self.models.more.clone()));
+            text.set_blocks(ModelRc::from(self.models.boxes.clone()));
             self.dirty = true;
         }
         if !self.dirty {
@@ -199,6 +242,13 @@ impl Shown {
             &mut self.bars[..self.bars_len],
             Bar::slint,
         );
+        sync(
+            &self.models.boxes,
+            &mut self.boxes[..self.boxes_len],
+            Boxed::slint,
+        );
+        text.set_now(self.now_y.is_some());
+        text.set_now_y(f32::from(self.now_y.unwrap_or(0)));
         text.set_hour_px(f32::from(self.hour_px));
         text.set_rules_from(self.rules.0);
         text.set_rules_to(self.rules.1);
@@ -359,6 +409,92 @@ impl Bar {
 }
 
 impl Row for Bar {
+    fn stale(&self) -> bool {
+        self.stale
+    }
+
+    fn clear(&mut self) {
+        self.stale = false;
+    }
+}
+
+/// A box of the grid kept.
+struct Boxed {
+    title: String,
+    column: u8,
+    top: u16,
+    bottom: u16,
+    lane: u8,
+    half: bool,
+    more: bool,
+    tentative: bool,
+    up: bool,
+    down: bool,
+    past: bool,
+    stale: bool,
+}
+
+impl Boxed {
+    fn new() -> Self {
+        Boxed {
+            title: String::with_capacity(ROOM),
+            column: 0,
+            top: 0,
+            bottom: 0,
+            lane: 0,
+            half: false,
+            more: false,
+            tentative: false,
+            up: false,
+            down: false,
+            past: false,
+            stale: false,
+        }
+    }
+
+    /// Keeps `block` of `column`, writing a "+N more" in `scratch`. Returns whether it differs
+    /// from what was kept.
+    fn keep(&mut self, column: u8, block: &Block<'_>, scratch: &mut String) -> bool {
+        let (title, more, tentative, up, down) = match block.body {
+            Body::Event(e) => (e.title, false, e.tentative, e.from_before, e.past_midnight),
+            Body::More(m) => {
+                // Writing to a String cannot fail.
+                let _ = write!(scratch, "{m}");
+                (scratch.as_str(), true, false, false, false)
+            }
+        };
+        let changed = self.title != title
+            || (self.column, self.top, self.bottom) != (column, block.top, block.bottom)
+            || (self.lane, self.half, self.more) != (block.lane, block.half, more)
+            || (self.tentative, self.up, self.down, self.past) != (tentative, up, down, block.past);
+        if changed {
+            set(&mut self.title, title);
+            (self.column, self.top, self.bottom) = (column, block.top, block.bottom);
+            (self.lane, self.half, self.more) = (block.lane, block.half, more);
+            (self.tentative, self.up, self.down, self.past) = (tentative, up, down, block.past);
+            self.stale = true;
+        }
+        changed
+    }
+
+    fn slint(&self) -> CalendarPageBlock {
+        CalendarPageBlock {
+            title: self.title.as_str().into(),
+            column: i32::from(self.column),
+            top: f32::from(self.top),
+            bottom: f32::from(self.bottom),
+            lane: i32::from(self.lane),
+            half: self.half,
+            more: self.more,
+            tentative: self.tentative,
+            up: self.up,
+            down: self.down,
+            past: self.past,
+        }
+    }
+}
+
+impl Row for Boxed {
     fn stale(&self) -> bool {
         self.stale
     }

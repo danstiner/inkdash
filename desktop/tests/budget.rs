@@ -144,6 +144,69 @@ fn a_minute_tick() {
     );
 }
 
+/// The calendar page's now line moves one 5-minute mark, between two rules and with events on
+/// the page: black and white, so every update is DU.
+fn a_now_line_move(seen: &mut BTreeMap<String, u64>) {
+    use protocol::calendar::{Calendar, DAYS_MAX, Event, Events, When};
+    use protocol::{Date, TimeZone, UtcSeconds};
+
+    let day = Date(20_808);
+    let at =
+        |hour: i64, minute: i64| UtcSeconds(i64::from(day.0) * 86_400 + hour * 3_600 + minute * 60);
+    let timed = |hour, minute, minutes, title| Event {
+        when: When::Timed {
+            start: at(hour, minute),
+            duration_min: minutes,
+        },
+        tentative: false,
+        title,
+    };
+    let list = [
+        timed(8, 30, 30, "Standup"),
+        timed(10, 15, 45, "Dentist"),
+        timed(10, 15, 30, "Swim lesson"),
+        timed(14, 0, 60, "Lunch"),
+    ];
+    let zone = TimeZone {
+        offset_s: 0,
+        next: None,
+    };
+    let mut calendar = Calendar {
+        date: day,
+        days: 4,
+        event_counts: [0; DAYS_MAX],
+        events: Events::from(&list[..]),
+    };
+    for i in 0..4 {
+        calendar.event_counts[i] = calendar.day_events(i, zone).count() as u16;
+    }
+    let mut model = Model::new(E1003);
+    let mut pipe = Pipeline::new(E1003, ui::INK_BLEED, || show(View::CalendarPage));
+    let mut shown = ui::calendar_screen::Shown::new();
+    let mut look = |app: &ui::App, now: UtcSeconds| {
+        let (room, line) = ui::calendar_screen::room_and_line(app);
+        let page = ui::calendar_page::view(Some(&calendar), None, None, &zone, now, room, line);
+        shown.update(page.as_ref(), None);
+        shown.apply(app);
+    };
+    look(pipe.next(), at(10, 20));
+    let zones = Zones::default();
+    let first = pipe.first(&zones);
+    to_panel(&mut model, &[first], pipe.shown());
+    let before = pipe.work();
+    look(pipe.next(), at(10, 25));
+    let updates = pipe.advance(|_| {}, &zones);
+    assert!(!updates.is_empty(), "the line did not move");
+    assert!(
+        updates.iter().all(|u| u.waveform == Waveform::Du),
+        "a now-line move is DU"
+    );
+    let done = since(before, pipe.work());
+    worst(seen, "ci.calendar_now.scene_walks", done.whole);
+    worst(seen, "ci.calendar_now.part_walks", done.walks - done.whole);
+    to_panel(&mut model, &updates, pipe.shown());
+}
+
 /// The looks of each control on each page, one control at a time.
 fn looks(seen: &mut BTreeMap<String, u64>, zones: &Zones) {
     for &(_, view) in ui::gallery::views() {
@@ -275,6 +338,7 @@ fn the_script_stays_within_the_budget() {
     whole_update(&mut seen);
     press(&mut seen);
     a_minute_tick();
+    a_now_line_move(&mut seen);
 
     let budget = budget();
     let mut problems = Vec::new();
