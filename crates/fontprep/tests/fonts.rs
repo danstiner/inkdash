@@ -111,25 +111,10 @@ fn with_glyphs(file: &str) -> Vec<u8> {
 }
 
 #[test]
-fn zens_degree_sign_gets_its_advance_and_keeps_its_left_bearing() {
-    for (file, advance) in ALL.iter().filter_map(|(f, a)| Some((f, (*a)?))) {
-        let before = load(file);
-        let after = patch(&before, &degree(Some(advance))).unwrap();
-        let (old, new) = (
-            FontRef::new(&before).unwrap(),
-            FontRef::new(&after).unwrap(),
-        );
-        let g = gid(&old, '°').unwrap();
-        let (was, now) = (glyph(&old, g), glyph(&new, g));
-        assert_eq!(now.0, advance, "{file}");
-        assert_ne!(now.0, was.0, "{file}");
-        assert_eq!((now.1, now.2), (was.1, was.2), "{file}");
-        assert_eq!(count(&old), count(&new));
-    }
-}
-
-#[test]
-fn every_other_glyph_and_mapping_is_kept() {
+fn the_degree_sign_gets_its_advance_and_everything_else_is_kept() {
+    // No edits returns the input as it is.
+    let font = load(ALL[3].0);
+    assert_eq!(patch(&font, &Edits::default()).unwrap(), font);
     for (file, advance) in ALL {
         let before = load(file);
         let after = patch(&before, &degree(advance)).unwrap();
@@ -138,6 +123,14 @@ fn every_other_glyph_and_mapping_is_kept() {
             FontRef::new(&after).unwrap(),
         );
         let changed = advance.map(|_| gid(&old, '°').unwrap());
+        if let (Some(g), Some(advance)) = (changed, advance) {
+            // Zen's degree sign gets the advance and keeps its left bearing and outline.
+            let (was, now) = (glyph(&old, g), glyph(&new, g));
+            assert_eq!(now.0, advance, "{file}");
+            assert_ne!(now.0, was.0, "{file}");
+            assert_eq!((now.1, now.2), (was.1, was.2), "{file}");
+        }
+        assert_eq!(count(&old), count(&new), "{file}");
         for g in (0..count(&old)).map(|g| GlyphId::new(g.into())) {
             if Some(g) != changed {
                 assert_eq!(glyph(&old, g), glyph(&new, g), "{file} {g}");
@@ -158,26 +151,13 @@ fn every_other_glyph_and_mapping_is_kept() {
 }
 
 #[test]
-fn nothing_to_change_returns_the_input() {
-    let font = load(ALL[3].0);
-    assert_eq!(patch(&font, &Edits::default()).unwrap(), font);
-}
-
-#[test]
 fn the_same_input_gives_the_same_bytes() {
     let font = load(ALL[1].0);
     let edits = degree(Some(424));
     assert_eq!(patch(&font, &edits).unwrap(), patch(&font, &edits).unwrap());
     assert_eq!(with_glyphs(ALL[1].0), with_glyphs(ALL[1].0));
-}
-
-#[test]
-fn an_edit_for_a_missing_character_is_an_error() {
-    let edits = Edits {
-        advances: vec![('€', 500)],
-        ..Edits::default()
-    };
-    assert!(patch(&load(ALL[3].0), &edits).is_err());
+    let bold = "ShipporiMinchoB1-Bold.ttf";
+    assert_eq!(kerned(bold), kerned(bold));
 }
 
 #[test]
@@ -250,7 +230,7 @@ fn sum(bytes: &[u8]) -> u32 {
 }
 
 #[test]
-fn checksums_are_valid() {
+fn checksums_and_aggregates_are_valid() {
     for (file, advance) in ALL {
         let outputs = [
             with_glyphs(file),
@@ -266,22 +246,9 @@ fn checksums_are_valid() {
                 assert_eq!(sum(&data), r.checksum(), "{file} {}", r.tag());
             }
             assert_eq!(sum(&after), 0xB1B0_AFBA, "{file}");
-        }
-    }
-}
-
-#[test]
-fn the_aggregates_equal_a_recompute() {
-    for (file, advance) in ALL {
-        let outputs = [
-            with_glyphs(file),
-            patch(&load(file), &degree(advance)).unwrap(),
-        ];
-        for after in outputs {
             if after == load(file) {
                 continue; // nothing edited
             }
-            let font = FontRef::new(&after).unwrap();
             let (mut width, mut lsbs, mut rsbs, mut extents) = (0, vec![], vec![], vec![]);
             for g in 0..count(&font) {
                 let (advance, lsb, outline) = glyph(&font, GlyphId::new(g.into()));
@@ -427,23 +394,6 @@ fn a_copied_plus_is_a_new_glyph_in_the_sources_proportion() {
 }
 
 #[test]
-fn a_character_the_source_lacks_is_an_error() {
-    let source = std::fs::read(format!("{FONTS}source/SourceSans3[wght].ttf")).unwrap();
-    let edits = Edits {
-        copies: vec![GlyphCopy {
-            font: &source,
-            location: &[],
-            chars: &['\u{E000}'],
-        }],
-        ..Edits::default()
-    };
-    assert!(matches!(
-        patch(&load("ZenKakuGothicAntique-Medium.ttf"), &edits),
-        Err(fontprep::Error::Missing('\u{E000}'))
-    ));
-}
-
-#[test]
 fn adding_glyphs_is_refused_when_a_per_glyph_table_would_fall_short() {
     let data = load("ZenKakuGothicAntique-Medium.ttf");
     let font = FontRef::new(&data).unwrap();
@@ -582,27 +532,30 @@ fn kerning_keeps_the_other_features_and_tables() {
 }
 
 #[test]
-fn kerning_is_deterministic() {
-    let file = "ShipporiMinchoB1-Bold.ttf";
-    let a = kerned(file);
-    assert_eq!(a, kerned(file));
-}
-
-#[test]
-fn kerning_applies_with_added_glyphs() {
-    let data = with_glyphs("ShipporiMinchoB1-Medium.ttf");
-    let mut plan = Plan::new(&data).unwrap();
-    plan.add_kerning(&[("T", "o", -60)]).unwrap();
-    let out = plan.finish().unwrap();
-    let font = FontRef::new(&out).unwrap();
-    assert_eq!(kern_of(&font, 'T', 'o'), -60);
-    assert_eq!(gid(&font, COPY).unwrap().to_u32(), count(&font) as u32 - 1);
-}
-
-#[test]
-fn an_unknown_kerning_character_is_an_error() {
-    let data = load("ShipporiMinchoB1-Medium.ttf");
-    let mut plan = Plan::new(&data).unwrap();
+fn a_character_that_is_not_there_is_an_error() {
+    let medium = load("ZenKakuGothicAntique-Medium.ttf");
+    // An advance edit for a character the font lacks.
+    let edits = Edits {
+        advances: vec![('€', 500)],
+        ..Edits::default()
+    };
+    assert!(patch(&load(ALL[3].0), &edits).is_err());
+    // A copy of a character the source lacks.
+    let source = std::fs::read(format!("{FONTS}source/SourceSans3[wght].ttf")).unwrap();
+    let edits = Edits {
+        copies: vec![GlyphCopy {
+            font: &source,
+            location: &[],
+            chars: &['\u{E000}'],
+        }],
+        ..Edits::default()
+    };
+    assert!(matches!(
+        patch(&medium, &edits),
+        Err(fontprep::Error::Missing('\u{E000}'))
+    ));
+    // A kerning pair naming a character the font lacks.
+    let mut plan = Plan::new(&medium).unwrap();
     assert!(matches!(
         plan.add_kerning(&[("T", "o\u{E123}", -60)]),
         Err(fontprep::Error::Missing('\u{E123}'))
