@@ -86,54 +86,52 @@ impl Mark {
 /// charger says done; charging going on or off changes nothing. Unplugged, the level is the
 /// percent's, and the held one steadies it: the segments change only when the level is past a
 /// boundary by `HYSTERESIS_PERCENT`, in the direction of the change, so a reading near a boundary
-/// does not flip the mark and refresh the panel at each reading.
+/// does not flip the mark and refresh the panel at each reading. A charger that stays unreadable
+/// hides the mark, since neither the plug nor a percent that may have been read while charging
+/// can be trusted.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct MarkState {
     /// The last level trusted, in segments.
     held: Option<u8>,
-    /// Whether the last reading with a readable charger said plugged in.
-    was_plugged_in: bool,
-    /// The mark last shown.
-    shown: Option<Mark>,
+    /// Whether the last readable charger said plugged in.
+    plugged: bool,
+    /// Whether the next unplugged percent maps directly, with no hysteresis: the held level is
+    /// from before, and not the percent's own.
+    fresh: bool,
     /// How many readings in a row could not read the charger.
     unread: u8,
+    /// The mark last shown.
+    shown: Option<Mark>,
 }
 
-/// How many readings in a row may fail to read the charger before the mark stops holding: the
+/// How many readings in a row may fail to read the charger before the mark is hidden: the
 /// charger is read every minute, so about five minutes.
 pub const UNREAD_HOLD: u8 = 5;
 
 impl MarkState {
-    /// Whether the last reading with a readable charger said plugged in.
-    pub fn was_plugged_in(&self) -> bool {
-        self.was_plugged_in
+    /// Whether `reading` is the unplugging: its charger was read and says unplugged, and the
+    /// last readable one said plugged in. The percent kept with a charger-only check may have
+    /// been read while charging, when the voltage reads high, so the caller reads the battery
+    /// afresh before `next`. True once, as `next` then clears the plug.
+    pub fn wants_fresh_read(&self, reading: &Battery) -> bool {
+        self.plugged && reading.charger.is_some() && !reading.plugged_in()
     }
 
     /// The mark to show for `reading`, and the state after it.
     ///
     /// A charger that cannot be read leaves the mark as shown for `UNREAD_HOLD` readings, so a
-    /// glitch costs no refresh. After that the voltage's own level shows, without the bolt: the
-    /// held level and the plug state stay as they were, so a failed charger is never a bolt that
-    /// stays, nor a held level computed from the high charging voltage.
+    /// glitch costs no refresh, and then hides it. The state is otherwise untouched.
     pub fn next(&mut self, reading: &Battery) -> Option<Mark> {
-        let mark = if reading.charger.is_none() {
+        if reading.charger.is_none() {
             self.unread = self.unread.saturating_add(1);
-            if self.unread <= UNREAD_HOLD && self.shown.is_some() {
-                return self.shown;
+            if self.unread > UNREAD_HOLD {
+                self.shown = None;
             }
-            reading.percent.map(|p| Mark {
-                segments: match self.held {
-                    Some(held) if !self.was_plugged_in => steadied(held, p),
-                    _ => segments(p),
-                },
-                plugged_in: false,
-            })
-        } else {
-            self.unread = 0;
-            self.read(reading)
-        };
-        self.shown = mark;
-        mark
+            return self.shown;
+        }
+        self.unread = 0;
+        self.shown = self.read(reading);
+        self.shown
     }
 
     /// The mark for a `reading` whose charger was read.
@@ -142,19 +140,21 @@ impl MarkState {
             if reading.done() {
                 self.held = Some(4);
             }
-            self.was_plugged_in = true;
+            self.plugged = true;
+            self.fresh = true;
             return Some(Mark {
                 segments: self.held.unwrap_or(0),
                 plugged_in: true,
             });
         }
+        self.plugged = false;
         let percent = reading.percent?;
         let level = match self.held {
-            Some(held) if !self.was_plugged_in => steadied(held, percent),
+            Some(held) if !self.fresh => steadied(held, percent),
             _ => segments(percent),
         };
         self.held = Some(level);
-        self.was_plugged_in = false;
+        self.fresh = false;
         Some(Mark {
             segments: level,
             plugged_in: false,
@@ -482,20 +482,59 @@ mod tests {
     }
 
     #[test]
-    fn a_long_unreadable_charger_falls_back_to_the_voltage_without_the_bolt() {
+    fn a_long_outage_while_plugged_in_hides_the_mark_after_the_hold() {
         let mut state = resting(50);
         state.next(&reading(Some(70), FAST));
         for i in 0..100u8 {
             let percent = 90 - u8::try_from(u32::from(i) * 9 / 10).unwrap();
             let shown = state.next(&reading(Some(percent), None));
-            if i < UNREAD_HOLD {
-                assert_eq!(shown, bolt(2), "read {i}");
-            } else {
-                assert_eq!(shown, level(segments(percent)), "read {i}");
-            }
+            let expected = if i < UNREAD_HOLD { bolt(2) } else { None };
+            assert_eq!(shown, expected, "read {i}");
         }
         // The charger comes back: the held level is as it was.
         assert_eq!(state.next(&reading(Some(5), FAST)), bolt(2));
+    }
+
+    #[test]
+    fn a_long_outage_unplugged_hides_the_mark_and_the_held_level_steadies_after() {
+        let mut state = resting(66);
+        assert_eq!(state.next(&reading(Some(62), OFF)), level(3));
+        for i in 0..100u8 {
+            let percent = if i % 2 == 0 { 57 } else { 58 };
+            let shown = state.next(&reading(Some(percent), None));
+            let expected = if i < UNREAD_HOLD { level(3) } else { None };
+            assert_eq!(shown, expected, "read {i}");
+        }
+        // Back, at 58 percent: steadied against the held 3, not mapped directly to 2.
+        assert_eq!(state.next(&reading(Some(58), OFF)), level(3));
+        assert_eq!(state.next(&reading(Some(57), OFF)), level(2));
+    }
+
+    #[test]
+    fn the_fresh_read_is_wanted_once_at_the_unplugging() {
+        let mut state = resting(50);
+        assert!(!state.wants_fresh_read(&reading(Some(50), OFF)));
+        state.next(&reading(Some(70), FAST));
+        assert!(!state.wants_fresh_read(&reading(Some(90), FAST)));
+        assert!(!state.wants_fresh_read(&reading(Some(90), None)));
+        let unplugged = reading(Some(90), OFF);
+        assert!(state.wants_fresh_read(&unplugged));
+        state.next(&unplugged);
+        assert!(!state.wants_fresh_read(&unplugged));
+    }
+
+    #[test]
+    fn a_failed_voltage_read_at_unplugging_leaves_the_next_to_map_directly() {
+        assert_eq!(
+            run(&[
+                (Some(50), OFF),
+                (Some(70), FAST),
+                (None, OFF),
+                (Some(62), OFF),
+                (Some(58), OFF),
+            ]),
+            [level(2), bolt(2), None, level(3), level(3)]
+        );
     }
 
     #[test]
@@ -544,44 +583,12 @@ mod tests {
     }
 
     #[test]
-    fn a_run_of_unreadable_chargers_after_unplugging_never_shows_the_bolt() {
-        let mut state = resting(50);
-        state.next(&reading(Some(95), FAST));
-        assert_eq!(state.next(&reading(Some(70), OFF)), level(3));
-        // The charger cannot be read from then on, and the battery drains: the mark holds
-        // for a few readings, then follows the voltage.
-        let mut last = level(3);
-        for (i, percent) in (0..=70).rev().enumerate() {
-            let shown = state.next(&reading(Some(percent), None));
-            assert!(shown.is_some_and(|m| !m.plugged_in), "{percent} percent");
-            if i < usize::from(UNREAD_HOLD) {
-                assert_eq!(shown, level(3));
-            }
-            last = shown;
-        }
-        assert_eq!(last, level(0));
-    }
-
-    #[test]
-    fn a_hidden_mark_then_an_unreadable_charger_never_shows_the_bolt() {
+    fn a_hidden_mark_stays_hidden_while_the_charger_is_unreadable() {
         let mut state = MarkState::default();
         state.next(&reading(Some(45), FAST));
         assert_eq!(
             run_from(state, &[(None, OFF), (Some(60), None), (Some(30), None)]),
-            [None, level(2), level(2)]
-        );
-    }
-
-    #[test]
-    fn the_first_unplugged_reading_without_a_percent_keeps_the_plug_for_the_next_to_map_directly() {
-        assert_eq!(
-            run(&[
-                (Some(50), OFF),
-                (Some(70), FAST),
-                (None, OFF),
-                (Some(62), OFF),
-            ]),
-            [level(2), bolt(2), None, level(3)]
+            [None, None, None]
         );
     }
 
@@ -628,7 +635,7 @@ mod tests {
 
     #[test]
     fn the_first_mark_takes_the_level_from_the_percent() {
-        assert_eq!(run(&[(Some(70), None)]), [level(3)]);
+        assert_eq!(run(&[(Some(70), OFF)]), [level(3)]);
         assert_eq!(run(&[(Some(5), OFF)]), [level(0)]);
         assert_eq!(run(&[(Some(100), OFF)]), [level(4)]);
     }
