@@ -386,6 +386,8 @@ mod tests {
             t.begin(&offer(Kind::App, LEN)).unwrap();
             assert_eq!(t.write(0, &first), Err(fault), "{name}");
             assert_eq!(t.spare.written, 0, "{name}");
+            // The rejected chunk did not move the write position.
+            assert_eq!(t.write(0, &good()), Ok(()), "{name}");
             t.abort();
             assert_eq!(t.spare.calls, ["open", "abort"], "{name}");
         }

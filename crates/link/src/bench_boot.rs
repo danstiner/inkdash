@@ -317,6 +317,12 @@ mod tests {
     }
 
     #[test]
+    fn only_a_warm_check_in_takes_offers() {
+        assert!(takes_offers(Warm));
+        assert!(!takes_offers(Cold));
+    }
+
+    #[test]
     fn the_wait_for_an_offer_counts_from_the_later_of_report_and_confirmation() {
         let cases = [
             ("confirmed 2 s ago, reported 20 s ago", 20, Some(2), Wait),

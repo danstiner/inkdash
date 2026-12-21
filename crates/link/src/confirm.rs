@@ -296,6 +296,14 @@ mod tests {
     }
 
     #[test]
+    fn the_deadline_is_a_parameter() {
+        let short = Duration::from_secs(30);
+        let rolls = |now| decide(PENDING, now, 0, FIRST_WAIT, MAX_WAIT, short);
+        assert_eq!(rolls(short - Duration::from_secs(1)), Decision::Wait);
+        assert_eq!(rolls(short), Decision::Rollback);
+    }
+
+    #[test]
     fn offline_comes_after_half_an_hour_of_failing() {
         let m = Duration::from_secs(60);
         let off = |now, step| offline(FAILING, now, step, OFFLINE_AFTER);

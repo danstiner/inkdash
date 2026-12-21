@@ -551,6 +551,15 @@ mod tests {
     }
 
     #[test]
+    fn a_state_with_only_an_older_now_replaces_the_stored_one_and_says_time() {
+        let (mut link, t) = (link(), Instant::now());
+        link.heard(&state(2_000), t);
+        let changes = link.heard(&state(500), t + s(1));
+        assert_eq!(changes.iter().collect::<Vec<_>>(), [Change::Time]);
+        assert_eq!(link.state().map(|s| s.context.now), Some(UtcMillis(500)));
+    }
+
+    #[test]
     fn a_heartbeat_is_online_without_a_state() {
         let (mut link, t) = (link(), Instant::now());
         let changes = link.heard(&heartbeat(5), t);
