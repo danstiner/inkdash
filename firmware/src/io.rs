@@ -264,7 +264,7 @@ impl Worker {
         // The battery is read now too, after a check that the charger is the part we expect.
         battery.check_charger(&mut i2c);
         let mut battery_due = Duration::ZERO;
-        let mut plug = link::PlugWatch::default();
+        let mut plug = link::PlugWatcher::default();
         // The mark last shown from the voltage, which holds the level steady.
         let mut level: Option<Mark> = None;
         loop {
@@ -330,11 +330,11 @@ impl Worker {
             .unwrap_or_else(|e| e.into_inner()) = Some(reading);
     }
 
-    /// Hands whether the device is plugged in on after a reading. A flip makes the link ask
+    /// Hands whether the device is plugged in on after a reading. A change makes the link ask
     /// again whether to start an offer, and report.
-    fn watch_plug(&self, plug: &mut link::PlugWatch, reading: &Battery) {
-        let flipped = plug.flipped(Some(*reading));
-        if flipped {
+    fn watch_plug(&self, plug: &mut link::PlugWatcher, reading: &Battery) {
+        let changed = plug.changed(Some(*reading));
+        if changed {
             crate::ota::facts_changed();
         }
     }

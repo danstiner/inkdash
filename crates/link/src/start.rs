@@ -31,20 +31,20 @@ pub fn may_start(facts: Facts) -> bool {
     !facts.pending && facts.plugged_in
 }
 
-/// Watches whether the device is plugged in and says when that flips, which is when the device
+/// Watches whether the device is plugged in and says when that changes, which is when the device
 /// asks [`may_start`] again and reports again.
 ///
 /// Plugged in means the reading's charger says input power is good, whatever the charge state: a
 /// full battery on USB is plugged in. Before the first reading, with no charger reading, or with
 /// a charger that could not be read, the device is not plugged in.
 #[derive(Clone, Copy, Debug, Default)]
-pub struct PlugWatch {
+pub struct PlugWatcher {
     plugged_in: bool,
 }
 
-impl PlugWatch {
-    /// Takes a reading and says whether plugged in flipped, either way.
-    pub fn flipped(&mut self, reading: Option<Battery>) -> bool {
+impl PlugWatcher {
+    /// Takes a reading and says whether plugged in changed, either way.
+    pub fn changed(&mut self, reading: Option<Battery>) -> bool {
         let plugged_in = plugged_in(reading);
         std::mem::replace(&mut self.plugged_in, plugged_in) != plugged_in
     }
@@ -109,8 +109,8 @@ mod tests {
     }
 
     /// The facts a device with `reading` gives, with the app confirmed.
-    fn facts(watch: &mut PlugWatch, reading: Option<Battery>) -> Facts {
-        watch.flipped(reading);
+    fn facts(watch: &mut PlugWatcher, reading: Option<Battery>) -> Facts {
+        watch.changed(reading);
         Facts {
             pending: false,
             plugged_in: watch.plugged_in(),
@@ -120,7 +120,7 @@ mod tests {
     #[test]
     fn a_charger_with_power_good_starts_whatever_its_state() {
         for (charging, full) in [(true, false), (false, true), (false, false)] {
-            let mut watch = PlugWatch::default();
+            let mut watch = PlugWatcher::default();
             let facts = facts(&mut watch, reading(charger(charging, full, true)));
             assert!(may_start(facts), "charging {charging}, full {full}");
         }
@@ -128,7 +128,7 @@ mod tests {
 
     #[test]
     fn a_charger_without_power_good_waits() {
-        let mut watch = PlugWatch::default();
+        let mut watch = PlugWatcher::default();
         assert!(!may_start(facts(
             &mut watch,
             reading(charger(false, false, false))
@@ -138,7 +138,7 @@ mod tests {
     #[test]
     fn an_unknown_charger_waits() {
         // No reading yet, a reading with no charger, and a charger that went unreadable.
-        let mut watch = PlugWatch::default();
+        let mut watch = PlugWatcher::default();
         assert!(!may_start(facts(&mut watch, None)));
         assert!(!may_start(facts(&mut watch, reading(None))));
         facts(&mut watch, reading(charger(false, true, true)));
@@ -147,28 +147,28 @@ mod tests {
     }
 
     #[test]
-    fn a_flip_is_said_once_and_a_flip_to_plugged_in_starts() {
-        let mut watch = PlugWatch::default();
+    fn a_change_is_said_once_and_a_change_to_plugged_in_starts() {
+        let mut watch = PlugWatcher::default();
         let unplugged = reading(charger(false, false, false));
         let plugged = reading(charger(true, false, true));
-        // Not plugged in before the first reading, so an unplugged first reading is no flip.
-        assert!(!watch.flipped(unplugged));
-        assert!(!watch.flipped(unplugged));
+        // Not plugged in before the first reading, so an unplugged first reading is no change.
+        assert!(!watch.changed(unplugged));
+        assert!(!watch.changed(unplugged));
         assert!(!may_start(Facts {
             pending: false,
             plugged_in: watch.plugged_in(),
         }));
-        // Plugging in flips once; the device asks again and starts.
-        assert!(watch.flipped(plugged));
-        assert!(!watch.flipped(plugged));
+        // Plugging in changes it once; the device asks again and starts.
+        assert!(watch.changed(plugged));
+        assert!(!watch.changed(plugged));
         assert!(may_start(Facts {
             pending: false,
             plugged_in: watch.plugged_in(),
         }));
-        // Unplugging, and a charger that cannot be read, flip back.
-        assert!(watch.flipped(unplugged));
-        assert!(watch.flipped(plugged));
-        assert!(watch.flipped(reading(None)));
+        // Unplugging, and a charger that cannot be read, change it back.
+        assert!(watch.changed(unplugged));
+        assert!(watch.changed(plugged));
+        assert!(watch.changed(reading(None)));
         assert!(!watch.plugged_in());
     }
 }
