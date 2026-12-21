@@ -133,6 +133,9 @@ impl Hold {
     /// Takes a look: `empty` is whether the screen is to show (`battery::empty`), `view` the one
     /// on the app now, `seen` what the device has seen, and `at` the monotonic time of the look.
     ///
+    /// It does not enter while `seen.updating`: an update runs to its end, and the screen turns
+    /// the radio off. The first look after the update ends enters.
+    ///
     /// Entering writes the time of the look. While the screen shows, nothing changes it but its
     /// time: that is written once, at the first look that has a clock and a state, as of the
     /// entry. Leaving gives back the view that was replaced.
@@ -145,7 +148,9 @@ impl Hold {
         at: Instant,
     ) -> Turn {
         let Some(shown) = &mut self.shown else {
-            if !empty {
+            // An update that has begun runs to its end, and the screen turns the radio off, so it
+            // waits for the first look after the update ends.
+            if !empty || seen.updating {
                 return Turn::Same;
             }
             let mut shown = Shown {
@@ -292,6 +297,29 @@ mod tests {
         let home = dashboard::sample_state();
         let said = since_text(pack.strings(), &seen(Some(&home), Some(NIGHT)), NIGHT);
         assert_eq!(said.as_deref(), Some("Desde 11:15 pm Thu 1 January"));
+    }
+
+    #[test]
+    fn it_does_not_enter_while_an_update_is_under_way_but_does_once_it_ends() {
+        let (mut hold, t) = (Hold::new(), Instant::now());
+        let home = dashboard::sample_state();
+        let updating = Seen {
+            updating: true,
+            ..seen(Some(&home), Some(NIGHT))
+        };
+        for s in [0, 60, 3600] {
+            assert_eq!(
+                hold.look(true, View::Dashboard, &updating, None, after(t, s)),
+                Turn::Same
+            );
+            assert!(!hold.showing());
+        }
+        let idle = seen(Some(&home), Some(NIGHT));
+        assert_eq!(
+            hold.look(true, View::Dashboard, &idle, None, after(t, 3700)),
+            Turn::Enter
+        );
+        assert!(hold.showing());
     }
 
     #[test]
