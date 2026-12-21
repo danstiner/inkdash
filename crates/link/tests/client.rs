@@ -130,6 +130,7 @@ fn client_changing(
             &timing,
             report,
             &mut changed,
+            &mut || false,
             &mut link::Idle,
             &mut link::Feed::off(),
             &mut link,
@@ -340,6 +341,7 @@ fn a_closed_server_is_tried_again() {
             |s| plain(s, &quick()),
             || Some(report()),
             || None,
+            || false,
             link::Idle,
             link::Feed::off(),
             |_, _| {},
@@ -604,6 +606,7 @@ fn pulling(port: u16, rig: Rig) -> thread::JoinHandle<(End, Link, Vec<Change>)> 
             &timing,
             None,
             &mut || None,
+            &mut || false,
             &mut rig,
             &mut link::Feed::off(),
             &mut link,
@@ -631,6 +634,7 @@ fn owned(message: FromDevice<'_>) -> FromDevice<'static> {
         FromDevice::Report(report) => FromDevice::Report(report),
         FromDevice::Want(want) => FromDevice::Want(want),
         FromDevice::Outcome(outcome) => FromDevice::Outcome(outcome),
+        FromDevice::Refresh => FromDevice::Refresh,
         FromDevice::Log(_) => panic!("the device sent a log"),
     }
 }
@@ -1057,4 +1061,47 @@ fn a_failed_download_clears_the_icon_and_does_not_restart() {
     );
     assert_eq!(rig.tray.0, ["on", "off"]);
     assert_eq!(rig.written, 0);
+}
+
+#[test]
+fn an_ask_to_refresh_is_sent_once_and_one_from_before_the_connection_is_dropped() {
+    let (listener, port) = listener();
+    let handle = thread::spawn(move || {
+        let (settings, timing) = (settings(port), quick());
+        let stream = plain(&settings, &timing).unwrap();
+        // The first call is the ask left over from before the connection; the third is one
+        // made while it is open.
+        let mut calls = 0;
+        let mut asks = || {
+            calls += 1;
+            calls == 1 || calls == 3
+        };
+        session(
+            stream,
+            &settings,
+            &timing,
+            None,
+            &mut || None,
+            &mut asks,
+            &mut link::Idle,
+            &mut link::Feed::off(),
+            &mut Link::new(4096),
+            &mut |_, _| {},
+        )
+    });
+    let (mut ws, _) = accept(&listener);
+    ws.get_ref()
+        .set_read_timeout(Some(Duration::from_millis(500)))
+        .unwrap();
+    let Message::Binary(frame) = ws.read().unwrap() else {
+        panic!("not binary");
+    };
+    assert!(matches!(
+        decode::<FromDevice>(&frame),
+        Ok(Decoded::Message(FromDevice::Refresh))
+    ));
+    // No second one.
+    assert!(ws.read().is_err());
+    ws.close(None).ok();
+    handle.join().unwrap();
 }

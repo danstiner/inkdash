@@ -255,6 +255,15 @@ fn serve(modem: Modem<'static>, wifi: &Wifi, up_now: &AtomicBool, ready: &Sender
     down(net);
 }
 
+/// Set when the UI opens the calendar page, taken by the link thread to send one `Refresh`.
+static REFRESH: AtomicBool = AtomicBool::new(false);
+
+/// Asks the add-on to read the calendars now. Sent on the open connection; with the link down
+/// the ask is dropped when the next connection opens, so the page shows what is held.
+pub fn ask_refresh() {
+    REFRESH.store(true, Ordering::Release);
+}
+
 /// The link thread: runs `link::run` against the settings' address, logs what changes and
 /// drops it. A connect while the network is down fails at once and the link's own schedule
 /// goes on.
@@ -363,6 +372,7 @@ fn hold(settings: &Settings, up_now: &AtomicBool, waker: &Waker, updates: impl l
         connect,
         running,
         || ota::take_facts_changed().then(running).flatten(),
+        || REFRESH.swap(false, Ordering::AcqRel),
         updates,
         // Eager while nothing sleeps: a batch goes whenever lines wait. Once light sleep comes
         // the feed is to ride on the add-on's frames (`Mode::Riding`), so the log wakes nothing.

@@ -31,6 +31,10 @@ pub enum FromDevice<'a> {
     /// Log lines for the add-on to keep. The device sends them unasked, when it has some. It
     /// borrows from the received message.
     Log(Log<'a>),
+    /// The device asks the add-on to read its calendars from Home Assistant now, because the
+    /// device is about to show them. The answer is a state, sent only if one changed. An add-on
+    /// that does not know the message skips it.
+    Refresh,
 }
 
 const T_STATE: u64 = 0;
@@ -43,6 +47,7 @@ const T_REPORT: u64 = 0;
 const T_WANT: u64 = 1;
 const T_OUTCOME: u64 = 2;
 const T_LOG: u64 = 3;
+const T_REFRESH: u64 = 5;
 
 /// What a device says about itself when it connects, as request headers.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -187,6 +192,7 @@ impl<'b> Message<'b> for FromDevice<'b> {
             FromDevice::Want(_) => T_WANT,
             FromDevice::Outcome(_) => T_OUTCOME,
             FromDevice::Log(_) => T_LOG,
+            FromDevice::Refresh => T_REFRESH,
         }
     }
 
@@ -202,6 +208,8 @@ impl<'b> Message<'b> for FromDevice<'b> {
                 log.check().map_err(encode::Error::message)?;
                 e.encode(log)?
             }
+            // An empty map, so a later field may be added without a new type.
+            FromDevice::Refresh => e.map(0)?,
         };
         Ok(())
     }
@@ -222,6 +230,10 @@ impl<'b> Message<'b> for FromDevice<'b> {
                 let log: Log = d.decode()?;
                 log.check().map_err(minicbor::decode::Error::message)?;
                 FromDevice::Log(log)
+            }
+            T_REFRESH => {
+                d.skip()?;
+                FromDevice::Refresh
             }
             _ => return Ok(None),
         }))

@@ -466,6 +466,23 @@ impl<'a> Session<'a> {
         }
     }
 
+    /// Subscribes every calendar again, now, for the window it has: the answers held stay until
+    /// the new ones replace them. Nothing is sent before sign-in or before the zone is known.
+    pub fn refresh_calendars(&mut self, now: Instant) -> Step {
+        let mut step = Step::default();
+        if !matches!(self.stage, Stage::SignedIn) {
+            return step;
+        }
+        let Some(window) = self.calendars.window() else {
+            return step;
+        };
+        for i in 0..self.calendars.lanes.len() {
+            self.unsubscribe_calendar(i, now, &mut step);
+            self.send_calendar(i, &window, now, &mut step);
+        }
+        step
+    }
+
     /// Sends the subscription of one calendar for today's window, and waits for its answer.
     fn subscribe_calendar(&mut self, i: usize, now: Instant, step: &mut Step) {
         if let Some(window) = self.calendars.window() {

@@ -442,6 +442,7 @@ async fn serve_gets_a_device_its_state() {
         || context(NOW),
         timing,
         None,
+        None,
     ));
 
     let mut request = url.into_client_request().unwrap();
@@ -514,6 +515,7 @@ async fn serve_caps_connections_and_frees_slots() {
         rx,
         || context(NOW),
         timing,
+        None,
         None,
     ));
 

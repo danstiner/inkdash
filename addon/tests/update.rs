@@ -97,6 +97,7 @@ async fn rig(name: &str, updates: Updates) -> Rig {
             upgrade_within: Duration::from_secs(5),
         },
         Some(offering),
+        None,
     ));
     Rig {
         addr,
@@ -713,6 +714,7 @@ fn session(rig: &Rig) -> Session {
             &timing,
             Some(held),
             &mut || None,
+            &mut || false,
             &mut updating,
             &mut link::Feed::off(),
             &mut link::Link::new(4096),

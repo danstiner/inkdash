@@ -1,8 +1,8 @@
 use minicbor::Encoder;
 use protocol::{
-    CURRENT, Clock, ClockFormat, Context, DashState, Day, Hello, LayoutId, Locale, Period, Periods,
-    Read, Secret, Slot, SlotId, Slots, TimeFormat, TimeZone, TimeZoneChange, ToDevice, UtcMillis,
-    UtcSeconds, Version, Widget, decode, encode, overview,
+    CURRENT, Clock, ClockFormat, Context, DashState, Day, FromDevice, Hello, LayoutId, Locale,
+    Message, Period, Periods, Read, Secret, Slot, SlotId, Slots, TimeFormat, TimeZone,
+    TimeZoneChange, ToDevice, UtcMillis, UtcSeconds, Version, Widget, decode, encode, overview,
 };
 
 const FIXTURE: &[u8] = include_bytes!("fixtures/state-v1.cbor");
@@ -706,4 +706,53 @@ fn malformed_periods_fail_the_state_like_a_bad_clock() {
             "{periods:02x?}"
         );
     }
+}
+
+#[test]
+fn a_refresh_request_is_pinned_and_round_trips() {
+    let bytes = encode(&FromDevice::Refresh);
+    // Type 5 (4 is the act message of another change), then an empty map.
+    assert_eq!(bytes, [0x84, 1, 0, 5, 0xa0]);
+    assert_eq!(
+        decode::<FromDevice>(&bytes).unwrap(),
+        Read::Message(FromDevice::Refresh)
+    );
+    // A later build may add fields to the map.
+    let with_field = envelope(CURRENT.major, 1, 5, |e| {
+        e.map(1).unwrap().u8(0).unwrap().u8(7).unwrap();
+    });
+    assert_eq!(
+        decode::<FromDevice>(&with_field).unwrap(),
+        Read::Message(FromDevice::Refresh)
+    );
+}
+
+/// The device's messages as a build from before the refresh request reads them.
+#[derive(Debug, PartialEq)]
+struct Before;
+
+impl<'b> Message<'b> for Before {
+    fn type_id(&self) -> u64 {
+        0
+    }
+
+    fn encode_body<W: minicbor::encode::Write>(
+        &self,
+        _: &mut Encoder<W>,
+    ) -> Result<(), minicbor::encode::Error<W::Error>> {
+        Ok(())
+    }
+
+    fn decode_body(
+        type_id: u64,
+        _: &mut minicbor::Decoder<'b>,
+    ) -> Result<Option<Self>, minicbor::decode::Error> {
+        Ok((type_id <= 3).then_some(Before))
+    }
+}
+
+#[test]
+fn an_older_reader_skips_the_refresh_request() {
+    let bytes = encode(&FromDevice::Refresh);
+    assert_eq!(decode::<Before>(&bytes).unwrap(), Read::Unknown);
 }

@@ -255,6 +255,9 @@ fn timed_out(e: &Error) -> bool {
 /// each pass of the read loop and answers `Some` only when a fact may have changed; that report
 /// is sent if it differs from the last one sent.
 ///
+/// `refresh` says the device asks the add-on to read its calendars now: each `true` sends one
+/// `Refresh`. An ask made before the connection opened is dropped, not queued.
+///
 /// An `Offer` stands until its `Outcome` or the close. On each pass `updates` is asked for the
 /// facts, and when `may_start` allows, the session pulls the image into `updates.target()`.
 /// A pull holds the loop, so the next pass waits for it; state frames that arrive between
@@ -274,13 +277,14 @@ pub fn session<S: Read + Write>(
     timing: &Timing,
     report: Option<Report>,
     changed: &mut impl FnMut() -> Option<Report>,
+    refresh: &mut impl FnMut() -> bool,
     updates: &mut impl Updates,
     logs: &mut Feed<impl Logs>,
     link: &mut Link,
     sink: &mut impl FnMut(Change, &Link),
 ) -> End {
     let end = run_session(
-        stream, settings, timing, report, changed, updates, logs, link, sink,
+        stream, settings, timing, report, changed, refresh, updates, logs, link, sink,
     );
     match end {
         End::Closed => link.closed(Instant::now()),
@@ -299,6 +303,7 @@ fn run_session<S: Read + Write>(
     timing: &Timing,
     report: Option<Report>,
     changed: &mut impl FnMut() -> Option<Report>,
+    refresh: &mut impl FnMut() -> bool,
     updates: &mut impl Updates,
     logs: &mut Feed<impl Logs>,
     link: &mut Link,
@@ -356,6 +361,8 @@ fn run_session<S: Read + Write>(
         }
     };
     let opened = Instant::now();
+    // Asked while the link was down: the page showed what was held, and an ask is not kept.
+    refresh();
     link.connected(addon_build(response.headers()));
     sink(Change::Connected, link);
     let closed = |why: &str| {
@@ -423,6 +430,9 @@ fn run_session<S: Read + Write>(
                 return closed("the report could not be sent");
             }
             sent = Some(now);
+        }
+        if refresh() && !send_refresh(&mut ws) {
+            return closed("a refresh request could not be sent");
         }
         // A frame heard this pass has already reached `sink`. Its acknowledgement, if it is
         // one, is taken here, and the next batch is built after it.
@@ -681,6 +691,15 @@ fn send_report<S: Read + Write>(ws: &mut WebSocket<S>, report: Report) -> bool {
     }
 }
 
+/// A `Refresh`, encoded on the stack.
+fn send_refresh<S: Read + Write>(ws: &mut WebSocket<S>) -> bool {
+    let mut buf = [0; 8];
+    let Ok(len) = encode_into(&FromDevice::Refresh, &mut buf) else {
+        unreachable!("a refresh fits {} bytes", buf.len());
+    };
+    send_frame(ws, &buf[..len])
+}
+
 /// What `step` needs of the world, so tests need not wait.
 struct World<N, Z> {
     now: N,
@@ -721,6 +740,7 @@ fn step<S: Read + Write, N: FnMut() -> Instant, Z: FnMut(Duration)>(
     connect: &mut impl FnMut(&Settings) -> io::Result<S>,
     report: &mut impl FnMut() -> Option<Report>,
     changed: &mut impl FnMut() -> Option<Report>,
+    refresh: &mut impl FnMut() -> bool,
     updates: &mut impl Updates,
     logs: &mut Feed<impl Logs>,
     link: &mut Link,
@@ -733,7 +753,7 @@ fn step<S: Read + Write, N: FnMut() -> Instant, Z: FnMut(Duration)>(
             // Asked once the connection is open, so it says what is known now.
             let report = report();
             session(
-                stream, settings, timing, report, changed, updates, logs, link, sink,
+                stream, settings, timing, report, changed, refresh, updates, logs, link, sink,
             );
         }
         Err(e) if e.kind() == io::ErrorKind::Unsupported => {
@@ -756,7 +776,7 @@ fn step<S: Read + Write, N: FnMut() -> Instant, Z: FnMut(Duration)>(
 /// Never returns. `connect` opens a stream; `report` says what the device runs, asked after
 /// each connection opens (never for one that fails) and sent on it, and it must not block;
 /// `changed` says what it runs now, `Some` only when a fact may have changed, and a connection
-/// sends it again if it differs from what it sent; `updates` takes offered images (see `session`);
+/// sends it again if it differs from what it sent; `refresh` is the same as for `session`; `updates` takes offered images (see `session`);
 /// `logs` sends the device's log lines (see `session`); `sink` gets each change and must not block.
 #[allow(
     clippy::too_many_arguments,
@@ -768,6 +788,7 @@ pub fn run<S: Read + Write>(
     mut connect: impl FnMut(&Settings) -> io::Result<S>,
     mut report: impl FnMut() -> Option<Report>,
     mut changed: impl FnMut() -> Option<Report>,
+    mut refresh: impl FnMut() -> bool,
     mut updates: impl Updates,
     mut logs: Feed<impl Logs>,
     mut sink: impl FnMut(Change, &Link),
@@ -785,6 +806,7 @@ pub fn run<S: Read + Write>(
             &mut connect,
             &mut report,
             &mut changed,
+            &mut refresh,
             &mut updates,
             &mut logs,
             &mut link,
@@ -835,6 +857,7 @@ mod tests {
                 &mut connect,
                 &mut || None,
                 &mut || None,
+                &mut || false,
                 &mut Idle,
                 &mut Feed::off(),
                 &mut link,
@@ -869,6 +892,7 @@ mod tests {
                     None
                 },
                 &mut || None,
+                &mut || false,
                 &mut Idle,
                 &mut Feed::off(),
                 &mut link,
@@ -909,6 +933,7 @@ mod tests {
                 &mut connect,
                 &mut || None,
                 &mut || None,
+                &mut || false,
                 &mut Idle,
                 &mut Feed::off(),
                 &mut link,

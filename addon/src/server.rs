@@ -4,11 +4,12 @@
 //! is logged by the `device` of its hello. tungstenite traces the upgrade request, token
 //! included, so the add-on's release log cap keeps trace out.
 
+use std::collections::HashMap;
 use std::convert::Infallible;
 use std::hint::black_box;
 use std::io;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering::Relaxed};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use futures_util::{SinkExt, StreamExt};
@@ -18,7 +19,7 @@ use protocol::{
 };
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::TcpListener;
-use tokio::sync::{Semaphore, watch};
+use tokio::sync::{Notify, Semaphore, watch};
 use tokio::time::{
     Instant, MissedTickBehavior, interval_at, sleep, sleep_until, timeout, timeout_at,
 };
@@ -140,6 +141,9 @@ fn describe(hello: &Hello, report: &Report) -> String {
     )
 }
 
+/// The least time between two refreshes taken for one device.
+const REFRESH_EVERY: Duration = Duration::from_secs(60);
+
 /// This add-on's build, `version+commit` (see build.rs), which the device logs.
 pub const VERSION: &str = env!("INKDASH_VERSION");
 
@@ -153,6 +157,9 @@ pub struct Server<A, C> {
     refusals: Refusals,
     offering: Option<Offering>,
     logs: DeviceLogs,
+    refresh: Option<Arc<Notify>>,
+    /// When each device's last refresh was taken.
+    refreshed: Mutex<HashMap<String, Instant>>,
 }
 
 impl<A, C> Server<A, C>
@@ -170,6 +177,8 @@ where
             refusals: Refusals::default(),
             offering: None,
             logs: DeviceLogs::default(),
+            refresh: None,
+            refreshed: Mutex::default(),
         }
     }
 
@@ -177,6 +186,31 @@ where
     pub fn offering(mut self, offering: Offering) -> Self {
         self.offering = Some(offering);
         self
+    }
+
+    /// Notifies `refresh` when a device asks for its calendars to be read now.
+    pub fn refreshing(mut self, refresh: Arc<Notify>) -> Self {
+        self.refresh = Some(refresh);
+        self
+    }
+
+    /// A device asked for a refresh: passed on unless the same device had one less than
+    /// `REFRESH_EVERY` ago.
+    fn refresh_asked(&self, device: &str) {
+        let Some(refresh) = &self.refresh else {
+            return;
+        };
+        let now = Instant::now();
+        let mut refreshed = self.refreshed.lock().expect("no panic holds the lock");
+        if let Some(last) = refreshed.get(device)
+            && now.duration_since(*last) < REFRESH_EVERY
+        {
+            log::debug!("server: {device} asked for a refresh again, skipped");
+            return;
+        }
+        refreshed.insert(device.to_owned(), now);
+        log::debug!("server: {device} asked for a refresh");
+        refresh.notify_one();
     }
 
     /// The security check is `authorize`, in the upgrade; nothing reaches a socket without it.
@@ -329,6 +363,9 @@ where
                                         return;
                                     }
                                 }
+                                Ok(Read::Message(FromDevice::Refresh)) => {
+                                    self.refresh_asked(&hello.device);
+                                }
                                 _ => log::debug!("server: {} sent a binary frame", hello.device),
                             }
                             let reply = session
@@ -391,6 +428,7 @@ pub async fn serve<A, C>(
     context: C,
     timing: Timing,
     offering: Option<Offering>,
+    refresh: Option<Arc<Notify>>,
 ) -> Infallible
 where
     A: Fn(&Hello, &Secret) -> bool + Send + Sync + 'static,
@@ -399,6 +437,9 @@ where
     let mut server = Server::new(allow, state, context, timing);
     if let Some(offering) = offering {
         server = server.offering(offering);
+    }
+    if let Some(refresh) = refresh {
+        server = server.refreshing(refresh);
     }
     let server = Arc::new(server);
     let slots = Arc::new(Semaphore::new(MAX_CONNECTIONS));

@@ -329,6 +329,8 @@ impl Live {
             return;
         };
         self.pages.open(PageKind::Calendar { slot }, mono);
+        // Once per open: the page shows what is held now, and a changed state redraws it.
+        crate::net::ask_refresh();
         self.page_due = Some(look.due);
         self.page_looked = Some(now.seconds());
         let page = &mut self.page;

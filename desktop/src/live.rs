@@ -12,6 +12,7 @@ use std::io::{self, BufRead};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::rc::Rc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -306,6 +307,9 @@ struct Window {
     page: CalendarPage,
 }
 
+/// Set when the calendar page opens, taken by the link thread to send one `Refresh`.
+static REFRESH: AtomicBool = AtomicBool::new(false);
+
 /// What a click asked of the pages.
 #[derive(Clone, Copy)]
 enum Ask {
@@ -391,6 +395,7 @@ impl Window {
         match self.asked.take() {
             Some(Ask::OpenCalendar(slot)) if self.pages.page().is_none() => {
                 self.pages.open(PageKind::Calendar { slot }, mono);
+                REFRESH.store(true, Ordering::Release);
             }
             Some(Ask::Close) => self.pages.close(),
             _ => {}
@@ -488,6 +493,7 @@ fn hold(settings: &Settings, states: &Sender<Vec<u8>>, reach: &Reach) -> ! {
         connect,
         || Some(report()),
         || None,
+        || REFRESH.swap(false, Ordering::AcqRel),
         // An offer the device may not start on waits for ever.
         Idle,
         Feed::off(),
@@ -663,6 +669,10 @@ mod tests {
         window.click(x, y);
         let page = window.render(&bytes, false, now).unwrap();
         assert_eq!(window.pages.page(), Some(PageKind::Calendar { slot: 2 }));
+        assert!(
+            REFRESH.swap(false, Ordering::AcqRel),
+            "opening asks for a refresh"
+        );
         assert!(page != dashboard);
 
         // Close is the page's only control.
