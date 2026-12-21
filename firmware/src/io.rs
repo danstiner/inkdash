@@ -93,7 +93,8 @@ impl Waker {
 }
 
 impl Waker {
-    /// The latest battery reading: none before the first, and unknown parts inside it.
+    /// The latest battery reading, or `None` before the first. Within a reading, the percent is
+    /// `None` when the voltage could not be read, and the charger when it could not be read.
     pub fn battery(&self) -> Option<Battery> {
         self.shared.latest_battery()
     }
@@ -201,7 +202,8 @@ impl Io {
             .unwrap_or_else(|e| e.into_inner())
     }
 
-    /// The latest battery reading: none before the first, and unknown parts inside it.
+    /// The latest battery reading, or `None` before the first. Within a reading, the percent is
+    /// `None` when the voltage could not be read, and the charger when it could not be read.
     #[expect(dead_code, reason = "no screen reads the battery yet")]
     pub fn battery(&self) -> Option<Battery> {
         self.shared.latest_battery()
