@@ -1,5 +1,8 @@
 //! The durations a recipe step's English text names, for its timer chips.
 
+// These three copy `protocol::cooking`'s bounds (`DURATIONS_MAX`, `DURATION_MIN_S`) and the timer's day
+// ceiling. Replace them with that module's constants once #311 lands.
+
 /// The most a step offers; later ones are dropped. The wire's `DURATIONS_MAX`.
 pub const MAX: usize = 3;
 /// The shortest offered, in seconds: the countdown shows minutes. The wire's `DURATION_MIN_S`.
@@ -10,8 +13,10 @@ pub const MAX_S: u32 = 24 * 3600;
 /// The durations `text` names, in order of appearance, in seconds.
 ///
 /// - A number is a whole number, a decimal, a fraction (`1/2`, `1 1/2`, `1½`) or a word
-///   (`one`, `half an`, `an`), then a unit: hours, minutes or seconds, spelled out or short.
-///   One letter (`h`, `m`, `s`) counts only joined to its number: `5m`, not `5 m`.
+///   (`one`, `twenty-five`, `half an`, `an`, `two and a half`), then a unit: hours, minutes or
+///   seconds, spelled out or short. `h` and `m` count only joined to their number: `5m`, not `5 m`.
+///   `an hour and a half` and `3/4 of an hour` are read as they say.
+/// - Anything ambiguous gives nothing, never a part of it: `1,5 hours`, `1990s`, `five six minutes`.
 /// - A compound adds units in falling order: `1 hour 20 minutes`, `1h, 30m`, `1 hour and 5 minutes`.
 /// - A range gives its shorter end: `10-12 minutes`, `10 to 12 minutes`, `30 seconds to 1 minute`.
 /// - One under [`MIN_S`], one over [`MAX_S`] and a repeat are dropped, and so is anything past [`MAX`].
@@ -21,8 +26,7 @@ pub fn find(text: &str) -> Vec<u32> {
     let mut found = Vec::new();
     let mut at = 0;
     while at < chars.len() && found.len() < MAX {
-        let starts_word =
-            at == 0 || !chars[at - 1].is_alphanumeric() && !matches!(chars[at - 1], '.' | '/');
+        let starts_word = at == 0 || starts_phrase(&chars, at);
         match starts_word.then(|| compound(&chars, at)).flatten() {
             Some((secs, end)) => {
                 if (MIN_S..=MAX_S).contains(&secs) && !found.contains(&secs) {
@@ -34,6 +38,36 @@ pub fn find(text: &str) -> Vec<u32> {
         }
     }
     found
+}
+
+/// Whether a number may start at `at`: not inside a word, a fraction, a decimal comma or after another
+/// number word.
+fn starts_phrase(c: &[char], at: usize) -> bool {
+    let prev = c[at - 1];
+    let decimal_comma = prev == ',' && at >= 2 && c[at - 2].is_ascii_digit();
+    !prev.is_alphanumeric()
+        && !is_slash(prev)
+        && prev != '.'
+        && !decimal_comma
+        && !number_word_before(c, at)
+}
+
+fn is_slash(ch: char) -> bool {
+    matches!(ch, '/' | '\u{2044}' | '\u{2215}')
+}
+
+/// Whether a number word ends just before `at`, with a space or hyphen between.
+fn number_word_before(c: &[char], at: usize) -> bool {
+    let mut end = at;
+    while end > 0 && (c[end - 1].is_whitespace() || c[end - 1] == '-') {
+        end -= 1;
+    }
+    let start = c[..end]
+        .iter()
+        .rposition(|ch| !ch.is_alphabetic())
+        .map_or(0, |i| i + 1);
+    let w: String = c[start..end].iter().collect();
+    end < at && number_word(&w).is_some()
 }
 
 /// Units from the largest down, then a range's other end: `(seconds, end)`.
@@ -60,12 +94,42 @@ fn compound(c: &[char], at: usize) -> Option<(u32, usize)> {
 /// One quantity and unit, or a range sharing a unit (`10-12 minutes`): `(seconds, end, rank)`.
 fn single(c: &[char], at: usize) -> Option<(u32, usize, usize)> {
     let (low, end) = quantity(c, at)?;
-    if let Some((unit, rank, e)) = unit(c, end) {
+    if let Some((unit, rank, e)) = unit_after(c, end) {
+        // "an hour and a half"
+        let (low, e) = and_a_half(c, e).map_or((low, e), |e| (add_half(low), e));
         return Some((seconds(low, unit), e, rank));
     }
     let (high, end) = quantity(c, range_sep(c, end)?)?;
-    let (unit, rank, e) = unit(c, end)?;
+    let (unit, rank, e) = unit_after(c, end)?;
     Some((seconds(low.min(high), unit), e, rank))
+}
+
+/// The unit, after `of a`/`of an` if there is one: `3/4 of an hour`.
+fn unit_after(c: &[char], at: usize) -> Option<(u64, usize, usize)> {
+    unit(c, at).or_else(|| {
+        let (of, e) = word(c, skip_spaces(c, at));
+        let (a, e) = word(c, skip_spaces(c, e));
+        (of == "of" && matches!(a.as_str(), "a" | "an"))
+            .then(|| unit(c, e))
+            .flatten()
+    })
+}
+
+/// The end of ` and a half` at `at`.
+fn and_a_half(c: &[char], at: usize) -> Option<usize> {
+    let mut end = at;
+    for want in ["and", "a", "half"] {
+        let (w, e) = word(c, skip_spaces(c, end));
+        if w != want {
+            return None;
+        }
+        end = e;
+    }
+    Some(end)
+}
+
+fn add_half((n, d): Ratio) -> Ratio {
+    (2 * n + d, 2 * d)
 }
 
 /// A number as `(numerator, denominator)`.
@@ -77,7 +141,13 @@ fn seconds((n, d): Ratio, unit: u64) -> u32 {
     u32::try_from(s).unwrap_or(u32::MAX)
 }
 
+/// A quantity and an optional ` and a half`: `2`, `1/2`, `two and a half`.
 fn quantity(c: &[char], at: usize) -> Option<(Ratio, usize)> {
+    let (value, end) = base_quantity(c, at)?;
+    Some(and_a_half(c, end).map_or((value, end), |e| (add_half(value), e)))
+}
+
+fn base_quantity(c: &[char], at: usize) -> Option<(Ratio, usize)> {
     if c.get(at)?.is_ascii_digit() {
         return digits(c, at);
     }
@@ -85,39 +155,81 @@ fn quantity(c: &[char], at: usize) -> Option<(Ratio, usize)> {
         return Some((vulgar, at + 1));
     }
     let (word, end) = word(c, at);
-    let value = match word.as_str() {
-        // "3/4 of an hour" is no hour.
-        "a" | "an" if of_before(c, at) => return None,
-        "a" | "an" | "one" => (1, 1),
+    match word.as_str() {
+        // A bare "of an hour" has no quantity.
+        "a" | "an" if of_before(c, at) => None,
+        "a" | "an" => Some(((1, 1), end)),
         "half" => {
             // "half an hour", "half a minute"
-            let after = skip_spaces(c, end);
-            let (next, e) = self::word(c, after);
-            return Some((
+            let (next, e) = self::word(c, skip_spaces(c, end));
+            Some((
                 (1, 2),
                 if matches!(next.as_str(), "a" | "an") {
                     e
                 } else {
                     end
                 },
-            ));
+            ))
         }
-        "two" => (2, 1),
-        "three" => (3, 1),
-        "four" => (4, 1),
-        "five" => (5, 1),
-        "six" => (6, 1),
-        "seven" => (7, 1),
-        "eight" => (8, 1),
-        "nine" => (9, 1),
-        "ten" => (10, 1),
-        "twelve" => (12, 1),
-        "fifteen" => (15, 1),
-        "twenty" => (20, 1),
-        "thirty" => (30, 1),
-        _ => return None,
-    };
-    Some((value, end))
+        _ => number_words(c, &word, end),
+    }
+}
+
+/// `five`, `twenty-five`, `forty five`; a number word beside another that does not join it is no number.
+fn number_words(c: &[char], first: &str, end: usize) -> Option<(Ratio, usize)> {
+    let mut value = number_word(first)?;
+    let mut end = end;
+    let next = word(c, skip_spaces(c, hyphen(c, end)));
+    if value % 10 == 0 && value >= 20 && matches!(number_word(&next.0), Some(1..=9)) {
+        value += number_word(&next.0)?;
+        end = next.1;
+    }
+    let after = word(c, skip_spaces(c, hyphen(c, end)));
+    if number_word(&after.0).is_some() {
+        return None;
+    }
+    Some(((value, 1), end))
+}
+
+/// The spelled numbers one to nineteen and the tens to ninety.
+fn number_word(w: &str) -> Option<u64> {
+    const WORDS: [&str; 27] = [
+        "one",
+        "two",
+        "three",
+        "four",
+        "five",
+        "six",
+        "seven",
+        "eight",
+        "nine",
+        "ten",
+        "eleven",
+        "twelve",
+        "thirteen",
+        "fourteen",
+        "fifteen",
+        "sixteen",
+        "seventeen",
+        "eighteen",
+        "nineteen",
+        "twenty",
+        "thirty",
+        "forty",
+        "fifty",
+        "sixty",
+        "seventy",
+        "eighty",
+        "ninety",
+    ];
+    let i = WORDS.iter().position(|x| *x == w)? as u64;
+    Some(if i < 19 { i + 1 } else { (i - 17) * 10 })
+}
+
+/// After spaces, one hyphen.
+fn hyphen(c: &[char], at: usize) -> usize {
+    let at = skip_spaces(c, at);
+    if c.get(at) == Some(&'-') { at + 1 } else { at }
 }
 
 fn of_before(c: &[char], at: usize) -> bool {
@@ -135,7 +247,7 @@ fn digits(c: &[char], at: usize) -> Option<(Ratio, usize)> {
         let scale = 10u64.pow((e - end - 1) as u32);
         value = (whole * scale + frac, scale);
         end = e;
-    } else if c.get(end) == Some(&'/')
+    } else if c.get(end).copied().is_some_and(is_slash)
         && let Some((den, e)) = number(c, end + 1)
         && den > 0
     {
@@ -143,7 +255,7 @@ fn digits(c: &[char], at: usize) -> Option<(Ratio, usize)> {
     } else {
         let next = skip_spaces(c, end);
         let part = match number(c, next) {
-            Some((n, e)) if c.get(e) == Some(&'/') => number(c, e + 1)
+            Some((n, e)) if c.get(e).copied().is_some_and(is_slash) => number(c, e + 1)
                 .filter(|(d, _)| *d > 0)
                 .map(|(d, e)| ((n, d), e)),
             _ => c.get(next).copied().and_then(vulgar).map(|v| (v, next + 1)),
@@ -197,7 +309,6 @@ fn unit(c: &[char], at: usize) -> Option<(u64, usize, usize)> {
         "minute" | "minutes" | "min" | "mins" => (60, 1, end),
         "m" if joined && !spaced => (60, 1, end),
         "second" | "seconds" | "sec" | "secs" => (1, 2, end),
-        "s" if joined && !spaced => (1, 2, end),
         _ => return None,
     })
 }
@@ -261,7 +372,23 @@ mod tests {
             ("Bake 0.25 hours", &[15 * M]),
             ("Bake 1/2 hour", &[30 * M]),
             ("Bake 1 1/2 hours", &[90 * M]),
-            ("Bake 3/4 of an hour, 3/4 hour", &[45 * M]),
+            ("Bake 3/4 of an hour", &[45 * M]),
+            ("Bake half of an hour", &[30 * M]),
+            ("Bake two and a half hours", &[150 * M]),
+            ("Bake 2 and a half hours", &[150 * M]),
+            ("Bake an hour and a half", &[90 * M]),
+            ("Bake 2 hours and a half", &[150 * M]),
+            ("Bake a minute and a half", &[90]),
+            ("Bake twenty-five minutes", &[25 * M]),
+            ("Bake forty-five minutes", &[45 * M]),
+            ("Bake twenty five minutes", &[25 * M]),
+            ("Bake sixty minutes", &[H]),
+            ("Bake ninety minutes", &[90 * M]),
+            ("Bake fifteen minutes", &[15 * M]),
+            ("Bake eleven minutes", &[11 * M]),
+            ("Bake 1⁄2 hour", &[30 * M]),
+            ("Bake 1 1⁄2 hours", &[90 * M]),
+            ("Bake 1 1∕2 hours", &[90 * M]),
             ("Bake 1½ hours", &[90 * M]),
             ("Bake 1 ½ hours", &[90 * M]),
             ("Bake ¼ hour", &[15 * M]),
@@ -273,7 +400,6 @@ mod tests {
             ("Bake for ONE hour", &[H]),
             ("Bake 5m", &[5 * M]),
             ("Bake 2h", &[2 * H]),
-            ("Bake 90s", &[90]),
             ("Rest 1/3 minute is 20 seconds, then 1/3 hour", &[20 * M]),
         ];
         for (text, want) in table {
@@ -360,6 +486,16 @@ mod tests {
             "Cut into 5 mm cubes",
             "Add 5 m of string",
             "Add 5 s",
+            "Bake 90s",
+            "Since the 80s, 1990s food",
+            "Bake of an hour",
+            "Bake 1,5 hours",
+            "Bake 1,500 minutes",
+            "Bake twenty-twenty minutes",
+            "Bake five six minutes",
+            "Bake twenty-fifteen minutes",
+            "Bake five-six minutes",
+            "Bake 1/2⁄2 hour",
             "Add 3 eggs",
             "Add 1/2 cup sugar",
             "Take the second pan",
