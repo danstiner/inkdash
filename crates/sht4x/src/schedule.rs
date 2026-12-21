@@ -108,7 +108,7 @@ mod tests {
     }
 
     #[test]
-    fn a_reading_is_one_transaction_a_step() {
+    fn a_reading_is_one_transaction_a_step_and_an_ask_starts_one_early() {
         let mut bus = Bus {
             transactions: 0,
             broken: false,
@@ -124,12 +124,12 @@ mod tests {
         assert!(matches!(did, Step::Reading(c) if (c - 25.0).abs() < 0.01));
         assert_eq!(n, 1);
         assert_eq!(s, Schedule::Idle(ms(10) + EVERY));
-        let (_, did, n) = step(s, &mut bus, ms(5_000), false);
+        let (s, did, n) = step(s, &mut bus, ms(5_000), false);
         assert_eq!((did, n), (Step::Waiting, 0));
-        // An ask starts a reading before its time.
-        let (s, did, n) = step(Schedule::Idle(ms(60_000)), &mut bus, ms(1), true);
+        // An ask starts the next reading before its time, in one transaction.
+        let (s, did, n) = step(s, &mut bus, ms(5_000), true);
         assert_eq!((did, n), (Step::Started, 1));
-        assert_eq!(s, Schedule::Measuring(ms(1)));
+        assert_eq!(s, Schedule::Measuring(ms(5_000)));
     }
 
     #[test]
