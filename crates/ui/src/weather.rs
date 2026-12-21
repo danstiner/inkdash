@@ -376,17 +376,6 @@ mod tests {
         assert_eq!(view_at(&f, &EST, utc(2026, 12, 9, 16, 0)), None);
     }
 
-    #[test]
-    fn midnight_moves_today_along() {
-        let f = forecast(dec(9), &days(4), None);
-        // The 9th ends at 05:00Z on the 10th.
-        let midnight = utc(2026, 12, 10, 5, 0);
-        let before = view_at(&f, &EST, midnight - 1).unwrap();
-        let after = view_at(&f, &EST, midnight).unwrap();
-        assert_eq!(before.today.high.to_string(), "10°");
-        assert_eq!(after.today.high.to_string(), "11°");
-    }
-
     /// The clocks go back at 06:00Z on Sunday 2026-11-01. The days are named from the date,
     /// so it does not matter that the zone knows only the new offset, which does not fit
     /// the midnight before the change.

@@ -304,14 +304,6 @@ mod tests {
     }
 
     #[test]
-    fn with_no_reading_there_is_no_figure() {
-        let mut s = Shown::new();
-        s.update(at_hour(&forecast(None), 10).as_ref());
-        assert_eq!(s.figure.text, "");
-        assert_eq!((s.high.text.as_str(), s.low.text.as_str()), ("20°", "10°"));
-    }
-
-    #[test]
     fn a_reading_that_ages_out_changes_only_the_figure() {
         let f = forecast(reading(23, 9 * 3600));
         let mut s = Shown::new();

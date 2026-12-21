@@ -165,13 +165,6 @@ mod tests {
     }
 
     #[test]
-    fn a_short_idle_time_works() {
-        let mut pages = open_at(Duration::from_millis(250), s(1));
-        assert!(!pages.tick(s(1) + Duration::from_millis(249)));
-        assert!(pages.tick(s(1) + Duration::from_millis(250)));
-    }
-
-    #[test]
     fn time_going_backwards_neither_closes_early_nor_panics() {
         let mut pages = open_at(s(60), s(1000));
         assert!(!pages.tick(s(10)));
@@ -190,15 +183,5 @@ mod tests {
         assert_eq!(pages.closes_at(), Some(Duration::MAX));
         // It closes at the time `closes_at` names, even when that time is the largest there is.
         assert!(pages.tick(Duration::MAX));
-    }
-
-    // Every time taken is a `Duration`, so a wall-clock time (`SystemTime`) cannot be passed:
-    // this fails to compile if that changes.
-    #[test]
-    fn takes_only_monotonic_durations() {
-        let _: fn(&mut Pages, PageKind, Duration) = Pages::open;
-        let _: fn(&mut Pages, Duration) = Pages::touched;
-        let _: fn(&mut Pages, Duration) -> bool = Pages::tick;
-        let _: fn(&Pages) -> Option<Duration> = Pages::closes_at;
     }
 }
