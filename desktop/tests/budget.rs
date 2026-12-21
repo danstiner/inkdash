@@ -144,29 +144,47 @@ fn a_minute_tick() {
     );
 }
 
-/// The calendar page's now line moves one 5-minute mark, between two rules and with events on
-/// the page: black and white, so every update is DU.
+/// The calendar page's now line moves between 5-minute marks, with events on the page. In the
+/// open (10:20 to 10:25) the whole 448 px line shows and every update is DU, and that is what
+/// is budgeted. Onto an hour rule (09:55 to 10:00) it is DU too; off it (10:00 to 10:05) the
+/// rule is restored, which is the one grey update an hour.
 fn a_now_line_move(seen: &mut BTreeMap<String, u64>) {
+    let (waveforms, done) = now_line_move((10, 20), (10, 25));
+    assert!(
+        waveforms.iter().all(|w| *w == Waveform::Du),
+        "a now-line move is DU"
+    );
+    worst(seen, "ci.calendar_now.scene_walks", done.whole);
+    worst(seen, "ci.calendar_now.part_walks", done.walks - done.whole);
+    let (onto, _) = now_line_move((9, 55), (10, 0));
+    assert!(onto.iter().all(|w| *w == Waveform::Du), "onto a rule is DU");
+    let (off, _) = now_line_move((10, 0), (10, 5));
+    assert_eq!(
+        off.iter().filter(|w| **w == Waveform::Gc16).count(),
+        1,
+        "off a rule is one grey update"
+    );
+}
+
+/// The waveforms of the updates, and the work, of the page going from the time `from` to `to`
+/// (hour, minute) with a calendar whose boxes leave the line showing there.
+fn now_line_move(from: (i64, i64), to: (i64, i64)) -> (Vec<Waveform>, Work) {
     use protocol::calendar::{Calendar, DAYS_MAX, Event, Events, When};
     use protocol::{Date, TimeZone, UtcSeconds};
 
     let day = Date(20_808);
-    let at =
-        |hour: i64, minute: i64| UtcSeconds(i64::from(day.0) * 86_400 + hour * 3_600 + minute * 60);
+    let at = |(hour, minute): (i64, i64)| {
+        UtcSeconds(i64::from(day.0) * 86_400 + hour * 3_600 + minute * 60)
+    };
     let timed = |hour, minute, minutes, title| Event {
         when: When::Timed {
-            start: at(hour, minute),
+            start: at((hour, minute)),
             duration_min: minutes,
         },
         tentative: false,
         title,
     };
-    let list = [
-        timed(8, 30, 30, "Standup"),
-        timed(10, 15, 45, "Dentist"),
-        timed(10, 15, 30, "Swim lesson"),
-        timed(14, 0, 60, "Lunch"),
-    ];
+    let list = [timed(8, 30, 30, "Standup"), timed(14, 0, 60, "Lunch")];
     let zone = TimeZone {
         offset_s: 0,
         next: None,
@@ -189,22 +207,17 @@ fn a_now_line_move(seen: &mut BTreeMap<String, u64>) {
         shown.update(page.as_ref(), None);
         shown.apply(app);
     };
-    look(pipe.next(), at(10, 20));
+    look(pipe.next(), at(from));
     let zones = Zones::default();
     let first = pipe.first(&zones);
     to_panel(&mut model, &[first], pipe.shown());
     let before = pipe.work();
-    look(pipe.next(), at(10, 25));
+    look(pipe.next(), at(to));
     let updates = pipe.advance(|_| {}, &zones);
     assert!(!updates.is_empty(), "the line did not move");
-    assert!(
-        updates.iter().all(|u| u.waveform == Waveform::Du),
-        "a now-line move is DU"
-    );
     let done = since(before, pipe.work());
-    worst(seen, "ci.calendar_now.scene_walks", done.whole);
-    worst(seen, "ci.calendar_now.part_walks", done.walks - done.whole);
     to_panel(&mut model, &updates, pipe.shown());
+    (updates.iter().map(|u| u.waveform).collect(), done)
 }
 
 /// The looks of each control on each page, one control at a time.

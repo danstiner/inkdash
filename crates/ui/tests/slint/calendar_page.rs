@@ -858,7 +858,8 @@ fn lanes() -> Spec {
     ])
 }
 
-/// Whether `p` has a pixel darker than `below` in `r`, past the rows of the now line.
+/// The first pixel of `p` in `r` darker than 200 (the faint greys and the box fill are lighter)
+/// outside the rows `skip`, or `None`.
 fn dark_in(p: &Image, r: Rect, skip: Option<(u16, u16)>) -> Option<(u16, u16)> {
     (r.y..r.bottom())
         .filter(|y| skip.is_none_or(|(a, b)| *y < a || *y >= b))

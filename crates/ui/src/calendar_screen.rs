@@ -463,15 +463,17 @@ impl Boxed {
                 (scratch.as_str(), true, false, false, false)
             }
         };
+        // A "+N more" draws nothing from `past`.
+        let past = block.past && !more;
         let changed = self.title != title
             || (self.column, self.top, self.bottom) != (column, block.top, block.bottom)
             || (self.lane, self.half, self.more) != (block.lane, block.half, more)
-            || (self.tentative, self.up, self.down, self.past) != (tentative, up, down, block.past);
+            || (self.tentative, self.up, self.down, self.past) != (tentative, up, down, past);
         if changed {
             set(&mut self.title, title);
             (self.column, self.top, self.bottom) = (column, block.top, block.bottom);
             (self.lane, self.half, self.more) = (block.lane, block.half, more);
-            (self.tentative, self.up, self.down, self.past) = (tentative, up, down, block.past);
+            (self.tentative, self.up, self.down, self.past) = (tentative, up, down, past);
             self.stale = true;
         }
         changed

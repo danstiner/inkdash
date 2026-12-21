@@ -30,6 +30,8 @@ export struct CalendarPageBlock {
     column: int,
     top: length,
     bottom: length,
+    // The side a box is on, 0 or 1. `half` is set on every box of a group that uses the second
+    // lane, and a box that is not `half` has the whole column.
     lane: int,
     half: bool,
     more: bool,

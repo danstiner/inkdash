@@ -341,6 +341,8 @@ fn the_calendar_page_keeps_its_texts_and_looks_again_without_allocating() {
         timed(9, 30),
         timed(9, 30),
         timed(9, 30),
+        // Ends at 10:20, so it turns past in the loop below.
+        timed(10, 20),
         timed(21, 60),
     ];
     let tz = TimeZone {

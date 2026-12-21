@@ -85,8 +85,8 @@ fn fill_calendar_page(app: &App, locale: Option<&Locale<'_>>, shown: &mut Shown)
 }
 
 /// The sample page's events, in the order of the wire: all-day ones across the days, three on
-/// the first day (one of them past, one very short), three at once on the second morning, and
-/// one that runs into the next day.
+/// the first day (eight timed events there: two past at 09:41, one of them a 5-minute one),
+/// three at once on the second morning, and one that runs into the next day.
 static PAGE_EVENTS: [Planned<'static>; 25] = {
     const fn all_day(
         date: i32,
