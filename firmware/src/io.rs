@@ -316,14 +316,15 @@ impl Worker {
 
     /// Hands the UI the mark of `reading`, and wakes its loop only when the mark changed: the
     /// segments or the bolt, not each reading of the percent. `level` is the mark last shown, which
-    /// carries the held level through charging; the one to pass next is returned.
+    /// carries the held level through charging; the one to pass next is returned, and it stays
+    /// `level` when no mark could be made.
     fn show_battery(&self, level: Option<Mark>, reading: &Battery) -> Option<Mark> {
         let mark = Mark::next(level, reading);
         let packed = Mark::pack(mark);
         if self.shared.mark.swap(packed, Ordering::AcqRel) != packed {
             self.shared.reports.wake();
         }
-        mark
+        mark.or(level)
     }
 
     fn send(&mut self, report: Stamped) {

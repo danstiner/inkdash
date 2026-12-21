@@ -19,21 +19,14 @@ pub struct Battery {
 }
 
 impl Battery {
-    /// Whether the input supply is good, which is to say, whether something is plugged in. A
-    /// charger that charges has a supply, whatever its other flag says.
-    fn plugged_in(&self) -> bool {
-        self.charger.is_some_and(|c| c.power_good || c.charging)
+    /// Whether the input supply is good, which is to say, whether something is plugged in.
+    pub fn plugged_in(&self) -> bool {
+        self.charger.is_some_and(|c| c.power_good)
     }
 
     /// Whether the charge is done with the supply still good.
     fn done(&self) -> bool {
         self.charger.is_some_and(|c| c.full && c.power_good)
-    }
-
-    /// Whether plugging in decides the mark, so the percent, which reads high while the charger
-    /// runs, does not: the segments are then the level held from before, or four once done.
-    pub fn charger_decides(&self) -> bool {
-        self.percent.is_some() && self.plugged_in()
     }
 }
 
@@ -67,19 +60,24 @@ pub struct Mark {
 }
 
 impl Mark {
-    /// The mark to show for `reading`, or none when the percent is unknown. `last` is the mark
+    /// The mark to show for `reading`, or none when there is nothing to show. `last` is the mark
     /// last shown, which is also the level held while plugged in.
     ///
     /// While plugged in the percent reads high, so the segments are the last level the device
     /// trusted: the one shown before plugging in (none at boot, so an empty outline), then four
     /// once the charger says done, and after that the charger going back to charging changes
-    /// nothing. Unplugged, the level is the percent's, and `last` holds it steady: the segments
-    /// change only when the level is past a boundary by `HYSTERESIS_PERCENT`, in the direction
-    /// of the change, so a reading near a boundary does not flip the mark and refresh the panel
-    /// at each reading. With no `last`, or one from while plugged in, the level maps directly.
+    /// nothing. The percent is not used then, so an unknown one changes nothing either. When the
+    /// charger cannot be read after a mark shown plugged in, that mark stays: the percent is
+    /// still the high one. Unplugged, the level is the percent's, and `last` holds it steady: the
+    /// segments change only when the level is past a boundary by `HYSTERESIS_PERCENT`, in the
+    /// direction of the change, so a reading near a boundary does not flip the mark and refresh
+    /// the panel at each reading. With no `last`, or one from while plugged in, the level maps
+    /// directly.
     pub fn next(last: Option<Mark>, reading: &Battery) -> Option<Mark> {
-        let level = reading.percent?;
-        if reading.charger_decides() {
+        if reading.charger.is_none() && last.is_some_and(|m| m.plugged_in) {
+            return last;
+        }
+        if reading.plugged_in() && (last.is_some() || reading.percent.is_some()) {
             let segments = if reading.done() {
                 4
             } else {
@@ -90,6 +88,7 @@ impl Mark {
                 plugged_in: true,
             });
         }
+        let level = reading.percent?;
         let segments = match last {
             Some(last) if !last.plugged_in => held(last.segments.min(4), level),
             _ => segments(level),
@@ -383,6 +382,7 @@ mod tests {
     fn the_mark_is_hidden_when_the_percent_is_unknown() {
         assert_eq!(mark(None, None, FAST), None);
         assert_eq!(mark(level(2), None, None), None);
+        assert_eq!(mark(level(2), None, OFF), None);
     }
 
     #[test]
@@ -432,7 +432,7 @@ mod tests {
     fn unplugging_maps_straight_from_the_voltage() {
         // From a held 4 at the charger, the resting 66 percent is three segments, not a step.
         assert_eq!(mark(bolt(4), Some(66), OFF), level(3));
-        assert_eq!(mark(bolt(2), Some(66), None), level(3));
+        assert_eq!(mark(bolt(2), Some(66), OFF), level(3));
         // And from there it holds with the margins.
         assert_eq!(
             run(level(3), &[(Some(62), OFF), (Some(58), OFF)]),
@@ -475,10 +475,50 @@ mod tests {
             }),
         };
         assert_eq!(Mark::next(None, &unplugged), level(3));
-        assert!(!unplugged.charger_decides());
-        assert!(reading(Some(70), FAST).charger_decides());
-        assert!(reading(Some(70), IDLE).charger_decides());
-        assert!(!reading(None, FAST).charger_decides());
+        assert!(!unplugged.plugged_in());
+        assert!(reading(Some(70), FAST).plugged_in());
+        assert!(reading(Some(70), IDLE).plugged_in());
+        assert!(reading(None, DONE).plugged_in());
+        assert!(!reading(Some(70), OFF).plugged_in());
+        assert!(!reading(Some(70), None).plugged_in());
+        // Charging without a good supply is not plugged in.
+        let odd = Some(Charger {
+            charging: true,
+            full: false,
+            power_good: false,
+        });
+        assert!(!reading(Some(70), odd).plugged_in());
+    }
+
+    #[test]
+    fn a_failed_charger_read_while_plugged_in_keeps_the_held_mark() {
+        assert_eq!(
+            run(
+                None,
+                &[
+                    (Some(45), None),
+                    (Some(45), FAST),
+                    (Some(85), FAST),
+                    (Some(88), None),
+                    (Some(90), FAST),
+                ]
+            ),
+            [level(2), bolt(2), bolt(2), bolt(2), bolt(2)]
+        );
+        // Even with the percent unknown too.
+        assert_eq!(mark(bolt(3), None, None), bolt(3));
+    }
+
+    #[test]
+    fn a_failed_voltage_read_while_plugged_in_keeps_the_held_mark() {
+        assert_eq!(
+            run(bolt(3), &[(None, FAST), (Some(90), FAST)]),
+            [bolt(3), bolt(3)]
+        );
+        // Done needs no percent, and nothing held with nothing to go by stays hidden.
+        assert_eq!(mark(bolt(1), None, DONE), bolt(4));
+        assert_eq!(mark(level(2), None, FAST), bolt(2));
+        assert_eq!(mark(None, None, FAST), None);
     }
 
     #[test]
