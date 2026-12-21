@@ -44,8 +44,6 @@ pub struct Shown {
     scratch: String,
     /// What was kept has not reached the app yet.
     dirty: bool,
-    /// The models are in the app.
-    installed: bool,
 }
 
 /// The models the app holds, made at start with room for everything the page can show.
@@ -77,7 +75,6 @@ impl Shown {
             ascii: String::with_capacity(ROOM),
             scratch: String::with_capacity(ROOM),
             dirty: false,
-            installed: false,
         }
     }
 
@@ -171,12 +168,13 @@ impl Shown {
     /// changed.
     pub fn apply(&mut self, app: &App) {
         let text = app.global::<CalendarPageText>();
-        if !self.installed {
+        // An app that has not been given the models has none of the four rows.
+        if text.get_columns().row_count() == 0 {
             text.set_columns(ModelRc::from(self.models.columns.clone()));
             text.set_hours(ModelRc::from(self.models.hours.clone()));
             text.set_bars(ModelRc::from(self.models.bars.clone()));
             text.set_more(ModelRc::from(self.models.more.clone()));
-            self.installed = true;
+            self.dirty = true;
         }
         if !self.dirty {
             return;

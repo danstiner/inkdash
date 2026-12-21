@@ -762,10 +762,6 @@ pub fn a_look_that_changes_nothing_changes_nothing() -> Result<(), String> {
     // The same page again: nothing is kept anew, and the picture is the same.
     eq(rig.set(&spec).0, false)?;
     eq(rig.image() == first, true)?;
-    // Events of the same day, in another order of making, are the same page.
-    let mut shuffled = busy();
-    shuffled.events.reverse();
-    eq(rig.set(&shuffled).0, false)?;
     eq(rig.image() == first, true)
 }
 

@@ -137,6 +137,21 @@ export global CalendarPlace {
     }
 }
 
+// Where a page's header and children are, whatever its width.
+export global PageFrame {
+    // Close's box reaches this far past the margin, so that its icon ends on it.
+    out property <length> close-overhang: (Size.control - Size.icon) / 2;
+    // The header's middle.
+    out property <length> middle: Grid.margin + Size.header / 2;
+    // The children's area starts here, below the header and its gap.
+    out property <length> content-y: Grid.margin + Size.header + Space.m;
+    // How far Close's tap area reaches left of its box, and where it then starts on a screen.
+    out property <length> close-reach-left: Space.s / 2;
+    out property <length> close-tap-left: Screen.width - Grid.margin + self.close-overhang - Size.control - self.close-reach-left;
+    // Header controls reach the screen edge outward, half the gap to a neighbour elsewhere.
+    out property <length> below: (self.content-y - Grid.margin - Size.header / 2 - Size.control / 2) / 2;
+}
+
 // Where the calendar page puts its parts, in px from the screen's top left. The page has no title:
 // the day names head it, and Close is where `Page` puts it. Four day columns share one hour column
 // and the strip beside it. Below the header band come the all-day band's two rows, then the hour
@@ -158,9 +173,8 @@ export global CalendarPagePlace {
     }
     // Where the day names are: a Body box in the header, centred on Close's middle.
     out property <length> header-y: Grid.margin + (Size.header - Type.body.box-height) / 2;
-    // The last name stops this far before Close's tap area, whose left edge is half the gap
-    // from Close's box to its neighbour in.
-    out property <length> name-end: Screen.width - Grid.margin + (Size.control - Size.icon) / 2 - Size.control - Space.s / 2 - Space.s;
+    // The last name stops this far before Close's tap area.
+    out property <length> name-end: PageFrame.close-tap-left - Space.s;
     // The all-day band's two rows, a bar a little shorter than its row.
     out property <length> band-y: Grid.margin + Size.header;
     out property <length> band-row: Size.row;

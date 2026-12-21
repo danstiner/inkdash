@@ -1,4 +1,4 @@
-import { Grid, Palette, Reach, Size, Space } from "tokens.slint";
+import { Grid, PageFrame, Palette, Reach, Size, Space } from "tokens.slint";
 import { Icon } from "icons.slint";
 import { Hit, IconButton } from "controls.slint";
 import { Body, Headline } from "type.slint";
@@ -87,18 +87,6 @@ export component Pager inherits Rectangle {
     }
 }
 
-// Where a page's header and children are, whatever its width.
-export global PageFrame {
-    // Close's box reaches this far past the margin, so that its icon ends on it.
-    out property <length> close-overhang: (Size.control - Size.icon) / 2;
-    // The header's middle.
-    out property <length> middle: Grid.margin + Size.header / 2;
-    // The children's area starts here, below the header and its gap.
-    out property <length> content-y: Grid.margin + Size.header + Space.m;
-    // Header controls reach the screen edge outward, half the gap to a neighbour elsewhere.
-    out property <length> below: (self.content-y - Grid.margin - Size.header / 2 - Size.control / 2) / 2;
-}
-
 // Close where a page `page-width` wide puts it: in the header's right end, its icon on the margin.
 export component PageClose inherits CloseButton {
     in property <length> page-width;
@@ -106,7 +94,7 @@ export component PageClose inherits CloseButton {
     y: PageFrame.middle - self.height / 2;
     width: Size.control;
     height: Size.control;
-    reach: { left: Space.s / 2, top: self.y, right: root.page-width - self.x - self.width, bottom: PageFrame.below };
+    reach: { left: PageFrame.close-reach-left, top: self.y, right: root.page-width - self.x - self.width, bottom: PageFrame.below };
 }
 
 // The frame of a full-screen page: margins, a header with Back, the title and Close, then the

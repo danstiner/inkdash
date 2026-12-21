@@ -354,13 +354,14 @@ fn the_calendar_page_keeps_its_texts_and_looks_again_without_allocating() {
         calendar.event_counts[i] = calendar.day_events(i, tz).count() as u16;
     }
     let locale = Locale::FALLBACK;
-    let look = |hour| -> Page<'_> {
+    // `minute` past 10:00.
+    let look = |minute: i64| -> Page<'_> {
         calendar_page::view(
             Some(&calendar),
             Some(&locale),
             None,
             &tz,
-            at(hour),
+            at(10) + minute * 60,
             1088,
             44,
         )

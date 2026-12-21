@@ -1,3 +1,4 @@
+use std::cell::RefCell;
 use std::rc::Rc;
 
 use protocol::calendar::{Calendar, Event as Planned, Events, When};
@@ -29,29 +30,40 @@ pub fn show(app: &App, view: View) {
         show_with(app, view, &mut Sample::new(app));
     } else if view == View::CalendarPage {
         app.set_view(view);
-        show_calendar_page(app, sample_state().locale.as_ref(), &mut Shown::new());
+        show_calendar_page(app);
     } else {
         app.set_view(view);
     }
 }
 
 /// Shows `view` on `app` like `show`, with the dashboard's sample given: one built for `app`
-/// by the caller, which measures and allocates nothing more on each turn. The calendar page's
-/// texts are kept in it too, so a turn to it finds nothing changed.
+/// by the caller, which measures and allocates nothing more on each turn.
 pub fn show_with(app: &App, view: View, sample: &mut Sample) {
     app.set_view(view);
     if view == View::Dashboard {
         sample.show(app, SAMPLE_MINUTE);
     } else if view == View::CalendarPage {
-        let (locale, shown) = sample.page();
-        show_calendar_page(app, locale, shown);
+        show_calendar_page(app);
     }
 }
 
+thread_local! {
+    /// The calendar page's kept texts and the sample home's locale, made on the first turn to it
+    /// and kept for the thread's apps, so no later turn allocates.
+    static PAGE: RefCell<Option<(Shown, Option<Locale<'static>>)>> = const { RefCell::new(None) };
+}
+
 /// Gives `app` the calendar page's sample: four days from the sample home's first, at its
-/// 09:41, with a busy day each. `shown` keeps the texts, so a turn that finds the same page
-/// sets nothing and allocates nothing.
-fn show_calendar_page(app: &App, locale: Option<&Locale<'_>>, shown: &mut Shown) {
+/// 09:41, with a busy day each. The texts are kept, so a turn that finds the same page sets
+/// nothing and allocates nothing.
+fn show_calendar_page(app: &App) {
+    PAGE.with_borrow_mut(|kept| {
+        let (shown, locale) = kept.get_or_insert_with(|| (Shown::new(), sample_state().locale));
+        fill_calendar_page(app, locale.as_ref(), shown);
+    });
+}
+
+fn fill_calendar_page(app: &App, locale: Option<&Locale<'_>>, shown: &mut Shown) {
     let zone = TimeZone {
         offset_s: 0,
         next: None,
