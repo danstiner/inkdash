@@ -785,6 +785,14 @@ fn main() {
                 calendar::a_day_that_gains_and_loses_rows_updates_only_the_slot,
             ),
             Case::new(
+                "a_calendar_widget_is_one_control_over_its_slot",
+                calendar::a_calendar_widget_is_one_control_over_its_slot,
+            ),
+            Case::new(
+                "a_tap_on_a_calendar_widget_asks_for_its_page",
+                calendar::a_tap_on_a_calendar_widget_asks_for_its_page,
+            ),
+            Case::new(
                 "a_cut_reports_its_box_in_screen_pixels",
                 cuts::a_cut_reports_its_box_in_screen_pixels,
             ),

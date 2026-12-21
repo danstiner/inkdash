@@ -73,7 +73,32 @@ impl Pages {
 /// A kind of full-screen page.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PageKind {
-    Calendar,
+    /// The four-day calendar of the widget in `slot`.
+    Calendar { slot: usize },
+}
+
+/// What ends a wait of the open page.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Wake {
+    /// The page looks different because time passed.
+    Change,
+    /// The page has been idle for as long as it may.
+    Close,
+}
+
+/// The first of the page's two reasons to wake and how long from now it is, each given as the
+/// time left to it (none when it has no time). A change and a close that fall together close:
+/// the page that is about to close is not drawn again.
+pub fn next_wake(
+    change_in: Option<Duration>,
+    close_in: Option<Duration>,
+) -> Option<(Wake, Duration)> {
+    match (change_in, close_in) {
+        (Some(change), Some(close)) if change < close => Some((Wake::Change, change)),
+        (_, Some(close)) => Some((Wake::Close, close)),
+        (Some(change), None) => Some((Wake::Change, change)),
+        (None, None) => None,
+    }
 }
 
 #[cfg(test)]
@@ -84,9 +109,11 @@ mod tests {
         Duration::from_secs(secs)
     }
 
+    const CALENDAR: PageKind = PageKind::Calendar { slot: 2 };
+
     fn open_at(idle: Duration, at: Duration) -> Pages {
         let mut pages = Pages::new(idle);
-        pages.open(PageKind::Calendar, at);
+        pages.open(CALENDAR, at);
         pages
     }
 
@@ -101,7 +128,7 @@ mod tests {
     #[test]
     fn opening_shows_the_page_and_sets_when_it_closes() {
         let pages = open_at(IDLE_CLOSE, s(100));
-        assert_eq!(pages.page(), Some(PageKind::Calendar));
+        assert_eq!(pages.page(), Some(CALENDAR));
         assert_eq!(pages.closes_at(), Some(s(100) + IDLE_CLOSE));
     }
 
@@ -141,7 +168,7 @@ mod tests {
     #[test]
     fn a_second_open_replaces_the_first_and_restarts_the_idle_time() {
         let mut pages = open_at(s(60), s(0));
-        pages.open(PageKind::Calendar, s(40));
+        pages.open(CALENDAR, s(40));
         assert_eq!(pages.closes_at(), Some(s(100)));
         assert!(!pages.tick(s(99)));
     }
@@ -176,7 +203,7 @@ mod tests {
         let mut pages = open_at(s(60), s(1000));
         assert!(!pages.tick(s(10)));
         assert!(!pages.tick(Duration::ZERO));
-        assert_eq!(pages.page(), Some(PageKind::Calendar));
+        assert_eq!(pages.page(), Some(CALENDAR));
         // A touch reported with a time before the last one leaves the idle time as it was.
         pages.touched(s(500));
         assert_eq!(pages.closes_at(), Some(s(1060)));
@@ -190,6 +217,26 @@ mod tests {
         assert_eq!(pages.closes_at(), Some(Duration::MAX));
         // It closes at the time `closes_at` names, even when that time is the largest there is.
         assert!(pages.tick(Duration::MAX));
+    }
+
+    #[test]
+    fn the_earlier_wake_wins_and_a_tie_closes() {
+        // (change in, close in, the wake)
+        for (change, close, wake) in [
+            (Some(s(5)), Some(s(9)), Some((Wake::Change, s(5)))),
+            (Some(s(9)), Some(s(5)), Some((Wake::Close, s(5)))),
+            (Some(s(5)), Some(s(5)), Some((Wake::Close, s(5)))),
+            (
+                Some(Duration::ZERO),
+                Some(s(5)),
+                Some((Wake::Change, Duration::ZERO)),
+            ),
+            (None, Some(s(5)), Some((Wake::Close, s(5)))),
+            (Some(s(5)), None, Some((Wake::Change, s(5)))),
+            (None, None, None),
+        ] {
+            assert_eq!(next_wake(change, close), wake, "{change:?} {close:?}");
+        }
     }
 
     // Every time taken is a `Duration`, so a wall-clock time (`SystemTime`) cannot be passed:

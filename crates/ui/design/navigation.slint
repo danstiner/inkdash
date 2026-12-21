@@ -6,6 +6,13 @@ import { Body, Headline } from "type.slint";
 // Navigation fills the rectangle it is given and holds no state. Like the controls, it keeps
 // Size.touch as its smallest, and a disabled chevron is not drawn but keeps its place.
 
+// What a control asks of the app's pages: Rust opens the page, and closes it. Nothing here holds
+// state.
+export global PageEvents {
+    callback open-calendar(slot: int);
+    callback close();
+}
+
 // The only close.
 export component CloseButton inherits IconButton {
     icon: "close";

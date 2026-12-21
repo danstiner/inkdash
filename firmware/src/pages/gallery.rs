@@ -138,6 +138,9 @@ impl Live {
 
     pub fn poll(&mut self, _: &mut Runner<ui::App, Device>, _: &Io) {}
 
+    /// There are no pages to leave idle.
+    pub fn touched(&mut self) {}
+
     /// How long the loop may wait with nothing to do.
     pub fn wait(&self) -> Duration {
         Duration::from_secs(1)

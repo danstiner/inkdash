@@ -5,11 +5,13 @@
 use std::fmt::Write as _;
 use std::rc::Rc;
 
-use protocol::{ClockFormat, Locale};
+use localepack::Strings;
+use protocol::{ClockFormat, DashState, Locale, UtcSeconds};
 use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
 
 use crate::App;
-use crate::calendar_page::{BARS_MAX, BLOCKS_MAX, Block, Body, COLUMNS, Page};
+use crate::calendar_page::{self, BARS_MAX, BLOCKS_MAX, Block, Body, COLUMNS, Page};
+use crate::slots;
 use crate::{
     CalendarPageBar, CalendarPageBlock, CalendarPageColumn, CalendarPagePlace, CalendarPageText,
 };
@@ -29,6 +31,15 @@ const BOXES_MAX: usize = COLUMNS * BLOCKS_MAX;
 pub fn room_and_line(app: &App) -> (u16, u16) {
     let place = app.global::<CalendarPagePlace>();
     (place.get_grid_room() as u16, place.get_line() as u16)
+}
+
+/// What [`Shown::look`] saw.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Look {
+    /// The texts differ from the ones kept before.
+    pub changed: bool,
+    /// When the page next looks different by itself.
+    pub due: UtcSeconds,
 }
 
 /// What the calendar page shows now.
@@ -90,6 +101,35 @@ impl Shown {
             scratch: String::with_capacity(ROOM),
             dirty: false,
         }
+    }
+
+    /// Keeps what the page of the calendar in `slot` shows at `now`, for a device whose
+    /// grid has `room` px and lines of `line` px (see [`room_and_line`]). Returns `None`, and
+    /// keeps nothing, when the slot holds no calendar the page may show: the page is then to
+    /// close. Otherwise, whether anything changed, and when the page next changes by itself.
+    pub fn look(
+        &mut self,
+        state: &DashState<'_>,
+        slot: usize,
+        now: UtcSeconds,
+        pack: Option<Strings<'_>>,
+        (room, line): (u16, u16),
+    ) -> Option<Look> {
+        let calendar = slots::calendar(state, slot)?;
+        let locale = state.locale.as_ref();
+        let page = calendar_page::view(
+            Some(&calendar),
+            locale,
+            pack,
+            &state.context.tz,
+            now,
+            room,
+            line,
+        )?;
+        Some(Look {
+            changed: self.update(Some(&page), locale),
+            due: page.changes_at(),
+        })
     }
 
     /// Keeps what `page` shows, none for a page with nothing to show, which draws nothing but

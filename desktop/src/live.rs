@@ -2,10 +2,15 @@
 //! to a PNG. The client connects as a device does, through the link crate, and draws with the
 //! firmware's UI code and the Mac's clock. It takes no updates. The offline mark follows the
 //! firmware's rule (`link::confirm::offline`) on the failed connection attempts seen here.
+//!
+//! A line "x y" on standard input is a click at that pixel of the panel: on a calendar widget
+//! it opens the calendar page, and on the page's Close it goes back to the dashboard.
 
-use std::io;
+use std::cell::Cell;
+use std::io::{self, BufRead};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
+use std::rc::Rc;
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -19,10 +24,13 @@ use protocol::{
 };
 use render::{E1003, Surface, Zones};
 use slint::ComponentHandle;
+use ui::calendar_screen::{self, Shown as CalendarPage};
 use ui::calendar_widget::Shown as Calendars;
 use ui::clock::Widest;
 use ui::dashboard::{self, Seen};
+use ui::pages::{IDLE_CLOSE, PageKind, Pages};
 use ui::weather_widget::Shown;
+use ui::{PageEvents, View};
 
 /// The port the add-on listens on.
 const DEFAULT_PORT: u16 = 8766;
@@ -60,6 +68,11 @@ pub fn run(args: &[String]) -> ExitCode {
     }
     log::info!("takes no updates: every offer waits, no image is transferred");
     let (states, heard) = channel();
+    let clicks = states.clone();
+    std::thread::Builder::new()
+        .name("clicks".into())
+        .spawn(move || read_clicks(io::stdin().lock(), &clicks))
+        .expect("the clicks thread starts");
     let reach = Arc::new(Reach::new());
     let settings = Settings {
         host: args.host,
@@ -149,7 +162,7 @@ fn token_in(text: &str) -> Result<Secret, &'static str> {
 /// and when the offline mark changes. The clock and the mark are looked at every `POLL` at
 /// most. Returns only with an error.
 fn watch(
-    heard: &Receiver<Vec<u8>>,
+    heard: &Receiver<Heard>,
     reach: &Reach,
     output: &mut Output,
 ) -> Result<std::convert::Infallible, String> {
@@ -171,7 +184,14 @@ fn watch(
         let now = now();
         let offline = reach.offline(Instant::now());
         let picture = match (heard, &state) {
-            (Some(bytes), _) => match window.render(&bytes, offline, now) {
+            (Some(Heard::Click(x, y)), Some(bytes)) => {
+                window.click(x, y);
+                window
+                    .render(bytes, offline, now)
+                    .map(|image| (image, Cause::Click))
+            }
+            (Some(Heard::Click(..)), None) => None,
+            (Some(Heard::State(bytes)), _) => match window.render(&bytes, offline, now) {
                 Some(image) => {
                     state = Some(bytes);
                     Some((image, Cause::State))
@@ -206,9 +226,31 @@ fn watch(
     }
 }
 
+/// What the main thread hears from the others.
+enum Heard {
+    /// The add-on sent a state frame.
+    State(Vec<u8>),
+    /// A click at a pixel of the panel.
+    Click(u16, u16),
+}
+
+/// Sends each line "x y" of `input` as a click; a line that is not one is skipped.
+fn read_clicks(input: impl BufRead, to: &Sender<Heard>) {
+    for line in input.lines().map_while(Result::ok) {
+        let mut at = line.split_whitespace().map(str::parse::<u16>);
+        if let (Some(Ok(x)), Some(Ok(y)), None) = (at.next(), at.next(), at.next())
+            && to.send(Heard::Click(x, y)).is_err()
+        {
+            return;
+        }
+    }
+}
+
 /// What made a picture.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Cause {
+    /// A click.
+    Click,
     /// The add-on sent a state.
     State,
     /// A new minute began.
@@ -220,6 +262,7 @@ enum Cause {
 impl std::fmt::Display for Cause {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(match self {
+            Cause::Click => "click",
             Cause::State => "state",
             Cause::Minute => "minute",
             Cause::Offline => "offline mark",
@@ -242,6 +285,17 @@ struct Window {
     widest: Widest,
     weather: Shown,
     calendars: Calendars,
+    pages: Pages,
+    started: Instant,
+    asked: Rc<Cell<Option<Ask>>>,
+    page: CalendarPage,
+}
+
+/// What a click asked of the pages.
+#[derive(Clone, Copy)]
+enum Ask {
+    OpenCalendar(usize),
+    Close,
 }
 
 impl Window {
@@ -252,13 +306,32 @@ impl Window {
         let widest = Widest::new(app.measure_clock_digits());
         // The calendar words are the built-in English ones.
         let calendars = Calendars::new(&app, None);
+        let asked = Rc::new(Cell::new(None));
+        let events = app.global::<PageEvents>();
+        let open = Rc::clone(&asked);
+        events.on_open_calendar(move |slot| {
+            open.set(usize::try_from(slot).ok().map(Ask::OpenCalendar));
+        });
+        let close = Rc::clone(&asked);
+        events.on_close(move || close.set(Some(Ask::Close)));
         Window {
             surface,
             app,
             widest,
             weather: Shown::new(),
             calendars,
+            pages: Pages::new(IDLE_CLOSE),
+            started: Instant::now(),
+            asked,
+            page: CalendarPage::new(),
         }
+    }
+
+    /// A click at (`x`, `y`) of the panel. What it asks shows at the next `render`.
+    fn click(&mut self, x: u16, y: u16) {
+        self.surface.press(x, y);
+        self.surface.release(x, y);
+        self.pages.touched(self.started.elapsed());
     }
 
     /// The dashboard for the state frame `bytes` at `now`, with the offline mark when `offline`;
@@ -274,19 +347,53 @@ impl Window {
             updating: false,
             battery: None,
         };
-        dashboard::show(
-            &self.app,
-            &seen,
-            &mut self.widest,
-            &mut self.weather,
-            &mut self.calendars,
-        );
+        self.page_for(&state, now);
+        if self.pages.page().is_none() {
+            self.app.set_view(View::Dashboard);
+            dashboard::show(
+                &self.app,
+                &seen,
+                &mut self.widest,
+                &mut self.weather,
+                &mut self.calendars,
+            );
+        }
         let cut = ui::cuts(&self.app);
         let frame = self.surface.render(&Zones {
             pictures: &[],
             cut: &cut,
         });
         Some(Image::of(&frame))
+    }
+}
+
+impl Window {
+    /// Opens or closes the calendar page as clicks asked, closes it when it has been idle for
+    /// an hour or its slot has no calendar to show, and sets what an open page shows at `now`.
+    fn page_for(&mut self, state: &protocol::DashState<'_>, now: UtcMillis) {
+        let mono = self.started.elapsed();
+        match self.asked.take() {
+            Some(Ask::OpenCalendar(slot)) if self.pages.page().is_none() => {
+                self.pages.open(PageKind::Calendar { slot }, mono);
+            }
+            Some(Ask::Close) => self.pages.close(),
+            _ => {}
+        }
+        self.pages.tick(mono);
+        let Some(PageKind::Calendar { slot }) = self.pages.page() else {
+            return;
+        };
+        let size = calendar_screen::room_and_line(&self.app);
+        if self
+            .page
+            .look(state, slot, now.seconds(), None, size)
+            .is_some()
+        {
+            self.app.set_view(View::CalendarPage);
+            self.page.apply(&self.app);
+        } else {
+            self.pages.close();
+        }
     }
 }
 
@@ -314,7 +421,7 @@ impl Output {
         std::fs::rename(&part, &self.path)?;
         let level = match cause {
             Cause::Minute => log::Level::Trace,
-            Cause::State | Cause::Offline => log::Level::Info,
+            Cause::State | Cause::Offline | Cause::Click => log::Level::Info,
         };
         log::log!(
             level,
@@ -334,7 +441,7 @@ fn utc(at: UtcMillis) -> String {
 }
 
 /// The link thread: keeps the session to the add-on, and sends each state frame to `states`.
-fn hold(settings: &Settings, states: &Sender<Vec<u8>>, reach: &Reach) -> ! {
+fn hold(settings: &Settings, states: &Sender<Heard>, reach: &Reach) -> ! {
     let timing = Timing::default();
     let connect = |s: &Settings| {
         link::plain(s, &timing).inspect_err(|e| {
@@ -347,7 +454,7 @@ fn hold(settings: &Settings, states: &Sender<Vec<u8>>, reach: &Reach) -> ! {
     let sink = |change: Change, link: &Link| match change {
         Change::State => {
             // The receiver ends with the process.
-            let _ = states.send(link.state_bytes().to_vec());
+            let _ = states.send(Heard::State(link.state_bytes().to_vec()));
         }
         Change::Connected => {
             if reach.reached() {
@@ -521,6 +628,49 @@ mod tests {
         let above = render::Rect::new(0, 0, 1872, 1372);
         let gallery = Image::of(&crate::draw(ui::View::Dashboard));
         assert!(image.crop(above) == gallery.crop(above));
+    }
+
+    #[test]
+    fn open_then_close_gives_back_the_dashboard() {
+        assert!(crate::install_fonts());
+        let home = dashboard::sample_state();
+        let bytes = encode(&ToDevice::State(home));
+        let now = UtcMillis(home_now(&bytes) + (9 * 60 + 41) * 60_000);
+        let mut window = Window::new();
+        let dashboard = window.render(&bytes, false, now).unwrap();
+        let centre = |r: render::Rect| (r.x + r.w / 2, r.y + r.h / 2);
+
+        let controls = ui::controls(&window.app);
+        assert_eq!(controls.len(), 1, "{controls:?}");
+        let (x, y) = centre(controls[0].drawn);
+        window.click(x, y);
+        let page = window.render(&bytes, false, now).unwrap();
+        assert_eq!(window.pages.page(), Some(PageKind::Calendar { slot: 2 }));
+        assert!(page != dashboard);
+
+        // Close is the page's only control.
+        let controls = ui::controls(&window.app);
+        assert_eq!(controls.len(), 1, "{controls:?}");
+        let (x, y) = centre(controls[0].drawn);
+        window.click(x, y);
+        let back = window.render(&bytes, false, now).unwrap();
+        assert_eq!(window.pages.page(), None);
+        assert!(back == dashboard);
+    }
+
+    #[test]
+    fn clicks_are_lines_of_two_pixels() {
+        let (to, from) = channel();
+        read_clicks("10 20\nnope\n1 2 3\n 7   9 \n70000 1\n".as_bytes(), &to);
+        drop(to);
+        let got: Vec<_> = from
+            .iter()
+            .map(|h| match h {
+                Heard::Click(x, y) => (x, y),
+                Heard::State(_) => unreachable!(),
+            })
+            .collect();
+        assert_eq!(got, [(10, 20), (7, 9)]);
     }
 
     /// The state's own time, the sample's origin.

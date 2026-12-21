@@ -467,6 +467,7 @@ fn serve(board: &mut board::Board, io: &io::Io, declared: u16) -> anyhow::Result
             looks.settled(&runner);
         }
         if let Some(event) = step.event {
+            live.touched();
             pages::event(page, event);
             let from = page.name();
             if page.turn(event) {

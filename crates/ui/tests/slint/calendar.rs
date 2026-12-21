@@ -3,7 +3,7 @@
 
 use golden::{Image, eq};
 use protocol::calendar::{Calendar, DAYS_MAX, Event, Events, When};
-use protocol::overview::{BOTTOM_1, MIDDLE_1};
+use protocol::overview::{BOTTOM_1, MIDDLE_1, MIDDLE_2};
 use protocol::{DashState, Date, Slot, SlotId, TimeZone, UtcSeconds, Widget};
 use render::{E1003, Rect, Surface};
 use slint::{ComponentHandle, Model};
@@ -444,4 +444,95 @@ pub fn a_day_that_gains_and_loses_rows_updates_only_the_slot() -> Result<(), Str
         }
     }
     Ok(())
+}
+
+/// The sample home with calendars in the middle row's first two slots.
+fn two_calendars() -> DashState<'static> {
+    let mut home = ui::dashboard::sample_state();
+    let slot = |id| Slot {
+        id,
+        widget: Widget::Calendar(calendar(1, 0, many(3))),
+    };
+    home.slots = vec![slot(MIDDLE_1), slot(MIDDLE_2)].into();
+    home
+}
+
+/// Each calendar slot is one control: its drawn box is the label's row, its tap box is the
+/// whole slot out to the slot's reach, and no tap box overlaps another.
+pub fn a_calendar_widget_is_one_control_over_its_slot() -> Result<(), String> {
+    let mut board = board(MIDDLE_1);
+    board.say(&two_calendars(), 9 * 60);
+    let places = slots(&board.app);
+    let controls = ui::controls(&board.app);
+    eq(controls.len(), 2)?;
+    let grid = board.app.global::<ui::Grid>();
+    let (gutter, gap) = (grid.get_gutter() / 2.0, grid.get_block_gap() / 2.0);
+    for (control, place) in controls.iter().zip(&places[2..4]) {
+        // The label's row, inside the slot's inset.
+        let inset = board.inset();
+        eq(
+            control.drawn,
+            Rect::new(place.x + inset, place.y, place.w - 2 * inset, ROW),
+        )?;
+        // The slot, grown by the reach toward a neighbour: half the gutter or half the gap.
+        let tap = control.tap;
+        eq(
+            (tap.x <= place.x, tap.right() >= place.right()),
+            (true, true),
+        )?;
+        eq(
+            (tap.y <= place.y, tap.bottom() >= place.bottom()),
+            (true, true),
+        )?;
+        eq(
+            (
+                f32::from(place.x - tap.x) <= gutter.max(grid.get_margin()),
+                f32::from(tap.right() - place.right()) <= gutter.max(grid.get_margin()),
+                f32::from(place.y - tap.y) <= gap.max(grid.get_margin()),
+                f32::from(tap.bottom() - place.bottom()) <= gap.max(grid.get_margin()),
+            ),
+            (true, true, true, true),
+        )?;
+    }
+    eq(controls[0].tap.intersects(&controls[1].tap), false)
+}
+
+/// A tap anywhere in a calendar's slot asks for that slot's page, once; a tap outside it asks
+/// for none. A slot with no calendar to show has no control.
+pub fn a_tap_on_a_calendar_widget_asks_for_its_page() -> Result<(), String> {
+    let mut board = board(MIDDLE_1);
+    board.say(&two_calendars(), 9 * 60);
+    let asked = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+    let log = asked.clone();
+    board
+        .app
+        .global::<ui::PageEvents>()
+        .on_open_calendar(move |slot| log.borrow_mut().push(slot));
+    let places = slots(&board.app);
+    for (slot, place) in [(2, places[2]), (3, places[3])] {
+        // The label, the middle of the slot, and its last pixel.
+        for (x, y) in [
+            (place.x + 40, place.y + 20),
+            (place.x + place.w / 2, place.y + place.h / 2),
+            (place.right() - 2, place.bottom() - 2),
+        ] {
+            asked.borrow_mut().clear();
+            board.surface.press(x, y);
+            board.surface.release(x, y);
+            eq((x, y, asked.borrow().clone()), (x, y, vec![slot]))?;
+        }
+    }
+    // The clock's slot, above, has no control.
+    asked.borrow_mut().clear();
+    board.surface.press(places[0].x + 40, places[0].y + 40);
+    board.surface.release(places[0].x + 40, places[0].y + 40);
+    eq(asked.borrow().clone(), vec![])?;
+    // A calendar with nothing to show (no state) has no control.
+    let bare = board_without_state();
+    eq(ui::controls(&bare).len(), 0)
+}
+
+fn board_without_state() -> ui::App {
+    let (_surface, app) = show(View::Dashboard);
+    app
 }
