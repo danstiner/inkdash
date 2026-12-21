@@ -287,8 +287,9 @@ pub enum EncodeError {
     /// or of more than [`CHUNK`](crate::CHUNK), a `Want` or `Chunk` whose index starts past
     /// `u32`, a `Log` that is empty, over [`LOG_MAX`](crate::LOG_MAX) or not whole records, or
     /// a `State` with a [calendar](crate::calendar::Calendar) out of its bounds, or a
-    /// [cookbook](crate::cooking::Cookbook) or [recipe](crate::cooking::Recipe) out of its bounds, or an [`Act`] to start a timer outside a
-    /// minute to a day.
+    /// [cookbook](crate::cooking::Cookbook) or [recipe](crate::cooking::Recipe) out of its
+    /// bounds, or an [`Act`] to start a timer outside a minute to a day, or an [`Act`] or
+    /// [`Acted`] that sends a known kind or result as unknown.
     Invalid,
 }
 

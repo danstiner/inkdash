@@ -2,7 +2,8 @@
 //!
 //! An [`Act`] is one small message with a number, which [`Acted`] repeats. Each action
 //! names its target in its own fields: a recipe, a timer. A kind this build does not know
-//! still decodes, so the add-on can answer that it is [`Unknown`](ActResult::Unknown), and a
+//! still decodes, so the add-on can answer that it is [`Unknown`](ActResult::Unknown) (its
+//! handlers come in a later change), and a
 //! result this build does not know reads as a failure. Arrays may have no set length, and
 //! items after the last known are skipped, which a later minor may add.
 
@@ -21,6 +22,8 @@ const K_START_TIMER: u64 = 4;
 const K_PAUSE: u64 = 5;
 const K_RESUME: u64 = 6;
 const K_DISMISS: u64 = 7;
+
+const K_LAST_RESULT: u64 = 6;
 
 /// One request from the device. The device numbers its requests; the add-on's [`Acted`]
 /// carries the number back.
@@ -80,6 +83,9 @@ impl Action {
                 if !(DURATION_MIN_S..=DURATION_MAX_S).contains(seconds) =>
             {
                 Err("timer outside a minute to a day")
+            }
+            Action::Unknown { kind } if (K_COOKBOOK..=K_DISMISS).contains(kind) => {
+                Err("a known kind sent as unknown")
             }
             _ => Ok(()),
         }
@@ -192,7 +198,8 @@ impl<'b, C> Decode<'b, C> for Act {
     }
 }
 
-/// The answer to an [`Act`]: `[seq, result]`. Nine bytes over the envelope.
+/// The answer to an [`Act`]: `[seq, result]`. With a known result it is at most nine bytes
+/// with the envelope.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Acted {
     /// The [`Act::seq`] this answers.
@@ -216,7 +223,8 @@ pub enum ActResult {
     TimedOut,
     /// The home took the request but did not show the change.
     Unconfirmed,
-    /// A result a later minor added. It is a failure.
+    /// A result a later minor added, a failure. Only a number past the known ones is sent:
+    /// `Other(0)` would read as `Done`.
     Other(u64),
 }
 
@@ -258,6 +266,9 @@ impl<C> Encode<C> for Acted {
         e: &mut Encoder<W>,
         _: &mut C,
     ) -> Result<(), encode::Error<W::Error>> {
+        if matches!(self.result, ActResult::Other(n) if n <= K_LAST_RESULT) {
+            return Err(encode::Error::message("a known result sent as unknown"));
+        }
         e.array(2)?.u16(self.seq)?.u64(self.result.number())?;
         Ok(())
     }
@@ -494,13 +505,22 @@ mod tests {
 
     #[test]
     fn an_action_missing_a_field_is_refused() {
-        for bytes in [
-            &[0x84, 0x01, 0x00, 0x04, 0x80][..],
-            &[0x84, 0x01, 0x00, 0x04, 0x81, 0x01],
-            &[0x84, 0x01, 0x00, 0x04, 0x82, 0x01, 0x05],
-            &[0x84, 0x01, 0x00, 0x04, 0x83, 0x01, 0x02, 0x41, 0x00],
-        ] {
-            assert!(read_act(bytes).is_err(), "{bytes:02x?}");
+        let head = [0x84, 0x01, 0x00, 0x04];
+        let with_id = |len: u8, kind: u8| [&[len, 0x01, kind, 0x50][..], &[0xAB; 16]].concat();
+        let cases: [(&str, Vec<u8>); 7] = [
+            ("empty", vec![0x80]),
+            ("no kind", vec![0x81, 0x01]),
+            ("pause without id", vec![0x82, 0x01, 0x05]),
+            ("recipe without held", with_id(0x83, 0x02)),
+            ("photo without rev", with_id(0x83, 0x03)),
+            ("timer without seconds", vec![0x84, 0x01, 0x04, 0x01, 0x02]),
+            (
+                "recipe with a one byte id",
+                vec![0x84, 0x01, 0x02, 0x41, 0x00, 0xF6],
+            ),
+        ];
+        for (what, body) in cases {
+            assert!(read_act(&[&head[..], &body].concat()).is_err(), "{what}");
         }
     }
 
@@ -597,6 +617,50 @@ mod tests {
             encode(&ToDevice::Acted(acted)),
             [0x84, 0x01, 0x00, 0x05, 0x82, 0x01, 0x18, 0x40]
         );
+    }
+
+    #[test]
+    fn a_known_kind_or_result_is_not_sent_as_unknown() {
+        for kind in K_COOKBOOK..=K_DISMISS {
+            let message = FromDevice::Act(Act {
+                seq: 1,
+                action: Action::Unknown { kind },
+            });
+            assert_eq!(
+                encode_into(&message, &mut [0; 64]),
+                Err(crate::EncodeError::Invalid)
+            );
+        }
+        for n in 0..=K_LAST_RESULT {
+            let message = ToDevice::Acted(Acted {
+                seq: 1,
+                result: ActResult::Other(n),
+            });
+            assert_eq!(
+                encode_into(&message, &mut [0; 64]),
+                Err(crate::EncodeError::Invalid)
+            );
+        }
+        let first_unknown = ToDevice::Acted(Acted {
+            seq: 1,
+            result: ActResult::Other(K_LAST_RESULT + 1),
+        });
+        assert!(encode_into(&first_unknown, &mut [0; 64]).is_ok());
+    }
+
+    #[test]
+    fn the_largest_acted_with_a_known_result_is_nine_bytes() {
+        let largest = [ActResult::Unconfirmed, ActResult::Done]
+            .map(|result| {
+                encode(&ToDevice::Acted(Acted {
+                    seq: u16::MAX,
+                    result,
+                }))
+                .len()
+            })
+            .into_iter()
+            .max();
+        assert_eq!(largest, Some(9));
     }
 
     /// A reader as old firmware and an old add-on have it: no types past these.
