@@ -59,16 +59,6 @@ fn cal() -> Calibration {
 }
 
 #[test]
-fn sample_word_fields() {
-    assert_eq!(
-        unpack(u32::from_le_bytes(word(0x1234, 3, 0xA5))),
-        (0x1234, 3, 0xA5)
-    );
-    // A range above 4 is clamped.
-    assert_eq!(unpack(7 << 14).1, 4);
-}
-
-#[test]
 fn regulator_bytes() {
     assert_eq!(regulator_command(800).unwrap(), [0x0D, 3, 32]);
     assert_eq!(regulator_command(3700).unwrap(), [0x0D, 14, 0x74]);
@@ -77,13 +67,13 @@ fn regulator_bytes() {
 }
 
 #[test]
-fn calibration_needs_r_and_o() {
-    assert!(Calibration::parse("R0: 1\nEND").is_err());
-    assert!(Calibration::parse(std::str::from_utf8(&meta()).unwrap()).is_ok());
-}
-
-#[test]
 fn decoder_converts_and_survives_split_words() {
+    assert_eq!(
+        unpack(u32::from_le_bytes(word(0x1234, 3, 0xA5))),
+        (0x1234, 3, 0xA5)
+    );
+    // A range above 4 is clamped.
+    assert_eq!(unpack(7 << 14).1, 4);
     let mut bytes = Vec::new();
     bytes.extend(word(100, 0, 0x01));
     bytes.extend(word(2500, 4, 0x80));
@@ -100,7 +90,7 @@ fn decoder_converts_and_survives_split_words() {
 }
 
 #[test]
-fn start_and_stop_send_the_command_sequence() {
+fn start_and_stop_send_the_command_sequence_in_each_mode() {
     let mut port = FakePort::default();
     port.reads.push_back(meta());
     let mut p = Ppk2::open(port, 3700).unwrap();
@@ -119,10 +109,19 @@ fn start_and_stop_send_the_command_sequence() {
             0x0C, 0, // DUT power off
         ]
     );
+
+    // Ammeter mode leaves the supply alone.
+    let mut port = FakePort::default();
+    port.reads.push_back(meta());
+    let mut p = Ppk2::open(port, 3700).unwrap();
+    p.start(Mode::Ammeter).unwrap();
+    p.stop(Mode::Ammeter).unwrap();
+    assert_eq!(p.into_port().writes, [0x19, 0x11, 1, 0x06, 0x07]);
 }
 
 #[test]
 fn metadata_arrives_in_pieces_and_a_silent_device_fails() {
+    assert!(Calibration::parse("R0: 1\nEND").is_err(), "needs R and O");
     let m = meta();
     let mut port = FakePort::default();
     for c in m.chunks(50) {
@@ -133,7 +132,7 @@ fn metadata_arrives_in_pieces_and_a_silent_device_fails() {
 }
 
 #[test]
-fn capture_stops_after_the_time_and_averages() {
+fn capture_stops_after_the_time_and_gives_up_when_silent() {
     let mut port = FakePort::default();
     port.reads.push_back(meta());
     // 200 samples: 100 at 10 uA then 100 at 30 uA, in uneven chunks.
@@ -158,10 +157,8 @@ fn capture_stops_after_the_time_and_averages() {
         }
     );
     assert!(cap.microamps.iter().all(|&x| (x - 10.0).abs() < 1e-4));
-}
 
-#[test]
-fn capture_gives_up_on_a_silent_device() {
+    // No time limit and no samples: the capture gives up.
     let mut port = FakePort::default();
     port.reads.push_back(meta());
     let mut p = Ppk2::open(port, 3700).unwrap();
@@ -209,7 +206,7 @@ fn phase(a: f64, b: f64, name: &str) -> Phase {
 }
 
 #[test]
-fn square_wave_gives_exact_charge_and_energy() {
+fn square_wave_gives_exact_charge_energy_and_no_estimate_at_zero() {
     let r = report(
         &square_wave(),
         &[phase(0.0, 1000.0, "low"), phase(1000.0, 2000.0, "high")],
@@ -226,6 +223,17 @@ fn square_wave_gives_exact_charge_and_energy() {
     assert!((r.total.mean_ua - 200.0).abs() < 1e-9);
     assert!((r.battery_hours.unwrap() - 15_000.0).abs() < 1e-6);
     assert!(!low.clipped && !high.clipped);
+
+    // No current, no battery estimate.
+    let idle = Capture {
+        header: Header {
+            rate_hz: 10,
+            voltage_mv: 3700,
+        },
+        microamps: vec![0.0; 10],
+        logic: vec![0; 10],
+    };
+    assert!(report(&idle, &[], 0.0, 3000.0).battery_hours.is_none());
 }
 
 #[test]
@@ -257,27 +265,4 @@ fn phase_file_parsing() {
     );
     assert!(parse_phases("5 3 backwards").is_err());
     assert!(parse_phases("1 2").is_err());
-}
-
-#[test]
-fn zero_current_has_no_battery_estimate() {
-    let cap = Capture {
-        header: Header {
-            rate_hz: 10,
-            voltage_mv: 3700,
-        },
-        microamps: vec![0.0; 10],
-        logic: vec![0; 10],
-    };
-    assert!(report(&cap, &[], 0.0, 3000.0).battery_hours.is_none());
-}
-
-#[test]
-fn ammeter_mode_leaves_the_supply_alone() {
-    let mut port = FakePort::default();
-    port.reads.push_back(meta());
-    let mut p = Ppk2::open(port, 3700).unwrap();
-    p.start(Mode::Ammeter).unwrap();
-    p.stop(Mode::Ammeter).unwrap();
-    assert_eq!(p.into_port().writes, [0x19, 0x11, 1, 0x06, 0x07]);
 }
