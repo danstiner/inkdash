@@ -18,8 +18,9 @@ fn a_command_goes_out_word_by_word_each_after_ready() {
     let mut d = driver(&fake);
     d.run().unwrap();
     d.set_temperature(22).unwrap();
+    d.sleep().unwrap();
     let words = fake.words();
-    assert_eq!(words.len(), 4);
+    assert_eq!(words.len(), 5);
     assert!(
         fake.every_frame_flushed(),
         "chip select rose before a flush"
@@ -31,7 +32,8 @@ fn a_command_goes_out_word_by_word_each_after_ready() {
             (0x6000, 0x0001),
             (0x6000, 0x0040),
             (0x0000, 1),
-            (0x0000, 22)
+            (0x0000, 22),
+            (0x6000, 0x0003)
         ]
     );
 }
@@ -93,22 +95,6 @@ fn info_is_read_back() {
 }
 
 #[test]
-fn the_temperature_picks_the_table() {
-    let fake = Fake::new();
-    driver(&fake).set_temperature(45).unwrap();
-    assert_eq!(fake.pairs(), [(0x6000, 0x0040), (0x0000, 1), (0x0000, 45)]);
-}
-
-#[test]
-fn sleep_and_run_send_their_commands() {
-    let fake = Fake::new();
-    let mut d = driver(&fake);
-    d.sleep().unwrap();
-    d.run().unwrap();
-    assert_eq!(fake.pairs(), [(0x6000, 0x0003), (0x6000, 0x0001)]);
-}
-
-#[test]
 fn a_controller_that_stays_busy_is_an_error() {
     let fake = Fake::new();
     fake.stuck_busy();
@@ -161,9 +147,19 @@ fn the_load_is_the_frames_bytes() {
     for mirror in [false, true] {
         let fake = Fake::new();
         let mut d = ready_driver(&fake).mirror_x(mirror);
-        d.load(area(8, 0, 400, 50), &words, || {}).unwrap();
+        let mut between = 0;
+        d.load(area(8, 0, 400, 50), &words, || between += 1)
+            .unwrap();
         assert_eq!(fake.pixel_bytes(), bytes, "mirror {mirror}");
         assert_eq!(fake.pixel_writes(), [4092, 4092, 1816]);
+        // The caller's turn comes after every chunk.
+        assert_eq!(between, 3, "mirror {mirror}");
+        // A mirrored panel is sent the mirrored x, to load and to show.
+        let x = if mirror { 1872 - 8 - 400 } else { 8 };
+        assert_eq!(fake.pairs()[2], (0, x), "mirror {mirror}");
+        fake.clear_events();
+        d.start(area(8, 0, 400, 50), Mode::Du).unwrap();
+        assert_eq!(fake.pairs()[1], (0, x), "mirror {mirror}");
     }
     // The words a mirrored frame keeps for levels 0 to 7 at x 16 to 23, as render's
     // `a_frame_is_packed_as_the_controller_takes_it` has them.
@@ -349,45 +345,6 @@ fn a_row_that_fails_ends_the_read_after_the_burst_is_drained() {
 }
 
 #[test]
-fn a_read_of_the_wrong_place_is_an_area_error_before_anything_is_sent() {
-    let fake = Fake::new();
-    let mut d = ready_driver(&fake);
-    for a in [
-        area(2, 0, 8, 1),
-        area(0, 0, 6, 1),
-        area(1868, 0, 8, 1),
-        area(0, 1404, 8, 1),
-        area(0, 0, 0, 1),
-        area(0, 0, 8, 0),
-    ] {
-        let result = d.read_area(a, |_| Ok::<(), ()>(()));
-        assert!(
-            matches!(result, Err(ReadError::Driver(Error::Area))),
-            "{a:?}"
-        );
-    }
-    assert!(fake.words().is_empty());
-}
-
-#[test]
-fn a_mirrored_panel_loads_and_shows_flipped() {
-    let fake = Fake::new();
-    let mut d = ready_driver(&fake).mirror_x(true);
-    let px = levels(8 * 2);
-    d.load(area(16, 0, 8, 2), &pack(&px, 8, true), || {})
-        .unwrap();
-    let memory = fake.memory();
-    for (i, level) in px.iter().enumerate() {
-        let (row, col) = (i / 8, i % 8);
-        assert_eq!(memory[row * 1872 + 1872 - 1 - (16 + col)], *level);
-    }
-    assert_eq!(fake.pairs()[2], (0, 1872 - 16 - 8));
-    fake.clear_events();
-    d.start(area(16, 0, 8, 2), Mode::Du).unwrap();
-    assert_eq!(fake.pairs()[1], (0, 1872 - 16 - 8));
-}
-
-#[test]
 fn an_area_off_the_grid_or_the_screen_is_refused() {
     let fake = Fake::new();
     let mut d = ready_driver(&fake);
@@ -407,39 +364,22 @@ fn an_area_off_the_grid_or_the_screen_is_refused() {
         d.load(area(0, 0, 4, 2), &[0; 3], || {}),
         Err(Error::Area)
     ));
-    assert!(fake.words().is_empty());
-}
-
-#[test]
-fn between_runs_after_every_chunk() {
-    let fake = Fake::new();
-    let mut d = ready_driver(&fake).mirror_x(true);
-    // 400 x 100 pixels are 20,000 bytes: five chunks.
-    let (mut calls, px) = (0, levels(400 * 100));
-    d.load(area(8, 0, 400, 100), &pack(&px, 400, true), || calls += 1)
-        .unwrap();
-    assert_eq!(calls, (400usize * 100 / 2).div_ceil(4092));
-    assert_eq!(fake.pixel_frames(), 1);
-    let memory = fake.memory();
-    for (i, level) in px.iter().enumerate() {
-        assert_eq!(memory[i / 400 * 1872 + 1872 - 1 - (8 + i % 400)], *level);
+    // A read refuses the same places.
+    for a in [
+        area(2, 0, 8, 1),
+        area(0, 0, 6, 1),
+        area(1868, 0, 8, 1),
+        area(0, 1404, 8, 1),
+        area(0, 0, 0, 1),
+        area(0, 0, 8, 0),
+    ] {
+        let result = d.read_area(a, |_| Ok::<(), ()>(()));
+        assert!(
+            matches!(result, Err(ReadError::Driver(Error::Area))),
+            "{a:?}"
+        );
     }
-}
-
-#[test]
-fn start_is_six_words_and_returns_while_the_waveform_runs() {
-    let fake = Fake::new();
-    let mut d = ready_driver(&fake);
-    assert!(!d.busy().unwrap());
-    d.start(area(8, 4, 16, 2), Mode::Gc16).unwrap();
-    assert_eq!(
-        fake.pairs(),
-        [(0x6000, 0x0034), (0, 8), (0, 4), (0, 16), (0, 2), (0, 2)]
-    );
-    assert!(d.busy().unwrap());
-    fake.end_waveform();
-    assert!(!d.busy().unwrap());
-    d.wait().unwrap();
+    assert!(fake.words().is_empty());
 }
 
 #[test]
@@ -459,12 +399,27 @@ fn nothing_is_sent_while_a_waveform_runs() {
 }
 
 #[test]
-fn modes_are_init_du_and_gc16() {
+fn start_is_six_words_and_returns_while_the_waveform_runs() {
     for (mode, number) in [(Mode::Init, 0), (Mode::Du, 1), (Mode::Gc16, 2)] {
         let fake = Fake::new();
         let mut d = ready_driver(&fake);
-        d.start(area(0, 0, 4, 1), mode).unwrap();
-        assert_eq!(fake.pairs()[5], (0, number));
+        assert!(!d.busy().unwrap());
+        d.start(area(8, 4, 16, 2), mode).unwrap();
+        assert_eq!(
+            fake.pairs(),
+            [
+                (0x6000, 0x0034),
+                (0, 8),
+                (0, 4),
+                (0, 16),
+                (0, 2),
+                (0, number)
+            ]
+        );
+        assert!(d.busy().unwrap());
+        fake.end_waveform();
+        assert!(!d.busy().unwrap());
+        d.wait().unwrap();
     }
 }
 
