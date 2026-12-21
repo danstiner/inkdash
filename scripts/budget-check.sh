@@ -5,7 +5,7 @@
 # BUDGET=FILE checks against FILE in place of firmware/perf-budget (the test uses it).
 # The lines are grouped: `device.page.<p>.{cold_us,warm_us,turn_ms}` for each page,
 # `device.pure.*` (`reduce_us` and `diff_us` take the slowest of their cases), `device.load.*`,
-# `device.change.*`, `device.looks.*`, and the memory floors. A page turn takes the slower of
+# `device.change.*`, `device.looks.*`, `device.act.tap_to_wire_ms` (the slowest of the check-in boot's taps) and the memory floors. A page turn takes the slower of
 # its turns. The `.lowest_free_bytes` lines are floors: the lowest free bytes in any phase.
 # A case whose name ends in `+` is logged, not measured.
 set -eu
@@ -38,6 +38,11 @@ measure() {
         /bench: load \[1872x1404\]:/ {
             n = $0; sub(/^.*wire /, "", n); sub(/ ms.*$/, "", n)
             put("device.load.whole_ms", n)
+        }
+        # The slowest tap to the wire of the check-in boot.
+        /bench_boot: act: tap to wire [0-9]+ ms/ {
+            n = $0; sub(/^.*tap to wire /, "", n); sub(/ ms.*$/, "", n)
+            more("device.act.tap_to_wire_ms", n)
         }
         /heap: heap \[.*\]: internal free [0-9]+, lowest in phase/ {
             n = $0; sub(/^.*internal free [0-9]+, lowest in phase /, "", n); sub(/,.*$/, "", n)
