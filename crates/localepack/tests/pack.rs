@@ -80,10 +80,7 @@ fn strings_are_found_by_key() {
     assert_eq!(strings.get(3), Some(""));
     assert_eq!(strings.get(4), None);
     assert_eq!(strings.get(usize::MAX), None);
-}
-
-#[test]
-fn a_pack_without_strings_has_none() {
+    // A pack without strings has none.
     let bytes = pack("en", "", &[], &[]).unwrap();
     let pack = parse(&bytes).unwrap();
     assert!(pack.strings().is_none());
@@ -106,14 +103,6 @@ fn a_longer_partition_is_read_to_the_pack_length() {
 }
 
 #[test]
-fn an_erased_or_empty_partition_has_no_pack() {
-    assert_eq!(parse(&[0xff; 4096]).unwrap_err(), Error::Magic);
-    assert_eq!(parse(&[0; 4096]).unwrap_err(), Error::Magic);
-    assert_eq!(parse(&[0xff; 4]).unwrap_err(), Error::Short);
-    assert_eq!(parse(&[]).unwrap_err(), Error::Short);
-}
-
-#[test]
 fn one_flipped_bit_anywhere_after_the_magic_is_refused() {
     let good = sample();
     for at in 4..good.len() {
@@ -131,7 +120,11 @@ fn one_flipped_bit_anywhere_after_the_magic_is_refused() {
 }
 
 #[test]
-fn a_cut_off_pack_is_refused() {
+fn a_cut_off_or_erased_pack_is_refused() {
+    assert_eq!(parse(&[0xff; 4096]).unwrap_err(), Error::Magic);
+    assert_eq!(parse(&[0; 4096]).unwrap_err(), Error::Magic);
+    assert_eq!(parse(&[0xff; 4]).unwrap_err(), Error::Short);
+    assert_eq!(parse(&[]).unwrap_err(), Error::Short);
     let good = sample();
     assert_eq!(parse(&good[..good.len() - 1]).unwrap_err(), Error::Short);
     for len in 0..HEADER {
@@ -163,17 +156,9 @@ fn a_length_that_cannot_be_right_is_refused() {
 }
 
 #[test]
-fn another_format_is_reported_by_peek_and_refused_by_parse() {
+fn another_format_is_reported_by_peek_and_refused_by_parse_whatever_the_format_1_fields_hold() {
     let mut bytes = sample();
-    bytes[40..42].copy_from_slice(&2u16.to_le_bytes());
-    rehash(&mut bytes);
-    assert_eq!(peek(&bytes).unwrap().format, 2);
-    assert_eq!(parse(&bytes).unwrap_err(), Error::Format(2));
-}
-
-#[test]
-fn another_format_is_reported_whatever_the_format_1_fields_hold() {
-    let mut bytes = sample();
+    let before = peek(&bytes).unwrap();
     bytes[40..42].copy_from_slice(&2u16.to_le_bytes());
     // A count the length cannot hold, and tag and build that are not text.
     bytes[42..44].copy_from_slice(&u16::MAX.to_le_bytes());
@@ -182,6 +167,8 @@ fn another_format_is_reported_whatever_the_format_1_fields_hold() {
     let h = peek(&bytes).unwrap();
     assert_eq!(h.format, 2);
     assert_eq!(h.length, bytes.len());
+    assert_eq!(h.hash, before.hash);
+    assert_eq!(&bytes[..4], &MAGIC);
     rehash(&mut bytes);
     assert_eq!(parse(&bytes).unwrap_err(), Error::Format(2));
 }
@@ -216,17 +203,25 @@ fn a_malformed_entry_is_an_error() {
     assert_eq!(parse(&early).unwrap_err(), Error::Entry(0));
     let name = with_entry(2, |e| e[12..14].copy_from_slice(&[0xff, 0xfe]));
     assert_eq!(parse(&name).unwrap_err(), Error::Entry(2));
-}
-
-#[test]
-fn a_name_may_fill_its_field_without_a_nul() {
-    let name = "x".repeat(NAME);
-    let font = Font {
-        name: &name,
-        bytes: b"f",
-    };
-    let bytes = pack("en", "", &[font], &[]).unwrap();
-    assert_eq!(parse(&bytes).unwrap().font(&name), Some(&b"f"[..]));
+    // Only padding after the name's first nul.
+    let bad = with_entry(0, |e| e[12 + 10] = b'x');
+    assert_eq!(parse(&bad).unwrap_err(), Error::Entry(0));
+    // An unknown kind that is malformed is still refused.
+    let bad = with_entry(1, |e| {
+        e[..2].copy_from_slice(&99u16.to_le_bytes());
+        set(e, 8, u32::MAX);
+    });
+    assert_eq!(parse(&bad).unwrap_err(), Error::Entry(1));
+    // The reserved field must be zero, in every entry.
+    for i in 0..3 {
+        let bad = with_entry(i, |e| e[2] = 1);
+        assert_eq!(parse(&bad).unwrap_err(), Error::Entry(i), "reserved {i}");
+        let bad = with_entry(i, |e| e[3] = 0x80);
+        assert_eq!(parse(&bad).unwrap_err(), Error::Entry(i), "reserved {i}");
+    }
+    // A font of no bytes.
+    let bad = with_entry(0, |e| set(e, 8, 0));
+    assert_eq!(parse(&bad).unwrap_err(), Error::Entry(0));
 }
 
 #[test]
@@ -273,6 +268,9 @@ fn a_malformed_strings_table_is_an_error() {
         t[at] = 0xff;
     });
     assert_eq!(parse(&utf8).unwrap_err(), Error::Strings);
+    // A slot of offset zero has no length; (0, 0) is absent, as the sample's key 1 shows.
+    let bad = with_table(|t| set(t, 16, 1));
+    assert_eq!(parse(&bad).unwrap_err(), Error::Strings);
     // An entry too short for its count, and one with no room for a count.
     for length in [12, 2] {
         let mut short = sample();
@@ -311,6 +309,22 @@ fn the_builder_refuses_what_does_not_fit() {
     );
     assert_eq!(err("e\0n", "", "emoji"), BuildError::Text("tag"));
     assert_eq!(err("en", "", &"x".repeat(33)), BuildError::Text("name"));
+    let empty = Font {
+        name: "sans-400",
+        bytes: b"",
+    };
+    assert_eq!(
+        pack("en", "", &[empty], &[]).unwrap_err(),
+        BuildError::Empty
+    );
+    // A name that fills its field, with no nul, reads back.
+    let name = "x".repeat(NAME);
+    let font = Font {
+        name: &name,
+        bytes: b"f",
+    };
+    let bytes = pack("en", "", &[font], &[]).unwrap();
+    assert_eq!(parse(&bytes).unwrap().font(&name), Some(&b"f"[..]));
     // A tag of 16 bytes fills its field and reads back.
     let tag = "x".repeat(16);
     let bytes = pack(&tag, &"y".repeat(24), &[], &[]).unwrap();
@@ -331,49 +345,12 @@ fn a_big_font_pads_to_pages() {
 }
 
 #[test]
-fn the_leading_fields_read_the_same_whatever_the_format() {
-    let mut bytes = sample();
-    let before = peek(&bytes).unwrap();
-    bytes[40..42].copy_from_slice(&0xfffe_u16.to_le_bytes());
-    let after = peek(&bytes).unwrap();
-    assert_eq!(after.format, 0xfffe);
-    assert_eq!(after.hash, before.hash);
-    assert_eq!(after.length, before.length);
-    assert_eq!(&bytes[..4], &MAGIC);
-}
-
-#[test]
-fn an_entry_name_has_only_padding_after_its_first_nul() {
-    let bad = with_entry(0, |e| e[12 + 10] = b'x');
-    assert_eq!(parse(&bad).unwrap_err(), Error::Entry(0));
-}
-
-#[test]
-fn an_unknown_kind_that_is_malformed_is_still_refused() {
-    let bad = with_entry(1, |e| {
-        e[..2].copy_from_slice(&99u16.to_le_bytes());
-        set(e, 8, u32::MAX);
-    });
-    assert_eq!(parse(&bad).unwrap_err(), Error::Entry(1));
-}
-
-#[test]
 fn reserved_header_bytes_must_be_zero() {
     for at in [84, 90, HEADER - 1] {
         let mut bad = sample();
         bad[at] = 1;
         rehash(&mut bad);
         assert_eq!(parse(&bad).unwrap_err(), Error::Reserved);
-    }
-}
-
-#[test]
-fn an_entry_reserved_field_must_be_zero() {
-    for i in 0..3 {
-        let bad = with_entry(i, |e| e[2] = 1);
-        assert_eq!(parse(&bad).unwrap_err(), Error::Entry(i));
-        let bad = with_entry(i, |e| e[3] = 0x80);
-        assert_eq!(parse(&bad).unwrap_err(), Error::Entry(i));
     }
 }
 
@@ -408,28 +385,6 @@ fn a_duplicate_font_is_refused() {
     bytes[b + 12..b + 12 + NAME].copy_from_slice(&twin);
     rehash(&mut bytes);
     assert_eq!(parse(&bytes).unwrap_err(), Error::Entry(1));
-}
-
-#[test]
-fn a_font_of_no_bytes_is_refused() {
-    let empty = Font {
-        name: "sans-400",
-        bytes: b"",
-    };
-    assert_eq!(
-        pack("en", "", &[empty], &[]).unwrap_err(),
-        BuildError::Empty
-    );
-    let bad = with_entry(0, |e| set(e, 8, 0));
-    assert_eq!(parse(&bad).unwrap_err(), Error::Entry(0));
-}
-
-#[test]
-fn a_strings_slot_of_offset_zero_has_no_length() {
-    let bad = with_table(|t| set(t, 16, 1));
-    assert_eq!(parse(&bad).unwrap_err(), Error::Strings);
-    // (0, 0) is absent, as the sample's key 1 shows.
-    assert!(parse(&sample()).is_ok());
 }
 
 #[test]
