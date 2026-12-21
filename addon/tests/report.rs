@@ -78,7 +78,7 @@ async fn a_devices_report_is_logged_at_info() {
         battery: Some(battery::Battery {
             percent: Some(70),
             charger: Some(battery::Charger {
-                charging: true,
+                charging: false,
                 full: false,
                 power_good: false,
             }),

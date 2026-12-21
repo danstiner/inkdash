@@ -21,7 +21,7 @@ pub struct Battery {
 impl Battery {
     /// Whether the input supply is good, which is to say, whether something is plugged in. A
     /// charger that charges has a supply, whatever its other flag says.
-    fn plugged_in(&self) -> bool {
+    pub fn plugged_in(&self) -> bool {
         self.charger.is_some_and(|c| c.power_good || c.charging)
     }
 

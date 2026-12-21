@@ -34,9 +34,9 @@ pub fn may_start(facts: Facts) -> bool {
 /// Watches whether the device is plugged in and says when that changes, which is when the device
 /// asks [`may_start`] again and reports again.
 ///
-/// Plugged in means the reading's charger says input power is good, whatever the charge state: a
-/// full battery on USB is plugged in. Before the first reading, with no charger reading, or with
-/// a charger that could not be read, the device is not plugged in.
+/// Plugged in is the battery's own rule (`Battery::plugged_in`), the one the battery mark uses:
+/// input power is good or the charger is charging, whatever the charge state. Before the first
+/// reading, with no charger reading, or with a charger that could not be read, it is not.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct PlugWatcher {
     plugged_in: bool,
@@ -56,9 +56,7 @@ impl PlugWatcher {
 }
 
 pub fn plugged_in(reading: Option<Battery>) -> bool {
-    reading
-        .and_then(|r| r.charger)
-        .is_some_and(|c| c.power_good)
+    reading.is_some_and(|r| r.plugged_in())
 }
 
 #[cfg(test)]
@@ -124,6 +122,15 @@ mod tests {
             let facts = facts(&mut watch, reading(charger(charging, full, true)));
             assert!(may_start(facts), "charging {charging}, full {full}");
         }
+    }
+
+    #[test]
+    fn a_charger_that_charges_without_power_good_starts() {
+        let mut watch = PlugWatcher::default();
+        assert!(may_start(facts(
+            &mut watch,
+            reading(charger(true, false, false))
+        )));
     }
 
     #[test]

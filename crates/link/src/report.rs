@@ -130,11 +130,12 @@ pub struct Facts {
     pub battery: Option<battery::Battery>,
 }
 
-/// What the report says of the battery: charging when input power is good, else the percent.
+/// What the report says of the battery: charging when plugged in (`Battery::plugged_in`), else the percent.
 /// `None` for no reading, a charger that could not be read, or no percent while unplugged.
 pub fn battery_report(reading: Option<battery::Battery>) -> Option<protocol::Battery> {
     let reading = reading?;
-    if reading.charger?.power_good {
+    reading.charger?;
+    if reading.plugged_in() {
         Some(protocol::Battery::Charging)
     } else {
         Some(protocol::Battery::Discharging {
@@ -205,11 +206,24 @@ mod tests {
         Some(battery::Battery {
             percent,
             charger: power_good.map(|power_good| battery::Charger {
-                charging: true,
+                charging: power_good,
                 full: false,
                 power_good,
             }),
         })
+    }
+
+    #[test]
+    fn a_charger_that_charges_without_power_good_reports_charging() {
+        let odd = Some(battery::Battery {
+            percent: Some(85),
+            charger: Some(battery::Charger {
+                charging: true,
+                full: false,
+                power_good: false,
+            }),
+        });
+        assert_eq!(battery_report(odd), Some(protocol::Battery::Charging));
     }
 
     #[test]
