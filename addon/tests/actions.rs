@@ -263,7 +263,7 @@ async fn the_wait_for_a_target_counts_against_the_actions_own_time() {
     let (second, at) = answer(&mut ws, start).await;
     assert_eq!(
         (second.seq, second.result, at),
-        (2, ActResult::TimedOut, WRITE_WITHIN)
+        (2, ActResult::Unconfirmed, WRITE_WITHIN)
     );
 }
 
@@ -375,66 +375,6 @@ async fn a_state_changed_by_a_write_arrives_before_its_done() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn a_timed_out_write_keeps_its_target_until_it_ends() {
-    let order = Arc::new(std::sync::Mutex::new(Vec::new()));
-    let first = order.clone();
-    let second = order.clone();
-    let actions = Actions::new(false)
-        .on(Kind::Pause, false, move |_, _| {
-            let first = first.clone();
-            Box::pin(async move {
-                sleep(secs(12)).await;
-                first.lock().unwrap().push("pause ended");
-                ActResult::Done
-            })
-        })
-        .on(Kind::Dismiss, false, move |_, _| {
-            let second = second.clone();
-            Box::pin(async move {
-                second.lock().unwrap().push("dismiss ran");
-                ActResult::Done
-            })
-        });
-    let mut ws = connect(actions).await;
-    let start = Instant::now();
-    ask(&mut ws, 1, Action::Pause { id: 3 }).await;
-    ask(&mut ws, 2, Action::Dismiss { id: 3 }).await;
-    let (a, at) = answer(&mut ws, start).await;
-    assert_eq!(
-        (a.seq, a.result, at),
-        (1, ActResult::TimedOut, WRITE_WITHIN)
-    );
-    let (b, _) = answer(&mut ws, start).await;
-    assert_eq!((b.seq, b.result), (2, ActResult::TimedOut));
-    sleep(secs(5)).await;
-    assert_eq!(
-        *order.lock().unwrap(),
-        ["pause ended"],
-        "the write ran to its end, and the late one never ran"
-    );
-}
-
-#[tokio::test(start_paused = true)]
-async fn a_write_runs_to_its_end_when_the_device_goes() {
-    let ended = Arc::new(AtomicUsize::new(0));
-    let flag = ended.clone();
-    let actions = Actions::new(false).on(Kind::Pause, false, move |_, _| {
-        let flag = flag.clone();
-        Box::pin(async move {
-            sleep(secs(3)).await;
-            flag.fetch_add(1, SeqCst);
-            ActResult::Done
-        })
-    });
-    let mut ws = connect(actions).await;
-    ask(&mut ws, 1, Action::Pause { id: 1 }).await;
-    sleep(secs(1)).await;
-    drop(ws);
-    sleep(secs(5)).await;
-    assert_eq!(ended.load(SeqCst), 1);
-}
-
-#[tokio::test(start_paused = true)]
 async fn a_panicking_handler_is_not_blamed_on_the_home() {
     let actions = Actions::new(false).on(Kind::Pause, false, |_, _| {
         Box::pin(async { panic!("a bug") })
@@ -454,90 +394,80 @@ fn a_kind_registered_twice_panics() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn a_write_that_sends_after_its_timeout_sends_nothing_and_frees_its_target() {
+async fn a_write_past_its_deadline_is_unconfirmed_and_frees_its_target() {
     let actions = Actions::new(false)
-        .on(Kind::Pause, false, |_, bulk| {
-            Box::pin(async move {
-                sleep(secs(12)).await;
-                for _ in 0..10 {
-                    bulk.send(&ToDevice::Heartbeat(context())).await;
-                }
-                ActResult::Done
-            })
-        })
-        .on(Kind::Dismiss, false, |_, _| {
-            Box::pin(async { ActResult::Done })
-        });
+        .on(Kind::Pause, false, after(secs(15), ActResult::Done))
+        .on(Kind::Dismiss, false, after(secs(0), ActResult::Done));
     let mut ws = connect(actions).await;
     let start = Instant::now();
     ask(&mut ws, 1, Action::Pause { id: 3 }).await;
-    let (first, _) = answer(&mut ws, start).await;
-    assert_eq!(first.result, ActResult::TimedOut);
-    sleep(secs(4)).await;
+    sleep(secs(1)).await;
     ask(&mut ws, 2, Action::Dismiss { id: 3 }).await;
-    // The only frames are heartbeats from the clock, never ten from the old write.
-    let mut beats = 0;
-    let second = loop {
-        let Message::Binary(bytes) = ws.next().await.unwrap().unwrap() else {
-            continue;
-        };
-        match decode::<ToDevice>(&bytes) {
-            Ok(Read::Message(ToDevice::Acted(a))) => break a,
-            Ok(Read::Message(ToDevice::Heartbeat(_))) => beats += 1,
-            _ => {}
-        }
-    };
-    assert_eq!((second.seq, second.result), (2, ActResult::Done));
-    assert_eq!(beats, 0, "nothing from the over action reached the device");
+    let (first, at) = answer(&mut ws, start).await;
+    assert_eq!(
+        (first.seq, first.result, at),
+        (1, ActResult::Unconfirmed, WRITE_WITHIN)
+    );
+    let (second, at) = answer(&mut ws, start).await;
+    assert_eq!(
+        (second.seq, second.result, at),
+        (2, ActResult::Done, WRITE_WITHIN),
+        "the target was free as soon as the first was aborted"
+    );
+}
+
+struct Flag(Arc<AtomicUsize>);
+
+impl Drop for Flag {
+    fn drop(&mut self) {
+        self.0.fetch_add(1, SeqCst);
+    }
 }
 
 #[tokio::test(start_paused = true)]
-async fn after_a_reconnect_a_retried_write_waits_for_the_one_still_running() {
-    let starts = Arc::new(std::sync::Mutex::new(Vec::new()));
-    let seen = starts.clone();
+async fn a_disconnect_aborts_what_is_in_flight() {
+    let aborted = Arc::new(AtomicUsize::new(0));
+    let seen = aborted.clone();
     let actions = Actions::new(false).on(Kind::Pause, false, move |_, _| {
-        let seen = seen.clone();
+        let flag = Flag(seen.clone());
         Box::pin(async move {
-            seen.lock().unwrap().push(Instant::now());
+            let _flag = flag;
             sleep(secs(5)).await;
             ActResult::Done
         })
     });
-    let (states, rx) = watch::channel(None);
-    let server = rig(actions, rx);
-    let start = Instant::now();
-    let mut first = join(&server).await;
-    ask(&mut first, 1, Action::Pause { id: 1 }).await;
+    let mut ws = connect(actions).await;
+    ask(&mut ws, 1, Action::Pause { id: 1 }).await;
     sleep(secs(1)).await;
-    drop(first);
+    drop(ws);
     sleep(secs(1)).await;
-    let mut second = join(&server).await;
-    ask(&mut second, 1, Action::Pause { id: 1 }).await;
-    let (acted, _) = answer(&mut second, start).await;
-    assert_eq!(acted.result, ActResult::Done);
-    let starts = starts.lock().unwrap().clone();
-    assert_eq!(
-        starts.iter().map(|s| *s - start).collect::<Vec<_>>(),
-        [secs(0), secs(5)],
-        "the retry began when the old write ended"
-    );
-    drop(states);
+    assert_eq!(aborted.load(SeqCst), 1);
 }
 
 #[tokio::test(start_paused = true)]
-async fn work_that_never_ends_fills_the_limit_after_its_answers_are_sent() {
+async fn handlers_that_never_end_fill_the_limit_until_their_deadline() {
     let actions =
         Actions::new(false).on(Kind::Pause, false, |_, _| Box::pin(std::future::pending()));
     let mut ws = connect(actions).await;
     let start = Instant::now();
-    for id in 0..8 {
+    for id in 0..9 {
         ask(&mut ws, id, Action::Pause { id }).await;
     }
+    let (refused, at) = answer(&mut ws, start).await;
+    assert_eq!((refused.seq, refused.result), (8, ActResult::NotAllowed));
+    assert!(at < secs(1));
     for _ in 0..8 {
-        assert_eq!(answer(&mut ws, start).await.0.result, ActResult::TimedOut);
+        assert_eq!(
+            answer(&mut ws, start).await.0.result,
+            ActResult::Unconfirmed
+        );
     }
     ask(&mut ws, 9, Action::Pause { id: 9 }).await;
-    let (acted, at) = answer(&mut ws, start).await;
-    assert_eq!((acted.seq, acted.result), (9, ActResult::NotAllowed));
-    assert_eq!(at, WRITE_WITHIN, "refused at once, not after waiting");
+    let (again, _) = answer(&mut ws, Instant::now()).await;
+    assert_eq!(again.seq, 9);
+    assert_eq!(
+        again.result,
+        ActResult::Unconfirmed,
+        "room again after the deadline"
+    );
 }

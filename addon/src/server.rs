@@ -4,12 +4,11 @@
 //! is logged by the `device` of its hello. tungstenite traces the upgrade request, token
 //! included, so the add-on's release log cap keeps trace out.
 
-use std::collections::HashMap;
 use std::convert::Infallible;
 use std::hint::black_box;
 use std::io;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering::Relaxed};
-use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use futures_util::{SinkExt, StreamExt};
@@ -29,7 +28,7 @@ use tokio_tungstenite::tungstenite::http::{self, StatusCode};
 use tokio_tungstenite::tungstenite::protocol::WebSocketConfig;
 use tokio_tungstenite::tungstenite::{Bytes, Message};
 
-use crate::actions::{Actions, Device, Event, Running};
+use crate::actions::{Actions, Event, Running};
 use crate::devicelog::DeviceLogs;
 use crate::update::{Offering, Reply, Session};
 
@@ -156,8 +155,6 @@ pub struct Server<A, C> {
     offering: Option<Offering>,
     logs: DeviceLogs,
     actions: Actions,
-    /// What outlives a device's connections, by its name.
-    devices: Mutex<HashMap<String, Arc<Device>>>,
 }
 
 impl<A, C> Server<A, C>
@@ -176,7 +173,6 @@ where
             offering: None,
             logs: DeviceLogs::default(),
             actions: Actions::default(),
-            devices: Mutex::default(),
         }
     }
 
@@ -212,15 +208,6 @@ where
             hello.firmware
         );
         self.talk(ws, &hello).await;
-        // Work a write left running keeps its entry, through the count of its holders.
-        let mut devices = self.devices.lock().expect("devices lock");
-        if devices
-            .get(&hello.device)
-            .is_some_and(|d| Arc::strong_count(d) == 1)
-        {
-            devices.remove(&hello.device);
-        }
-        drop(devices);
         log::info!("server: {} gone", hello.device);
     }
 
@@ -319,14 +306,7 @@ where
             .offering
             .as_ref()
             .map(|o| Session::new(o, &hello.device));
-        let device = self
-            .devices
-            .lock()
-            .expect("devices lock")
-            .entry(hello.device.clone())
-            .or_default()
-            .clone();
-        let mut running = Running::new(&self.actions, &hello.device, device);
+        let mut running = Running::new(&self.actions, &hello.device);
         // Answers wait here until what they promise has gone out.
         let mut owed: Vec<Acted> = Vec::new();
         loop {
