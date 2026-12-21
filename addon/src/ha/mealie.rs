@@ -9,6 +9,7 @@ use std::time::Duration;
 
 use jiff::civil::Date;
 use serde_json::{Value, json};
+use tokio::time::Instant;
 
 use super::call::{CallError, Client};
 
@@ -33,7 +34,7 @@ pub struct Planned {
     /// The house's calendar date, as Mealie holds it.
     pub date: Date,
     pub meal: Meal,
-    /// The entry's own title, for a plan entry that is not a recipe.
+    /// The entry's own title, else its note: the text of a plan entry that is not a recipe.
     pub title: Option<String>,
     pub recipe: Option<RecipeRef>,
 }
@@ -87,9 +88,13 @@ pub struct Recipe {
 pub struct Ingredient {
     /// A heading that starts a group of ingredients.
     pub title: Option<String>,
+    /// `None` when Mealie has none: it sends 0 for an ingredient with no quantity.
     pub quantity: Option<f64>,
     pub unit: Option<String>,
     pub food: Option<String>,
+    /// The name of the recipe this line links to, which stands for the food.
+    pub linked_recipe: Option<String>,
+    /// Empty when Mealie has no note.
     pub note: String,
     /// Mealie's own text for the whole line.
     pub display: Option<String>,
@@ -124,9 +129,13 @@ impl Mealie {
         entries.iter().map(parse_planned).collect()
     }
 
-    /// Every recipe. When Home Assistant gives `total_pages` the pages are followed; else
-    /// exactly `RECIPE_LIMIT` recipes marks the list `partial`.
+    /// Every recipe, all within one `within`. When Home Assistant gives `total_pages` the
+    /// pages are followed; else exactly `RECIPE_LIMIT` recipes marks the list `partial`. So
+    /// does a count that differs from the `total` the last page gives: a recipe deleted or
+    /// added between pages shifts the rest.
     pub async fn recipes(&self) -> Result<Recipes, CallError> {
+        let due = Instant::now() + self.within;
+        let mut total: Option<u64>;
         let mut items = Vec::new();
         let mut seen = HashSet::new();
         let mut page = 1;
@@ -139,8 +148,13 @@ impl Mealie {
             if page > 1 {
                 data["page"] = page.into();
             }
-            let answer = self.call("get_recipes", data).await?;
+            let left = due.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                return Err(CallError::TimedOut);
+            }
+            let answer = self.call_within("get_recipes", data, left).await?;
             let recipes = &answer["recipes"];
+            total = recipes["total"].as_u64();
             let found = recipes["items"].as_array().ok_or(CallError::Odd)?;
             if page == 1 {
                 pages = recipes["total_pages"].as_u64();
@@ -157,10 +171,12 @@ impl Mealie {
                 _ => break,
             }
         }
-        let partial = match pages {
-            Some(total) => total > MAX_PAGES,
+        let cut = match pages {
+            Some(pages) => pages > MAX_PAGES,
             None => items.len() == RECIPE_LIMIT,
         };
+        let miscounted = total.is_some_and(|total| total != items.len() as u64);
+        let partial = cut || miscounted;
         Ok(Recipes { items, partial })
     }
 
@@ -171,8 +187,17 @@ impl Mealie {
     }
 
     async fn call(&self, service: &str, data: Value) -> Result<Value, CallError> {
+        self.call_within(service, data, self.within).await
+    }
+
+    async fn call_within(
+        &self,
+        service: &str,
+        data: Value,
+        within: Duration,
+    ) -> Result<Value, CallError> {
         self.client
-            .call_service(DOMAIN, service, data, self.within)
+            .call_service(DOMAIN, service, data, within)
             .await
     }
 }
@@ -198,7 +223,7 @@ fn parse_planned(entry: &Value) -> Result<Planned, CallError> {
     Ok(Planned {
         date,
         meal,
-        title: optional_text(entry, "title"),
+        title: optional_text(entry, "title").or_else(|| optional_text(entry, "description")),
         recipe,
     })
 }
@@ -218,8 +243,8 @@ fn parse_recipe(recipe: &Value) -> Result<Recipe, CallError> {
     Ok(Recipe {
         id: text(recipe, "recipe_id")?,
         name: text(recipe, "name")?,
-        servings: recipe["recipe_servings"].as_f64(),
-        yield_quantity: recipe["recipe_yield_quantity"].as_f64(),
+        servings: positive(&recipe["recipe_servings"]),
+        yield_quantity: positive(&recipe["recipe_yield_quantity"]),
         yield_text: optional_text(recipe, "recipe_yield"),
         total_time_seconds: recipe["total_time_seconds"].as_u64(),
         ingredients: ingredients
@@ -233,10 +258,11 @@ fn parse_recipe(recipe: &Value) -> Result<Recipe, CallError> {
 fn parse_ingredient(ingredient: &Value) -> Result<Ingredient, CallError> {
     Ok(Ingredient {
         title: optional_text(ingredient, "title"),
-        quantity: ingredient["quantity"].as_f64(),
+        quantity: positive(&ingredient["quantity"]),
         unit: optional_text(&ingredient["unit"], "name"),
         food: optional_text(&ingredient["food"], "name"),
-        note: text(ingredient, "note")?,
+        linked_recipe: optional_text(&ingredient["referenced_recipe"], "name"),
+        note: optional_text(ingredient, "note").unwrap_or_default(),
         display: optional_text(ingredient, "display"),
     })
 }
@@ -247,6 +273,11 @@ fn parse_step(step: &Value) -> Result<Step, CallError> {
         text: text(step, "text")?,
         duration_seconds: step["duration_seconds"].as_u64(),
     })
+}
+
+/// A number Mealie means: it sends 0 for one that is not set.
+fn positive(value: &Value) -> Option<f64> {
+    value.as_f64().filter(|n| *n > 0.0)
 }
 
 /// A string field that must be there.

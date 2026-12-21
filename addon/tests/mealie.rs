@@ -75,6 +75,8 @@ async fn a_plan_is_asked_for_by_day_and_gives_each_entry_with_or_without_a_recip
              "recipe": {"recipe_id": "r1", "name": "Soup", "tags": [], "categories": []}},
             {"mealplan_id": 2, "mealplan_date": "2026-12-22", "entry_type": "side",
              "title": "Bread", "description": "", "recipe": null},
+            {"mealplan_id": 3, "mealplan_date": "2026-12-22", "entry_type": "lunch",
+             "title": "", "description": "Leftovers", "recipe": null},
         ]}),
     );
     let (_task, mealie) = mealie(&fake, WITHIN);
@@ -82,7 +84,8 @@ async fn a_plan_is_asked_for_by_day_and_gives_each_entry_with_or_without_a_recip
         .plan(date(2026, 12, 21), date(2026, 12, 22))
         .await
         .unwrap();
-    assert_eq!(plan.len(), 2);
+    assert_eq!(plan.len(), 3);
+    assert_eq!(plan[2].title.as_deref(), Some("Leftovers"));
     assert_eq!(plan[0].date, date(2026, 12, 21));
     assert_eq!(plan[0].meal, Meal::Dinner);
     assert_eq!(plan[0].title, None);
@@ -216,8 +219,13 @@ async fn a_recipe_gives_parsed_and_unparsed_ingredients_and_a_steps_own_timer() 
                 {"quantity": 2.0, "note": "chopped", "title": "Base", "display": "2 cups onion, chopped",
                  "unit": {"name": "cup", "abbreviation": "c"}, "food": {"name": "onion"},
                  "reference_id": "i1", "is_food": true},
-                {"quantity": null, "note": "a pinch of salt", "title": null,
+                {"quantity": 0.0, "note": "a pinch of salt", "title": null,
                  "display": "a pinch of salt", "unit": null, "food": null, "reference_id": "i2"},
+                {"quantity": 1.0, "note": "", "title": null, "display": "1",
+                 "unit": null, "food": null, "reference_id": "i3",
+                 "referenced_recipe": {"recipe_id": "r2", "name": "Pie crust"}},
+                {"quantity": 0.0, "note": null, "title": null, "display": null,
+                 "unit": null, "food": null, "reference_id": "i4"},
             ],
             "instructions": [
                 {"instruction_id": "s1", "text": "Chop.", "title": "Prep",
@@ -231,9 +239,10 @@ async fn a_recipe_gives_parsed_and_unparsed_ingredients_and_a_steps_own_timer() 
     let recipe = mealie.recipe("r1").await.unwrap();
     assert_eq!(recipe.name, "Soup");
     assert_eq!(recipe.servings, Some(4.0));
+    assert_eq!(recipe.yield_quantity, None);
     assert_eq!(recipe.yield_text.as_deref(), Some("4 bowls"));
     assert_eq!(recipe.total_time_seconds, Some(3600));
-    let [parsed, unparsed] = &recipe.ingredients[..] else {
+    let [parsed, unparsed, linked, bare] = &recipe.ingredients[..] else {
         panic!()
     };
     assert_eq!(parsed.title.as_deref(), Some("Base"));
@@ -243,6 +252,12 @@ async fn a_recipe_gives_parsed_and_unparsed_ingredients_and_a_steps_own_timer() 
     assert_eq!(unparsed.quantity, None);
     assert_eq!(unparsed.unit, None);
     assert_eq!(unparsed.note, "a pinch of salt");
+    assert_eq!(linked.linked_recipe.as_deref(), Some("Pie crust"));
+    assert_eq!(linked.quantity, Some(1.0));
+    assert_eq!(
+        (bare.note.as_str(), bare.linked_recipe.as_deref()),
+        ("", None)
+    );
     let [prep, simmer] = &recipe.steps[..] else {
         panic!()
     };
@@ -276,4 +291,33 @@ async fn a_refusal_a_timeout_and_a_malformed_answer_are_errors_not_empty_lists()
     assert_eq!(mealie.recipe("r1").await, Err(CallError::TimedOut));
     let day = date(2026, 12, 21);
     assert_eq!(mealie.plan(day, day).await, Err(CallError::Odd));
+}
+
+#[tokio::test]
+async fn a_count_that_differs_from_the_total_is_partial_and_one_that_matches_is_not() {
+    let fake = Fake::start(vec![Serve]).await;
+    reply(
+        &fake,
+        "mealie.get_recipes",
+        recipes_reply(json!({"total": 5, "items": summaries(3)})),
+    );
+    let (_task, mealie) = mealie(&fake, WITHIN);
+    assert!(mealie.recipes().await.unwrap().partial);
+    reply(
+        &fake,
+        "mealie.get_recipes",
+        recipes_reply(json!({"total": 3, "items": summaries(3)})),
+    );
+    assert!(!mealie.recipes().await.unwrap().partial);
+}
+
+#[tokio::test]
+async fn all_the_pages_share_one_time_limit() {
+    let fake = Fake::start(vec![Serve]).await;
+    let page = recipes_reply(json!({"total_pages": 3, "items": summaries(2)}));
+    // Each page is within the limit; the three together are not.
+    let late = Reply::Late(Duration::from_millis(200), json!({"response": page}));
+    fake.set_reply("mealie.get_recipes", late);
+    let (_task, mealie) = mealie(&fake, Duration::from_millis(500));
+    assert_eq!(mealie.recipes().await, Err(CallError::TimedOut));
 }
