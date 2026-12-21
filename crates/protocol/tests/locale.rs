@@ -131,7 +131,7 @@ fn with_pattern(pattern: &'static str) -> Locale<'static> {
 }
 
 #[test]
-fn english_writes_the_edges_of_the_day() {
+fn english_writes_the_edges_and_the_time_alone_without_a_weekday() {
     let l = english();
     let at = |m| time(Some(&l), m, None);
     assert_eq!(at(0), "12:00 AM");
@@ -142,11 +142,9 @@ fn english_writes_the_edges_of_the_day() {
     assert_eq!(at(1439), "11:59 PM");
     assert_eq!(time(Some(&l), 1265, Some(0)), "Mon 9:05 PM");
     assert_eq!(time(Some(&l), 1265, Some(6)), "Sun 9:05 PM");
-    {
-        let l = english();
-        assert_eq!(time(Some(&l), 545, Some(7)), "9:05 AM");
-        assert_eq!(time(Some(&l), 545, None), "9:05 AM");
-    }
+    // A weekday out of range, or none, writes the time alone.
+    assert_eq!(time(Some(&l), 545, Some(7)), "9:05 AM");
+    assert_eq!(time(Some(&l), 545, None), "9:05 AM");
 }
 
 #[test]
@@ -182,19 +180,21 @@ fn persian_writes_every_digit_through_the_table() {
 #[test]
 fn hour_tokens_at_their_edges() {
     let at = |pattern, m| time(Some(&with_pattern(pattern)), m, None);
-    for (m, h, hh, big_h, k, big_k) in [
-        (0, "12", "12", "0", "24", "0"),
-        (60, "1", "01", "1", "1", "1"),
-        (660, "11", "11", "11", "11", "11"),
-        (720, "12", "12", "12", "12", "0"),
-        (780, "1", "01", "13", "13", "1"),
-        (1439, "11", "11", "23", "23", "11"),
+    for (m, h, hh, big_h, k, kk, big_k, big_kk) in [
+        (0, "12", "12", "0", "24", "24", "0", "00"),
+        (60, "1", "01", "1", "1", "01", "1", "01"),
+        (660, "11", "11", "11", "11", "11", "11", "11"),
+        (720, "12", "12", "12", "12", "12", "0", "00"),
+        (780, "1", "01", "13", "13", "13", "1", "01"),
+        (1439, "11", "11", "23", "23", "23", "11", "11"),
     ] {
         assert_eq!(at("{h}", m), h);
         assert_eq!(at("{hh}", m), hh);
         assert_eq!(at("{H}", m), big_h);
         assert_eq!(at("{k}", m), k);
+        assert_eq!(at("{kk}", m), kk);
         assert_eq!(at("{K}", m), big_k);
+        assert_eq!(at("{KK}", m), big_kk);
     }
     assert_eq!(at("{HH}", 60), "01");
     assert_eq!(at("{K}", 0), "0");
@@ -224,14 +224,13 @@ fn a_time_writes_its_own_weekday_names_when_the_locale_has_them() {
 }
 
 #[test]
-fn without_a_locale_it_is_24_hours_ascii_and_english_weekdays() {
+fn without_a_locale_it_is_24_hours_ascii_english_weekdays_and_wraps_past_the_day() {
     assert_eq!(time(None, 0, None), "00:00");
     assert_eq!(time(None, 1265, Some(0)), "Mon 21:05");
     assert_eq!(time(None, 1265, Some(6)), "Sun 21:05");
     assert_eq!(time(None, 1439, None), "23:59");
-    {
-        assert_eq!(time(None, 1440 + 61, None), "01:01");
-    }
+    // A minute past the day wraps.
+    assert_eq!(time(None, 1440 + 61, None), "01:01");
 }
 
 #[test]
@@ -324,7 +323,7 @@ fn a_long_run_of_braces_is_copied_quickly() {
 }
 
 #[test]
-fn the_period_with_the_greatest_from_wins_in_any_order() {
+fn periods_apply_by_the_greatest_from_and_none_before_the_first() {
     let periods = [
         Period {
             from: 780,
@@ -352,16 +351,15 @@ fn the_period_with_the_greatest_from_wins_in_any_order() {
     assert_eq!(at(779), "b");
     assert_eq!(at(780), "c");
     assert_eq!(at(1439), "c");
-    {
-        let late = [Period {
-            from: 100,
-            label: "x",
-        }];
-        let mut l = with_pattern("[{p}]");
-        l.time.periods = Periods::from(&late[..]);
-        assert_eq!(time(Some(&l), 99, None), "[]");
-        assert_eq!(time(Some(&l), 100, None), "[x]");
-    }
+    // Before the first period there is none.
+    let late = [Period {
+        from: 100,
+        label: "x",
+    }];
+    let mut l = with_pattern("[{p}]");
+    l.time.periods = Periods::from(&late[..]);
+    assert_eq!(time(Some(&l), 99, None), "[]");
+    assert_eq!(time(Some(&l), 100, None), "[x]");
 }
 
 #[test]

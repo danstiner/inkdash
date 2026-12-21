@@ -78,7 +78,7 @@ fn a_logged_round_trips() {
 }
 
 #[test]
-fn the_records_are_walked_in_order() {
+fn the_records_are_walked_in_order_and_the_longest_walks() {
     let lines = [record(2, "boot"), record(4, ""), record(3, "wifi up")].concat();
     let records: Vec<_> = log(&lines).records().collect();
     assert_eq!(

@@ -215,7 +215,7 @@ fn an_unknown_field_is_ignored() {
 }
 
 #[test]
-fn an_unknown_widget_kind_is_a_placeholder_and_the_rest_still_reads() {
+fn an_unknown_or_negative_widget_kind_is_a_placeholder_and_the_rest_still_reads() {
     let bytes = state_with_slots(|e| {
         e.array(3).unwrap();
         e.array(2).unwrap().u8(0).unwrap();
@@ -266,7 +266,7 @@ fn an_unknown_widget_kind_is_a_placeholder_and_the_rest_still_reads() {
 }
 
 #[test]
-fn a_slot_id_over_255_is_skipped_and_the_rest_still_reads() {
+fn a_slot_id_that_is_not_a_u8_is_skipped_and_the_rest_still_reads() {
     let bytes = state_with_slots(|e| {
         e.array(4).unwrap();
         e.array(2).unwrap().u8(0).unwrap();
@@ -369,7 +369,7 @@ fn a_clock_with_a_bad_body_is_an_error() {
 }
 
 #[test]
-fn no_version_is_an_error() {
+fn a_message_without_a_whole_envelope_is_an_error() {
     assert!(decode::<ToDevice>(&envelope(CURRENT.major, 0, 1, |_| {})[..1]).is_err());
     let mut out = Vec::new();
     Encoder::new(&mut out).array(1).unwrap().u8(1).unwrap();

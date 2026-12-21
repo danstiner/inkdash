@@ -253,18 +253,16 @@ fn all_empty_days_are_an_empty_array() {
     pin(forecast(&[]), "80");
 }
 
-/// A set length over the cap is the error, whatever the days hold.
+/// A set length over the cap is the error, whatever the days hold; four days still decode.
 #[test]
-fn five_days_are_refused_before_a_bad_day_is_read() {
+fn more_than_four_days_are_refused_before_a_bad_day_is_read_and_four_decode() {
     let bytes = forecast_bytes(5, |e| (0..5).for_each(|_| put_day(e, Some(200))));
     let err = minicbor::decode::<Forecast>(&bytes).unwrap_err();
     assert!(err.to_string().contains("too many days"), "{err}");
-    {
-        let bytes = forecast_bytes(5, |e| (0..5).for_each(|_| put_day(e, None)));
-        assert!(minicbor::decode::<Forecast>(&bytes).is_err());
-        let bytes = forecast_bytes(4, |e| (0..4).for_each(|_| put_day(e, None)));
-        assert!(minicbor::decode::<Forecast>(&bytes).is_ok());
-    }
+    let bytes = forecast_bytes(5, |e| (0..5).for_each(|_| put_day(e, None)));
+    assert!(minicbor::decode::<Forecast>(&bytes).is_err());
+    let bytes = forecast_bytes(4, |e| (0..4).for_each(|_| put_day(e, None)));
+    assert!(minicbor::decode::<Forecast>(&bytes).is_ok());
 }
 
 /// With no set length, a fifth day is refused as one too many, whatever it holds.

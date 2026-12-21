@@ -141,18 +141,15 @@ fn largest_event() -> Event<'static> {
 }
 
 #[test]
-fn the_largest_event_is_54_bytes() {
+fn the_largest_events_are_54_and_50_bytes_and_fit_a_frame() {
     // The array, the kind, 5 for the start, 5 for the duration, the title and its 2-byte head.
-    assert_eq!(minicbor::to_vec(largest_event()).unwrap().len(), 54);
+    let event_bytes = minicbor::to_vec(largest_event()).unwrap().len();
+    assert_eq!(event_bytes, 54);
     let day = all_day(0xffff, 0xffff, TITLE_40);
     assert_eq!(minicbor::to_vec(day).unwrap().len(), 50);
-    {
-        // The largest event, the 4 bytes of the envelope and two 5-byte integers, an id and a time,
-        // fit a frame. That leaves room to send one event alone later.
-        let event_bytes = minicbor::to_vec(largest_event()).unwrap().len();
-        assert_eq!(event_bytes, 54);
-        assert!(4 + event_bytes + 5 + 5 <= FRAME_LIMIT);
-    }
+    // The largest event, the 4 bytes of the envelope and two 5-byte integers, an id and a time,
+    // fit a frame. That leaves room to send one event alone later.
+    assert!(4 + event_bytes + 5 + 5 <= FRAME_LIMIT);
 }
 
 /// The 80 events of the largest widget: each as large as an event goes, in order.
@@ -238,8 +235,13 @@ fn the_decoder_takes_each_pair_in_order_and_refuses_it_reversed() {
         let good = unordered(&[a, b]);
         let got = read(&good).unwrap();
         assert_eq!(got.events.iter().collect::<Vec<_>>(), [a, b]);
-        assert!(read(&unordered(&[b, a])).is_err(), "{b:?} then {a:?}");
-        assert!(read(&unordered(&[a, a])).is_err(), "{a:?} twice");
+        for (bad, what) in [([b, a], "then"), ([a, a], "twice")] {
+            let err = read(&unordered(&bad)).unwrap_err();
+            assert!(
+                err.to_string().contains("order"),
+                "{a:?} {b:?} {what}: {err}"
+            );
+        }
         // The encoder refuses what the decoder does.
         assert!(minicbor::to_vec(Widget::Calendar(calendar(&[b, a], &[0]))).is_err());
         assert!(minicbor::to_vec(Widget::Calendar(calendar(&[a, a], &[0]))).is_err());
