@@ -392,8 +392,8 @@ mod tests {
 
     #[test]
     fn the_end_comes_from_the_segments() {
-        // Every length mod 16 of the last segment, so the checksum byte lands on each column,
-        // the first of a row included.
+        // Every length mod 16 of the last segment, so the segments end on each column of a row
+        // and the padding before the checksum runs from none to 15 bytes.
         let rows: Vec<[usize; 1]> = (0..16).map(|n| [n]).collect();
         let cases = [&[][..], &[7], &[0, 33], &[4096, 1, 15, 16, 17]]
             .into_iter()
@@ -453,8 +453,12 @@ mod tests {
         assert_eq!(peek(&image("inkdash2", CHIP_ESP32S3)), Err(Error::Project));
         assert_eq!(peek(&image("inkdas", CHIP_ESP32S3)), Err(Error::Project));
 
-        // `verify` checks the header before the digest.
-        let sign = |image: Vec<u8>| signed_with(&image, 1);
+        // `verify` checks the header before the digest: the image digest is wrong here too, so
+        // the header's reason comes out only if the header is checked first.
+        let sign = |mut image: Vec<u8>| {
+            image[HEADER + SEGMENT_HEADER + DESC_LEN + 50] ^= 1;
+            signed_with(&image, 1)
+        };
         assert_eq!(
             verify(&sign(image("other", CHIP_ESP32S3))),
             Err(Error::Project)
@@ -483,7 +487,7 @@ mod tests {
             let bytes = signed_with(&good(), blocks);
             assert!(verify(&bytes).is_ok(), "{blocks} blocks");
         }
-        // 16 segments, the most there may be.
+        // Up to 16 segments, the most there may be.
         for more in [&[][..], &[5], &[1000, 3], &[1; 15]] {
             let bytes = signed_with(&image_with(PROJECT, CHIP_ESP32S3, more), 1);
             assert!(verify(&bytes).is_ok(), "{more:?}");
