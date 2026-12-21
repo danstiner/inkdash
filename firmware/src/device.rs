@@ -308,8 +308,10 @@ impl<'a> Device<'a> {
         Ok(())
     }
 
-    /// Loads the area out of `levels`, packed as a frame's over `source`.
+    /// Loads the area out of `levels`, packed as a frame's over `source`. Fails while the
+    /// controller is not up (`ensure_up`); the callers that stream first have checked already.
     pub fn load_run(&mut self, area: Rect, source: Rect, levels: &[u16]) -> anyhow::Result<()> {
+        self.ensure_up()?;
         let area = Area {
             x: area.x,
             y: area.y,
