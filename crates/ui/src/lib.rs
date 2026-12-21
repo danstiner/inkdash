@@ -1,3 +1,4 @@
+pub mod actions;
 pub mod calendar;
 pub mod calendar_widget;
 pub mod clock;

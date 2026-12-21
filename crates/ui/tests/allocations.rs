@@ -306,3 +306,31 @@ fn the_calendar_widget_keeps_every_state_without_allocating() {
     }
     assert_eq!(calls(), before);
 }
+
+#[test]
+fn a_tap_an_answer_and_a_tick_allocate_nothing() {
+    use protocol::{ActResult, Acted, Action};
+    use ui::actions::{Actions, Mark};
+
+    let now = UtcSeconds(1_800_000_000);
+    let mut actions = Actions::new();
+    let before = calls();
+    for round in 0..40u16 {
+        let action = Action::Pause { id: round % 3 };
+        let seq = actions.tap(action, Some(Mark(1)), now).unwrap();
+        actions.take_unsent().unwrap();
+        actions.expires_at().unwrap();
+        actions.marked(Mark(1));
+        if round % 2 == 0 {
+            actions
+                .acted(Acted {
+                    seq,
+                    result: ActResult::Done,
+                })
+                .unwrap();
+        } else {
+            actions.tick(UtcSeconds(now.0 + 60)).unwrap();
+        }
+    }
+    assert_eq!(calls(), before);
+}
