@@ -133,8 +133,8 @@ impl Hold {
     /// Takes a look: `empty` is whether the screen is to show (`battery::empty`), `view` the one
     /// on the app now, `seen` what the device has seen, and `at` the monotonic time of the look.
     ///
-    /// It does not enter while `seen.updating`: an update runs to its end, and the screen turns
-    /// the radio off. The first look after the update ends enters.
+    /// It does not enter while `seen.updating` or `seen.pulling`: an update runs to its end, and
+    /// the screen turns the radio off. The first look after the update ends enters.
     ///
     /// Entering writes the time of the look. While the screen shows, nothing changes it but its
     /// time: that is written once, at the first look that has a clock and a state, as of the
@@ -150,7 +150,7 @@ impl Hold {
         let Some(shown) = &mut self.shown else {
             // An update that has begun runs to its end, and the screen turns the radio off, so it
             // waits for the first look after the update ends.
-            if !empty || seen.updating {
+            if !empty || seen.updating || seen.pulling {
                 return Turn::Same;
             }
             let mut shown = Shown {
@@ -320,6 +320,30 @@ mod tests {
             Turn::Enter
         );
         assert!(hold.showing());
+    }
+
+    #[test]
+    fn it_does_not_enter_while_a_pull_is_in_flight_with_no_chunk_yet() {
+        let (mut hold, t) = (Hold::new(), Instant::now());
+        let home = dashboard::sample_state();
+        // The icon is not on yet: `updating` comes at the first chunk.
+        let pulling = Seen {
+            pulling: true,
+            ..seen(Some(&home), Some(NIGHT))
+        };
+        assert!(!pulling.updating);
+        for s in [0, 60] {
+            assert_eq!(
+                hold.look(true, View::Dashboard, &pulling, None, after(t, s)),
+                Turn::Same
+            );
+            assert!(!hold.showing());
+        }
+        let idle = seen(Some(&home), Some(NIGHT));
+        assert_eq!(
+            hold.look(true, View::Dashboard, &idle, None, after(t, 120)),
+            Turn::Enter
+        );
     }
 
     #[test]

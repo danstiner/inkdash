@@ -717,6 +717,7 @@ mod tests {
             now: Some(UtcMillis(minutes * 60_000)),
             offline: false,
             updating: false,
+            pulling: false,
             battery: None,
         }
     }

@@ -106,6 +106,7 @@ fn say_look(app: &ui::App, look: Look, kept: &mut Kept) {
         battery: look.battery,
         offline: look.offline,
         updating: look.updating,
+        pulling: false,
         ..Seen::default()
     };
     say(app, &seen, kept);

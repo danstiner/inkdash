@@ -51,6 +51,11 @@ pub trait Tray {
     /// A download has begun (`true`): the target took the offer. It ends (`false`) with any
     /// verdict but `Written`, which leaves it on for the restart that follows.
     fn updating(&mut self, on: bool);
+
+    /// A pull is in flight (`true`): from before it asks for the first chunk until it has
+    /// returned, with any verdict (`false`). Nothing shows it; it tells the rest of the device
+    /// that the pull runs to its end, which `updating` cannot before the first chunk.
+    fn pulling(&mut self, on: bool);
 }
 
 /// A device that takes no updates: a standing offer waits for ever.
@@ -477,6 +482,9 @@ pub fn offers(
     let started = Instant::now();
     let Parts { target, mut tray } = updates.parts();
     let mut shown = false;
+    if let Some(tray) = &mut tray {
+        tray.pulling(true);
+    }
     let pulled = pull(
         peer,
         &mut Announce {
@@ -498,6 +506,9 @@ pub fn offers(
             sink(Change::Heard, link);
         },
     );
+    if let Some(tray) = &mut tray {
+        tray.pulling(false);
+    }
     let written = matches!(pulled, Pulled::Ended(Verdict::Written));
     // After a write the icon stays until the restart.
     if shown

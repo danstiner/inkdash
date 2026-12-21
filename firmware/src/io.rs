@@ -60,6 +60,9 @@ struct Shared {
     offline: AtomicBool,
     /// Whether an update is being fetched or installed, which the tray says with an icon.
     updating: AtomicBool,
+    /// Whether the link has a pull in flight, from before its first chunk, which the empty-battery
+    /// screen waits out. Nothing shows it.
+    pulling: AtomicBool,
     stats: Stats,
 }
 
@@ -105,6 +108,14 @@ impl Waker {
         }
     }
 
+    /// Says whether a pull is in flight. The UI loop is woken when it ends, so a screen that
+    /// waited for it can enter.
+    pub fn set_pulling(&self, pulling: bool) {
+        if self.shared.pulling.swap(pulling, Ordering::AcqRel) && !pulling {
+            self.shared.reports.wake();
+        }
+    }
+
     /// Ends the mark with no wake and says whether it was on. The caller posts after it, so the
     /// UI takes both at once.
     pub fn clear_offline(&self) -> bool {
@@ -131,6 +142,7 @@ pub fn pair() -> (Io, Worker) {
         mail: Mailbox::new(Update::new()),
         offline: AtomicBool::new(false),
         updating: AtomicBool::new(false),
+        pulling: AtomicBool::new(false),
         stats: Stats::default(),
     });
     (
@@ -166,6 +178,11 @@ impl Io {
     /// Whether an update is under way, as the link thread last said.
     pub fn updating(&self) -> bool {
         self.shared.updating.load(Ordering::Acquire)
+    }
+
+    /// Whether a pull is in flight, as the link thread last said.
+    pub fn pulling(&self) -> bool {
+        self.shared.pulling.load(Ordering::Acquire)
     }
 
     /// Waits up to `timeout` for a report or the link's wake, which ends the wait with `None`.

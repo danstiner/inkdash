@@ -1,6 +1,8 @@
 use std::collections::VecDeque;
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -529,13 +531,22 @@ struct Store {
     /// The target asks for a restart instead of beginning.
     restarts: bool,
     refuse: Option<protocol::Reason>,
+    /// The tray's pull flag, and what it said at each `begin`.
+    in_flight: Arc<AtomicBool>,
+    in_flight_at_begin: Vec<bool>,
 }
 
 /// Every call of the tray, in order.
 #[derive(Default)]
-struct Icon(Vec<&'static str>);
+struct Icon(Vec<&'static str>, Arc<AtomicBool>, Vec<bool>);
 
 impl link::Tray for Icon {
+    /// The flag is kept for the target to read (`Rig::parts`), and every call is recorded in `.2`.
+    fn pulling(&mut self, on: bool) {
+        self.1.store(on, Ordering::SeqCst);
+        self.2.push(on);
+    }
+
     fn updating(&mut self, on: bool) {
         self.0.push(if on { "on" } else { "off" });
     }
@@ -551,6 +562,7 @@ impl Updates for Rig {
     }
 
     fn parts(&mut self) -> link::Parts<'_, Store> {
+        self.store.in_flight = self.tray.1.clone();
         link::Parts {
             target: &mut self.store,
             tray: Some(&mut self.tray),
@@ -569,6 +581,8 @@ impl Updates for Rig {
 impl link::Target for Store {
     fn begin(&mut self, offer: &Offer) -> Result<(), Begin> {
         self.began.push(*offer);
+        self.in_flight_at_begin
+            .push(self.in_flight.load(Ordering::SeqCst));
         self.got.clear();
         if self.restarts {
             return Err(Begin::Restart);
@@ -1057,4 +1071,49 @@ fn a_failed_download_clears_the_icon_and_does_not_restart() {
     );
     assert_eq!(rig.tray.0, ["on", "off"]);
     assert_eq!(rig.written, 0);
+}
+
+#[test]
+fn the_pull_is_in_flight_from_before_the_target_begins_until_the_pull_returns() {
+    let mut peer = Scripted::new(vec![9; 10]);
+    let mut rig = Rig::default();
+    let mut link = Link::new(4096);
+    hear(&mut link, offer(1, 10));
+    assert_eq!(
+        offers(&mut peer, &mut rig, &mut link, &mut |_, _| {}),
+        Ok(true)
+    );
+    assert_eq!(rig.store.in_flight_at_begin, [true]);
+    assert_eq!(rig.tray.2, [true, false]);
+}
+
+#[test]
+fn a_pull_that_fails_before_any_chunk_is_in_flight_while_it_runs_and_not_after() {
+    let mut peer = Scripted::new(vec![9; 10]);
+    peer.lose_at = Some(0);
+    let mut rig = Rig::default();
+    let mut link = Link::new(4096);
+    hear(&mut link, offer(1, 10));
+    assert_eq!(
+        offers(&mut peer, &mut rig, &mut link, &mut |_, _| {}),
+        Err(link::Lost)
+    );
+    assert_eq!(rig.tray.2, [true, false]);
+    assert!(!rig.tray.1.load(Ordering::SeqCst));
+}
+
+#[test]
+fn a_refused_offer_is_in_flight_while_it_is_asked_and_never_shows_the_icon() {
+    let mut peer = Scripted::new(vec![9; 10]);
+    let mut rig = Rig::default();
+    rig.store.refuse = Some(protocol::Reason::TooLarge);
+    let mut link = Link::new(4096);
+    hear(&mut link, offer(1, 10));
+    assert_eq!(
+        offers(&mut peer, &mut rig, &mut link, &mut |_, _| {}),
+        Ok(true)
+    );
+    assert_eq!(rig.store.in_flight_at_begin, [true]);
+    assert_eq!(rig.tray.2, [true, false]);
+    assert!(rig.tray.0.is_empty());
 }

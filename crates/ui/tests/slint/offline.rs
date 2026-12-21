@@ -256,11 +256,13 @@ fn say_look(app: &ui::App, home: &DashState<'_>, look: Look, kept: &mut Kept) {
         Some(minute) => Seen {
             offline: look.offline,
             updating: look.updating,
+            pulling: false,
             ..seen(home, minute)
         },
         None => Seen {
             offline: look.offline,
             updating: look.updating,
+            pulling: false,
             ..Seen::default()
         },
     };

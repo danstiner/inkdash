@@ -142,6 +142,7 @@ impl Live {
             now,
             offline,
             updating,
+            pulling: io.pulling(),
             battery,
         };
         let view = runner.next().get_view();
