@@ -20,11 +20,12 @@ use slint::{ComponentHandle, Image, Rgba8Pixel, SharedPixelBuffer};
 use zeno::{Cap, Fill, Join, Mask, Point, Scratch, Stroke, Verb};
 
 /// Every icon by name, in the order the gallery shows them.
-pub const ICONS: [(&str, &str); 25] = [
+pub const ICONS: [(&str, &str); 26] = [
     lucide::PLUS,
     lucide::MINUS,
     lucide::BULB,
     lucide::CHECK,
+    lucide::CIRCLE,
     ("chevron-up", "v1 24 24;s2 M4 17L12 7L20 17"),
     ("chevron-down", "v1 24 24;s2 M4 7L12 17L20 7"),
     // The up chevron with x and y swapped.
