@@ -14,7 +14,7 @@ use crate::logs::{Feed, Logs};
 use crate::pull::{Heard, Lost, Pace, Peer, Pulled, Target, pull};
 use crate::report::REPORT_BYTES;
 use crate::start::{Facts, may_start};
-use crate::{Change, Link};
+use crate::{Change, Link, Outbox};
 
 /// What the firmware gives a session for taking offered images.
 pub trait Updates {
@@ -370,6 +370,7 @@ fn run_session<S: Read + Write>(
     let mut sent = report;
     let mut last_heard = opened;
     let mut pinged: Option<Instant> = None;
+    let outbox = link.outbox().cloned();
     logs.begin();
     loop {
         let mut heard = false;
@@ -400,10 +401,16 @@ fn run_session<S: Read + Write>(
         {
             return closed("an outcome could not be sent");
         }
+        if let Some(outbox) = &outbox
+            && !outbox.serve(|frame| send_frame(&mut ws, frame))
+        {
+            return closed("an action could not be sent");
+        }
         match offers(
             &mut Socket {
                 ws: &mut ws,
                 heard: Bytes::new(),
+                outbox: outbox.as_ref(),
             },
             updates,
             link,
@@ -592,6 +599,8 @@ fn log_verdict(offer: &Offer, verdict: Verdict, took: Duration) {
 struct Socket<'a, S> {
     ws: &'a mut WebSocket<S>,
     heard: Bytes,
+    /// Written before each read, so an action leaves between an update's chunks.
+    outbox: Option<&'a Outbox>,
 }
 
 impl<S: Read + Write> Peer for Socket<'_, S> {
@@ -621,6 +630,11 @@ impl<S: Read + Write> Peer for Socket<'_, S> {
 
     /// One read, whatever `wait` says: the stream's own timeout bounds it.
     fn recv(&mut self, _wait: Duration) -> Result<Heard<'_>, Lost> {
+        if let Some(outbox) = self.outbox
+            && !outbox.serve(|frame| send_frame(self.ws, frame))
+        {
+            return Err(Lost);
+        }
         loop {
             let read = self.ws.read();
             // The read queued a pong for any ping.

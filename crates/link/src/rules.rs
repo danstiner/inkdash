@@ -1,8 +1,9 @@
 use std::time::{Duration, Instant};
 
-use crate::{NOTE_EVERY, Note, Streak, TimeBeacon};
+use crate::bulk::Bulk;
+use crate::{NOTE_EVERY, Note, Outbox, Streak, TimeBeacon};
 
-use protocol::{Build, Context, DashState, Logged, Offer, Read, ToDevice, decode};
+use protocol::{Acted, Build, Context, DashState, Logged, Offer, Read, ToDevice, decode};
 
 /// How long after a connection ends the add-on may stay unheard before it is `Lost`.
 pub const GRACE: Duration = Duration::from_secs(5 * 60);
@@ -44,6 +45,11 @@ pub enum Change {
     /// chunks and an offer that arrives mid-transfer. The rules never
     /// return it; the client calls the sink with it after the frame's own changes.
     Heard,
+    /// The add-on answered an `Act`. The UI ends that pending; the state it holds is the truth.
+    Acted(Acted),
+    /// A cookbook or a recipe arrived, sent in answer to an `Act`: `Link::bulk` is its frame,
+    /// held until the next one. It is read at this change.
+    Bulk,
 }
 
 /// The changes one event caused: at most three, held without allocating.
@@ -101,6 +107,10 @@ pub struct Link {
     conflict: Option<Offer>,
     /// The add-on's last acknowledgement of log lines, until `take_logged`.
     logged: Option<Logged>,
+    /// The last bulk message.
+    bulk: Bulk,
+    /// Where the UI's `Act`s wait for the session.
+    outbox: Option<Outbox>,
 }
 
 impl Link {
@@ -121,7 +131,32 @@ impl Link {
             held: None,
             conflict: None,
             logged: None,
+            bulk: Bulk::new(0),
+            outbox: None,
         }
+    }
+
+    /// Makes room for bulk messages of up to `capacity` bytes a frame; without it each is
+    /// refused.
+    pub fn with_bulk(mut self, capacity: usize) -> Link {
+        self.bulk = Bulk::new(capacity);
+        self
+    }
+
+    /// Has the session write what the UI puts in `outbox`.
+    pub fn with_outbox(mut self, outbox: Outbox) -> Link {
+        self.outbox = Some(outbox);
+        self
+    }
+
+    /// The outbox the session serves, if one was given.
+    pub fn outbox(&self) -> Option<&Outbox> {
+        self.outbox.as_ref()
+    }
+
+    /// The last bulk message's frame, to decode as a `ToDevice`; empty before the first.
+    pub fn bulk(&self) -> &[u8] {
+        self.bulk.bytes()
     }
 
     /// A frame arrived. Unreadable bytes and unknown types change nothing, and neither
@@ -176,9 +211,20 @@ impl Link {
                 self.logged = Some(logged);
                 return changes;
             }
-            // These answer a request this link does not make yet.
-            Ok(Read::Message(ToDevice::Cookbook(_) | ToDevice::Recipe(_) | ToDevice::Acted(_))) => {
-                log::debug!("dropped an answer no request wants");
+            Ok(Read::Message(ToDevice::Acted(acted))) => {
+                changes.push(Change::Acted(acted));
+                return changes;
+            }
+            Ok(Read::Message(ToDevice::Cookbook(_) | ToDevice::Recipe(_))) => {
+                if self.bulk.store(frame) {
+                    changes.push(Change::Bulk);
+                } else {
+                    log::warn!(
+                        "bulk frame of {} bytes is over the {} byte buffer; ignoring it",
+                        frame.len(),
+                        self.bulk.capacity()
+                    );
+                }
                 return changes;
             }
             // An offer changes nothing the dashboard shows; the session acts on it.
