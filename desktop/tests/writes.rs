@@ -28,6 +28,9 @@ fn names(dir: &Path) -> Vec<String> {
     names
 }
 
+/// The views whose tests assert on renders and keep no golden.
+const NO_GOLDEN: &[&str] = &["calendar-page.png"];
+
 #[test]
 fn all_writes_every_view_as_its_golden_shows_it() {
     let out = empty("all");
@@ -52,6 +55,10 @@ fn all_writes_every_view_as_its_golden_shows_it() {
         }
     }
     for file in expected {
+        // The views with no golden are checked by the render-and-assert tests of crates/ui.
+        if NO_GOLDEN.contains(&file.as_str()) {
+            continue;
+        }
         let written = read_png(&out.join(&file)).unwrap();
         if written != read_png(&goldens.join(&file)).unwrap() {
             // Kept where CI uploads the golden tests' mismatches, so a render that differs

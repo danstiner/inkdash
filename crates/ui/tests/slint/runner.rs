@@ -326,8 +326,8 @@ pub fn every_gallery_control_presses_and_taps_on_the_model() -> Result<(), Strin
             seen += 1;
         }
     }
-    // As many as tests/slint/looks.rs finds, less the pager's down.
-    eq(seen, 10)
+    // As many as tests/slint/looks.rs finds, less the pager's down, and the calendar page's Close.
+    eq(seen, 11)
 }
 
 pub fn a_tap_in_a_gutter_goes_to_the_nearer_control() -> Result<(), String> {

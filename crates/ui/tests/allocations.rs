@@ -306,3 +306,79 @@ fn the_calendar_widget_keeps_every_state_without_allocating() {
     }
     assert_eq!(calls(), before);
 }
+
+#[test]
+fn the_calendar_page_keeps_its_texts_and_looks_again_without_allocating() {
+    use ui::calendar_page::{self, Page};
+    use ui::calendar_screen::Shown;
+
+    let day = Date(20_808);
+    let at = |hour: i64| UtcSeconds(i64::from(day.0) * 86_400 + hour * 3600);
+    let timed = |hour, minutes| Event {
+        when: When::Timed {
+            start: at(hour),
+            duration_min: minutes,
+        },
+        tentative: false,
+        title: "A meeting",
+    };
+    let all_day = |n: i32, title| Event {
+        when: When::AllDay {
+            date: day.saturating_add(i64::from(n)),
+            days: 1,
+        },
+        tentative: n == 1,
+        title,
+    };
+    // Three all-day events on the first day make a count; the timed ones widen the hours.
+    let list = [
+        all_day(0, "One"),
+        all_day(0, "Three"),
+        all_day(0, "Two"),
+        all_day(1, "Ski trip?"),
+        timed(7, 60),
+        timed(9, 30),
+        timed(21, 60),
+    ];
+    let tz = TimeZone {
+        offset_s: 0,
+        next: None,
+    };
+    let mut calendar = Calendar {
+        date: day,
+        days: 3,
+        event_counts: [0; DAYS_MAX],
+        events: Events::from(&list[..]),
+    };
+    for i in 0..3 {
+        calendar.event_counts[i] = calendar.day_events(i, tz).count() as u16;
+    }
+    let locale = Locale::FALLBACK;
+    let look = |hour| -> Page<'_> {
+        calendar_page::view(
+            Some(&calendar),
+            Some(&locale),
+            None,
+            &tz,
+            at(hour),
+            1088,
+            44,
+        )
+        .unwrap()
+    };
+    let mut shown = Shown::new();
+
+    // A first look keeps its texts in the room made at start, so even it needs no more.
+    let page = look(10);
+    let before = calls();
+    assert!(shown.update(Some(&page), Some(&locale)));
+    assert_eq!(calls(), before);
+
+    // The same page, and the same texts a minute later: nothing is kept anew.
+    for hour in [10, 11] {
+        let page = look(hour);
+        let before = calls();
+        assert!(!shown.update(Some(&page), Some(&locale)));
+        assert_eq!(calls(), before);
+    }
+}
