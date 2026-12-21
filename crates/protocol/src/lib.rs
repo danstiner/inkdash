@@ -5,6 +5,8 @@
 
 mod build;
 pub mod calendar;
+/// Public as a module: its `Recipe` and `Entry` are the cook pages', not the dashboard's.
+pub mod cooking;
 mod locale;
 mod log;
 mod secret;
