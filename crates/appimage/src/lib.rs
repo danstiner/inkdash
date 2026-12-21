@@ -377,6 +377,9 @@ mod tests {
         };
         assert_eq!(peek(&bytes), Ok(info));
         assert_eq!(peek(&bytes[..PEEK]), Ok(info));
+        for len in 0..PEEK {
+            assert_eq!(peek(&bytes[..len]), Err(Error::Short), "{len}");
+        }
         assert_eq!(
             info.id
                 .iter()
@@ -389,7 +392,13 @@ mod tests {
 
     #[test]
     fn the_end_comes_from_the_segments() {
-        for more in [&[][..], &[7], &[0, 33], &[4096, 1, 15, 16, 17]] {
+        // Every length mod 16 of the last segment, so the checksum byte lands on each column,
+        // the first of a row included.
+        let rows: Vec<[usize; 1]> = (0..16).map(|n| [n]).collect();
+        let cases = [&[][..], &[7], &[0, 33], &[4096, 1, 15, 16, 17]]
+            .into_iter()
+            .chain(rows.iter().map(|n| &n[..]));
+        for more in cases {
             let bytes = image_with(PROJECT, CHIP_ESP32S3, more);
             assert_eq!(image_end(&bytes), Ok(bytes.len()), "{more:?}");
             // With a signature sector after it, or any other bytes, the end is the same.
@@ -411,13 +420,20 @@ mod tests {
     }
 
     #[test]
-    fn a_header_the_end_cannot_use_is_refused() {
+    fn a_header_that_is_not_ours_is_refused_for_its_reason() {
+        // `image_end` reads the same header fields and refuses them alike.
         let mut bytes = good();
         bytes[0] = 0;
+        assert_eq!(peek(&bytes), Err(Error::Magic));
         assert_eq!(image_end(&bytes), Err(Error::Magic));
+
+        assert_eq!(peek(&image(PROJECT, 5)), Err(Error::Chip(5)));
+
         let mut bytes = good();
         bytes[HASH_APPENDED] = 0;
+        assert_eq!(peek(&bytes), Err(Error::NoDigest));
         assert_eq!(image_end(&bytes), Err(Error::NoDigest));
+
         for count in [0, 17, 255] {
             let mut bytes = good();
             bytes[SEGMENTS] = count;
@@ -428,27 +444,6 @@ mod tests {
         let mut bytes = good();
         bytes[HEADER + 4..HEADER + 8].copy_from_slice(&u32::MAX.to_le_bytes());
         assert_eq!(image_end(&bytes), Err(Error::Short));
-    }
-
-    #[test]
-    fn a_cut_header_is_short() {
-        let bytes = good();
-        for len in 0..PEEK {
-            assert_eq!(peek(&bytes[..len]), Err(Error::Short), "{len}");
-        }
-    }
-
-    #[test]
-    fn a_header_that_is_not_ours_is_refused_for_its_reason() {
-        let mut bytes = good();
-        bytes[0] = 0;
-        assert_eq!(peek(&bytes), Err(Error::Magic));
-
-        assert_eq!(peek(&image(PROJECT, 5)), Err(Error::Chip(5)));
-
-        let mut bytes = good();
-        bytes[HASH_APPENDED] = 0;
-        assert_eq!(peek(&bytes), Err(Error::NoDigest));
 
         let mut bytes = good();
         bytes[DESC] ^= 1;
@@ -457,6 +452,14 @@ mod tests {
         assert_eq!(peek(&image("other", CHIP_ESP32S3)), Err(Error::Project));
         assert_eq!(peek(&image("inkdash2", CHIP_ESP32S3)), Err(Error::Project));
         assert_eq!(peek(&image("inkdas", CHIP_ESP32S3)), Err(Error::Project));
+
+        // `verify` checks the header before the digest.
+        let sign = |image: Vec<u8>| signed_with(&image, 1);
+        assert_eq!(
+            verify(&sign(image("other", CHIP_ESP32S3))),
+            Err(Error::Project)
+        );
+        assert_eq!(verify(&sign(image(PROJECT, 2))), Err(Error::Chip(2)));
     }
 
     #[test]
@@ -475,19 +478,17 @@ mod tests {
     }
 
     #[test]
-    fn a_signed_file_with_one_to_three_blocks_is_whole() {
+    fn a_signed_file_is_whole_with_one_to_three_blocks_or_no_padding() {
         for blocks in 1..=BLOCKS {
             let bytes = signed_with(&good(), blocks);
             assert!(verify(&bytes).is_ok(), "{blocks} blocks");
         }
-        for more in [&[][..], &[5], &[1000, 3]] {
+        // 16 segments, the most there may be.
+        for more in [&[][..], &[5], &[1000, 3], &[1; 15]] {
             let bytes = signed_with(&image_with(PROJECT, CHIP_ESP32S3, more), 1);
             assert!(verify(&bytes).is_ok(), "{more:?}");
         }
-    }
-
-    #[test]
-    fn an_image_that_fills_its_block_exactly_has_no_padding() {
+        // An image that fills its block exactly has no padding.
         // Grow the first segment's neighbour until the image ends on a 4 KiB boundary.
         let base = image_with(PROJECT, CHIP_ESP32S3, &[0]).len();
         let more = SECTOR - base % SECTOR;
@@ -600,6 +601,13 @@ mod tests {
             bad[i] ^= 1;
             assert!(verify(&bad).is_err(), "byte {i}");
         }
+        // A byte of the image's code, or of its own digest, is the image digest's to catch.
+        let end = good().len();
+        for i in [end - DIGEST - 20, end - 1] {
+            let mut bad = file.clone();
+            bad[i] ^= 1;
+            assert_eq!(verify(&bad), Err(Error::Digest), "byte {i}");
+        }
     }
 
     #[test]
@@ -608,16 +616,6 @@ mod tests {
         for len in 0..file.len() {
             assert!(verify(&file[..len]).is_err(), "{len} bytes");
         }
-    }
-
-    #[test]
-    fn verify_checks_the_header_before_the_digest() {
-        let sign = |image: Vec<u8>| signed_with(&image, 1);
-        assert_eq!(
-            verify(&sign(image("other", CHIP_ESP32S3))),
-            Err(Error::Project)
-        );
-        assert_eq!(verify(&sign(image(PROJECT, 2))), Err(Error::Chip(2)));
     }
 
     /// The block `espsecure sign_data --version 2` wrote for an image of 432 bytes (RSA-3072,
