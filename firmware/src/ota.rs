@@ -27,7 +27,7 @@ use link::{Facts, Fault, Handoff, Parts, Routed, SlotTarget, Spare, Tray};
 use protocol::{Held, SlotState as Reported};
 
 use crate::heap;
-use crate::io::Waker;
+use crate::io::Handle;
 
 /// The wait before the first reboot, the longest wait, and the time a pending app has to be
 /// confirmed. The `short-backoff` feature, for
@@ -251,10 +251,10 @@ pub fn pending() -> Result<bool, EspError> {
 }
 
 /// Confirms a pending slot on proof, and resets when the add-on stays out of reach, as
-/// `link::confirm::decide` says. Tells the UI through `waker` when `link::confirm::offline`
+/// `link::confirm::decide` says. Tells the UI through `handle` when `link::confirm::offline`
 /// changes. `networked`: the device has the settings to reach the add-on. A device without them
 /// has no use for the thread once the slot is confirmed.
-pub fn watch(networked: bool, waker: Waker) -> std::io::Result<()> {
+pub fn watch(networked: bool, handle: Handle) -> std::io::Result<()> {
     let mut pending = pending().unwrap_or_else(|e| {
         log::error!("reading the slot state: {e:?}");
         false
@@ -280,7 +280,7 @@ pub fn watch(networked: bool, waker: Waker) -> std::io::Result<()> {
                 };
                 let now = uptime();
                 let step = step();
-                waker.set_offline(offline(seen, now, step, OFFLINE_AFTER));
+                handle.set_offline(offline(seen, now, step, OFFLINE_AFTER));
                 match decide(seen, now, step, FIRST, MAX, CONFIRM_WITHIN) {
                     Decision::Wait => std::thread::sleep(POLL),
                     Decision::Confirm => {
@@ -383,12 +383,12 @@ pub fn fail(why: &str) {
 pub struct Updates {
     tray: UpdateIcon,
     /// For whether the device is plugged in.
-    waker: Waker,
+    handle: Handle,
     target: Routed<SlotTarget<EspSpare>, Handoff>,
 }
 
 impl Updates {
-    pub fn new(waker: Waker) -> Updates {
+    pub fn new(handle: Handle) -> Updates {
         let held = match crate::fonts::facts().0 {
             Held::Header { id, .. } => Some(id),
             _ => None,
@@ -403,8 +403,8 @@ impl Updates {
         // start: a loop of restarts is not an update.
         let barred = link::update_boot::barred(crate::rtc::barren(crate::rtc::reset()));
         Updates {
-            tray: UpdateIcon(waker.clone()),
-            waker,
+            tray: UpdateIcon(handle.clone()),
+            handle,
             target: Routed::new(
                 SlotTarget::new(
                     EspSpare { partition: None },
@@ -432,7 +432,7 @@ impl link::Updates for Updates {
         // what a rollback would return to.
         let pending = running().map_or(true, |r| r.state() == Reported::Pending);
         // An update starts only while a charger says input power is good.
-        let plugged_in = self.waker.plugged_in();
+        let plugged_in = self.handle.plugged_in();
         Facts {
             pending,
             plugged_in,
@@ -491,7 +491,7 @@ impl link::Updates for Updates {
 
 /// The tray shows the icon from the start of a download. After an image is written the icon
 /// stays until the restart's first draw.
-struct UpdateIcon(Waker);
+struct UpdateIcon(Handle);
 
 impl Tray for UpdateIcon {
     fn updating(&mut self, on: bool) {

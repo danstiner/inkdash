@@ -72,13 +72,14 @@ pub struct Io {
     shared: Arc<Shared>,
 }
 
-/// The link thread's end of the mailbox: a post wakes the UI loop, and so does a bare wake.
+/// A cloneable handle on the shared state, for the link and update threads: it wakes or posts to
+/// the UI loop, sets the offline and updating marks, and reads the battery.
 #[derive(Clone)]
-pub struct Waker {
+pub struct Handle {
     shared: Arc<Shared>,
 }
 
-impl Waker {
+impl Handle {
     /// Wakes the UI loop with nothing new to show: it runs, and takes what it finds.
     pub fn wake(&self) {
         self.shared.reports.wake();
@@ -92,7 +93,7 @@ impl Waker {
     }
 }
 
-impl Waker {
+impl Handle {
     /// The latest battery reading, or `None` before the first. Within a reading, the percent is
     /// `None` when the voltage could not be read, and the charger when it could not be read.
     pub fn battery(&self) -> Option<Battery> {
@@ -158,9 +159,9 @@ pub fn pair() -> (Io, Worker) {
 }
 
 impl Io {
-    /// A handle for the link thread.
-    pub fn waker(&self) -> Waker {
-        Waker {
+    /// A handle for the link and update threads.
+    pub fn handle(&self) -> Handle {
+        Handle {
             shared: self.shared.clone(),
         }
     }

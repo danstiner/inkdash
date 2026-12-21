@@ -53,7 +53,7 @@ pub fn run() -> anyhow::Result<()> {
     let _i2c = i2c;
     // The link thread posts to the UI's mailbox whatever the boot; nothing reads it here.
     let (io, _worker) = io::pair();
-    let waker = io.waker();
+    let handle = io.handle();
     let (up, rails_up) = sync_channel(1);
     ThreadSpawnConfiguration {
         pin_to_core: Some(Core::Core1),
@@ -84,7 +84,7 @@ pub fn run() -> anyhow::Result<()> {
     let began = Instant::now();
     let stored = settings::load()?;
     match (stored.wifi, stored.addon) {
-        (Some(wifi), Some(addon)) => net::start(modem, wifi, addon, waker, net::Mode::Update)?,
+        (Some(wifi), Some(addon)) => net::start(modem, wifi, addon, handle, net::Mode::Update)?,
         _ => {
             log::error!("update boot without the settings to reach the add-on; restarting");
             reset::restart()
