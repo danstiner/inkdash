@@ -375,14 +375,14 @@ async fn a_state_changed_by_a_write_arrives_before_its_done() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn a_panicking_handler_is_not_blamed_on_the_home() {
+async fn a_panicking_write_is_unconfirmed_not_blamed_on_the_home() {
     let actions = Actions::new(false).on(Kind::Pause, false, |_, _| {
         Box::pin(async { panic!("a bug") })
     });
     let mut ws = connect(actions).await;
     ask(&mut ws, 1, Action::Pause { id: 1 }).await;
     let (acted, _) = answer(&mut ws, Instant::now()).await;
-    assert_eq!(acted.result, ActResult::TimedOut);
+    assert_eq!(acted.result, ActResult::Unconfirmed, "it had started");
 }
 
 #[test]
@@ -493,4 +493,41 @@ async fn a_read_cut_off_part_way_sends_only_its_timed_out() {
     let mut ws = connect(actions).await;
     ask(&mut ws, 1, cookbook()).await;
     assert_eq!(frames(&mut ws, 1).await, ['a'], "no partial cookbook first");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_waiter_that_gives_up_leaves_the_next_behind_the_one_still_running() {
+    let ran = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let log = ran.clone();
+    let actions = Actions::new(false)
+        .on(Kind::Pause, false, |_, _| Box::pin(std::future::pending()))
+        .on(Kind::Resume, false, |_, _| {
+            Box::pin(async { ActResult::Done })
+        })
+        .on(Kind::Dismiss, false, move |_, _| {
+            let log = log.clone();
+            Box::pin(async move {
+                log.lock().unwrap().push(Instant::now());
+                ActResult::Done
+            })
+        });
+    let mut ws = connect(actions).await;
+    let start = Instant::now();
+    ask(&mut ws, 1, Action::Pause { id: 3 }).await;
+    ask(&mut ws, 2, Action::Resume { id: 3 }).await;
+    sleep(secs(9)).await;
+    ask(&mut ws, 3, Action::Dismiss { id: 3 }).await;
+    let mut got = Vec::new();
+    for _ in 0..3 {
+        let (acted, at) = answer(&mut ws, start).await;
+        got.push((acted.seq, acted.result, at));
+    }
+    assert_eq!(got[0].1, ActResult::Unconfirmed, "the first hung");
+    assert_eq!(got[2], (3, ActResult::Done, WRITE_WITHIN));
+    let ran = ran.lock().unwrap().clone();
+    assert_eq!(
+        ran.iter().map(|r| *r - start).collect::<Vec<_>>(),
+        [WRITE_WITHIN],
+        "the third began only once the first had ended"
+    );
 }
