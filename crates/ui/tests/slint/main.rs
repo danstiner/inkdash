@@ -660,8 +660,8 @@ fn main() {
                 battery::the_mark_is_hidden_when_the_battery_is_unknown,
             ),
             Case::new(
-                "the_bolt_shows_only_while_charging",
-                battery::the_bolt_shows_only_while_charging,
+                "the_bolt_shows_whenever_plugged_in",
+                battery::the_bolt_shows_whenever_plugged_in,
             ),
             Case::new(
                 "the_properties_are_not_set_again_when_nothing_visible_changed",

@@ -109,7 +109,7 @@ macro_rules! battery {
 }
 
 /// The battery mark's icons, which the tray draws at their view box's size and the gallery does
-/// not show: the body with its nub and `n` of its four segments lit, then the charging bolt in
+/// not show: the body with its nub and `n` of its four segments lit, then the plugged-in bolt in
 /// its own box. The outline is a stroke as wide as the caller says, 2 px at the tray's size.
 pub const MARKS: [(&str, &str); 6] = [
     ("battery-0", battery!()),
