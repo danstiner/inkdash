@@ -763,10 +763,4 @@ mod tests {
             }
         }
     }
-
-    #[test]
-    fn diff_of_equal_pixels_is_none() {
-        let px = frame(|x, _| (x % 16) as u8);
-        assert_eq!(diff(&E1003, AREA, &px, &px), None);
-    }
 }

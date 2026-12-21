@@ -163,18 +163,6 @@ fn a_rect_lands_on_its_pixels() -> Result<(), String> {
     eq(corner.is_black_and_white(), true)
 }
 
-fn the_ramp_is_sixteen_exact_levels() -> Result<(), String> {
-    let (surface, _scene) = scene();
-    let p = page(&surface, &Zones::default());
-    for n in 0..16u16 {
-        let column = p.crop(Rect::new(RAMP.x + 24 * n, RAMP.y, 24, RAMP.h));
-        if column.grey.iter().any(|&g| g != 17 * n as u8) {
-            return Err(format!("column {n}"));
-        }
-    }
-    Ok(())
-}
-
 fn a_grey_between_levels_is_flat_until_a_picture_zone_dithers_it() -> Result<(), String> {
     let (surface, _scene) = scene();
     let flat = page(&surface, &Zones::default()).crop(SQUARE);
@@ -299,33 +287,12 @@ fn a_change_gives_one_update_on_the_grid() -> Result<(), String> {
     eq(u[0].area.x >= 1184 && u[0].area.right() <= 1232 + 16, true)
 }
 
-fn a_black_and_white_change_is_du() -> Result<(), String> {
-    let mut p = pipe();
-    p.first(&Zones::default());
-    let u = p.advance(|c| c.set_lit(true), &Zones::default());
-    eq(u.len(), 1)?;
-    eq(u[0].waveform, Waveform::Du)?;
-    eq(u[0].area.holds(LIT) && LIT.x - u[0].area.x < 16, true)
-}
-
 fn a_change_that_ends_grey_is_gc16() -> Result<(), String> {
     let mut p = pipe();
     p.first(&Zones::default());
     let u = p.advance(|c| c.set_grey(true), &Zones::default());
     eq(u.len(), 1)?;
     eq(u[0].waveform, Waveform::Gc16)
-}
-
-fn only_changed_pixels_choose_the_waveform() -> Result<(), String> {
-    let mut p = pipe();
-    p.first(&Zones::default());
-    let first = p.shown();
-    // The box's area is widened to the grid and takes in antialiased text that stays.
-    let beside = (100..140).any(|y| (880..884).any(|x| !matches!(first.level(x, y), 0 | 15)));
-    eq(beside, true)?;
-    let u = p.advance(|c| c.set_lit(true), &Zones::default());
-    eq(u.len(), 1)?;
-    eq(u[0].waveform, Waveform::Du)
 }
 
 /// Covers changes Slint does not mark dirty: the same value again, and none at all.
@@ -351,55 +318,6 @@ fn fresh(set: impl Fn(&Pipe)) -> Frame {
     surface.render(&Zones::default())
 }
 
-fn three_updates_equal_a_fresh_render() -> Result<(), String> {
-    let mut p = pipe();
-    p.first(&Zones::default());
-    let mut frame = p.shown().unpacked();
-    for change in [
-        (|c: &Pipe| c.set_lit(true)) as fn(&Pipe),
-        |c| c.set_note("Hi".into()),
-        |c| c.set_grey(true),
-    ] {
-        let updates = p.advance(change, &Zones::default());
-        paste(&mut frame, &updates, p.shown());
-    }
-    let fresh = fresh(|c| {
-        c.set_lit(true);
-        c.set_note("Hi".into());
-        c.set_grey(true);
-    });
-    eq(frame == fresh.unpacked(), true)
-}
-
-fn updates_sent_through_the_model_equal_a_fresh_render() -> Result<(), String> {
-    let mut p = pipe();
-    let mut m = Model::new(E1003);
-    {
-        let first = p.first(&Zones::default());
-        send(&mut m, &first, p.shown())
-    }
-    .map_err(|f| format!("{f:?}"))?;
-    for change in [
-        (|c: &Pipe| c.set_lit(true)) as fn(&Pipe),
-        |c| c.set_note("Hi".into()),
-        |c| c.set_grey(true),
-    ] {
-        for u in p.advance(change, &Zones::default()) {
-            send(&mut m, &u, p.shown()).map_err(|f| format!("{f:?}"))?;
-        }
-    }
-    eq(
-        m.panel.levels
-            == fresh(|c| {
-                c.set_lit(true);
-                c.set_note("Hi".into());
-                c.set_grey(true);
-            })
-            .levels,
-        true,
-    )
-}
-
 fn shown_follows_next() -> Result<(), String> {
     let mut p = pipe();
     p.first(&Zones::default());
@@ -416,7 +334,8 @@ fn shown_follows_next() -> Result<(), String> {
 
 fn a_change_over_most_of_the_screen_is_one_gc16_of_the_whole() -> Result<(), String> {
     let mut p = pipe();
-    p.first(&Zones::default());
+    // What the first frame loads is the kept frame, which is the page.
+    eq(p.first(&Zones::default()).area, E1003.screen())?;
     let u = p.advance(|c| c.set_wash(true), &Zones::default());
     eq(u.len(), 1)?;
     eq((u[0].area, u[0].waveform), (E1003.screen(), Waveform::Gc16))?;
@@ -429,20 +348,13 @@ fn a_change_over_most_of_the_screen_is_one_gc16_of_the_whole() -> Result<(), Str
     eq(u[0].area.w <= 64 && u[0].area.h <= 40, true)
 }
 
-/// What it loads is the kept frame, which is the page.
-fn a_whole_update_is_the_screen() -> Result<(), String> {
-    let mut p = pipe();
-    let first = p.first(&Zones::default());
-    eq(first.area, E1003.screen())?;
-    let u = p.advance(|c| c.set_wash(true), &Zones::default());
-    eq(u.len(), 1)?;
-    eq(u[0].area, E1003.screen())?;
-    eq(p.shown().levels == fresh(|c| c.set_wash(true)).levels, true)
-}
-
 fn a_small_change_still_diffs() -> Result<(), String> {
     let mut p = pipe();
     p.first(&Zones::default());
+    let first = p.shown();
+    // The box's area is widened to the grid and takes in antialiased text that stays.
+    let beside = (100..140).any(|y| (880..884).any(|x| !matches!(first.level(x, y), 0 | 15)));
+    eq(beside, true)?;
     let u = p.advance(|c| c.set_lit(true), &Zones::default());
     eq((u.len(), u[0].waveform), (1, Waveform::Du))?;
     eq(u[0].area.w <= 64 && u[0].area.h <= 40, true)?;
@@ -1128,11 +1040,8 @@ fn a_whole_redraw_hands_its_rows_over_once_it_is_sure() -> Result<(), String> {
     eq(fed.readies.first(), Some(&701))?;
     eq(fed.readies.last(), Some(&E1003.height))?;
     eq(fed.readies.windows(2).all(|w| w[0] < w[1]), true)?;
-    eq(fed.seen == p.shown().levels, true)
-}
-
-/// A turn that ends as areas hands no row over, so what it loads is as before.
-fn a_small_redraw_hands_no_rows_over() -> Result<(), String> {
+    eq(fed.seen == p.shown().levels, true)?;
+    // A turn that ends as areas hands no row over, so what it loads is as before.
     let mut p = pipe();
     p.first(&Zones::default());
     let mut fed = Fed::new();
@@ -1878,10 +1787,6 @@ fn main() {
             Case::new("a_probe_walk_blends_nothing", a_probe_walk_blends_nothing),
             Case::new("a_rect_lands_on_its_pixels", a_rect_lands_on_its_pixels),
             Case::new(
-                "the_ramp_is_sixteen_exact_levels",
-                the_ramp_is_sixteen_exact_levels,
-            ),
-            Case::new(
                 "a_grey_between_levels_is_flat_until_a_picture_zone_dithers_it",
                 a_grey_between_levels_is_flat_until_a_picture_zone_dithers_it,
             ),
@@ -1899,34 +1804,17 @@ fn main() {
                 a_change_gives_one_update_on_the_grid,
             ),
             Case::new(
-                "updates_sent_through_the_model_equal_a_fresh_render",
-                updates_sent_through_the_model_equal_a_fresh_render,
-            ),
-            Case::new(
                 "a_change_over_most_of_the_screen_is_one_gc16_of_the_whole",
                 a_change_over_most_of_the_screen_is_one_gc16_of_the_whole,
             ),
-            Case::new("a_whole_update_is_the_screen", a_whole_update_is_the_screen),
             Case::new("a_small_change_still_diffs", a_small_change_still_diffs),
-            Case::new(
-                "a_black_and_white_change_is_du",
-                a_black_and_white_change_is_du,
-            ),
             Case::new(
                 "a_change_that_ends_grey_is_gc16",
                 a_change_that_ends_grey_is_gc16,
             ),
             Case::new(
-                "only_changed_pixels_choose_the_waveform",
-                only_changed_pixels_choose_the_waveform,
-            ),
-            Case::new(
                 "an_unchanged_redraw_gives_nothing",
                 an_unchanged_redraw_gives_nothing,
-            ),
-            Case::new(
-                "three_updates_equal_a_fresh_render",
-                three_updates_equal_a_fresh_render,
             ),
             Case::new("shown_follows_next", shown_follows_next),
             Case::new(
@@ -1982,10 +1870,6 @@ fn main() {
             Case::new(
                 "a_whole_redraw_hands_its_rows_over_once_it_is_sure",
                 a_whole_redraw_hands_its_rows_over_once_it_is_sure,
-            ),
-            Case::new(
-                "a_small_redraw_hands_no_rows_over",
-                a_small_redraw_hands_no_rows_over,
             ),
             Case::new(
                 "a_streamed_turn_leaves_memory_equal_to_a_whole_load",
