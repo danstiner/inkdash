@@ -1107,15 +1107,15 @@ fn an_act_goes_out_on_the_next_pass_and_never_twice() {
     let outbox = Outbox::new();
     let handle = acting(port, outbox.clone(), 0, Rig::default());
     let (mut ws, _) = accept(&listener);
-    outbox.put(act(1)).unwrap();
+    outbox.put(act(1), Instant::now() + LONG).unwrap();
     assert!(is_act(next(&mut ws, LONG), 1));
     // Passes go by (reads of 20 ms), and nothing more is written.
     assert!(next(&mut ws, SHORT).is_none());
     assert!(outbox.is_empty());
     // Too late to take back: it is on the wire.
     assert!(!outbox.cancel(1));
-    outbox.put(act(2)).unwrap();
-    outbox.put(act(3)).unwrap();
+    outbox.put(act(2), Instant::now() + LONG).unwrap();
+    outbox.put(act(3), Instant::now() + LONG).unwrap();
     assert!(is_act(next(&mut ws, LONG), 2));
     assert!(is_act(next(&mut ws, LONG), 3));
     assert!(next(&mut ws, SHORT).is_none());
@@ -1129,8 +1129,8 @@ fn an_act_whose_pending_ended_before_the_session_took_it_is_never_written() {
     let outbox = Outbox::new();
     // The session cannot take anything before the handshake, which waits for `accept`.
     let handle = acting(port, outbox.clone(), 0, Rig::default());
-    outbox.put(act(1)).unwrap();
-    outbox.put(act(2)).unwrap();
+    outbox.put(act(1), Instant::now() + LONG).unwrap();
+    outbox.put(act(2), Instant::now() + LONG).unwrap();
     assert!(outbox.cancel(1));
     let (mut ws, _) = accept(&listener);
     assert!(is_act(next(&mut ws, LONG), 2));
@@ -1148,7 +1148,7 @@ fn an_act_waits_in_the_outbox_across_a_dropped_connection_and_goes_once() {
     ws.close(None).ok();
     drop(ws);
     first.join().unwrap();
-    outbox.put(act(1)).unwrap();
+    outbox.put(act(1), Instant::now() + LONG).unwrap();
     // The next connection writes it, once.
     let second = acting(port, outbox.clone(), 0, Rig::default());
     let (mut ws, _) = accept(&listener);
@@ -1171,7 +1171,7 @@ fn an_act_goes_out_between_an_updates_chunks_and_never_twice() {
         assert!(matches!(next(&mut ws, LONG), Some(FromDevice::Want(w)) if w.index == index));
         if index == 1 {
             // The pull is waiting for this chunk: the act leaves before it arrives.
-            outbox.put(act(7)).unwrap();
+            outbox.put(act(7), Instant::now() + LONG).unwrap();
             assert!(is_act(next(&mut ws, LONG), 7));
         }
         let at = (index * CHUNK) as usize;
@@ -1241,6 +1241,7 @@ fn an_answer_and_bulk_messages_reach_the_sink_and_the_link_holds_the_last_bulk()
     let (_, link, changes) = handle.join().unwrap();
     let wanted = [
         Change::Connected,
+        Change::Status(Status::Online),
         Change::Bulk,
         Change::Heard,
         Change::Bulk,
@@ -1254,7 +1255,7 @@ fn an_answer_and_bulk_messages_reach_the_sink_and_the_link_holds_the_last_bulk()
 }
 
 #[test]
-fn a_bulk_message_over_the_buffer_is_refused_and_the_last_one_stays() {
+fn a_bulk_message_over_the_buffer_is_said_refused_and_the_held_one_is_emptied() {
     let (listener, port) = listener();
     let (mut small, mut big) = (cookbook(), recipe());
     if small.len() > big.len() {
@@ -1272,7 +1273,8 @@ fn a_bulk_message_over_the_buffer_is_refused_and_the_last_one_stays() {
         1,
         "{changes:?}"
     );
-    assert_eq!(link.bulk(), small);
+    assert!(changes.contains(&Change::BulkRefused), "{changes:?}");
+    assert!(link.bulk().is_empty());
 }
 
 #[test]

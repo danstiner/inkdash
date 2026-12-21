@@ -357,7 +357,7 @@ fn hold(settings: &Settings, states: &Sender<Vec<u8>>, reach: &Reach) -> ! {
             }
         }
         Change::Status(status) => log::info!("link {status:?}"),
-        Change::Time | Change::Heard | Change::Acted(_) | Change::Bulk => {}
+        Change::Time | Change::Heard | Change::Acted(_) | Change::Bulk | Change::BulkRefused => {}
     };
     link::run(
         settings,

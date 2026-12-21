@@ -338,6 +338,8 @@ fn hold(settings: &Settings, up_now: &AtomicBool, waker: &Waker, updates: impl l
                 return;
             }
             Change::Time | Change::Heard => return,
+            // The cooking pages take these in a later change.
+            Change::Acted(_) | Change::Bulk | Change::BulkRefused => return,
             Change::Status(_) | Change::State => {}
         }
         log::info!("link {change:?}");

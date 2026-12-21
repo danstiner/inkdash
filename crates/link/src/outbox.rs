@@ -4,9 +4,11 @@
 //! The UI puts an `Act` in; the session takes entries out and writes them on every pass and
 //! between an update's chunks. An entry leaves the outbox when the session takes it, so an `Act`
 //! is written once or not at all. The UI takes back one whose pending ended under the same lock,
-//! so a late one is never written.
+//! so a late one is never written. An entry also carries the time its action expires, and one
+//! past it is dropped instead of written: the link may be down for hours.
 
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::Instant;
 
 use protocol::{Act, FRAME_TARGET, FromDevice, encode_into};
 
@@ -39,6 +41,7 @@ struct Entries {
 struct Entry {
     seq: u16,
     put: u64,
+    expires: Instant,
     len: usize,
     bytes: [u8; FRAME_TARGET],
 }
@@ -51,8 +54,11 @@ impl Outbox {
         outbox
     }
 
-    /// Encodes `act` into a free place. Nothing is allocated.
-    pub fn put(&self, act: Act) -> Result<(), Refused> {
+    /// Encodes `act` into a free place. Nothing is allocated. `expires` is when its pending
+    /// ends: `serve` never writes it after. The caller owns the uniqueness of `seq` from the `put`
+    /// until the `Acted` for it arrives or the pending ends; only a `seq` that still waits here
+    /// is refused.
+    pub fn put(&self, act: Act, expires: Instant) -> Result<(), Refused> {
         let mut entries = self.lock();
         if entries.waiting(act.seq) {
             return Err(Refused::Waiting);
@@ -68,6 +74,7 @@ impl Outbox {
         *slot = Some(Entry {
             seq: act.seq,
             put: puts,
+            expires,
             len,
             bytes,
         });
@@ -102,12 +109,13 @@ impl Outbox {
     }
 
     /// Hands every waiting `Act`, oldest first, to `send` as an encoded frame, and removes each
-    /// before `send` is called, so none is ever offered twice. The lock is not held while `send`
+    /// before `send` is called, so none is ever offered twice. One that expired by `now` is
+    /// removed and not handed over. The lock is not held while `send`
     /// runs. Stops at the first `send` that answers `false` (the link is lost) and answers
     /// `false`; the entries not yet taken stay.
-    pub fn serve(&self, mut send: impl FnMut(&[u8]) -> bool) -> bool {
+    pub fn serve(&self, now: Instant, mut send: impl FnMut(&[u8]) -> bool) -> bool {
         let mut frame = [0; FRAME_TARGET];
-        while let Some(len) = self.take(&mut frame) {
+        while let Some(len) = self.take(now, &mut frame) {
             if !send(&frame[..len]) {
                 return false;
             }
@@ -115,8 +123,13 @@ impl Outbox {
         true
     }
 
-    fn take(&self, frame: &mut [u8; FRAME_TARGET]) -> Option<usize> {
+    fn take(&self, now: Instant, frame: &mut [u8; FRAME_TARGET]) -> Option<usize> {
         let mut entries = self.lock();
+        for slot in &mut entries.slots {
+            if slot.as_ref().is_some_and(|e| e.expires <= now) {
+                *slot = None;
+            }
+        }
         let slot = entries
             .slots
             .iter_mut()
@@ -157,9 +170,13 @@ mod tests {
         }
     }
 
+    fn later() -> Instant {
+        Instant::now() + std::time::Duration::from_secs(60)
+    }
+
     fn served(outbox: &Outbox) -> Vec<u16> {
         let mut seqs = Vec::new();
-        assert!(outbox.serve(|frame| {
+        assert!(outbox.serve(Instant::now(), |frame| {
             let Ok(Read::Message(FromDevice::Act(act))) = decode::<FromDevice>(frame) else {
                 panic!("not an act: {frame:?}");
             };
@@ -173,7 +190,7 @@ mod tests {
     fn acts_are_served_oldest_first_and_once() {
         let outbox = Outbox::new();
         for seq in [5, 3, 9] {
-            outbox.put(act(seq)).unwrap();
+            outbox.put(act(seq), later()).unwrap();
         }
         assert_eq!(served(&outbox), [5, 3, 9]);
         assert!(outbox.is_empty());
@@ -184,10 +201,10 @@ mod tests {
     fn a_ninth_a_repeat_and_an_unsendable_act_are_refused_exactly() {
         let outbox = Outbox::new();
         for seq in 0..8 {
-            outbox.put(act(seq)).unwrap();
+            outbox.put(act(seq), later()).unwrap();
         }
-        assert_eq!(outbox.put(act(8)), Err(Refused::Full));
-        assert_eq!(outbox.put(act(3)), Err(Refused::Waiting));
+        assert_eq!(outbox.put(act(8), later()), Err(Refused::Full));
+        assert_eq!(outbox.put(act(3), later()), Err(Refused::Waiting));
         outbox.cancel(0);
         let timer = |seconds| Act {
             seq: 20,
@@ -197,16 +214,16 @@ mod tests {
                 seconds,
             },
         };
-        assert_eq!(outbox.put(timer(5)), Err(Refused::Invalid));
+        assert_eq!(outbox.put(timer(5), later()), Err(Refused::Invalid));
         assert_eq!(outbox.len(), 7);
-        outbox.put(timer(300)).unwrap();
+        outbox.put(timer(300), later()).unwrap();
     }
 
     #[test]
     fn a_cancelled_act_is_never_served_and_a_taken_one_cannot_be_cancelled() {
         let outbox = Outbox::new();
-        outbox.put(act(1)).unwrap();
-        outbox.put(act(2)).unwrap();
+        outbox.put(act(1), later()).unwrap();
+        outbox.put(act(2), later()).unwrap();
         assert!(outbox.cancel(1));
         assert!(!outbox.cancel(1));
         assert_eq!(served(&outbox), [2]);
@@ -217,10 +234,10 @@ mod tests {
     fn a_lost_link_keeps_what_was_not_taken_and_drops_what_was() {
         let outbox = Outbox::new();
         for seq in 1..=3 {
-            outbox.put(act(seq)).unwrap();
+            outbox.put(act(seq), later()).unwrap();
         }
         let mut offered = 0;
-        assert!(!outbox.serve(|_| {
+        assert!(!outbox.serve(Instant::now(), |_| {
             offered += 1;
             false
         }));
@@ -233,9 +250,31 @@ mod tests {
         let outbox = Outbox::new();
         for round in 0..3 {
             for seq in 0..8 {
-                outbox.put(act(round * 8 + seq)).unwrap();
+                outbox.put(act(round * 8 + seq), later()).unwrap();
             }
             assert_eq!(served(&outbox).len(), 8);
         }
+    }
+
+    #[test]
+    fn an_expired_act_is_dropped_not_written_and_a_live_one_goes() {
+        let outbox = Outbox::new();
+        let now = Instant::now();
+        let second = std::time::Duration::from_secs(1);
+        outbox.put(act(1), now + second).unwrap();
+        outbox.put(act(2), now + 3 * second).unwrap();
+        let mut seqs = Vec::new();
+        assert!(outbox.serve(now + 2 * second, |frame| {
+            let Ok(Read::Message(FromDevice::Act(a))) = decode::<FromDevice>(frame) else {
+                panic!("not an act");
+            };
+            seqs.push(a.seq);
+            true
+        }));
+        assert_eq!(seqs, [2]);
+        assert!(outbox.is_empty());
+        // At its time exactly it has expired too.
+        outbox.put(act(3), now).unwrap();
+        assert!(outbox.serve(now, |_| panic!("an expired act was written")));
     }
 }

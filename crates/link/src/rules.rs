@@ -50,6 +50,9 @@ pub enum Change {
     /// A cookbook or a recipe arrived, sent in answer to an `Act`: `Link::bulk` is its frame,
     /// held until the next one. It is read at this change.
     Bulk,
+    /// A bulk message arrived that the buffer cannot hold: `Link::bulk` is now empty, so the UI
+    /// never reads an earlier message as the answer.
+    BulkRefused,
 }
 
 /// The changes one event caused: at most three, held without allocating.
@@ -94,6 +97,7 @@ pub struct Link {
     handshakes: Streak,
     unreadable: Streak,
     unknown: Streak,
+    refused_bulk: Streak,
     /// The last context heard, and when.
     context: Option<(Context, Instant)>,
     failures: u32,
@@ -124,6 +128,7 @@ impl Link {
             handshakes: Streak::new(NOTE_EVERY),
             unreadable: Streak::new(NOTE_EVERY),
             unknown: Streak::new(NOTE_EVERY),
+            refused_bulk: Streak::new(NOTE_EVERY),
             context: None,
             failures: 0,
             closed_at: None,
@@ -211,19 +216,31 @@ impl Link {
                 self.logged = Some(logged);
                 return changes;
             }
+            // An answer is the add-on speaking: contact, but no time.
             Ok(Read::Message(ToDevice::Acted(acted))) => {
+                self.go_online(&mut changes);
                 changes.push(Change::Acted(acted));
                 return changes;
             }
             Ok(Read::Message(ToDevice::Cookbook(_) | ToDevice::Recipe(_))) => {
+                self.go_online(&mut changes);
                 if self.bulk.store(frame) {
+                    if let Some(n) = self.refused_bulk.recovered() {
+                        log::info!("bulk messages fit again, after {n} refused");
+                    }
                     changes.push(Change::Bulk);
                 } else {
-                    log::warn!(
-                        "bulk frame of {} bytes is over the {} byte buffer; ignoring it",
-                        frame.len(),
-                        self.bulk.capacity()
-                    );
+                    self.bulk.clear();
+                    match self.refused_bulk.failed(now) {
+                        Some(Note::First) => log::warn!(
+                            "bulk frame of {} bytes is over the {} byte buffer; refusing it",
+                            frame.len(),
+                            self.bulk.capacity()
+                        ),
+                        Some(still) => log::warn!("still refusing bulk frames, {still}"),
+                        None => {}
+                    }
+                    changes.push(Change::BulkRefused);
                 }
                 return changes;
             }
@@ -856,5 +873,52 @@ mod tests {
         link.heard(&offer(2), Instant::now());
         link.refused(Instant::now());
         assert!(link.take_conflict().is_none());
+    }
+
+    #[test]
+    fn answers_and_bulk_messages_alone_keep_the_status_online_and_say_no_time() {
+        let t = Instant::now();
+        let acted = protocol::Acted {
+            seq: 1,
+            result: protocol::ActResult::Done,
+        };
+        let frame = protocol::encode(&ToDevice::Acted(acted));
+        let mut link = Link::new(64).with_bulk(0);
+        let changes = link.heard(&frame, t);
+        assert_eq!(
+            changes.iter().collect::<Vec<_>>(),
+            [Change::Status(Status::Online), Change::Acted(acted)]
+        );
+        link.closed(t);
+        assert!(link.tick(t + GRACE).contains(Change::Status(Status::Lost)));
+        let again = link.heard(&frame, t + GRACE + s(1));
+        assert!(again.contains(Change::Status(Status::Online)));
+        assert!(!again.contains(Change::Time));
+    }
+
+    #[test]
+    fn a_refused_bulk_message_empties_the_held_one_and_is_said() {
+        let t = Instant::now();
+        let soup = protocol::encode(&ToDevice::Recipe(protocol::cooking::Recipe {
+            id: protocol::cooking::RecipeId([4; 16]),
+            rev: 3,
+            name: "Soup",
+            meta: "",
+            photo: None,
+            ingredients: [].as_slice().into(),
+            steps: [].as_slice().into(),
+            more: 0,
+        }));
+        let mut link = Link::new(64).with_bulk(soup.len());
+        assert!(link.heard(&soup, t).contains(Change::Bulk));
+        assert_eq!(link.bulk(), soup);
+        let mut long = soup.clone();
+        long.push(0);
+        let refused = link.heard(&long, t);
+        assert!(refused.contains(Change::BulkRefused));
+        assert!(!refused.contains(Change::Bulk));
+        assert!(link.bulk().is_empty());
+        // Room again: the next one is held.
+        assert!(link.heard(&soup, t).contains(Change::Bulk));
     }
 }

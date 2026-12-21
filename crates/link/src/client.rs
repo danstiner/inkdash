@@ -402,7 +402,7 @@ fn run_session<S: Read + Write>(
             return closed("an outcome could not be sent");
         }
         if let Some(outbox) = &outbox
-            && !outbox.serve(|frame| send_frame(&mut ws, frame))
+            && !outbox.serve(Instant::now(), |frame| send_frame(&mut ws, frame))
         {
             return closed("an action could not be sent");
         }
@@ -631,7 +631,7 @@ impl<S: Read + Write> Peer for Socket<'_, S> {
     /// One read, whatever `wait` says: the stream's own timeout bounds it.
     fn recv(&mut self, _wait: Duration) -> Result<Heard<'_>, Lost> {
         if let Some(outbox) = self.outbox
-            && !outbox.serve(|frame| send_frame(self.ws, frame))
+            && !outbox.serve(Instant::now(), |frame| send_frame(self.ws, frame))
         {
             return Err(Lost);
         }

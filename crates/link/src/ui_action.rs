@@ -30,6 +30,7 @@ impl UiAction {
             Change::Time
             | Change::Acted(_)
             | Change::Bulk
+            | Change::BulkRefused
             | Change::Status(Status::Online | Status::UpdateNeeded) => {
                 *self = (*self).max(UiAction::Poll);
             }

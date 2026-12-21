@@ -19,8 +19,8 @@ impl Bulk {
         self.bytes.capacity()
     }
 
-    /// Replaces the held frame with `frame`; `false`, and nothing replaced, when it is over
-    /// the capacity.
+    /// Replaces the held frame with `frame`; `false`, and the held frame untouched, when it is
+    /// over the capacity.
     pub(crate) fn store(&mut self, frame: &[u8]) -> bool {
         if frame.len() > self.bytes.capacity() {
             return false;
@@ -28,6 +28,11 @@ impl Bulk {
         self.bytes.clear();
         self.bytes.extend_from_slice(frame);
         true
+    }
+
+    /// Holds nothing.
+    pub(crate) fn clear(&mut self) {
+        self.bytes.clear();
     }
 
     pub(crate) fn bytes(&self) -> &[u8] {
