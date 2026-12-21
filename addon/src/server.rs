@@ -28,7 +28,7 @@ use tokio_tungstenite::tungstenite::http::{self, StatusCode};
 use tokio_tungstenite::tungstenite::protocol::WebSocketConfig;
 use tokio_tungstenite::tungstenite::{Bytes, Message};
 
-use crate::actions::{Actions, Event, Running};
+use crate::actions::{Actions, Running};
 use crate::devicelog::DeviceLogs;
 use crate::update::{Offering, Reply, Session};
 
@@ -393,14 +393,7 @@ where
                         return;
                     }
                 }
-                event = running.next(), if !running.is_idle() => match event {
-                    Event::Bulk(frame) => {
-                        if !send(&mut ws, Message::Binary(frame.into()), last_heard + quiet_limit).await {
-                            return;
-                        }
-                    }
-                    Event::Answer(acted) => owed.push(acted),
-                },
+                acted = running.next(), if !running.is_idle() => owed.push(acted),
                 changed = state.changed(), if state_open => {
                     if changed.is_ok() {
                         pending = state.borrow_and_update().clone();

@@ -8,7 +8,7 @@ use std::time::Duration;
 use addon::actions::{Actions, Bulk, Handled, Kind, READ_WITHIN, WRITE_WITHIN};
 use addon::server::{Encoded, Server, Timing, token_matches};
 use futures_util::{SinkExt, StreamExt};
-use protocol::cooking::RecipeId;
+use protocol::cooking::{Cookbook, List, RecipeId};
 use protocol::{
     Act, ActResult, Acted, Action, CURRENT, Context, FromDevice, Hello, Read, Secret, TimeZone,
     ToDevice, UtcMillis, decode, encode,
@@ -321,14 +321,14 @@ async fn a_ninth_running_action_is_refused() {
         ask(&mut ws, id, Action::Pause { id }).await;
     }
     let (refused, at) = answer(&mut ws, start).await;
-    assert_eq!((refused.seq, refused.result), (8, ActResult::NotAllowed));
+    assert_eq!((refused.seq, refused.result), (8, ActResult::TimedOut));
     assert!(at < secs(1));
     for _ in 0..8 {
         assert_eq!(answer(&mut ws, start).await.0.result, ActResult::Done);
     }
 }
 
-/// The kinds of the next `n` frames after the first state: `'b'` bulk, `'s'` state, `'a'` answer.
+/// The kinds of the next `n` frames: `'b'` bulk, `'s'` state, `'a'` answer.
 async fn frames(ws: &mut Client, n: usize) -> Vec<char> {
     let mut seen = Vec::new();
     while seen.len() < n {
@@ -454,7 +454,7 @@ async fn handlers_that_never_end_fill_the_limit_until_their_deadline() {
         ask(&mut ws, id, Action::Pause { id }).await;
     }
     let (refused, at) = answer(&mut ws, start).await;
-    assert_eq!((refused.seq, refused.result), (8, ActResult::NotAllowed));
+    assert_eq!((refused.seq, refused.result), (8, ActResult::TimedOut));
     assert!(at < secs(1));
     for _ in 0..8 {
         assert_eq!(
@@ -470,4 +470,27 @@ async fn handlers_that_never_end_fill_the_limit_until_their_deadline() {
         ActResult::Unconfirmed,
         "room again after the deadline"
     );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_read_cut_off_part_way_sends_only_its_timed_out() {
+    let actions = Actions::new(false).on(Kind::Cookbook, false, |_, bulk| {
+        Box::pin(async move {
+            let empty = Cookbook {
+                date: protocol::Date(0),
+                rev: 1,
+                partial: false,
+                planned: List::from(&[][..]),
+                categories: List::from(&[][..]),
+                more_categories: 0,
+                recipes: List::from(&[][..]),
+                more: 0,
+            };
+            bulk.send(&ToDevice::Cookbook(empty)).await;
+            std::future::pending().await
+        })
+    });
+    let mut ws = connect(actions).await;
+    ask(&mut ws, 1, cookbook()).await;
+    assert_eq!(frames(&mut ws, 1).await, ['a'], "no partial cookbook first");
 }

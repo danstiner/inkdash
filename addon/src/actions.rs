@@ -9,7 +9,10 @@
 //! dropped and the action is answered: a read `TimedOut`; a write `Unconfirmed`, since its
 //! request may already have reached the home, or `TimedOut` if it never started. So a call to
 //! the home must take the deadline, as the service call's `within` does. Handlers run in the
-//! connection's own tasks and end with it: nothing outlives the connection.
+//! connection's own tasks and end with it: nothing outlives the connection. The order per target
+//! and the cap are per connection; the server does not end a device's older connection when it
+//! connects again, so after a reconnect an old and a new action may overlap, which the keyed,
+//! idempotent write handlers make harmless.
 //!
 //! The device never sends an `Act` again, but a user's second tap is a new one. A write handler
 //! must therefore be idempotent by what it names: a `StartTimer` whose chip key already has a
@@ -21,6 +24,7 @@
 //! it returns `Done`.
 
 use std::collections::HashMap;
+use std::collections::VecDeque;
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
@@ -43,22 +47,53 @@ pub const READ_WITHIN: Duration = Duration::from_secs(30);
 /// What a handler returns: the action's answer.
 pub type Handled = Pin<Box<dyn Future<Output = ActResult> + Send>>;
 
+/// How one action's messages are told apart: whether it has ended, whether it ended `Done`,
+/// and whether its answer has been taken.
+#[derive(Default)]
+struct End {
+    over: AtomicBool,
+    done: AtomicBool,
+    sealed: AtomicBool,
+}
+
+impl End {
+    /// Whether a message of this action may still go to the device. A message of an action
+    /// that failed or was answered, such as a read cut off part way, is never sent.
+    fn open(&self) -> bool {
+        !self.sealed.load(SeqCst) && (!self.over.load(SeqCst) || self.done.load(SeqCst))
+    }
+}
+
+/// Ends its action when dropped, so a panic ends it too.
+struct Ends(Arc<End>);
+
+impl Drop for Ends {
+    fn drop(&mut self) {
+        self.0.over.store(true, SeqCst);
+    }
+}
+
+type Queued = (Arc<End>, Vec<u8>);
+
 /// A handler's way to send a message to its device, ahead of its answer. It belongs to one
-/// action and stops accepting when that action is answered.
+/// action and stops accepting when that action is over; what it queued is dropped unless the
+/// action ends `Done`.
 #[derive(Clone)]
 pub struct Bulk {
-    tx: mpsc::Sender<Vec<u8>>,
-    over: Arc<AtomicBool>,
+    tx: mpsc::Sender<Queued>,
+    end: Arc<End>,
 }
 
 impl Bulk {
     /// Queues `message` for the device; false when its action is over.
     pub async fn send(&self, message: &ToDevice<'_>) -> bool {
-        if self.over.load(SeqCst) {
+        if !self.end.open() || self.end.over.load(SeqCst) {
             log::debug!("actions: a message was dropped, its action is over");
             return false;
         }
-        self.tx.send(encode(message)).await.is_ok()
+        let sent = self.tx.send((self.end.clone(), encode(message))).await;
+        // The action may have ended while this waited; the connection drops the message then.
+        sent.is_ok() && !self.end.over.load(SeqCst)
     }
 }
 
@@ -196,18 +231,13 @@ impl Actions {
     }
 }
 
-/// What a device's running actions produce.
-pub enum Event {
-    /// An encoded message for the device, to go out before the answer.
-    Bulk(Vec<u8>),
-    Answer(Acted),
-}
-
 /// One action in flight.
 struct Flight {
     task: Id,
     seq: u16,
     kind: Kind,
+    target: Target,
+    end: Arc<End>,
 }
 
 /// One connection's actions in flight. Dropping it aborts them.
@@ -218,10 +248,12 @@ pub struct Running<'a> {
     flights: Vec<Flight>,
     /// For each busy target, closed when its latest action has ended.
     tails: HashMap<Target, watch::Receiver<()>>,
-    bulk: mpsc::Sender<Vec<u8>>,
-    bulks: mpsc::Receiver<Vec<u8>>,
-    /// Whether the last event was a bulk message, so an answer is due next.
-    answer_due: bool,
+    bulk: mpsc::Sender<Queued>,
+    bulks: mpsc::Receiver<Queued>,
+    /// Queued messages of actions still running.
+    held: Vec<Queued>,
+    /// Messages of ended actions, to go out before the answer.
+    ready: VecDeque<Vec<u8>>,
 }
 
 impl<'a> Running<'a> {
@@ -235,7 +267,8 @@ impl<'a> Running<'a> {
             tails: HashMap::new(),
             bulk,
             bulks,
-            answer_due: false,
+            held: Vec::new(),
+            ready: VecDeque::new(),
         }
     }
 
@@ -261,21 +294,33 @@ impl<'a> Running<'a> {
         if handler.home && !self.actions.tls {
             return refuse("no TLS", ActResult::NotAllowed);
         }
-        if self.flights.len() >= MAX_RUNNING {
-            return refuse("too many", ActResult::NotAllowed);
+        // An action that has ended but whose answer is not yet taken no longer counts.
+        let running = self
+            .flights
+            .iter()
+            .filter(|f| !f.end.over.load(SeqCst))
+            .count();
+        if running >= MAX_RUNNING {
+            // No answer came, which is not a refusal for good.
+            log::warn!("actions: {device} #{seq} {kind:?}: too many in flight");
+            return Some(Acted {
+                seq,
+                result: ActResult::TimedOut,
+            });
         }
         let until = Instant::now() + kind.within();
         // The place in line is taken here, in arrival order.
         let (done, tail) = watch::channel(());
-        self.tails.retain(|_, tail| tail.has_changed().is_ok());
         let before = self.tails.insert(target, tail);
-        let over = Arc::new(AtomicBool::new(false));
+        let end = Arc::new(End::default());
         let bulk = Bulk {
             tx: self.bulk.clone(),
-            over: over.clone(),
+            end: end.clone(),
         };
+        let ends = Ends(end.clone());
         let task = self.tasks.spawn(async move {
             let _done = done;
+            let ends = ends;
             let started = AtomicBool::new(false);
             let ran = timeout_at(until, async {
                 if let Some(mut before) = before {
@@ -286,47 +331,67 @@ impl<'a> Running<'a> {
                 (handler.run)(action, bulk).await
             })
             .await;
-            over.store(true, SeqCst);
             let result = match ran {
                 Ok(result) => result,
                 // The request may have reached the home, so a write cannot say it failed.
                 Err(_) if started.load(SeqCst) && !kind.is_read() => ActResult::Unconfirmed,
                 Err(_) => ActResult::TimedOut,
             };
+            ends.0.done.store(result == ActResult::Done, SeqCst);
             Acted { seq, result }
         });
         self.flights.push(Flight {
             task: task.id(),
             seq,
             kind,
+            target,
+            end,
         });
         None
     }
 
-    /// The next thing a handler produced; waits for one, so call it only when not idle. A
-    /// queued message comes first, but never twice running while an answer is ready.
-    pub async fn next(&mut self) -> Event {
-        let answer = Self::answer(&mut self.tasks, &mut self.flights, self.device);
-        let bulk = self.bulks.recv();
-        tokio::pin!(answer, bulk);
-        let event = if self.answer_due {
-            tokio::select! {
-                biased;
-                acted = &mut answer => Event::Answer(acted),
-                Some(frame) = &mut bulk => Event::Bulk(frame),
-            }
-        } else {
-            tokio::select! {
-                biased;
-                Some(frame) = &mut bulk => Event::Bulk(frame),
-                acted = &mut answer => Event::Answer(acted),
+    /// The next answer; waits for one, so call it only when not idle. What a handler queued is
+    /// held until its action ends: kept if it ended `Done` and sent ahead of the answer, dropped
+    /// otherwise, so the device never takes a cut-off read's partial data as current.
+    pub async fn next(&mut self) -> Acted {
+        let answered = {
+            let answer = Self::answer(&mut self.tasks, &mut self.flights, self.device);
+            tokio::pin!(answer);
+            loop {
+                tokio::select! {
+                    answered = &mut answer => break answered,
+                    Some((end, frame)) = self.bulks.recv() => {
+                        if !end.sealed.load(SeqCst) {
+                            self.held.push((end, frame));
+                        }
+                    }
+                }
             }
         };
-        self.answer_due = matches!(event, Event::Bulk(_));
-        event
+        let (acted, flight) = answered;
+        while let Ok((end, frame)) = self.bulks.try_recv() {
+            self.held.push((end, frame));
+        }
+        flight.end.sealed.store(true, SeqCst);
+        let ready = &mut self.ready;
+        self.held.retain(|(end, frame)| {
+            let over = end.over.load(SeqCst);
+            if over && end.done.load(SeqCst) {
+                ready.push_back(frame.clone());
+            }
+            !over
+        });
+        if !self.flights.iter().any(|f| f.target == flight.target) {
+            self.tails.remove(&flight.target);
+        }
+        acted
     }
 
-    async fn answer(tasks: &mut JoinSet<Acted>, flights: &mut Vec<Flight>, device: &str) -> Acted {
+    async fn answer(
+        tasks: &mut JoinSet<Acted>,
+        flights: &mut Vec<Flight>,
+        device: &str,
+    ) -> (Acted, Flight) {
         loop {
             let Some(joined) = tasks.join_next_with_id().await else {
                 std::future::pending::<()>().await;
@@ -339,16 +404,21 @@ impl<'a> Running<'a> {
             let Some(at) = flights.iter().position(|f| f.task == task) else {
                 continue;
             };
-            let Flight { seq, kind, .. } = flights.remove(at);
-            let acted = outcome.unwrap_or_else(|e| failed(device, kind, seq, &e));
-            log::info!("actions: {device} {kind:?} #{seq}: {:?}", acted.result);
-            return acted;
+            let flight = flights.remove(at);
+            let acted = outcome.unwrap_or_else(|e| failed(device, flight.kind, flight.seq, &e));
+            log::info!(
+                "actions: {device} {:?} #{}: {:?}",
+                flight.kind,
+                flight.seq,
+                acted.result
+            );
+            return (acted, flight);
         }
     }
 
-    /// What handlers have queued, without waiting.
+    /// The messages to send before the answers just taken.
     pub fn queued(&mut self) -> Vec<Vec<u8>> {
-        std::iter::from_fn(|| self.bulks.try_recv().ok()).collect()
+        self.ready.drain(..).collect()
     }
 }
 
