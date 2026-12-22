@@ -12,6 +12,7 @@ pub fn views() -> &'static [(&'static str, View)] {
         ("controls", View::Controls),
         ("type", View::Type),
         ("dashboard", View::Dashboard),
+        ("cooking", View::Cooking),
     ]
 }
 
@@ -22,17 +23,25 @@ pub fn show(app: &App, view: View) {
     if view == View::Dashboard {
         show_with(app, view, &mut Sample::new(app));
     } else {
-        app.set_view(view);
+        set_view(app, view);
     }
 }
 
 /// Shows `view` on `app` like `show`, with the dashboard's sample given: one built for `app`
 /// by the caller, which measures and allocates nothing more on each turn.
 pub fn show_with(app: &App, view: View, sample: &mut Sample) {
-    app.set_view(view);
+    set_view(app, view);
     if view == View::Dashboard {
         sample.show(app, SAMPLE_MINUTE);
     }
+}
+
+/// Sets the view, and the frame's sample words when it is the cooking frame.
+fn set_view(app: &App, view: View) {
+    if view == View::Cooking {
+        crate::cooking_frame::show_sample(app);
+    }
+    app.set_view(view);
 }
 
 impl App {
