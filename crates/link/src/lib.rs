@@ -26,6 +26,7 @@ pub mod guard;
 mod logs;
 mod pack;
 mod pull;
+mod radio;
 pub mod report;
 mod rules;
 mod slot;
@@ -42,6 +43,7 @@ pub use client::{
 pub use logs::{ALLOWANCE, Feed, Logs, Mode, NoLogs, Taken};
 pub use pack::{Handoff, PackTarget, Routed};
 pub use pull::{Begin, Fault, Heard, Lost, Pace, Peer, Pulled, Target, pull};
+pub use radio::{Radio, Running, Woke};
 pub use rules::{Change, Changes, GRACE, Link, Status, backoff};
 pub use slot::{BLOCK, Phases, SECTOR, SlotTarget, Spare};
 pub use start::{Facts, PlugWatcher, may_start, plugged_in};
