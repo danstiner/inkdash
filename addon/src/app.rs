@@ -1,8 +1,10 @@
 //! The add-on's tasks, joined: Home Assistant (or a fixed home), the shaping and the device server.
 
+use std::path::PathBuf;
+
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
-use protocol::Secret;
+use protocol::{Secret, UtcSeconds};
 use tokio::net::TcpListener;
 use tokio::sync::watch;
 
@@ -10,6 +12,7 @@ use crate::actions::Actions;
 use crate::ha::calendar::Answers;
 use crate::ha::states::States;
 use crate::ha::{self, Home};
+use crate::kitchen::Timers;
 use crate::server::{self, Timing};
 use crate::update::Offering;
 use crate::widgets::Widgets;
@@ -38,6 +41,8 @@ pub struct Parts<N> {
     pub timing: Timing,
     /// The images to offer, if any.
     pub offering: Option<Offering>,
+    /// Where the kitchen timers are kept; none keeps them in memory.
+    pub timers: Option<PathBuf>,
 }
 
 /// Runs until a task ends, and says which.
@@ -52,12 +57,14 @@ where
         now,
         timing,
         offering,
+        timers,
     } = parts;
     let (home_tx, home_rx) = watch::channel(match &source {
         Source::Fixed { home, .. } => home.clone(),
         Source::HomeAssistant { .. } => Home::default(),
     });
     let (zone_tx, zone_rx) = watch::channel(TimeZone::UTC);
+    let (shaped_tx, shaped_rx) = watch::channel(None);
     let (state_tx, state_rx) = watch::channel(None);
     let (periods_tx, periods_rx) = watch::channel(None);
     let (states_tx, states_rx) = watch::channel(States::default());
@@ -86,6 +93,11 @@ where
         Source::Fixed { .. } => Actions::canned(false),
         Source::HomeAssistant { .. } => Actions::new(false),
     };
+    let timers = {
+        let now = now.clone();
+        Timers::open(timers, move || UtcSeconds(now().as_second()))
+    };
+    let actions = timers.handle(actions);
     let serving = server::serve_actions(
         listener,
         move |_, given| server::token_matches(&token, given),
@@ -96,7 +108,7 @@ where
         actions,
     );
     let wall = now.clone();
-    let shaping = home::run(home_rx, zone_tx, state_tx, widgets, now);
+    let shaping = home::run(home_rx, zone_tx, shaped_tx, widgets, now);
     let client = async {
         match source {
             Source::HomeAssistant {
@@ -137,5 +149,6 @@ where
         // The server never ends.
         never = serving => match never {},
         () = shaping => "the shaping ended".into(),
+        () = timers.show(shaped_rx, state_tx) => "the shaping's state ended".into(),
     }
 }

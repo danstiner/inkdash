@@ -62,6 +62,7 @@ async fn run_with(source: impl FnOnce(&Fake) -> Source, fake: Fake, start: &str)
         now: clock(start),
         timing: TIMING,
         offering: None,
+        timers: None,
     }));
     let (dates, forecasts) = dial(addr);
     Rig {

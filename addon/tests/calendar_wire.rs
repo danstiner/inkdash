@@ -188,6 +188,7 @@ async fn run(
         now,
         timing: TIMING,
         offering: None,
+        timers: None,
     }));
     let (tx, rx) = channel();
     std::thread::spawn(move || {
