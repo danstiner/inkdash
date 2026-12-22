@@ -170,7 +170,9 @@ pub fn a_page_turn_changes_one_column_and_sends_gc16_over_it_alone() -> Result<(
         }
     }
     // Past the last page a turn does nothing, and back from the first neither.
+    while page.turn(Column::Ingredients, true) {}
     let last = page.pages().0;
+    eq(last > 0, true)?;
     eq(page.turn(Column::Ingredients, true), false)?;
     eq(page.pages().0, last)?;
     while page.turn(Column::Ingredients, false) {}
