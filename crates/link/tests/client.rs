@@ -72,6 +72,7 @@ fn state() -> Vec<u8> {
             }),
         }]),
         locale: None,
+        kitchen: None,
     }))
 }
 
