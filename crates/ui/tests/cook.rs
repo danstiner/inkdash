@@ -78,10 +78,10 @@ fn a_cached_cookbook_opens_at_once_and_asks_quietly_for_a_fresh_one() {
     let mut cook = Cook::new(0);
     assert_eq!(cook.tap(Held::Fresh(7), at(0)), Reaction::Open);
     assert!(cook.open() && !cook.waiting());
-    let (act, ends) = cook.outgoing(at(0).steady).unwrap();
+    let (act, ends) = cook.outgoing().unwrap();
     assert_eq!(act.action, Action::Cookbook { held: Some(7) });
     assert_eq!(ends, at(40).steady);
-    assert!(cook.outgoing(at(0).steady).is_none());
+    assert!(cook.outgoing().is_none());
     // The same copy answered: nothing on the panel changes. A newer copy of the untouched page
     // is drawn again; one after a touch waits for the next open.
     let same = Acted {
@@ -99,11 +99,11 @@ fn a_tap_with_no_cache_waits_and_opens_on_the_bulk_message() {
     let mut cook = Cook::new(0);
     assert_eq!(cook.tap(Held::Nothing, at(0)), Reaction::Update);
     assert!(cook.waiting() && !cook.open());
-    let (act, _) = cook.outgoing(at(0).steady).unwrap();
+    let (act, _) = cook.outgoing().unwrap();
     assert_eq!(act.action, Action::Cookbook { held: None });
     // A second tap while it waits does nothing and asks nothing.
     assert_eq!(cook.tap(Held::Nothing, at(1)), Reaction::Nothing);
-    assert!(cook.outgoing(at(1).steady).is_none());
+    assert!(cook.outgoing().is_none());
     assert_eq!(cook.cookbook(5, at(2).up), Reaction::Open);
     assert!(cook.open() && !cook.waiting());
     // `Done` after the bulk only ends the ask.
@@ -120,7 +120,7 @@ fn a_late_answer_changes_nothing() {
     for ending in ["a reason", "silence", "close"] {
         let mut cook = Cook::new(0);
         cook.tap(Held::Nothing, at(0));
-        let (act, _) = cook.outgoing(at(0).steady).unwrap();
+        let (act, _) = cook.outgoing().unwrap();
         let reaction = match ending {
             "a reason" => cook.acted(
                 Acted {
@@ -149,7 +149,7 @@ fn a_late_answer_changes_nothing() {
 fn a_failure_shows_the_row_until_the_next_tap() {
     let mut cook = Cook::new(0);
     cook.tap(Held::Nothing, at(0));
-    let (act, _) = cook.outgoing(at(0).steady).unwrap();
+    let (act, _) = cook.outgoing().unwrap();
     cook.acted(
         Acted {
             seq: act.seq,
@@ -176,7 +176,7 @@ fn an_old_cookbook_waits_for_a_fresh_one_and_opens_with_no_plan_when_the_ask_fai
         assert_eq!(cook.tap(Held::Stale(3), at(0)), Reaction::Update);
         let reaction = match result {
             Some(result) => {
-                let (act, _) = cook.outgoing(at(0).steady).unwrap();
+                let (act, _) = cook.outgoing().unwrap();
                 assert_eq!(act.action, Action::Cookbook { held: Some(3) });
                 cook.acted(
                     Acted {
@@ -222,23 +222,160 @@ fn the_lists_turn_and_fall_back_to_the_first_when_their_category_goes() {
         let rows: Vec<_> = look.rows().collect();
         // The categories, then all recipes.
         assert!(matches!(rows[1], Row::Category { index: 1, .. }));
-        assert!(cook.pick(rows[1]));
+        assert_eq!(cook.pick(rows[1]), Reaction::Update);
         let look = cook.look(Some(b), &ZONE, noon(0), None).unwrap();
         assert!(look.back());
         assert_eq!(look.title, "Bakes");
         assert_eq!(look.rows().count(), 2);
         // One page: the pager has nowhere to go.
-        assert!(!cook.turn(&look, true) && !cook.turn(&look, false));
-        assert!(cook.go_back());
-        assert!(!cook.go_back());
+        assert_eq!(cook.turn(&look, true), Reaction::Nothing);
+        assert_eq!(cook.turn(&look, false), Reaction::Nothing);
+        assert_eq!(cook.go_back(), Reaction::Update);
+        assert_eq!(cook.go_back(), Reaction::Nothing);
         cook.pick(rows[1]);
         // A newer cookbook with no such category shows the first list.
         let mut fewer = *b;
         fewer.categories = [Category("Soups")].as_slice().into();
         let look = cook.look(Some(&fewer), &ZONE, noon(0), None).unwrap();
         assert!(!look.back());
-        assert!(!cook.pick(Row::Recipe(RECIPES[0])));
+        assert_eq!(cook.pick(Row::Recipe(RECIPES[0])), Reaction::Nothing);
     });
+}
+
+/// The failure row's reasons end where the tap or the page change that follows them does.
+#[test]
+fn a_tap_on_the_page_takes_the_failure_row_away_and_says_so() {
+    let mut cook = Cook::new(0);
+    cook.tap(Held::Stale(1), at(0));
+    assert_eq!(cook.expire(at(41)), Reaction::Open);
+    with_book(1, |b| {
+        let rows: Vec<_> = cook
+            .look(Some(b), &ZONE, noon(0), None)
+            .unwrap()
+            .rows()
+            .collect();
+        // The ask went unanswered but the copy shows, so no row is raised; a refusal raises one.
+        assert_eq!(cook.frame().failure(), None);
+        cook.tap(Held::Nothing, at(50));
+        let (act, _) = cook.outgoing().unwrap();
+        cook.acted(
+            Acted {
+                seq: act.seq,
+                result: ActResult::Home,
+            },
+            at(51),
+        );
+        assert_eq!(cook.frame().failure(), Some(Failure::Cookbook));
+        assert_eq!(cook.pick(rows[1]), Reaction::Update);
+        assert_eq!(cook.frame().failure(), None);
+    });
+}
+
+#[test]
+fn a_fresh_cookbook_after_a_failed_ask_shows_its_plan() {
+    let mut cook = Cook::new(0);
+    cook.tap(Held::Stale(1), at(0));
+    assert_eq!(cook.expire(at(41)), Reaction::Open);
+    with_book(1, |b| {
+        let planned = |cook: &mut Cook| {
+            cook.look(Some(b), &ZONE, noon(0), None)
+                .unwrap()
+                .plan
+                .is_some()
+        };
+        assert!(!planned(&mut cook));
+        assert_eq!(cook.cookbook(2, at(42).up), Reaction::Update);
+        assert!(planned(&mut cook));
+    });
+}
+
+#[test]
+fn a_refusal_raises_a_failure_only_for_what_is_still_asked() {
+    // A cookbook asked for quietly under an open page: its refusal shows.
+    let mut cook = Cook::new(0);
+    cook.tap(Held::Fresh(1), at(0));
+    let (act, _) = cook.outgoing().unwrap();
+    let refused = Acted {
+        seq: act.seq,
+        result: ActResult::Home,
+    };
+    assert_eq!(cook.acted(refused, at(1)), Reaction::Update);
+    assert_eq!(cook.frame().failure(), Some(Failure::Cookbook));
+
+    // After Close the same refusal raises nothing.
+    let mut cook = Cook::new(0);
+    cook.tap(Held::Fresh(1), at(0));
+    let (act, _) = cook.outgoing().unwrap();
+    cook.close();
+    let refused = Acted {
+        seq: act.seq,
+        result: ActResult::Home,
+    };
+    assert_eq!(cook.acted(refused, at(1)), Reaction::Nothing);
+    assert_eq!(cook.frame().failure(), None);
+
+    // The first ask's refusal while a new tap waits behind it only asks again.
+    let mut cook = Cook::new(0);
+    cook.tap(Held::Fresh(1), at(0));
+    let (first, _) = cook.outgoing().unwrap();
+    cook.close();
+    assert_eq!(cook.tap(Held::Nothing, at(1)), Reaction::Update);
+    assert!(cook.outgoing().is_none());
+    let refused = Acted {
+        seq: first.seq,
+        result: ActResult::Home,
+    };
+    assert_eq!(cook.acted(refused, at(2)), Reaction::Nothing);
+    assert_eq!(cook.frame().failure(), None);
+    assert!(cook.waiting());
+
+    // After the button went away a refusal raises nothing either.
+    let mut cook = Cook::new(0);
+    cook.tap(Held::Nothing, at(0));
+    let (act, _) = cook.outgoing().unwrap();
+    cook.button_lost();
+    let refused = Acted {
+        seq: act.seq,
+        result: ActResult::Home,
+    };
+    assert_eq!(cook.acted(refused, at(1)), Reaction::Nothing);
+    assert_eq!(cook.frame().failure(), None);
+}
+
+#[test]
+fn done_with_no_cookbook_to_show_is_a_failure() {
+    let mut cook = Cook::new(0);
+    cook.tap(Held::Nothing, at(0));
+    let (act, _) = cook.outgoing().unwrap();
+    let done = Acted {
+        seq: act.seq,
+        result: ActResult::Done,
+    };
+    assert_eq!(cook.acted(done, at(1)), Reaction::Update);
+    assert!(!cook.waiting() && !cook.open());
+    assert_eq!(cook.frame().failure(), Some(Failure::Cookbook));
+}
+
+#[test]
+fn opening_from_a_stale_copy_clears_an_old_failure_row_unless_it_just_failed() {
+    let mut cook = Cook::new(0);
+    cook.tap(Held::Nothing, at(0));
+    cook.expire(at(41));
+    assert_eq!(cook.frame().failure(), Some(Failure::Cookbook));
+    cook.tap(Held::Stale(1), at(50));
+    assert_eq!(cook.frame().failure(), None);
+    assert_eq!(cook.expire(at(91)), Reaction::Open);
+    assert_eq!(cook.frame().failure(), None);
+    // A stale copy opened because the ask was refused shows the row it just raised.
+    let mut cook = Cook::new(0);
+    cook.tap(Held::Stale(1), at(0));
+    let (act, _) = cook.outgoing().unwrap();
+    let refused = Acted {
+        seq: act.seq,
+        result: ActResult::Home,
+    };
+    assert_eq!(cook.acted(refused, at(1)), Reaction::Open);
+    assert_eq!(cook.frame().failure(), Some(Failure::Cookbook));
 }
 
 #[test]
@@ -250,6 +387,13 @@ fn a_state_with_no_cook_button_closes_the_page_and_ends_a_wait() {
     cook.tap(Held::Nothing, at(1));
     assert_eq!(cook.button_lost(), Reaction::Update);
     assert!(!cook.waiting());
+    // A failure row goes with the button, whether or not a page was open.
+    let mut cook = Cook::new(0);
+    cook.tap(Held::Nothing, at(2));
+    cook.expire(at(43));
+    assert!(cook.frame().failure().is_some());
+    assert_eq!(cook.button_lost(), Reaction::Update);
+    assert_eq!(cook.frame().failure(), None);
     assert_eq!(cook.button_lost(), Reaction::Nothing);
 }
 

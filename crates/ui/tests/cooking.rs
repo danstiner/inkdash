@@ -45,7 +45,7 @@ impl Rig {
     fn answer(&mut self, result: Option<ActResult>, s: u64) -> Option<Ended> {
         match result {
             Some(result) => {
-                let act = self.actions.take_unsent().unwrap();
+                let act = self.actions.take_unsent().unwrap().0;
                 self.actions.acted(Acted {
                     seq: act.seq,
                     result,
@@ -89,7 +89,7 @@ fn a_held_page_opens_at_once_and_asks_quietly_for_a_fresh_copy() {
         let mut r = Rig::new();
         assert_eq!(r.tap(target, Held::Fresh(rev), 0), Tap::Opened(page));
         assert_eq!(r.pages.page(), Some(page));
-        assert_eq!(r.actions.take_unsent().unwrap().action, ask);
+        assert_eq!(r.actions.take_unsent().unwrap().0.action, ask);
         assert_eq!(r.view.waiting(), None);
     }
 }
@@ -328,7 +328,7 @@ fn a_tap_on_an_ask_made_with_a_dropped_copy_asks_again_when_it_ends() {
     // That ask's `Done` brings no data: the switch keeps waiting and asks again.
     assert_eq!(r.ended(Some(ActResult::Done), 2), Settled::Nothing);
     assert_eq!(r.view.waiting(), Some(R1));
-    let act = r.actions.take_unsent().unwrap();
+    let act = r.actions.take_unsent().unwrap().0;
     assert_eq!(
         act.action,
         Action::Recipe {

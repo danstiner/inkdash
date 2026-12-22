@@ -114,8 +114,9 @@ impl Actions {
         Ok(seq)
     }
 
-    /// The next `Act` the link has not taken, now taken: it is not offered again.
-    pub fn take_unsent(&mut self) -> Option<Act> {
+    /// The next `Act` the link has not taken, now taken: it is not offered again. With it, when
+    /// its time is up, after which it is never written.
+    pub fn take_unsent(&mut self) -> Option<(Act, Instant)> {
         let p = self
             .slots
             .iter_mut()
@@ -123,7 +124,7 @@ impl Actions {
             .filter(|p| !p.sent)
             .min_by_key(|p| p.order)?;
         p.sent = true;
-        Some(p.act)
+        Some((p.act, p.ends_at))
     }
 
     /// Ends the sent pending the answer is for. A late answer, one for an `Act` not yet sent
@@ -190,8 +191,7 @@ impl Actions {
     }
 }
 
-/// How long `action` may wait for its answer.
-pub fn wait(action: &Action) -> Duration {
+fn wait(action: &Action) -> Duration {
     match action {
         Action::Cookbook { .. } | Action::Recipe { .. } | Action::Photo { .. } => READ_WAIT,
         _ => WRITE_WAIT,

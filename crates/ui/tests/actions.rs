@@ -23,7 +23,7 @@ fn answer(seq: u16, result: ActResult) -> Acted {
 /// A tap the link has already taken.
 fn tap_sent(a: &mut Actions, action: Action, mark: Option<Mark>, now: Instant) -> u16 {
     let seq = a.tap(action, mark, now).unwrap();
-    assert_eq!(a.take_unsent().unwrap().seq, seq);
+    assert_eq!(a.take_unsent().unwrap().0.seq, seq);
     seq
 }
 
@@ -34,7 +34,7 @@ fn a_tap_is_queued_once_and_waits_for_its_answer() {
     assert_eq!(seq, 40);
     assert!(a.is_pending(&pause(1)));
     assert!(!a.is_pending(&pause(2)));
-    let act = a.take_unsent().unwrap();
+    let act = a.take_unsent().unwrap().0;
     assert_eq!((act.seq, act.action), (seq, pause(1)));
     assert_eq!(a.take_unsent(), None);
     assert!(a.is_pending(&pause(1)));
@@ -74,7 +74,7 @@ fn an_ended_pending_leaves_the_outbox_sent_or_not() {
     let first = tap_sent(&mut a, pause(1), None, at(0));
     a.tap(pause(2), None, at(0)).unwrap();
     a.acted(answer(first, ActResult::Done)).unwrap();
-    assert_eq!(a.take_unsent().unwrap().action, pause(2));
+    assert_eq!(a.take_unsent().unwrap().0.action, pause(2));
     assert_eq!(a.take_unsent(), None);
 
     a.tap(pause(3), None, at(1)).unwrap();
@@ -112,7 +112,7 @@ fn an_answer_to_an_act_not_yet_sent_changes_nothing() {
     assert_eq!(a.acted(answer(seq, ActResult::Done)), None);
     assert!(a.is_pending(&pause(1)));
     assert!(a.marked(Mark(1)));
-    assert_eq!(a.take_unsent().unwrap().seq, seq);
+    assert_eq!(a.take_unsent().unwrap().0.seq, seq);
     assert!(a.acted(answer(seq, ActResult::Done)).is_some());
 }
 
@@ -186,8 +186,8 @@ fn the_oldest_unsent_tap_goes_out_first_even_from_a_reused_slot() {
     a.tap(pause(2), None, at(0)).unwrap(); // slot 1, unsent
     a.acted(answer(first, ActResult::Done)).unwrap(); // frees slot 0
     a.tap(Action::Resume { id: 3 }, None, at(1)).unwrap(); // reuses slot 0, newer
-    assert_eq!(a.take_unsent().unwrap().action, pause(2));
-    assert_eq!(a.take_unsent().unwrap().action, Action::Resume { id: 3 });
+    assert_eq!(a.take_unsent().unwrap().0.action, pause(2));
+    assert_eq!(a.take_unsent().unwrap().0.action, Action::Resume { id: 3 });
     assert_eq!(a.take_unsent(), None);
 }
 
