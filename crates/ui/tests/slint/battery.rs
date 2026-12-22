@@ -27,8 +27,11 @@ struct Look {
     updating: bool,
 }
 
-const fn mark(segments: u8, charging: bool) -> Option<Mark> {
-    Some(Mark { segments, charging })
+const fn mark(segments: u8, plugged_in: bool) -> Option<Mark> {
+    Some(Mark {
+        segments,
+        plugged_in,
+    })
 }
 
 const BARE: Look = Look {
@@ -38,9 +41,9 @@ const BARE: Look = Look {
 };
 
 impl Look {
-    fn of(segments: u8, charging: bool) -> Look {
+    fn of(segments: u8, plugged_in: bool) -> Look {
         Look {
-            battery: mark(segments, charging),
+            battery: mark(segments, plugged_in),
             ..BARE
         }
     }
@@ -179,20 +182,28 @@ pub fn the_mark_is_hidden_when_the_battery_is_unknown() -> Result<(), String> {
     )
 }
 
-/// The bolt is in its own place left of the body, and only while charging.
-pub fn the_bolt_shows_only_while_charging() -> Result<(), String> {
+/// The bolt is in its own place left of the body, and shows whenever plugged in, with the
+/// segments the mark holds.
+pub fn the_bolt_shows_whenever_plugged_in() -> Result<(), String> {
     let bolt = |look| margin(look).crop(in_margin(BOLT)).ink();
     eq(bolt(Look::of(3, false)), None)?;
-    let drawn = bolt(Look::of(3, true)).ok_or("no bolt while charging")?;
+    let drawn = bolt(Look::of(3, true)).ok_or("no bolt while plugged in")?;
     // About 10 x 18, inside its place and clear of the body.
     eq((drawn.w, drawn.h), (10, 18))?;
     eq(BOLT.right() < BODY.x, true)?;
-    // Charging is the bolt with an empty outline, and an unknown battery has none.
+    // The bolt comes with an empty outline, and with any number of segments; an unknown
+    // battery has neither.
     eq(bolt(Look::of(0, true)).is_some(), true)?;
     eq(lit_segments(&margin(Look::of(0, true))), vec![false; 4])?;
+    eq(
+        lit_segments(&margin(Look::of(2, true))),
+        vec![true, true, false, false],
+    )?;
+    eq(bolt(Look::of(2, true)), Some(drawn))?;
     eq(bolt(BARE), None)?;
-    // Charged and plugged in is four segments and no bolt.
-    eq(lit_segments(&margin(Look::of(4, false))), vec![true; 4])?;
+    // Charged and plugged in is four segments and the bolt.
+    eq(lit_segments(&margin(Look::of(4, true))), vec![true; 4])?;
+    eq(bolt(Look::of(4, true)), Some(drawn))?;
     eq(bolt(Look::of(4, false)), None)
 }
 
@@ -206,6 +217,7 @@ pub fn the_properties_are_not_set_again_when_nothing_visible_changed() -> Result
     eq(ui::dashboard::show_battery(&app, mark(2, false)), true)?;
     eq(ui::dashboard::show_battery(&app, mark(2, true)), true)?;
     eq(ui::dashboard::show_battery(&app, mark(2, true)), false)?;
+    eq(ui::dashboard::show_battery(&app, mark(4, true)), true)?;
     eq(ui::dashboard::show_battery(&app, None), true)?;
     eq(ui::dashboard::show_battery(&app, None), false)?;
 
@@ -259,6 +271,10 @@ pub fn each_change_is_one_update_in_its_own_place() -> Result<(), String> {
         (Look::of(2, true).updating(), BODY),
         (Look::of(2, false).updating(), BOLT),
         (Look::of(2, false), UPDATE),
+        // Done lights the remaining segments, with the bolt as it was.
+        (Look::of(4, false), BODY),
+        (Look::of(4, true), BOLT),
+        (Look::of(2, true), BODY),
     ] {
         let sent = panel.to(look);
         eq(sent.len(), 1)?;

@@ -442,7 +442,7 @@ mod tests {
     }
 
     #[test]
-    fn a_batch_the_protocol_cannot_carry_stops_sending_until_a_new_connection() {
+    fn a_batch_the_protocol_cannot_carry_stops_sending_and_is_told_once_per_connection() {
         struct Bad;
         impl Logs for Bad {
             fn batch(&mut self, _: Option<u32>, _: u32, _: &mut [u8]) -> Option<Taken> {
@@ -462,8 +462,14 @@ mod tests {
         let mut feed = Feed::new(Bad, Mode::Eager);
         assert!(feed.next(true, t).is_none());
         assert!(feed.broken);
+        assert!(feed.told);
+        feed.next(true, t);
+        // A new connection starts clean, and tells again.
         feed.begin();
         assert!(!feed.broken);
+        assert!(!feed.told);
+        feed.next(true, t);
+        assert!(feed.told);
     }
 
     #[test]
@@ -489,33 +495,6 @@ mod tests {
         assert!(feed.next(true, t).is_none());
         assert!(feed.broken);
         assert!(feed.flight.is_none());
-    }
-
-    #[test]
-    fn a_broken_source_is_reported_once_on_each_connection() {
-        struct Bad;
-        impl Logs for Bad {
-            fn batch(&mut self, _: Option<u32>, _: u32, _: &mut [u8]) -> Option<Taken> {
-                Some(Taken {
-                    store: 1,
-                    boot: 1,
-                    first: 0,
-                    lost: 0,
-                    next: 1,
-                    len: 1,
-                })
-            }
-            fn acknowledge(&mut self, _: u32, _: u32) {}
-        }
-        let t = Instant::now();
-        let mut feed = Feed::new(Bad, Mode::Eager);
-        feed.next(true, t);
-        feed.next(true, t);
-        assert!(feed.told);
-        feed.begin();
-        assert!(!feed.told);
-        feed.next(true, t);
-        assert!(feed.told);
     }
 
     #[test]

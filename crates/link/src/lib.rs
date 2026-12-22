@@ -46,6 +46,6 @@ pub use pull::{Begin, Fault, Heard, Lost, Pace, Peer, Pulled, Target, pull};
 pub use radio::{Radio, Running, Woke};
 pub use rules::{Change, Changes, GRACE, Link, Status, backoff};
 pub use slot::{BLOCK, Phases, SECTOR, SlotTarget, Spare};
-pub use start::{Facts, may_start};
+pub use start::{Facts, PlugWatcher, may_start, plugged_in};
 pub use streak::{NOTE_EVERY, Note, Streak};
 pub use ui_action::UiAction;

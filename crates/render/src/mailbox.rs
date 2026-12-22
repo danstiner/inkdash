@@ -56,17 +56,10 @@ mod tests {
         assert_eq!(mine, b"second");
         assert!(!mail.take(&mut mine), "a post is read once");
         assert_eq!(mine, b"second");
-    }
-
-    #[test]
-    fn a_post_after_a_take_is_a_new_post() {
-        let mail = Mailbox::new(0);
-        let mut mine = 0;
-        mail.post(|v| *v = 1);
+        // A post after a take is a new post.
+        mail.post(|v| set(v, b"third"));
         assert!(mail.take(&mut mine));
-        mail.post(|v| *v = 2);
-        assert!(mail.take(&mut mine));
-        assert_eq!(mine, 2);
+        assert_eq!(mine, b"third");
     }
 
     #[test]

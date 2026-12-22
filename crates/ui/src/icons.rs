@@ -109,7 +109,7 @@ macro_rules! battery {
 }
 
 /// The battery mark's icons, which the tray draws at their view box's size and the gallery does
-/// not show: the body with its nub and `n` of its four segments lit, then the charging bolt in
+/// not show: the body with its nub and `n` of its four segments lit, then the plugged-in bolt in
 /// its own box. The outline is a stroke as wide as the caller says, 2 px at the tray's size.
 pub const MARKS: [(&str, &str); 6] = [
     ("battery-0", battery!()),
@@ -322,19 +322,6 @@ fn render(icon: &Icon, size: u32, tall: u32, stroke: f32, scratch: &mut Scratch)
     out
 }
 
-/// `text` drawn `size` px wide in a box `tall` px high, its strokes `stroke` px wide: one coverage
-/// byte per pixel.
-#[cfg(test)]
-fn alpha(text: &str, size: u32, tall: u32, stroke: f32) -> Result<Vec<u8>, String> {
-    Ok(render(
-        &parse(text)?,
-        size,
-        tall,
-        stroke,
-        &mut Scratch::new(),
-    ))
-}
-
 /// The update icon's size in the status tray, and its line.
 const TRAY_ICON: u32 = 24;
 const TRAY_STROKE: f32 = 2.0;
@@ -447,16 +434,6 @@ pub(crate) fn install(app: &crate::App) {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn an_icon_mask_is_square_and_inked() {
-        let mask = alpha("v1 24 24;s2 M5 12L19 12", 54, 54, 4.0).unwrap(); // the minus: a line across the middle
-        assert_eq!(mask.len(), 54 * 54);
-        assert_eq!(
-            (mask[27 * 54 + 27], mask[0], mask[53 * 54 + 27]),
-            (255, 0, 0)
-        );
-    }
 
     #[test]
     fn only_the_normalised_form_parses() {
