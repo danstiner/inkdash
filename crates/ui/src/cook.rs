@@ -1,0 +1,351 @@
+//! The Cook button's flow: a tap opens the picker from the cache at once, or waits for the
+//! add-on's cookbook; an answer or a silence settles the wait; the page's own lists turn;
+//! and the loop knows when it next has something to do.
+//!
+//! The rules are `cooking`'s, the pending asks are `actions`'s; this joins them with the
+//! picker's place (its list and page) and the failure row. It draws nothing and decides only:
+//! each call says by a [`Reaction`] what the panel must do. Made at start; nothing allocates.
+
+use std::time::{Duration, Instant};
+
+use localepack::Strings;
+use protocol::cooking::{Cookbook, Day};
+use protocol::{Act, Acted, TimeZone, UtcSeconds};
+
+use crate::actions::{self, Actions, Ended};
+use crate::cooking::{Arrival, Held, Settled, Tap, Target, Time, View};
+use crate::cooking_frame::{Failure, Frame};
+use crate::pages::{IDLE_CLOSE, PageKind, Pages};
+use crate::picker::{self, Room, Row, Scope, View as Look};
+
+/// What the panel does for a call, the most that any of its parts called for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Reaction {
+    Nothing,
+    /// What is on screen may differ: the pressed Cook button, the failure row, the list.
+    Update,
+    /// The picker opens: the whole screen is drawn.
+    Open,
+    /// The picker closes: the dashboard is drawn whole.
+    Closed,
+}
+
+impl Reaction {
+    /// `Update` when something changed, else nothing.
+    pub fn of(changed: bool) -> Reaction {
+        if changed {
+            Reaction::Update
+        } else {
+            Reaction::Nothing
+        }
+    }
+}
+
+/// What the Cook button has in progress: the switch, the open picker and its place in it.
+pub struct Cook {
+    view: View,
+    actions: Actions,
+    pages: Pages,
+    frame: Frame,
+    scope: Scope,
+    page: usize,
+    /// Today's plan shows: the copy on screen is known current, or came by a fresh answer.
+    plan: bool,
+}
+
+impl Cook {
+    /// `first_seq` seeds the numbers of the asks, afresh each boot (see `Actions::new`).
+    pub const fn new(first_seq: u16) -> Cook {
+        Cook {
+            view: View::new(),
+            actions: Actions::new(first_seq),
+            pages: Pages::new(IDLE_CLOSE),
+            frame: Frame::new(),
+            scope: Scope::Home,
+            page: 0,
+            plan: true,
+        }
+    }
+
+    /// Whether the picker is open.
+    pub fn open(&self) -> bool {
+        self.pages.page() == Some(PageKind::Picker)
+    }
+
+    /// Whether the Cook button waits for its data and shows pressed.
+    pub fn waiting(&self) -> bool {
+        self.view.waiting().is_some()
+    }
+
+    /// The failure row.
+    pub fn frame(&self) -> &Frame {
+        &self.frame
+    }
+
+    /// A tap on the Cook button, with what the cache holds. A held cookbook opens the picker at
+    /// once and asks quietly for a fresh one; otherwise the button waits.
+    pub fn tap(&mut self, held: Held, at: Time) -> Reaction {
+        let cleared = self.frame.clear();
+        // The picker is the one page there is to open; the recipe a closed page kept comes later.
+        let tap = self
+            .view
+            .tap(Target::Picker, held, &mut self.actions, &mut self.pages, at);
+        match tap {
+            Tap::Opened(_) => {
+                self.start(true);
+                Reaction::Open
+            }
+            Tap::Waiting => Reaction::Update,
+            Tap::Ignored => Reaction::of(cleared),
+        }
+    }
+
+    /// The next ask for the link, with when it may no longer be written. Call after a tap or
+    /// an end until it gives none.
+    pub fn outgoing(&mut self, at: Instant) -> Option<(Act, Instant)> {
+        let act = self.actions.take_unsent()?;
+        Some((act, at + actions::wait(&act.action)))
+    }
+
+    /// The add-on's answer to an ask.
+    pub fn acted(&mut self, acted: Acted, at: Time) -> Reaction {
+        match self.actions.acted(acted) {
+            Some(ended) => self.settle(ended, at),
+            None => Reaction::Nothing,
+        }
+    }
+
+    /// Ends the asks whose time is up.
+    pub fn expire(&mut self, at: Time) -> Reaction {
+        let mut reaction = Reaction::Nothing;
+        while let Some(ended) = self.actions.tick(at.steady) {
+            reaction = reaction.max(self.settle(ended, at));
+        }
+        reaction
+    }
+
+    /// A cookbook of this `rev` arrived. The caller has shown it only if this says to, and
+    /// stores it in the cache either way.
+    pub fn cookbook(&mut self, rev: u32, up: Duration) -> Reaction {
+        match self.view.arrived(Target::Picker, rev, &mut self.pages, up) {
+            Arrival::Opened(_) => {
+                self.frame.clear();
+                self.start(true);
+                Reaction::Open
+            }
+            Arrival::Redraw => Reaction::Update,
+            Arrival::Stored => Reaction::Nothing,
+        }
+    }
+
+    /// A touch: the open page is not idle.
+    pub fn touched(&mut self, up: Duration) {
+        self.pages.touched(up);
+    }
+
+    /// Close: back to the dashboard.
+    pub fn close(&mut self) -> Reaction {
+        let was = self.open();
+        let waiting = self.waiting();
+        self.view.close(&mut self.pages);
+        let cleared = self.frame.clear() || waiting;
+        if was {
+            Reaction::Closed
+        } else {
+            Reaction::of(cleared)
+        }
+    }
+
+    /// Closes the page that has been idle for its hour.
+    pub fn idle(&mut self, up: Duration) -> Reaction {
+        if self.view.tick(&mut self.pages, up) {
+            self.frame.clear();
+            Reaction::Closed
+        } else {
+            Reaction::Nothing
+        }
+    }
+
+    /// A state with no Cook button: the page closes, and a wait for data ends.
+    pub fn button_lost(&mut self) -> Reaction {
+        let was = self.open();
+        let waiting = self.waiting();
+        self.view.widget_lost(&mut self.pages);
+        if was {
+            self.frame.clear();
+            Reaction::Closed
+        } else {
+            Reaction::of(waiting)
+        }
+    }
+
+    /// What the picker says now, for the cookbook held (if any) at `now`. Without the plan when
+    /// the copy shown is one the add-on did not confirm; the page falls back to the first list
+    /// when its category is no longer in the cookbook.
+    pub fn look<'a>(
+        &mut self,
+        book: Option<&Cookbook<'a>>,
+        zone: &TimeZone,
+        now: UtcSeconds,
+        pack: Option<Strings<'a>>,
+    ) -> Option<Look<'a>> {
+        let none: &[Day<'a>] = &[];
+        let book = book.map(|b| {
+            if self.plan {
+                *b
+            } else {
+                Cookbook {
+                    planned: none.into(),
+                    ..*b
+                }
+            }
+        });
+        let look = picker::view(
+            book.as_ref(),
+            zone,
+            now,
+            pack,
+            self.scope,
+            self.page,
+            Room::E1003,
+        );
+        if look.is_none() && self.scope != Scope::Home {
+            self.start(self.plan);
+            return picker::view(
+                book.as_ref(),
+                zone,
+                now,
+                pack,
+                self.scope,
+                self.page,
+                Room::E1003,
+            );
+        }
+        look
+    }
+
+    /// Back from a list to the first. Says whether the list changed.
+    pub fn go_back(&mut self) -> bool {
+        let moved = self.scope != Scope::Home;
+        self.scope = Scope::Home;
+        self.page = 0;
+        moved
+    }
+
+    /// The pager: a page on from `look`, or back. Says whether the list changed.
+    pub fn turn(&mut self, look: &Look<'_>, forward: bool) -> bool {
+        let page = if forward {
+            (look.page + 1).min(look.pages - 1)
+        } else {
+            look.page.saturating_sub(1)
+        };
+        let moved = page != look.page;
+        self.page = page;
+        moved
+    }
+
+    /// A tap on a row of the list: a category or all recipes opens its list. A recipe's page comes
+    /// with the recipe. Says whether the list changed.
+    pub fn pick(&mut self, row: Row<'_>) -> bool {
+        let scope = match row {
+            Row::Category { index, .. } => Scope::Category(index),
+            Row::All { .. } => Scope::All,
+            Row::Recipe(_) | Row::More(_) => return false,
+        };
+        self.scope = scope;
+        self.page = 0;
+        true
+    }
+
+    /// What the loop may wait for, as of `at`: the page's own `change` from the caller, its close,
+    /// the asks' time limit, and whether the cache has a sector to write.
+    pub fn waits(&self, change: Option<Duration>, at: Time, write: bool) -> Waits {
+        Waits {
+            change,
+            close: self
+                .pages
+                .closes_at()
+                .map(|closes| closes.saturating_sub(at.up)),
+            expiry: self
+                .actions
+                .expires_at()
+                .map(|ends| ends.saturating_duration_since(at.steady)),
+            write,
+        }
+    }
+
+    fn start(&mut self, plan: bool) {
+        self.scope = Scope::Home;
+        self.page = 0;
+        self.plan = plan;
+    }
+
+    fn settle(&mut self, ended: Ended, at: Time) -> Reaction {
+        let settled = self
+            .view
+            .ended(ended, &mut self.actions, &mut self.pages, at);
+        let missing = settled == Settled::LetGo;
+        let failed = Failure::raised(&ended, missing).is_some_and(|f| self.frame.raise(f));
+        match settled {
+            Settled::Opened { plan, .. } => {
+                self.start(plan);
+                Reaction::Open
+            }
+            Settled::LetGo => Reaction::Update,
+            Settled::Nothing => Reaction::of(failed),
+        }
+    }
+}
+
+/// What cooking is held to cache by a tap: a cookbook whose two days hold today opens the
+/// picker as it is; an older one only asks again.
+pub fn held(book: Option<&Cookbook<'_>>, zone: Option<&TimeZone>, now: Option<UtcSeconds>) -> Held {
+    let Some(book) = book else {
+        return Held::Nothing;
+    };
+    match zone.zip(now) {
+        Some((zone, now)) if picker::covers_today(book, zone, now) => Held::Fresh(book.rev),
+        _ => Held::Stale(book.rev),
+    }
+}
+
+/// What the loop is waiting for, each as the time from now.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Waits {
+    /// The open page changes by itself: the minute in its frame, the plan's day.
+    pub change: Option<Duration>,
+    /// The open page closes for being idle.
+    pub close: Option<Duration>,
+    /// The first ask runs out of time.
+    pub expiry: Option<Duration>,
+    /// The cache has a sector to write.
+    pub write: bool,
+}
+
+/// Why the loop wakes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Due {
+    Write,
+    Expiry,
+    Close,
+    Change,
+}
+
+impl Waits {
+    /// The earliest reason and how long to it. A sector to write is due now. Of two at once, an
+    /// ask ending goes first (it may open the page), then the close: a page about to close is
+    /// not drawn again.
+    pub fn soonest(self) -> Option<(Due, Duration)> {
+        if self.write {
+            return Some((Due::Write, Duration::ZERO));
+        }
+        [
+            (Due::Expiry, self.expiry),
+            (Due::Close, self.close),
+            (Due::Change, self.change),
+        ]
+        .into_iter()
+        .filter_map(|(due, wait)| Some((due, wait?)))
+        .min_by_key(|&(_, wait)| wait)
+    }
+}

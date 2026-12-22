@@ -64,6 +64,11 @@ impl Layout {
         self.widgets.contains(&WidgetKind::Clock)
     }
 
+    /// Whether a Cook button is drawn in some slot: the cooking pages may open.
+    pub fn has_cook(&self) -> bool {
+        self.widgets.contains(&WidgetKind::Cook)
+    }
+
     /// Whether a weather widget is drawn in some slot.
     pub fn has_weather(&self) -> bool {
         self.widgets.contains(&WidgetKind::Weather)
@@ -73,17 +78,17 @@ impl Layout {
 /// The kinds each slot can draw, by the slot's number. A new kind is listed in the slots that
 /// draw it.
 const CAN_DRAW: [&[WidgetKind]; SLOTS] = {
-    use WidgetKind::{Calendar as Cal, Clock, Weather};
+    use WidgetKind::{Calendar as Cal, Clock, Cook, Weather};
     [
         &[Clock],
         &[Weather],
         &[Cal],
         &[Cal],
         &[Cal],
-        &[Cal],
-        &[Cal],
-        &[Cal],
-        &[Cal],
+        &[Cal, Cook],
+        &[Cal, Cook],
+        &[Cal, Cook],
+        &[Cal, Cook],
     ]
 };
 
@@ -148,9 +153,9 @@ fn kind_of(widget: &Widget<'_>) -> WidgetKind {
         Widget::Clock(_) => WidgetKind::Clock,
         Widget::Weather(_) => WidgetKind::Weather,
         Widget::Calendar(_) => WidgetKind::Calendar,
-        // The Cook button is drawn by a later change; a kind this build does not know leaves
-        // its slot empty.
-        Widget::Cook | Widget::Unknown => WidgetKind::None,
+        Widget::Cook => WidgetKind::Cook,
+        // A kind this build does not know leaves its slot empty.
+        Widget::Unknown => WidgetKind::None,
     }
 }
 
@@ -231,6 +236,26 @@ mod tests {
         assert!(super::calendar(&state, 2).is_none());
         assert!(super::calendar(&state, 1).is_none());
         assert!(super::calendar(&state, SLOTS).is_none());
+    }
+
+    #[test]
+    fn the_cook_button_is_drawn_in_a_bottom_slot_and_nowhere_else() {
+        use protocol::overview::{BOTTOM_1, BOTTOM_3};
+        let layout = Layout::of(Some(&with(&[
+            (BOTTOM_1, Widget::Cook),
+            (BOTTOM_4, Widget::Cook),
+            (MIDDLE_1, Widget::Cook),
+            (TOP_2, Widget::Cook),
+        ])));
+        let drawn: Vec<_> = (0..SLOTS)
+            .filter(|&s| layout.widgets[s] == WidgetKind::Cook)
+            .collect();
+        assert_eq!(drawn, [5, 8]);
+        assert!(layout.has_cook());
+        assert_eq!(layout.refused[2], Some(WidgetKind::Cook));
+        assert_eq!(layout.refused[1], Some(WidgetKind::Cook));
+        assert!(!Layout::of(Some(&with(&[(BOTTOM_3, Widget::Unknown)]))).has_cook());
+        assert!(!Layout::FRESH.has_cook());
     }
 
     #[test]
