@@ -145,10 +145,6 @@ impl Store {
 
     /// Copies the recipe `id` into `out`; its length, or `None` when there is none. A slot
     /// is found by the first 8 bytes of the id, so a message of another recipe is missing.
-    #[allow(
-        dead_code,
-        reason = "the cooking pages open from the cache in a later change"
-    )]
     pub fn read_recipe(&mut self, id: &RecipeId, out: &mut [u8]) -> Option<usize> {
         let len = self.read(Kind::Recipe, recipe_key(&id.0), out)?;
         match decode::<ToDevice>(&out[..len]) {
@@ -175,7 +171,7 @@ impl Store {
 }
 
 /// A recipe's key: the first 8 bytes of its id.
-fn recipe_key(id: &[u8; 16]) -> u64 {
+pub fn recipe_key(id: &[u8; 16]) -> u64 {
     u64::from_be_bytes([id[0], id[1], id[2], id[3], id[4], id[5], id[6], id[7]])
 }
 

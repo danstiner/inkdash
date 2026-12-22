@@ -42,6 +42,11 @@ impl View {
         self.kept.map_or(Target::Picker, Target::Recipe)
     }
 
+    /// The recipe a page that closed by itself had open.
+    pub fn kept(&self) -> Option<RecipeId> {
+        self.kept
+    }
+
     /// Whether a switch is waiting: its control shows pressed.
     pub fn waiting(&self) -> Option<Target> {
         self.switch.map(|s| s.target)
@@ -154,6 +159,12 @@ impl View {
         let plan = ended.end == End::Answered(ActResult::Done);
         let kind = self.open(switch.target, plan.then_some(held), pages, at.up);
         Settled::Opened { kind, plan }
+    }
+
+    /// Back from the recipe to the picker, drawn from a cookbook of this `rev`.
+    pub fn back(&mut self, rev: Option<u32>, pages: &mut Pages, up: Duration) -> PageKind {
+        self.switch = None;
+        self.open(Target::Picker, rev, pages, up)
     }
 
     /// Close: back to the dashboard, ending the switch and the recipe.

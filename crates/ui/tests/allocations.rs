@@ -584,7 +584,7 @@ fn the_timers_view_and_their_wake_up_allocate_nothing() {
 
 #[test]
 fn a_cook_tap_its_answer_a_look_and_a_turn_allocate_nothing() {
-    use protocol::cooking::{Category, Cookbook};
+    use protocol::cooking::{Category, Cookbook, RecipeId};
     use protocol::{ActResult, Acted};
     use std::time::{Duration, Instant};
     use ui::cook::Cook;
@@ -633,6 +633,20 @@ fn a_cook_tap_its_answer_a_look_and_a_turn_allocate_nothing() {
         let look = cook.look(Some(&book), &zone, noon, None).unwrap();
         cook.turn(&look, true);
         cook.waits(None, at(round), false).soonest();
+        // A recipe from a row, its arrival and a fresh one, Back, then Close.
+        let id = RecipeId([3; 16]);
+        cook.tap_recipe(id, Held::Nothing, at(round));
+        let (act, _) = cook.outgoing().unwrap();
+        cook.recipe(id, 2, at(round).up);
+        cook.recipe(id, 3, at(round).up);
+        cook.acted(
+            Acted {
+                seq: act.seq,
+                result: ActResult::Done,
+            },
+            at(round),
+        );
+        cook.back_to_picker(Some(1), at(round).up);
         cook.close();
     }
     assert_eq!(calls(), before);
@@ -642,7 +656,7 @@ fn a_cook_tap_its_answer_a_look_and_a_turn_allocate_nothing() {
 // `ui`, holds its views under `if`s. CI runs this file for `ui` alone as well.
 #[cfg(not(feature = "gallery"))]
 #[test]
-fn switching_between_the_dashboard_and_the_picker_builds_no_tree() {
+fn switching_between_the_dashboard_the_picker_and_the_recipe_builds_no_tree() {
     use render::{E1003, Surface};
     use slint::ComponentHandle;
     use slint::platform::WindowEvent;
@@ -658,14 +672,21 @@ fn switching_between_the_dashboard_and_the_picker_builds_no_tree() {
         });
     };
     let round = |app: &ui::App| {
-        for view in [View::Picker, View::Dashboard] {
+        for view in [View::Picker, View::Recipe, View::Picker, View::Dashboard] {
             app.set_view(view);
             moved(app);
         }
     };
     round(&app);
     let before = calls();
-    for view in [View::Picker, View::Dashboard, View::Picker, View::Dashboard] {
+    for view in [
+        View::Picker,
+        View::Recipe,
+        View::Picker,
+        View::Dashboard,
+        View::Recipe,
+        View::Dashboard,
+    ] {
         app.set_view(view);
     }
     assert_eq!(calls(), before, "a switch allocates");

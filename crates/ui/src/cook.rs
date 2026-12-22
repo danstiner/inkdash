@@ -9,7 +9,7 @@
 use std::time::{Duration, Instant};
 
 use localepack::Strings;
-use protocol::cooking::{Cookbook, Day};
+use protocol::cooking::{Cookbook, Day, RecipeId};
 use protocol::{Act, Acted, TimeZone, UtcSeconds};
 
 use crate::actions::{Actions, Ended};
@@ -67,9 +67,29 @@ impl Cook {
         }
     }
 
-    /// Whether the picker is open.
+    /// Whether a cooking page is open.
     pub fn open(&self) -> bool {
+        self.pages.page().is_some_and(PageKind::is_cooking)
+    }
+
+    /// The cooking page that is open.
+    pub fn page(&self) -> Option<PageKind> {
+        self.pages.page().filter(|p| p.is_cooking())
+    }
+
+    /// Whether the picker is open.
+    pub fn picker_open(&self) -> bool {
         self.pages.page() == Some(PageKind::Picker)
+    }
+
+    /// Whether a recipe is open.
+    pub fn recipe_open(&self) -> bool {
+        self.pages.page() == Some(PageKind::Recipe)
+    }
+
+    /// The recipe a page that closed by itself had open: Cook goes back to it.
+    pub fn kept(&self) -> Option<RecipeId> {
+        self.view.kept()
     }
 
     /// Whether the Cook button waits for its data and shows pressed.
@@ -95,6 +115,25 @@ impl Cook {
                 self.start(true);
                 Reaction::Open
             }
+            Tap::Waiting => Reaction::Update,
+            Tap::Ignored => Reaction::of(cleared),
+        }
+    }
+
+    /// A tap on a recipe (a row or a planned meal), or on Cook with a recipe kept, with what
+    /// memory or the cache holds of it. A held recipe opens at once and asks quietly for a
+    /// fresh one; otherwise the tap waits for it.
+    pub fn tap_recipe(&mut self, id: RecipeId, held: Held, at: Time) -> Reaction {
+        let cleared = self.frame.clear();
+        let tap = self.view.tap(
+            Target::Recipe(id),
+            held,
+            &mut self.actions,
+            &mut self.pages,
+            at,
+        );
+        match tap {
+            Tap::Opened(_) => Reaction::Open,
             Tap::Waiting => Reaction::Update,
             Tap::Ignored => Reaction::of(cleared),
         }
@@ -139,6 +178,32 @@ impl Cook {
             }
             Arrival::Stored => Reaction::Nothing,
         }
+    }
+
+    /// A recipe of this `id` and `rev` arrived. The page draws it only as this says, and the
+    /// caller keeps it in memory either way.
+    pub fn recipe(&mut self, id: RecipeId, rev: u32, up: Duration) -> Reaction {
+        match self
+            .view
+            .arrived(Target::Recipe(id), rev, &mut self.pages, up)
+        {
+            Arrival::Opened(_) => {
+                self.frame.clear();
+                Reaction::Open
+            }
+            Arrival::Redraw => Reaction::Update,
+            Arrival::Stored => Reaction::Nothing,
+        }
+    }
+
+    /// Back from the recipe to the picker, which is drawn from a cookbook of this `rev`.
+    pub fn back_to_picker(&mut self, rev: Option<u32>, up: Duration) -> Reaction {
+        if !self.recipe_open() {
+            return Reaction::Nothing;
+        }
+        self.frame.clear();
+        self.view.back(rev, &mut self.pages, up);
+        Reaction::Open
     }
 
     /// A touch: the open page is not idle.
@@ -260,6 +325,12 @@ impl Cook {
         self.moved(false)
     }
 
+    /// A tap on the recipe page: the failure row goes, and the page is drawn if it changed or
+    /// the row did.
+    pub fn tapped(&mut self, changed: bool) -> Reaction {
+        self.moved(changed)
+    }
+
     /// A tap on the page: the failure row goes, and the list is drawn if it changed or the row did.
     fn moved(&mut self, moved: bool) -> Reaction {
         let cleared = self.frame.clear();
@@ -305,11 +376,13 @@ impl Cook {
         };
         let raised = failure.is_some_and(|f| self.frame.raise(f));
         match settled {
-            Settled::Opened { plan, .. } => {
+            Settled::Opened { kind, plan } => {
                 if failure.is_none() {
                     self.frame.clear();
                 }
-                self.start(plan);
+                if kind == PageKind::Picker {
+                    self.start(plan);
+                }
                 Reaction::Open
             }
             Settled::LetGo => Reaction::Update,
@@ -324,6 +397,21 @@ pub fn list_of(row: &Row<'_>) -> Option<Scope> {
         Row::Category { index, .. } => Some(Scope::Category(index)),
         Row::All { .. } => Some(Scope::All),
         Row::Recipe(_) | Row::More(_) => None,
+    }
+}
+
+/// What a tap on a row opens.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Opens {
+    List(Scope),
+    Recipe(RecipeId),
+}
+
+/// What a row opens: a list, a recipe, or nothing for a "+N more" note.
+pub fn opens(row: &Row<'_>) -> Option<Opens> {
+    match *row {
+        Row::Recipe(entry) => Some(Opens::Recipe(entry.id)),
+        _ => list_of(row).map(Opens::List),
     }
 }
 

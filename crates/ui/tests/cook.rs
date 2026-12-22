@@ -494,3 +494,167 @@ fn only_a_newer_cookbook_waits_for_a_touched_page_to_close() {
         );
     }
 }
+
+const SOUP: RecipeId = RecipeId([1; 16]);
+
+/// A cook with the picker open on a held cookbook.
+fn in_picker() -> Cook {
+    let mut cook = Cook::new(0);
+    cook.tap(Held::Fresh(1), at(0));
+    cook.outgoing().unwrap();
+    cook
+}
+
+#[test]
+fn a_recipe_in_memory_opens_at_once_and_asks_quietly_for_a_fresh_one() {
+    let mut cook = in_picker();
+    assert_eq!(cook.tap_recipe(SOUP, Held::Fresh(4), at(1)), Reaction::Open);
+    assert!(cook.recipe_open() && !cook.picker_open() && cook.open() && !cook.waiting());
+    let (act, ends) = cook.outgoing().unwrap();
+    assert_eq!(
+        act.action,
+        Action::Recipe {
+            id: SOUP,
+            held: Some(4)
+        }
+    );
+    assert_eq!(ends, at(41).steady);
+    // The same copy changes nothing; a newer one draws again.
+    assert_eq!(cook.recipe(SOUP, 4, at(2).up), Reaction::Nothing);
+    assert_eq!(cook.recipe(SOUP, 5, at(2).up), Reaction::Update);
+}
+
+#[test]
+fn no_recipe_waits_for_the_bulk_and_opens_on_it() {
+    let mut cook = in_picker();
+    assert_eq!(
+        cook.tap_recipe(SOUP, Held::Nothing, at(1)),
+        Reaction::Update
+    );
+    assert!(cook.waiting() && cook.picker_open());
+    let (act, _) = cook.outgoing().unwrap();
+    assert_eq!(
+        act.action,
+        Action::Recipe {
+            id: SOUP,
+            held: None
+        }
+    );
+    // A recipe of another id is not the one waited on.
+    assert_eq!(
+        cook.recipe(RecipeId([2; 16]), 1, at(2).up),
+        Reaction::Nothing
+    );
+    assert_eq!(cook.recipe(SOUP, 1, at(2).up), Reaction::Open);
+    assert!(cook.recipe_open() && !cook.waiting());
+    let done = Acted {
+        seq: act.seq,
+        result: ActResult::Done,
+    };
+    assert_eq!(cook.acted(done, at(3)), Reaction::Nothing);
+}
+
+#[test]
+fn a_late_recipe_answer_changes_nothing() {
+    for ending in ["a reason", "silence", "back"] {
+        let mut cook = in_picker();
+        cook.tap_recipe(SOUP, Held::Nothing, at(1));
+        let (act, _) = cook.outgoing().unwrap();
+        match ending {
+            "a reason" => {
+                let no = Acted {
+                    seq: act.seq,
+                    result: ActResult::Home,
+                };
+                assert_eq!(cook.acted(no, at(2)), Reaction::Update, "{ending}");
+                assert_eq!(cook.frame().failure(), Some(Failure::Recipe), "{ending}");
+            }
+            "silence" => assert_eq!(cook.expire(at(42)), Reaction::Update, "{ending}"),
+            // The page moved on by itself: the switch no longer opens.
+            _ => assert_eq!(cook.close(), Reaction::Closed, "{ending}"),
+        }
+        assert!(!cook.waiting() && !cook.recipe_open(), "{ending}");
+        assert_eq!(
+            cook.recipe(SOUP, 1, at(50).up),
+            Reaction::Nothing,
+            "{ending}"
+        );
+        assert!(!cook.recipe_open(), "{ending}");
+    }
+}
+
+#[test]
+fn a_touched_recipe_page_keeps_its_copy_until_it_closes() {
+    let mut cook = in_picker();
+    cook.tap_recipe(SOUP, Held::Fresh(4), at(1));
+    // The page is the recipe's: a newer copy of it draws, one of another recipe is stored.
+    assert_eq!(
+        cook.recipe(RecipeId([2; 16]), 1, at(2).up),
+        Reaction::Nothing
+    );
+    cook.touched(at(3).up);
+    let reaction = cook.recipe(SOUP, 5, at(4).up);
+    assert_eq!(reaction, Reaction::Nothing);
+    assert_eq!(fate(reaction, cook.recipe_open(), false), Fate::Wait);
+    // Back to the picker: the page is not the recipe's, so the copy replaces memory.
+    assert_eq!(cook.back_to_picker(Some(1), at(5).up), Reaction::Open);
+    assert_eq!(fate(reaction, cook.recipe_open(), false), Fate::Keep);
+}
+
+#[test]
+fn a_cached_recipe_opens_with_the_link_down_and_its_silence_changes_nothing() {
+    let mut cook = in_picker();
+    assert_eq!(cook.tap_recipe(SOUP, Held::Fresh(4), at(1)), Reaction::Open);
+    cook.outgoing().unwrap();
+    // The ask goes unanswered: the copy held is all there is, so the page stays as it is.
+    assert_eq!(cook.expire(at(42)), Reaction::Nothing);
+    assert!(cook.recipe_open());
+    assert_eq!(cook.frame().failure(), None);
+}
+
+#[test]
+fn back_goes_to_the_picker_and_close_to_the_dashboard_and_a_page_that_idled_out_is_kept() {
+    let mut cook = in_picker();
+    cook.tap_recipe(SOUP, Held::Fresh(4), at(1));
+    assert_eq!(cook.back_to_picker(Some(1), at(2).up), Reaction::Open);
+    assert!(cook.picker_open());
+    assert_eq!(cook.back_to_picker(Some(1), at(2).up), Reaction::Nothing);
+    cook.tap_recipe(SOUP, Held::Fresh(4), at(3));
+    assert_eq!(cook.close(), Reaction::Closed);
+    assert!(!cook.open() && cook.kept().is_none());
+    // Idle: the recipe is kept, and Cook goes back to it.
+    cook.tap_recipe(SOUP, Held::Fresh(4), at(4));
+    let hour = ui::pages::IDLE_CLOSE.as_secs();
+    assert_eq!(cook.idle(at(4 + hour).up), Reaction::Closed);
+    assert_eq!(cook.kept(), Some(SOUP));
+    assert_eq!(
+        cook.tap_recipe(SOUP, Held::Fresh(4), at(hour + 5)),
+        Reaction::Open
+    );
+    assert!(cook.recipe_open() && cook.kept().is_none());
+}
+
+#[test]
+fn a_row_opens_a_list_a_recipe_or_nothing() {
+    use ui::cook::{Opens, opens};
+    use ui::picker::Scope;
+    with_book(1, |b| {
+        let rows: Vec<_> = ui::picker::view(
+            Some(b),
+            &ZONE,
+            noon(0),
+            None,
+            Scope::Home,
+            0,
+            ui::picker::Room::E1003,
+        )
+        .unwrap()
+        .rows()
+        .collect();
+        assert_eq!(opens(&rows[1]), Some(Opens::List(Scope::Category(1))));
+        assert_eq!(
+            opens(&Row::Recipe(RECIPES[1])),
+            Some(Opens::Recipe(RecipeId([2; 16])))
+        );
+    });
+}

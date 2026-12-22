@@ -11,30 +11,39 @@
 //! that arrives replaces it and is written to the cache when the panel is idle. While a page
 //! is open the dashboard draws nothing, and the loop wakes for the earliest of the page's
 //! change, its idle close, the asks' time limits and the cache's next sector; closing draws
-//! the dashboard again, whole. Recipes are not cached here: that comes with the recipe page.
+//! the dashboard again, whole.
+//!
+//! A tap on a recipe row or a planned meal opens the recipe the same way: at once on the recipe
+//! in memory (or in the cache, read at the tap), else when the add-on's arrives. One recipe is
+//! kept in memory, the one the page shows; each that arrives replaces it and is written to the
+//! cache when the panel is idle, after the cookbook. A touched page keeps its copy, and a newer
+//! one waits in `incoming` until it closes. Back goes to the picker, Close to the dashboard.
 
 use std::cell::Cell;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use protocol::cooking::Cookbook;
+use cache::Kind;
+use protocol::cooking::{Cookbook, Recipe, RecipeId};
 use protocol::{Date, Read, TimeZone, ToDevice, UtcMillis, UtcSeconds, decode};
 use render::{Cleanup, Event, Runner};
 use slint::ComponentHandle;
 use ui::calendar_widget::Shown as Calendars;
 use ui::clock::Widest;
-use ui::cook::{Cook, Fate, Reaction};
-use ui::cooking::Time;
+use ui::cook::{Cook, Fate, Opens, Reaction};
+use ui::cooking::{Held, Time};
 use ui::dashboard::{self, ClockText, Seen};
-use ui::picker::Scope;
+use ui::pages::PageKind;
+use ui::picker::PLAN_ROWS;
 use ui::picker_page::{LIST_ROWS, Shown as PickerPage};
+use ui::recipe_page::{Column, Page as RecipePage};
 use ui::slots::Layout;
 use ui::weather_widget::Shown;
-use ui::{Cooking, Picker, View};
+use ui::{Cooking, Picker, Recipe as Say, View};
 
 use crate::clock;
 use crate::device::Device;
-use crate::flash_cache::Store;
+use crate::flash_cache::{Store, recipe_key};
 use crate::fonts;
 use crate::io::Io;
 use crate::live::{BULK_BYTES, Bulk, Update};
@@ -78,9 +87,17 @@ enum Ask {
     Back,
     Previous,
     Next,
-    Planned,
+    Planned(usize),
     Picked(usize),
+    /// The recipe page's taps.
+    Ticked(usize),
+    Turned(Column, bool),
+    RecipeBack,
+    RecipeClose,
 }
+
+/// The most bytes of the recipe kept in memory: a cache slot's.
+const RECIPE_BYTES: usize = 32 * 1024;
 
 /// The UI thread's side: the update it shows, and what is on the panel of it.
 pub struct Live {
@@ -128,10 +145,21 @@ pub struct Live {
     /// is then left alone (no bulk message is taken, nothing is read into it) until the page
     /// closes: rows never shift under a finger.
     pending: bool,
+    /// The recipe the recipe page shows, as its frame's bytes, in a buffer made at start.
+    recipe: Vec<u8>,
+    recipe_len: usize,
+    /// `recipe` is newer than the cache's copy and waits to be written.
+    recipe_dirty: bool,
+    /// `recipe` changed since the page measured it.
+    recipe_new: bool,
+    /// The recipe page's breaks, ticks and models.
+    recipe_page: RecipePage,
     /// What each row of the list on the panel opens, as of the last draw.
-    opens: [Option<Scope>; LIST_ROWS],
-    /// The picker is on the panel.
-    on_panel: bool,
+    opens: [Option<Opens>; LIST_ROWS],
+    /// The recipes of the planned meals on the panel.
+    meals: [Option<RecipeId>; PLAN_ROWS],
+    /// The page on the panel.
+    on_panel: Option<PageKind>,
     /// The picker's texts, the ones on the panel while it is open.
     picker: PickerPage,
     /// When the open page next changes by itself, and the instant of its last look.
@@ -176,8 +204,14 @@ impl Live {
             book_len,
             book_dirty: false,
             pending: false,
+            recipe: vec![0; RECIPE_BYTES],
+            recipe_len: 0,
+            recipe_dirty: false,
+            recipe_new: false,
+            recipe_page: RecipePage::new(),
             opens: [None; LIST_ROWS],
-            on_panel: false,
+            meals: [None; PLAN_ROWS],
+            on_panel: None,
             picker: PickerPage::new(),
             page_due: None,
             page_looked: None,
@@ -199,6 +233,19 @@ impl Live {
         };
         if self.book_dirty && !store.writing() && store.offer(&self.book[..self.book_len], None) {
             self.book_dirty = false;
+        }
+        // After the cookbook; the recipe on screen is the one slot the write must not give up.
+        if self.recipe_dirty && !self.book_dirty && !store.writing() {
+            let shown = match (
+                self.cook.recipe_open(),
+                recipe(&self.recipe[..self.recipe_len]),
+            ) {
+                (true, Some(r)) => Some((Kind::Recipe, recipe_key(&r.id.0))),
+                _ => None,
+            };
+            if store.offer(&self.recipe[..self.recipe_len], shown) {
+                self.recipe_dirty = false;
+            }
         }
         if store.writing() {
             store.step();
@@ -226,7 +273,7 @@ impl Live {
         }
         match reaction {
             // Back to the dashboard only if the picker was on the panel.
-            Reaction::Closed => self.back = std::mem::take(&mut self.on_panel),
+            Reaction::Closed => self.back = self.on_panel.take().is_some(),
             Reaction::Update => self.draw_frame(runner),
             _ => {}
         }
@@ -385,31 +432,57 @@ impl Live {
         reaction
     }
 
-    /// Once the page is closed, the cookbook that waited in `incoming` replaces the one in
-    /// memory and waits to be cached.
+    /// Once the page it would disturb is closed, the message that waited in `incoming`
+    /// replaces the one in memory and waits to be cached.
     fn take_pending(&mut self) {
-        if self.pending && !self.cook.open() {
+        let shown = match decode::<ToDevice>(&self.incoming.bytes) {
+            Ok(Read::Message(ToDevice::Cookbook(_))) => self.cook.picker_open(),
+            Ok(Read::Message(ToDevice::Recipe(_))) => self.cook.recipe_open(),
+            _ => false,
+        };
+        if self.pending && !shown {
             self.pending = false;
             self.keep_incoming();
         }
     }
 
-    /// Takes the link's bulk message, if there is one and none waits. A cookbook replaces the
-    /// one in memory (it arrived later, so it is newer) and waits to be cached, unless the
-    /// open page is touched: that page keeps its copy, and the new one waits in `incoming`.
+    /// Takes the link's bulk message, if there is one and none waits. A cookbook or a recipe
+    /// replaces the one in memory (it arrived later, so it is newer) and waits to be cached,
+    /// unless the page showing it is touched: that page keeps its copy, and the new one waits
+    /// in `incoming`.
     fn take_bulk(&mut self, io: &Io, time: Time) -> Reaction {
         // Later messages wait in the mailbox, where a newer one replaces them.
         if self.pending || !io.take_bulk(&mut self.incoming) {
             return Reaction::Nothing;
         }
-        let Ok(Read::Message(ToDevice::Cookbook(book))) = decode::<ToDevice>(&self.incoming.bytes)
-        else {
-            return Reaction::Nothing;
+        let (reaction, open, same_rev) = match decode::<ToDevice>(&self.incoming.bytes) {
+            Ok(Read::Message(ToDevice::Cookbook(book))) => {
+                let same = cookbook(&self.book[..self.book_len]).is_some_and(|h| h.rev == book.rev);
+                (
+                    self.cook.cookbook(book.rev, time.up),
+                    self.cook.picker_open(),
+                    same,
+                )
+            }
+            Ok(Read::Message(ToDevice::Recipe(r))) => {
+                if self.incoming.bytes.len() > RECIPE_BYTES {
+                    log::warn!(
+                        "recipe of {} bytes dropped: too long to keep",
+                        self.incoming.bytes.len()
+                    );
+                    return Reaction::Nothing;
+                }
+                let same = recipe(&self.recipe[..self.recipe_len])
+                    .is_some_and(|h| h.id == r.id && h.rev == r.rev);
+                (
+                    self.cook.recipe(r.id, r.rev, time.up),
+                    self.cook.recipe_open(),
+                    same,
+                )
+            }
+            _ => return Reaction::Nothing,
         };
-        let same_rev =
-            cookbook(&self.book[..self.book_len]).is_some_and(|held| held.rev == book.rev);
-        let reaction = self.cook.cookbook(book.rev, time.up);
-        match ui::cook::fate(reaction, self.cook.open(), same_rev) {
+        match ui::cook::fate(reaction, open, same_rev) {
             Fate::Drop => {}
             Fate::Wait => self.pending = true,
             Fate::Keep => self.keep_incoming(),
@@ -417,17 +490,70 @@ impl Live {
         reaction
     }
 
-    /// Copies the cookbook in `incoming` into `book`, to be cached.
+    /// Copies the cookbook or recipe in `incoming` into its place in memory, to be cached.
     fn keep_incoming(&mut self) {
         let len = self.incoming.bytes.len();
-        self.book[..len].copy_from_slice(&self.incoming.bytes);
-        self.book_len = len;
-        self.book_dirty = self.store.is_some();
+        match decode::<ToDevice>(&self.incoming.bytes) {
+            Ok(Read::Message(ToDevice::Cookbook(_))) => {
+                self.book[..len].copy_from_slice(&self.incoming.bytes);
+                self.book_len = len;
+                self.book_dirty = self.store.is_some();
+            }
+            Ok(Read::Message(ToDevice::Recipe(_))) if len <= RECIPE_BYTES => {
+                self.recipe[..len].copy_from_slice(&self.incoming.bytes);
+                self.recipe_len = len;
+                self.recipe_dirty = self.store.is_some();
+                self.recipe_new = true;
+            }
+            _ => {}
+        }
+    }
+
+    /// What memory holds of recipe `id`, or else the cache: a copy read from the cache is
+    /// checked for the whole id and replaces the one in memory only if it is valid.
+    fn held_recipe(&mut self, id: &RecipeId) -> Held {
+        if let Some(r) = recipe(&self.recipe[..self.recipe_len]).filter(|r| r.id == *id) {
+            return Held::Fresh(r.rev);
+        }
+        // `incoming` is free: a message that waited there was kept before the tap.
+        let Some(store) = self.store.as_mut() else {
+            return Held::Nothing;
+        };
+        self.incoming.bytes.resize(RECIPE_BYTES, 0);
+        let len = store.read_recipe(id, &mut self.incoming.bytes);
+        let rev = len.and_then(|len| recipe(&self.incoming.bytes[..len]).map(|r| (len, r.rev)));
+        let held = match rev {
+            Some((len, rev)) => {
+                self.recipe[..len].copy_from_slice(&self.incoming.bytes[..len]);
+                self.recipe_len = len;
+                self.recipe_dirty = false;
+                self.recipe_new = true;
+                Held::Fresh(rev)
+            }
+            None => Held::Nothing,
+        };
+        self.incoming.bytes.clear();
+        held
+    }
+
+    /// A tap on a recipe: opens it from memory or the cache at once, else waits for it.
+    fn open_recipe(&mut self, id: RecipeId, time: Time) -> Reaction {
+        // The picker is left behind, and the wait for the recipe must be able to take it.
+        if std::mem::take(&mut self.pending) {
+            self.keep_incoming();
+        }
+        let held = self.held_recipe(&id);
+        self.cook.tap_recipe(id, held, time)
     }
 
     /// Does what a tap on the cooking pages asked.
     fn ask(&mut self, ask: Ask, now: Option<UtcMillis>, time: Time) -> Reaction {
         match ask {
+            // A page that closed by itself on a recipe: Cook returns to it.
+            Ask::Cook if self.cook.kept().is_some() => {
+                let id = self.cook.kept().expect("checked");
+                self.open_recipe(id, time)
+            }
             Ask::Cook => {
                 let held = {
                     let state = self.held.state();
@@ -440,15 +566,35 @@ impl Live {
                 };
                 self.cook.tap(held, time)
             }
-            Ask::Close => self.cook.close(),
-            // A meal's recipe opens with the recipe page.
-            Ask::Planned => self.cook.no_list(),
-            Ask::Back => self.cook.go_back(),
-            // What a row opens is what the last draw put there, not what a look now would.
-            Ask::Picked(i) => match self.opens.get(i).copied().flatten() {
-                Some(scope) => self.cook.open_list(scope),
+            Ask::Close | Ask::RecipeClose => {
+                self.recipe_page.forget();
+                self.cook.close()
+            }
+            // What a meal or a row opens is what the last draw put there, not what a look
+            // now would.
+            Ask::Planned(i) => match self.meals.get(i).copied().flatten() {
+                Some(id) => self.open_recipe(id, time),
                 None => self.cook.no_list(),
             },
+            Ask::Back => self.cook.go_back(),
+            Ask::Picked(i) => match self.opens.get(i).copied().flatten() {
+                Some(Opens::List(scope)) => self.cook.open_list(scope),
+                Some(Opens::Recipe(id)) => self.open_recipe(id, time),
+                None => self.cook.no_list(),
+            },
+            Ask::RecipeBack => {
+                let rev = cookbook(&self.book[..self.book_len]).map(|b| b.rev);
+                self.cook.back_to_picker(rev, time.up)
+            }
+            Ask::Ticked(row) => {
+                let changed = recipe(&self.recipe[..self.recipe_len])
+                    .is_some_and(|r| self.recipe_page.tick(&r, row));
+                self.cook.tapped(changed)
+            }
+            Ask::Turned(column, forward) => {
+                let changed = self.recipe_page.turn(column, forward);
+                self.cook.tapped(changed)
+            }
             Ask::Previous | Ask::Next => {
                 let state = self.held.state();
                 let zone = state.as_ref().map_or(UTC, |s| s.context.tz);
@@ -487,12 +633,67 @@ impl Live {
     ) {
         let at = now.map(UtcMillis::seconds);
         let timed = dashboard::needs_draw(self.page_due, self.page_looked, at);
-        if !self.on_panel {
-            // Open but not drawn yet: the whole screen.
-            self.draw_picker(runner, true, now);
-        } else if reaction != Reaction::Nothing || posted || timed {
-            self.draw_picker(runner, false, now);
+        let page = self.cook.page();
+        // A page open but not on the panel yet, whichever was there: the whole screen.
+        let opens = self.on_panel != page;
+        if !opens && reaction == Reaction::Nothing && !posted && !timed {
+            return;
         }
+        match page {
+            Some(PageKind::Recipe) => self.draw_recipe(runner, opens, now),
+            _ => self.draw_picker(runner, opens, now),
+        }
+    }
+
+    /// Draws the recipe from memory: the whole screen when it `opens`, else what differs. A
+    /// recipe new to the page is measured first.
+    fn draw_recipe(
+        &mut self,
+        runner: &mut Runner<ui::App, Device>,
+        opens: bool,
+        now: Option<UtcMillis>,
+    ) {
+        let t = Instant::now();
+        let state = self.held.state();
+        let seen = Seen {
+            state: state.as_ref(),
+            now,
+            ..Seen::default()
+        };
+        let text = dashboard::clock_text(&seen, &mut self.widest);
+        self.page_due = now.map(|n| n.seconds().next_minute());
+        self.page_looked = now.map(UtcMillis::seconds);
+        self.on_panel = Some(PageKind::Recipe);
+        let (frame, waiting) = (*self.cook.frame(), self.cook.waiting());
+        let fresh = std::mem::take(&mut self.recipe_new) || opens;
+        let (page, held) = (&mut self.recipe_page, &self.recipe[..self.recipe_len]);
+        let draw = |app: &ui::App| {
+            let held = recipe(held);
+            if fresh && let Some(r) = &held {
+                page.open(app, r, fonts::strings());
+            }
+            if opens {
+                app.set_view(View::Recipe);
+            }
+            ui::cooking_frame::show_clock(app, &text);
+            frame.apply(app, fonts::strings(), waiting);
+            page.apply(app, held.as_ref(), fonts::strings());
+        };
+        if opens {
+            runner.controller().refresh_temperature();
+            if crate::CLEAR_GHOST {
+                runner.redraw_clearing(draw);
+            } else {
+                runner.redraw(draw);
+            }
+        } else {
+            runner.change(draw);
+        }
+        log::debug!(
+            "recipe {}: render {} ms",
+            if opens { "opened" } else { "changed" },
+            t.elapsed().as_millis()
+        );
     }
 
     /// Draws the picker from the cookbook held: the whole screen when it `opens`, else what
@@ -527,9 +728,14 @@ impl Live {
             .iter_mut()
             .zip(look.iter().flat_map(|l| l.rows()))
         {
-            *slot = ui::cook::list_of(&row);
+            *slot = ui::cook::opens(&row);
         }
-        self.on_panel = true;
+        self.meals = [None; PLAN_ROWS];
+        let planned = look.iter().filter_map(|l| l.plan.as_ref());
+        for (slot, meal) in self.meals.iter_mut().zip(planned.flat_map(|p| p.meals())) {
+            *slot = Some(meal.id);
+        }
+        self.on_panel = Some(PageKind::Picker);
         let (frame, waiting) = (*self.cook.frame(), self.cook.waiting());
         let picker = &mut self.picker;
         let draw = |app: &ui::App| {
@@ -572,7 +778,8 @@ impl Live {
             (Some(due), Some(now)) if open => Some(dashboard::wait_until(due, now)),
             _ => None,
         };
-        let writing = self.book_dirty || self.store.as_ref().is_some_and(Store::writing);
+        let writing =
+            self.book_dirty || self.recipe_dirty || self.store.as_ref().is_some_and(Store::writing);
         let waits = self.cook.waits(change, self.time(), writing);
         let cook = waits.soonest().map_or(IDLE, |(_, wait)| wait);
         dashboard.min(cook).min(IDLE)
@@ -604,6 +811,14 @@ fn load_cookbook(store: Option<&mut Store>, scratch: &mut Bulk, book: &mut [u8])
     len.unwrap_or(0)
 }
 
+/// The recipe in `frame`, read in place; none when it holds no recipe.
+fn recipe(frame: &[u8]) -> Option<Recipe<'_>> {
+    match decode::<ToDevice>(frame) {
+        Ok(Read::Message(ToDevice::Recipe(r))) => Some(r),
+        _ => None,
+    }
+}
+
 /// The cookbook in `frame`, read in place; none when it holds no cookbook.
 fn cookbook(frame: &[u8]) -> Option<Cookbook<'_>> {
     match decode::<ToDevice>(frame) {
@@ -624,14 +839,25 @@ fn connect(app: &ui::App, asked: &Rc<Cell<Option<Ask>>>) {
     picker.on_went_back(ask(Ask::Back));
     picker.on_previous(ask(Ask::Previous));
     picker.on_next(ask(Ask::Next));
-    let planned = ask(Ask::Planned);
-    picker.on_planned(move |_| planned());
-    let asked = Rc::clone(asked);
-    picker.on_picked(move |i| {
-        if let Ok(i) = usize::try_from(i) {
-            asked.set(Some(Ask::Picked(i)));
+    let indexed = |what: fn(usize) -> Ask| {
+        let asked = Rc::clone(asked);
+        move |i: i32| {
+            if let Ok(i) = usize::try_from(i) {
+                asked.set(Some(what(i)));
+            }
         }
-    });
+    };
+    picker.on_planned(indexed(Ask::Planned));
+    picker.on_picked(indexed(Ask::Picked));
+    let say = app.global::<Say>();
+    say.on_ticked(indexed(Ask::Ticked));
+    say.on_went_back(ask(Ask::RecipeBack));
+    say.on_closed(ask(Ask::RecipeClose));
+    let turn = |column, forward| ask(Ask::Turned(column, forward));
+    say.on_ingredients_previous(turn(Column::Ingredients, false));
+    say.on_ingredients_next(turn(Column::Ingredients, true));
+    say.on_steps_previous(turn(Column::Steps, false));
+    say.on_steps_next(turn(Column::Steps, true));
 }
 
 /// The first number the asks carry, from the hardware RNG, so an answer from before a restart
