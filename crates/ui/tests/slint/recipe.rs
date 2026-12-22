@@ -170,7 +170,11 @@ pub fn a_page_turn_changes_one_column_and_sends_gc16_over_it_alone() -> Result<(
         }
     }
     // Past the last page a turn does nothing, and back from the first neither.
-    eq(page.turn(Column::Ingredients, false), true)?;
+    let last = page.pages().0;
+    eq(page.turn(Column::Ingredients, true), false)?;
+    eq(page.pages().0, last)?;
+    while page.turn(Column::Ingredients, false) {}
+    eq(page.pages().0, 0)?;
     eq(page.turn(Column::Ingredients, false), false)
 }
 
@@ -254,6 +258,41 @@ pub fn a_quantity_too_wide_for_its_column_wraps_and_the_row_grows() -> Result<()
     eq(heights[0], 72.0)?;
     eq(heights[1] > 72.0, true)?;
     eq(heights[2] >= 112.0, true)
+}
+
+pub fn a_method_heading_wraps_at_the_methods_width_and_not_the_ingredients() -> Result<(), String> {
+    let (_surface, app) = show(View::Recipe);
+    // The first words that wrap in the ingredients' 560 px: they still fit the method's 716.
+    let mut text = String::new();
+    while app.ingredient_heading_lines(&text) < 2 {
+        text.push_str("Mix well ");
+    }
+    eq(app.step_heading_lines(&text), 1)?;
+    let mut r = recipe(3, false, 2);
+    let parts: &'static [Step<'static>] = leak(vec![
+        Step {
+            heading: true,
+            continues: false,
+            text: Box::leak(text.clone().into_boxed_str()),
+            durations: Durations::new(&[]).unwrap(),
+        },
+        Step {
+            heading: false,
+            continues: false,
+            text: "Stir.",
+            durations: Durations::new(&[]).unwrap(),
+        },
+    ]);
+    r.steps = List::from(parts);
+    let mut page = Page::new();
+    page.open(&app, &r, None);
+    page.apply(&app, Some(&r), None);
+    let heading = app
+        .global::<Say>()
+        .get_steps()
+        .row_data(0)
+        .ok_or("no step")?;
+    eq((heading.kind, heading.height), (ItemKind::Heading, 56.0))
 }
 
 pub fn the_taps_say_which_row_and_which_pager_and_a_chip_takes_none() -> Result<(), String> {

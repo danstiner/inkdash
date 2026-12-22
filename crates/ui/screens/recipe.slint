@@ -82,40 +82,46 @@ component IngredientRow inherits Rectangle {
         text: Type.label.caps ? root.item.text.to-uppercase() : root.item.text;
     }
     if root.item.kind == ItemKind.item: Rectangle {
-        x: 0;
-        y: Space.m / 2 + (Type.body-regular.line-pitch - Size.box) / 2;
-        width: Size.box;
-        height: Size.box;
-        border-width: Size.stroke;
-        border-color: Palette.ink;
-        background: root.down ? Palette.ink : Palette.paper;
-        Cut { width: parent.width; height: parent.height; }
-        if root.item.ticked: Icon {
+        // The box and the two texts share one inset from the row's top.
+        property <length> inset: Space.xs;
+        width: parent.width;
+        height: parent.height;
+        Rectangle {
             x: 0;
-            y: 0;
-            name: "check";
-            size: Size.box;
-            stroke: Size.check-stroke;
-            ink: root.down ? Palette.paper : Palette.ink;
+            y: parent.inset + (Type.body-regular.box-height - Size.box) / 2;
+            width: Size.box;
+            height: Size.box;
+            border-width: Size.stroke;
+            border-color: Palette.ink;
+            background: root.down ? Palette.ink : Palette.paper;
+            Cut { width: parent.width; height: parent.height; }
+            if root.item.ticked: Icon {
+                x: 0;
+                y: 0;
+                name: "check";
+                size: Size.box;
+                stroke: Size.check-stroke;
+                ink: root.down ? Palette.paper : Palette.ink;
+            }
         }
-    }
-    if root.item.kind == ItemKind.item: BodyEmphasized {
-        wrap: word-wrap;
-        x: RecipePlace.quantity-x;
-        y: Space.xs;
-        width: RecipePlace.quantity-width;
-        height: parent.height - 2 * Space.xs;
-        text: root.item.quantity;
-        vertical-alignment: top;
-    }
-    if root.item.kind == ItemKind.item: BodyRegular {
-        wrap: word-wrap;
-        x: RecipePlace.text-x;
-        y: Space.xs;
-        width: RecipePlace.text-width;
-        height: parent.height - 2 * Space.xs;
-        text: root.item.text;
-        vertical-alignment: top;
+        BodyEmphasized {
+            wrap: word-wrap;
+            x: RecipePlace.quantity-x;
+            y: parent.inset;
+            width: RecipePlace.quantity-width;
+            height: parent.height - 2 * parent.inset;
+            text: root.item.quantity;
+            vertical-alignment: top;
+        }
+        BodyRegular {
+            wrap: word-wrap;
+            x: RecipePlace.text-x;
+            y: parent.inset;
+            width: RecipePlace.text-width;
+            height: parent.height - 2 * parent.inset;
+            text: root.item.text;
+            vertical-alignment: top;
+        }
     }
     touch := Hit {
         reach: { left: 0, top: 0, right: 0, bottom: 0 };
@@ -137,19 +143,23 @@ component StepRow inherits Rectangle {
         height: parent.height - Space.xs;
         text: Type.label.caps ? root.item.text.to-uppercase() : root.item.text;
     }
-    if root.item.kind == ItemKind.item: Title {
-        x: 0;
-        y: Type.body-large.baseline - Type.title.baseline;
-        width: RecipePlace.step-x;
-        text: root.item.number;
-    }
-    if root.item.kind == ItemKind.item: BodyLarge {
-        x: RecipePlace.step-x;
-        y: 0;
-        width: RecipePlace.step-width;
+    if root.item.kind == ItemKind.item: Rectangle {
+        width: parent.width;
         height: parent.height;
-        text: root.item.text;
-        vertical-alignment: top;
+        Title {
+            x: 0;
+            y: Type.body-large.baseline - Type.title.baseline;
+            width: RecipePlace.step-x;
+            text: root.item.number;
+        }
+        BodyLarge {
+            x: RecipePlace.step-x;
+            y: 0;
+            width: RecipePlace.step-width;
+            height: parent.height;
+            text: root.item.text;
+            vertical-alignment: top;
+        }
     }
 }
 
@@ -209,6 +219,7 @@ export component RecipePage inherits Rectangle {
             border-width: chip.shown ? Size.stroke : 0;
             border-color: Palette.ink;
             BodyEmphasized {
+                elide: true;
                 y: 0;
                 width: parent.width;
                 text: chip.text;

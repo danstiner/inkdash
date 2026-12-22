@@ -78,25 +78,49 @@ impl App {
     /// The lines `text` wraps to as an ingredient's quantity.
     pub fn quantity_lines(&self, text: &str) -> u32 {
         self.set_lines_probe_text(text.into());
-        lines(self.get_quantity_probe_height(), 48.0)
+        lines(
+            self.get_quantity_probe_height(),
+            self.global::<Type>().get_body_emphasized(),
+        )
     }
 
     /// The lines `text` wraps to as an ingredient's text.
     pub fn ingredient_lines(&self, text: &str) -> u32 {
         self.set_lines_probe_text(text.into());
-        lines(self.get_ingredient_probe_height(), 48.0)
+        lines(
+            self.get_ingredient_probe_height(),
+            self.global::<Type>().get_body_regular(),
+        )
     }
 
-    /// The lines `text` wraps to as a heading, in capitals.
-    pub fn heading_lines(&self, text: &str) -> u32 {
+    /// The lines `text` wraps to as a heading, in capitals, in the ingredients' column.
+    pub fn ingredient_heading_lines(&self, text: &str) -> u32 {
+        let width = self.global::<RecipePlace>().get_ingredients_width();
+        self.heading_lines(text, width)
+    }
+
+    /// The lines `text` wraps to as a heading, in capitals, in the method's column.
+    pub fn step_heading_lines(&self, text: &str) -> u32 {
+        let width = self.global::<RecipePlace>().get_method_width();
+        self.heading_lines(text, width)
+    }
+
+    fn heading_lines(&self, text: &str, width: f32) -> u32 {
+        self.set_heading_probe_width(width);
         self.set_lines_probe_text(text.into());
-        lines(self.get_heading_probe_height(), 40.0)
+        lines(
+            self.get_heading_probe_height(),
+            self.global::<Type>().get_label(),
+        )
     }
 
     /// The lines `text` wraps to as a step's text.
     pub fn step_lines(&self, text: &str) -> u32 {
         self.set_lines_probe_text(text.into());
-        lines(self.get_step_probe_height(), 64.0)
+        lines(
+            self.get_step_probe_height(),
+            self.global::<Type>().get_body_large(),
+        )
     }
 
     /// The width, in px, `text` has as a chip's text.
@@ -115,9 +139,9 @@ impl App {
     }
 }
 
-/// The lines a text `height` px tall holds, at `pitch` px a line.
-fn lines(height: f32, pitch: f32) -> u32 {
-    (height / pitch).round() as u32
+/// The lines a text `height` px tall holds in `style`.
+fn lines(height: f32, style: TextStyle) -> u32 {
+    (height / style.line_pitch).round() as u32
 }
 
 /// Makes the app. Panics unless `fonts::install()` ran on this thread before Slint started:

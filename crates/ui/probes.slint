@@ -11,6 +11,8 @@ export component Probes {
     // The recipe page's measures of `lines-text`: the height it wraps to in each column's style
     // and width, and its width as a chip's text.
     in property <string> lines-text;
+    // The width a heading wraps in: the ingredients' column or the method's.
+    in property <length> heading-width;
     out property <length> quantity-height: quantity-probe.preferred-height;
     out property <length> ingredient-height: ingredient-probe.preferred-height;
     out property <length> heading-height: heading-probe.preferred-height;
@@ -28,7 +30,7 @@ export component Probes {
     pager-probe := Body { visible: false; text: "12 / 12"; }
     quantity-probe := BodyEmphasized { visible: false; wrap: word-wrap; width: RecipePlace.quantity-width; text: root.lines-text; }
     ingredient-probe := BodyRegular { visible: false; wrap: word-wrap; width: RecipePlace.text-width; text: root.lines-text; }
-    heading-probe := Label { visible: false; wrap: word-wrap; width: RecipePlace.ingredients-width; text: Type.label.caps ? root.lines-text.to-uppercase() : root.lines-text; }
+    heading-probe := Label { visible: false; wrap: word-wrap; width: root.heading-width; text: Type.label.caps ? root.lines-text.to-uppercase() : root.lines-text; }
     step-probe := BodyLarge { visible: false; wrap: word-wrap; width: RecipePlace.step-width; text: root.lines-text; }
     chip-probe := BodyEmphasized { visible: false; text: root.lines-text; }
 }

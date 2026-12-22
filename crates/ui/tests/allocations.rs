@@ -719,6 +719,12 @@ fn the_recipe_page_allocates_nothing_on_a_second_look_a_tick_or_a_turn_to_the_sa
     // The first look sets Slint's texts; the next ones set nothing.
     page.apply(&app, Some(&recipe), None);
 
+    // Opening measures every text through Slint's own layout, which is nearly all of its
+    // allocations (about 4,700 here); a ceiling catches a copy of ours growing with the recipe.
+    let before = calls();
+    page.open(&app, &recipe, None);
+    assert!(calls() - before < 6_000, "open made {}", calls() - before);
+
     let before = calls();
     let mut marks = [0usize; 5];
     page.apply(&app, Some(&recipe), None);
@@ -736,5 +742,4 @@ fn the_recipe_page_allocates_nothing_on_a_second_look_a_tick_or_a_turn_to_the_sa
     page.apply(&app, Some(&recipe), None);
     marks[4] = calls() - before;
     assert_eq!(marks[..5], [0; 5]);
-    // A turn of the method changes each step's number, which is a text Slint makes.
 }

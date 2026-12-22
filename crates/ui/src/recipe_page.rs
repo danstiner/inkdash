@@ -15,16 +15,18 @@ use protocol::cooking::{
 };
 use slint::{ComponentHandle, Model, ModelRc, VecModel};
 
-use crate::recipe::{CHIP, CHIP_GAP, CHIP_PAD, Layout, STEP_GAP, Ticks, chip_places, chip_rows};
+use crate::recipe::{
+    CHIP, CHIP_GAP, CHIP_PAD, CHIP_ROOM, Layout, STEP_GAP, Ticks, chip_places, chip_rows,
+};
 use crate::strings::{Key, text};
 use crate::timers::countdown;
 use crate::{App, ChipItem, IngredientItem, ItemKind, Recipe as Say, StepItem};
 
 /// The items a page holds at most: a column holds 1132 px, and the least an item takes is a
 /// heading's 56 (an ingredient heading), or a heading and the gap to the next (a step's).
-pub const INGREDIENT_ITEMS: usize = 21;
-pub const STEP_ITEMS: usize = 15;
-const CHIP_ITEMS: usize = STEP_ITEMS * DURATIONS_MAX;
+pub const INGREDIENT_ITEMS: usize = 20;
+pub const STEP_ITEMS: usize = 14;
+const CHIP_ITEMS: usize = 21;
 
 /// A column of the page.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -42,6 +44,10 @@ pub struct Page {
     /// The page each column shows, from 0.
     pages: [usize; 2],
     id: Option<RecipeId>,
+    /// The `rev` of the copy open: a new one clears the ticks.
+    rev: Option<u32>,
+    /// Which words the chips were measured in (see [`patterns`]).
+    patterns: u64,
     ingredients: Rc<VecModel<IngredientItem>>,
     steps: Rc<VecModel<StepItem>>,
     chips: Rc<VecModel<ChipItem>>,
@@ -67,6 +73,8 @@ impl Page {
             ticks: Ticks::NONE,
             pages: [0; 2],
             id: None,
+            rev: None,
+            patterns: 0,
             ingredients: blank(INGREDIENT_ITEMS),
             steps: blank(STEP_ITEMS),
             chips: blank(CHIP_ITEMS),
@@ -74,30 +82,36 @@ impl Page {
         }
     }
 
-    /// Lays out `recipe`: measures each item once through the app's probes. The ticks and
-    /// the column pages stay when it is the recipe that was open, so a new copy of it, or a
-    /// page that closed by itself, comes back as it was; another recipe starts clean.
+    /// Lays out `recipe`: measures each item once through the app's probes. The ticks and the
+    /// column pages stay when it is the same copy of the recipe that was open, so a page that
+    /// closed by itself comes back as it was; a new `rev` clears the ticks, another recipe also
+    /// starts from its first pages.
     pub fn open(&mut self, app: &App, recipe: &Recipe<'_>, pack: Option<Strings<'_>>) {
-        let Page { layout, widths, .. } = self;
+        let Page {
+            layout,
+            widths,
+            words,
+            ..
+        } = self;
         let mut chip = 0;
         layout.open(
             recipe,
             |i| ingredient_lines(app, i),
             |s| {
                 if s.heading {
-                    app.heading_lines(s.text)
+                    app.step_heading_lines(s.text)
                 } else {
                     app.step_lines(s.text)
                 }
             },
             |seconds| {
-                let mut words = String::new();
+                words.clear();
                 let _ = write!(
                     words,
                     "{}",
                     countdown(i64::from(seconds.div_ceil(60)), pack)
                 );
-                let width = chip_width(app.chip_text_width(&words));
+                let width = chip_width(app.chip_text_width(words));
                 widths[chip] = width;
                 chip += 1;
                 width
@@ -107,10 +121,14 @@ impl Page {
             log::warn!("a recipe has an item taller than its page: it is cut");
         }
         if self.id != Some(recipe.id) {
-            self.ticks = Ticks::NONE;
             self.pages = [0; 2];
         }
+        if self.id != Some(recipe.id) || self.rev != Some(recipe.rev) {
+            self.ticks = Ticks::NONE;
+        }
         self.id = Some(recipe.id);
+        self.rev = Some(recipe.rev);
+        self.patterns = patterns(pack);
         for (page, column) in self
             .pages
             .iter_mut()
@@ -123,6 +141,7 @@ impl Page {
     /// Close: the next recipe to open starts with no ticks and from its first pages.
     pub fn forget(&mut self) {
         self.id = None;
+        self.rev = None;
     }
 
     /// A tap on ingredient row `row`: flips its tick; says whether the page changes.
@@ -159,7 +178,13 @@ impl Page {
     /// Gives the app `recipe`, or an empty page for none; Slint redraws only what differs.
     pub fn apply(&mut self, app: &App, recipe: Option<&Recipe<'_>>, pack: Option<Strings<'_>>) {
         let say = app.global::<Say>();
-        if say.get_ingredients().row_count() != INGREDIENT_ITEMS {
+        if let Some(recipe) = recipe
+            && self.patterns != patterns(pack)
+        {
+            // The chips were measured in other words: measure them again.
+            self.open(app, recipe, pack);
+        }
+        if !is_model(&say.get_ingredients(), &self.ingredients) {
             say.set_ingredients(ModelRc::from(self.ingredients.clone()));
             say.set_steps(ModelRc::from(self.steps.clone()));
             say.set_chips(ModelRc::from(self.chips.clone()));
@@ -299,9 +324,30 @@ impl Page {
     }
 }
 
-/// A chip's width: its text's, and the padding at both ends, to a whole 4 px.
+/// A chip's width: its text's, and the padding at both ends, to a whole 4 px, and no wider than
+/// the room chips wrap in: the page elides the text of one that is.
 fn chip_width(text: f32) -> u32 {
-    (text.ceil() as u32 + 2 * CHIP_PAD).next_multiple_of(4)
+    (text.ceil() as u32 + 2 * CHIP_PAD)
+        .next_multiple_of(4)
+        .min(CHIP_ROOM)
+}
+
+/// The words a chip says its time in, as a number that differs when they do.
+fn patterns(pack: Option<Strings<'_>>) -> u64 {
+    let keys = [Key::PackTimerMin, Key::PackTimerHrMin, Key::PackTimerHr];
+    keys.iter()
+        .flat_map(|&k| text(pack, k).bytes().chain([0]))
+        .fold(0xcbf2_9ce4_8422_2325, |h, b| {
+            (h ^ u64::from(b)).wrapping_mul(0x100_0000_01b3)
+        })
+}
+
+/// Whether `shown` is `ours`: the very model, not one that looks like it.
+fn is_model<T: 'static>(shown: &ModelRc<T>, ours: &Rc<VecModel<T>>) -> bool {
+    shown
+        .as_any()
+        .downcast_ref::<VecModel<T>>()
+        .is_some_and(|m| std::ptr::eq(m, Rc::as_ptr(ours)))
 }
 
 /// The height of `rows` rows of chips.
@@ -315,7 +361,7 @@ fn chip_block(rows: u32) -> u32 {
 /// The lines an ingredient's two texts wrap to: the more of the two, and at least one.
 fn ingredient_lines(app: &App, i: &Ingredient<'_>) -> u32 {
     if i.heading {
-        app.heading_lines(i.text)
+        app.ingredient_heading_lines(i.text)
     } else if i.quantity.is_empty() {
         app.ingredient_lines(i.text)
     } else {

@@ -1149,6 +1149,10 @@ fn main() {
                 recipe::a_quantity_too_wide_for_its_column_wraps_and_the_row_grows,
             ),
             Case::new(
+                "a_method_heading_wraps_at_the_methods_width_and_not_the_ingredients",
+                recipe::a_method_heading_wraps_at_the_methods_width_and_not_the_ingredients,
+            ),
+            Case::new(
                 "the_taps_say_which_row_and_which_pager_and_a_chip_takes_none",
                 recipe::the_taps_say_which_row_and_which_pager_and_a_chip_takes_none,
             ),
