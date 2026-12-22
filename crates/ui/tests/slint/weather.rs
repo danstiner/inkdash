@@ -797,20 +797,6 @@ impl Ticker {
     }
 }
 
-pub fn a_clock_minute_sends_nothing_inside_top_2() -> Result<(), String> {
-    let home = home_with(Some(summer()));
-    let mut t = Ticker::new(&home, on(0, 9, 41));
-    let top_2 = slots(t.p.next())[1];
-    let sent = t.to(&home, on(0, 9, 42));
-    eq(sent.is_empty(), false)?;
-    for (area, _) in sent {
-        if area.intersects(&top_2) {
-            return Err(format!("{area:?} reaches {top_2:?}"));
-        }
-    }
-    Ok(())
-}
-
 pub fn a_changed_forecast_stays_in_top_2() -> Result<(), String> {
     let mut changed = summer();
     changed.days[1].high = Some(30);

@@ -284,7 +284,7 @@ fn the_plan_for_each_size() {
 }
 
 #[test]
-fn refusals_leave_the_partition_invalid() {
+fn every_install_refusal_is_an_error() {
     let (old, new) = (small("en", 1), small("de", 2));
 
     // Wrong id.
@@ -357,21 +357,15 @@ fn refusals_leave_the_partition_invalid() {
     }
     assert!(flash.erases.is_empty());
     assert_eq!(parse(&flash.bytes).unwrap().header().tag.as_str(), "en");
-}
 
-#[test]
-fn a_damaged_body_is_refused_before_the_header() {
-    let (old, new) = (small("en", 1), small("de", 2));
+    // A damaged body is refused before the header is written.
     let mut bad = new.clone();
     bad[5000] ^= 1;
     let mut flash = Fake::new(8, &old);
     assert_eq!(install(&mut flash, &bad, 1000), Err(Error::Hash));
     assert_eq!(peek(&flash.bytes), Err(localepack::Error::Magic));
-}
 
-#[test]
-fn a_header_that_does_not_read_back_is_an_error() {
-    let (old, new) = (small("en", 1), small("de", 2));
+    // A header that does not read back is an error.
     let mut flash = Fake::new(8, &old);
     flash.garble_header_reads = true;
     assert_eq!(install(&mut flash, &new, 1000), Err(Error::Readback));
