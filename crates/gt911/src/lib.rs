@@ -33,22 +33,45 @@ pub struct Gt911 {
     pub address: u8,
 }
 
+/// What `find` can fail on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Error<E> {
+    /// The bus failed, or nothing answered.
+    Bus(E),
+    /// Something answered, but its product ID is not a GT911's; these are the bytes it gave.
+    NotGt911([u8; 4]),
+}
+
+impl<E> From<E> for Error<E> {
+    fn from(e: E) -> Self {
+        Error::Bus(e)
+    }
+}
+
 const ID: u16 = 0x8140;
+/// The product ID register reads ASCII "911", then a zero byte.
+const PRODUCT_ID: [u8; 4] = *b"911\0";
 const MODE: u16 = 0x804D;
 const REPORT_RATE: u16 = 0x8056;
 const POINT: u16 = 0x8150;
 const STATUS: u16 = 0x814E;
 
 impl Gt911 {
-    /// Looks for the controller at 0x5d, then at 0x14.
-    pub fn find<B: I2c>(bus: &mut B) -> Result<Gt911, B::Error> {
+    /// Looks for the controller at 0x5d, then at 0x14, and checks its product ID.
+    /// A device that answers with another ID is refused, not taken for a GT911.
+    pub fn find<B: I2c>(bus: &mut B) -> Result<Gt911, Error<B::Error>> {
         let mut id = [0u8; 4];
-        match read(bus, 0x5d, ID, &mut id) {
-            Ok(()) => Ok(Gt911 { address: 0x5d }),
+        let address = match read(bus, 0x5d, ID, &mut id) {
+            Ok(()) => 0x5d,
             Err(_) => {
                 read(bus, 0x14, ID, &mut id)?;
-                Ok(Gt911 { address: 0x14 })
+                0x14
             }
+        };
+        if id == PRODUCT_ID {
+            Ok(Gt911 { address })
+        } else {
+            Err(Error::NotGt911(id))
         }
     }
 
@@ -279,6 +302,30 @@ mod tests {
 
         let mut at_14 = FakeBus::at(0x14).with(0x8140, b"911\0");
         assert_eq!(Gt911::find(&mut at_14), Ok(Gt911 { address: 0x14 }));
+    }
+
+    #[test]
+    fn a_wrong_id_is_refused_at_either_address_and_the_error_names_the_bytes() {
+        for addr in [0x5d, 0x14] {
+            let mut bus = FakeBus::at(addr).with(0x8140, b"912\0");
+            assert_eq!(
+                Gt911::find(&mut bus),
+                Err(Error::NotGt911(*b"912\0")),
+                "address {addr:#x}"
+            );
+        }
+        let mut blank = FakeBus::at(0x5d);
+        assert_eq!(
+            Gt911::find(&mut blank),
+            Err(Error::NotGt911([0; 4])),
+            "a chip that reads zeros"
+        );
+    }
+
+    #[test]
+    fn nothing_on_the_bus_is_a_bus_error() {
+        let mut bus = FakeBus::at(0x30);
+        assert_eq!(Gt911::find(&mut bus), Err(Error::Bus(Nack)));
     }
 
     #[test]

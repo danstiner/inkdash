@@ -212,7 +212,7 @@ fn start_net(
 
 /// Looks for the touch controller, a few times: it may still be starting after the rail cycle.
 /// Gives back the last error when it finds none.
-fn find_touch(i2c: &mut I2cDriver<'static>) -> Result<gt911::Gt911, I2cError> {
+fn find_touch(i2c: &mut I2cDriver<'static>) -> Result<gt911::Gt911, gt911::Error<I2cError>> {
     let mut tries = 0;
     loop {
         match gt911::Gt911::find(i2c) {

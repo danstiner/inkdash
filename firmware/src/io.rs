@@ -223,7 +223,7 @@ impl Worker {
     pub fn run(
         mut self,
         mut i2c: I2cDriver<'static>,
-        found: Result<(Gt911, AnyInputPin<'static>), I2cError>,
+        found: Result<(Gt911, AnyInputPin<'static>), gt911::Error<I2cError>>,
         mut battery: Monitor,
     ) -> ! {
         // SAFETY: a null handle names the calling task, and the priority is below
@@ -378,7 +378,7 @@ impl Worker {
 /// and left off: touch then stays off until a restart.
 fn start_touch(
     i2c: &mut I2cDriver<'static>,
-    found: Result<(Gt911, AnyInputPin<'static>), I2cError>,
+    found: Result<(Gt911, AnyInputPin<'static>), gt911::Error<I2cError>>,
 ) -> Option<Touch> {
     let (gt, pin) = match found {
         Ok(found) => found,
