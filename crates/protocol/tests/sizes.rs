@@ -82,7 +82,10 @@ fn report() {
             id: id(),
         },
         using: Using::BuiltIn(Why::NotSettled),
-        battery: Some(Battery::Discharging { percent: 100 }),
+        battery: Some(Battery {
+            soc: Some(100),
+            plugged_in: true,
+        }),
     }))
     .len();
     assert_eq!(n, 70);

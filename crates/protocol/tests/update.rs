@@ -5,6 +5,22 @@ use protocol::{
     Why, decode, encode, encode_into, is_chunk,
 };
 
+/// A battery on a charger, with the charge if the device can tell it.
+fn plugged_in(soc: Option<u8>) -> Battery {
+    Battery {
+        soc,
+        plugged_in: true,
+    }
+}
+
+/// A battery the device runs from, with the charge if the device can tell it.
+fn unplugged(soc: Option<u8>) -> Battery {
+    Battery {
+        soc,
+        plugged_in: false,
+    }
+}
+
 /// An id of 16 bytes that all are `n`.
 fn id(n: u8) -> Id {
     Id::new([n; 16])
@@ -169,30 +185,27 @@ fn messages_have_the_bytes_the_wire_pins() {
             &[0x82, 0, 0x80, 0x82, 0, 0x80],
         ])
     );
-    // Charging is the code 101; discharging at 72 % is the number 72, and 5 % the single byte 5.
-    let charging = Report {
-        battery: Some(Battery::Charging),
-        ..bare
-    };
-    let discharging = Report {
-        battery: Some(Battery::Discharging { percent: 72 }),
-        ..bare
-    };
-    let low = Report {
-        battery: Some(Battery::Discharging { percent: 5 }),
-        ..bare
-    };
-    for (report, battery) in [
-        (charging, &[0x18, 0x65][..]),
+    // The battery is one number: the charge in the low seven bits, 127 for a charge the device
+    // cannot tell, and bit 7 set while plugged in.
+    for (battery, item) in [
+        (unplugged(Some(5)), &[0x05][..]),
         // 24 and over do not fit in the byte of a small number, so they take a second.
-        (discharging, &[0x18, 0x48][..]),
-        (low, &[0x05][..]),
+        (unplugged(Some(72)), &[0x18, 0x48][..]),
+        (unplugged(Some(100)), &[0x18, 0x64][..]),
+        (unplugged(None), &[0x18, 0x7f][..]),
+        (plugged_in(None), &[0x18, 0xff][..]),
+        (plugged_in(Some(0)), &[0x18, 0x80][..]),
+        (plugged_in(Some(72)), &[0x18, 0xc8][..]),
     ] {
+        let report = Report {
+            battery: Some(battery),
+            ..bare
+        };
         let bytes = cat(&[
             &[0x84, 1, 0, 0, 0x86, 1, 1],
             &id_bytes(1),
             &[0x82, 0, 0x80, 0x82, 0, 0x80],
-            battery,
+            item,
         ]);
         assert_eq!(encode(&FromDevice::Report(report)), bytes);
         assert_eq!(
@@ -275,9 +288,18 @@ fn every_message_round_trips() {
         .map(Using::BuiltIn)
         .chain([Using::Pack])
         .collect::<Vec<_>>();
-    let mut batteries = vec![None, Some(Battery::Charging)];
-    for percent in [0, 1, 29, 30, 72, 100] {
-        batteries.push(Some(Battery::Discharging { percent }));
+    let mut batteries = vec![None];
+    for soc in [
+        None,
+        Some(0),
+        Some(1),
+        Some(23),
+        Some(24),
+        Some(72),
+        Some(100),
+    ] {
+        batteries.push(Some(plugged_in(soc)));
+        batteries.push(Some(unplugged(soc)));
     }
     for slot in [AppSlot::Ota0, AppSlot::Ota1] {
         for state in [
@@ -810,11 +832,7 @@ fn a_report_from_firmware_without_a_battery_reads_with_none() {
 
 #[test]
 fn a_report_with_a_battery_reads_in_the_add_on_before_it() {
-    let batteries = [
-        None,
-        Some(Battery::Charging),
-        Some(Battery::Discharging { percent: 72 }),
-    ];
+    let batteries = [None, Some(plugged_in(None)), Some(unplugged(Some(72)))];
     for battery in batteries {
         let new = encode(&FromDevice::Report(Report {
             battery,
@@ -858,22 +876,33 @@ fn battery_read(bytes: &[u8]) -> Option<Battery> {
 }
 
 #[test]
-fn battery_codes_read_as_charging_a_percent_or_none() {
+fn a_battery_code_reads_as_the_charge_and_bit_7_as_plugged_in() {
     let code = |number: u64| report_with_battery(|e| drop(e.u64(number)));
-    assert_eq!(battery_read(&code(101)), Some(Battery::Charging));
-    assert_eq!(
-        battery_read(&code(100)),
-        Some(Battery::Discharging { percent: 100 })
-    );
-    assert_eq!(
-        battery_read(&code(0)),
-        Some(Battery::Discharging { percent: 0 })
-    );
-    for charging in [128, 0x80 | 65, 255] {
-        assert_eq!(battery_read(&code(charging)), Some(Battery::Charging));
+    for soc in [0, 1, 72, 100] {
+        assert_eq!(battery_read(&code(soc)), Some(unplugged(Some(soc as u8))));
+        assert_eq!(
+            battery_read(&code(0x80 | soc)),
+            Some(plugged_in(Some(soc as u8)))
+        );
     }
-    for unknown in [102, 127, 256, u64::MAX] {
-        assert_eq!(battery_read(&code(unknown)), None);
+    assert_eq!(battery_read(&code(127)), Some(unplugged(None)));
+    assert_eq!(battery_read(&code(255)), Some(plugged_in(None)));
+}
+
+#[test]
+fn a_charge_code_this_build_does_not_know_reads_as_no_charge_and_keeps_bit_7() {
+    let code = |number: u64| report_with_battery(|e| drop(e.u64(number)));
+    for spare in [101, 126] {
+        assert_eq!(battery_read(&code(spare)), Some(unplugged(None)));
+        assert_eq!(battery_read(&code(0x80 | spare)), Some(plugged_in(None)));
+    }
+}
+
+#[test]
+fn a_battery_number_past_one_byte_reads_as_none() {
+    let code = |number: u64| report_with_battery(|e| drop(e.u64(number)));
+    for unknown in [256, u64::MAX] {
+        assert_eq!(battery_read(&code(unknown)), None, "code {unknown}");
     }
 }
 
@@ -891,22 +920,28 @@ fn a_battery_that_is_not_a_small_number_reads_as_none() {
 }
 
 #[test]
-fn a_percent_over_100_does_not_encode() {
-    let report = Report {
-        battery: Some(Battery::Discharging { percent: 101 }),
-        ..report()
-    };
-    assert_eq!(
-        encode_into(&FromDevice::Report(report), &mut [0; 128]),
-        Err(EncodeError::Invalid)
-    );
+fn a_charge_over_100_does_not_encode() {
+    for battery in [
+        unplugged(Some(101)),
+        plugged_in(Some(101)),
+        unplugged(Some(127)),
+        unplugged(Some(0x80 | 72)),
+    ] {
+        let report = Report {
+            battery: Some(battery),
+            ..report()
+        };
+        assert_eq!(
+            encode_into(&FromDevice::Report(report), &mut [0; 128]),
+            Err(EncodeError::Invalid)
+        );
+    }
 }
 
 #[test]
-fn a_battery_reads_as_a_state_or_a_percent() {
-    assert_eq!(Battery::Charging.to_string(), "battery charging");
-    assert_eq!(
-        Battery::Discharging { percent: 72 }.to_string(),
-        "battery 72 %"
-    );
+fn a_battery_reads_as_its_charge_and_whether_it_is_plugged_in() {
+    assert_eq!(unplugged(Some(72)).to_string(), "battery 72 %");
+    assert_eq!(unplugged(None).to_string(), "battery unknown");
+    assert_eq!(plugged_in(None).to_string(), "battery plugged in");
+    assert_eq!(plugged_in(Some(98)).to_string(), "battery 98 %, plugged in");
 }

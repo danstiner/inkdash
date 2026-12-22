@@ -90,7 +90,10 @@ fn updates_allocate_nothing() {
                 id: Id::new([2; 16]),
             },
             using: Using::BuiltIn(Why::Guard),
-            battery: Some(Battery::Discharging { percent: 72 }),
+            battery: Some(Battery {
+                soc: Some(72),
+                plugged_in: false,
+            }),
         }),
         FromDevice::Want(Want {
             kind: Kind::App,
