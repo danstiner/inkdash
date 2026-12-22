@@ -260,6 +260,9 @@ impl Widget {
             ("clock" | "weather" | "calendar", _) => Err(at(match slot.takes {
                 Takes::Clock => "takes only the clock",
                 Takes::Weather => "takes only the weather",
+                Takes::Calendar if slot.id.0 >= overview::BOTTOM_1.0 => {
+                    "takes only a calendar or the Cook button"
+                }
                 Takes::Calendar => "takes only a calendar",
             })),
             _ => Err(at("must name a widget: clock, weather, calendar or cook")),

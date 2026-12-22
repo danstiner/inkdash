@@ -1,8 +1,9 @@
 //! The cook widget's reads: the cookbook and a recipe, fetched from Mealie, shaped and sent to
 //! the device as bulk messages before the action is answered `Done`.
 //!
-//! Each read takes the table's read deadline whole, for the config-entry lookup and the Mealie
-//! calls together. A device that already holds the current `rev` is answered `Done` with no
+//! Each read gives the config-entry lookup and the Mealie calls one read deadline between them,
+//! counted from when the handler starts; the table's own cut-off bounds the action from its
+//! arrival. A device that already holds the current `rev` is answered `Done` with no
 //! message. A recipe photo has no handler yet: its action is answered `Unknown`.
 
 use std::sync::Arc;
@@ -19,11 +20,11 @@ use crate::ha::mealie::Mealie;
 /// The integration the reads go to.
 const DOMAIN: &str = "mealie";
 
-/// Adds the cookbook and recipe reads to `actions`. `today` is the house's date.
+/// Adds the cookbook and recipe reads to `actions`. `today` is the house's date, or none until its zone is known.
 pub fn reads(
     actions: Actions,
     client: Client,
-    today: impl Fn() -> Date + Send + Sync + 'static,
+    today: impl Fn() -> Option<Date> + Send + Sync + 'static,
 ) -> Actions {
     let kitchen = Arc::new(Kitchen {
         client,
@@ -43,7 +44,7 @@ pub fn reads(
 
 struct Kitchen {
     client: Client,
-    today: Box<dyn Fn() -> Date + Send + Sync>,
+    today: Box<dyn Fn() -> Option<Date> + Send + Sync>,
 }
 
 impl Kitchen {
@@ -51,12 +52,16 @@ impl Kitchen {
         let Action::Cookbook { held } = action else {
             return ActResult::Unknown;
         };
+        let Some(today) = (self.today)() else {
+            log::debug!("cook: the home's zone is not known yet, so there is no date to plan for");
+            return ActResult::Home;
+        };
         let mealie = match self.mealie().await {
             Ok(mealie) => mealie,
             Err(result) => return result,
         };
-        let today = (self.today)();
         let Ok(tomorrow) = today.tomorrow() else {
+            log::error!("cook: the day after today is out of range");
             return ActResult::Home;
         };
         let (plan, recipes) = match tokio::try_join!(mealie.plan(today, tomorrow), mealie.recipes())
@@ -98,8 +103,10 @@ impl Kitchen {
         };
         let recipe = match Recipe::shape(&read) {
             Ok(recipe) if recipe.id() == id => recipe,
-            // Mealie answered for another recipe than the one asked for.
-            Ok(_) => return ActResult::Home,
+            Ok(_) => {
+                log::warn!("cook: Mealie answered for another recipe than the one asked for");
+                return ActResult::Home;
+            }
             Err(e) => {
                 log::warn!("cook: a recipe cannot be sent: {e:?}");
                 return ActResult::Home;
@@ -118,7 +125,7 @@ impl Kitchen {
         }
     }
 
-    /// Reads from the Mealie integration's loaded entry, within what is left of a read's time.
+    /// Reads from the Mealie integration's loaded entry, within one read deadline from now.
     async fn mealie(&self) -> Result<Mealie, ActResult> {
         let due = Instant::now() + READ_WITHIN;
         let left = || due.saturating_duration_since(Instant::now());

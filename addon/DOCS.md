@@ -84,6 +84,6 @@ With a `cook` widget, the add-on answers the screen's requests for the cookbook 
 
 ### Development
 
-To run it elsewhere, set `SUPERVISOR_TOKEN` in the environment and pass `--ha-url` with Home Assistant's WebSocket address; no flag takes a token. Without Home Assistant, `--home` takes a file with the home's time zone: the screen then shows the clock if `widgets` has one, and no weather or calendars.
+To run it elsewhere, set `SUPERVISOR_TOKEN` in the environment and pass `--ha-url` with Home Assistant's WebSocket address; no flag takes a token. Without Home Assistant, `--home` takes a file with the home's time zone: the screen then shows the clock if `widgets` has one, and no weather or calendars. A `cook` entry still shows the button, with canned answers: the cookbook is empty and a recipe fails.
 
 The add-on listens on port 8766.

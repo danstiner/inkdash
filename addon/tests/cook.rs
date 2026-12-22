@@ -103,7 +103,7 @@ async fn device(fake: &Fake) -> Device {
         )
         .await
     });
-    let actions = cook::reads(Actions::new(false), client, || date(2026, 12, 21));
+    let actions = cook::reads(Actions::new(false), client, || Some(date(2026, 12, 21)));
     connect(actions).await
 }
 
@@ -305,5 +305,24 @@ async fn a_photo_has_no_handler_yet() {
     assert_eq!(
         ask(&mut ws, photo).await,
         [Heard::Acted(ActResult::Unknown)]
+    );
+}
+
+#[tokio::test]
+async fn a_read_before_the_home_zone_is_known_answers_home_with_no_bulk() {
+    let fake = kitchen().await;
+    let (client, _queue) = addon::ha::call::channel();
+    let actions = cook::reads(Actions::new(false), client, || None);
+    let mut ws = connect(actions).await;
+    assert_eq!(
+        ask(&mut ws, cookbook(None)).await,
+        [Heard::Acted(ActResult::Home)]
+    );
+    assert!(
+        fake.seen
+            .lock()
+            .unwrap()
+            .iter()
+            .all(|m| m["service"] != "get_mealplan")
     );
 }

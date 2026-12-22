@@ -85,12 +85,15 @@ where
     };
     let context_now = now.clone();
     // A fixed home has canned handlers; the link has no TLS yet.
-    let (today_zone, today_now) = (zone_rx.clone(), now.clone());
+    let (today_home, today_now) = (home_rx.clone(), now.clone());
     let actions = match &source {
         Source::Fixed { .. } => Actions::canned(false),
         Source::HomeAssistant { widgets, .. } if widgets.cook.is_some() => {
             cook::reads(Actions::new(false), client, move || {
-                shape::date_at(&today_zone.borrow(), today_now())
+                // Until Home Assistant gives the zone there is no date to plan for.
+                let name = today_home.borrow().time_zone.clone()?;
+                let zone = TimeZone::get(&name).ok()?;
+                Some(shape::date_at(&zone, today_now()))
             })
         }
         Source::HomeAssistant { .. } => Actions::new(false),
