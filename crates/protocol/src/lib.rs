@@ -21,7 +21,7 @@ mod wire;
 
 pub use actions::{Act, ActResult, Acted, Action};
 pub use build::{BUILD_MAX, Build};
-pub use kitchen::{Kitchen, TIMERS_MAX, Timer, TimerState, timer_key};
+pub use kitchen::{Kitchen, TIMER_WIRE_MAX_S, TIMERS_MAX, Timer, TimerState, timer_key};
 pub use locale::{ClockFormat, HourFormat, Locale, Period, Periods, TimeFormat, write_time};
 pub use log::{LOG_MAX, Log, Logged, Record, Records};
 pub use secret::Secret;
