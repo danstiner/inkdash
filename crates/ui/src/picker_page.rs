@@ -15,7 +15,8 @@ use crate::picker::{PLAN_ROWS, Room, Row, Scope, View, view};
 use crate::{App, Picker, PickerRow, RowKind};
 
 /// The rows a list holds at most: the room from the first label to the bottom margin.
-const LIST_ROWS: usize = (Room::E1003.end - Room::E1003.top) as usize / Room::E1003.row as usize;
+pub const LIST_ROWS: usize =
+    (Room::E1003.end - Room::E1003.top) as usize / Room::E1003.row as usize;
 
 /// The bytes made at start for a count or a "+N more" row. A longer text is cut, and logged
 /// once, so that no look allocates.

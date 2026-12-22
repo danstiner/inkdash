@@ -1,4 +1,4 @@
-//! The Cook button's flow: a tap opens the picker from the cache at once, or waits for the
+//! The Cook button's flow: a tap opens the picker from the cookbook held at once, or waits for the
 //! add-on's cookbook; an answer or a silence settles the wait; the page's own lists turn;
 //! and the loop knows when it next has something to do.
 //!
@@ -82,7 +82,7 @@ impl Cook {
         &self.frame
     }
 
-    /// A tap on the Cook button, with what the cache holds. A held cookbook opens the picker at
+    /// A tap on the Cook button, with what the cookbook in memory is good for. A held cookbook opens the picker at
     /// once and asks quietly for a fresh one; otherwise the button waits.
     pub fn tap(&mut self, held: Held, at: Time) -> Reaction {
         let cleared = self.frame.clear();
@@ -123,8 +123,8 @@ impl Cook {
         reaction
     }
 
-    /// A cookbook of this `rev` arrived. The caller has shown it only if this says to, and
-    /// stores it in the cache either way.
+    /// A cookbook of this `rev` arrived. The page draws it only as this says, and the caller
+    /// keeps it in memory either way.
     pub fn cookbook(&mut self, rev: u32, up: Duration) -> Reaction {
         match self.view.arrived(Target::Picker, rev, &mut self.pages, up) {
             Arrival::Opened(_) => {
@@ -327,29 +327,7 @@ pub fn list_of(row: &Row<'_>) -> Option<Scope> {
     }
 }
 
-/// Where a tap gets the cookbook it opens on.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Source {
-    /// The copy in memory, which is the newest the device has.
-    Memory,
-    /// The last cookbook the link handed over, which memory has not taken yet.
-    Arrival,
-    /// The flash cache, which may hold one newer than memory or the only one.
-    Cache,
-}
-
-/// The newest cookbook: memory's when it holds one nothing newer has passed (a cookbook that
-/// arrived while the page was open and touched is `behind`), else the last arrival if it was a
-/// cookbook, else the cache.
-pub fn source(in_memory: bool, behind: bool, last_arrival_is_cookbook: bool) -> Source {
-    match (in_memory, behind, last_arrival_is_cookbook) {
-        (true, false, _) => Source::Memory,
-        (_, true, true) => Source::Arrival,
-        _ => Source::Cache,
-    }
-}
-
-/// What cooking is held to cache by a tap: a cookbook whose two days hold today opens the
+/// What the cookbook in memory is good for at a tap: a cookbook whose two days hold today opens the
 /// picker as it is; an older one only asks again.
 pub fn held(book: Option<&Cookbook<'_>>, zone: Option<&TimeZone>, now: Option<UtcSeconds>) -> Held {
     let Some(book) = book else {

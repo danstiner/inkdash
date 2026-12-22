@@ -6,11 +6,12 @@
 //! of the minute's end, if a clock is drawn, and the times its calendars and weather give.
 //!
 //! A tap on the Cook button opens the picker over the dashboard (`ui::cook` has the rules): at
-//! once from the flash cache when it holds a cookbook, else when the add-on's arrives. While a
-//! page is open the dashboard draws nothing, and the loop wakes for the earliest of the page's
+//! once on the cookbook in memory, else when the add-on's arrives. The cookbook is loaded from
+//! the flash cache once, at start; after that memory is the only copy shown, and each cookbook
+//! that arrives replaces it and is written to the cache when the panel is idle. While a page
+//! is open the dashboard draws nothing, and the loop wakes for the earliest of the page's
 //! change, its idle close, the asks' time limits and the cache's next sector; closing draws
-//! the dashboard again, whole. The page takes each bulk message first, then offers it to the
-//! cache.
+//! the dashboard again, whole.
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -23,11 +24,11 @@ use render::{Cleanup, Event, Runner};
 use slint::ComponentHandle;
 use ui::calendar_widget::Shown as Calendars;
 use ui::clock::Widest;
-use ui::cook::{Cook, Reaction, Source};
+use ui::cook::{Cook, Reaction};
 use ui::cooking::Time;
 use ui::dashboard::{self, ClockText, Seen};
 use ui::picker::Scope;
-use ui::picker_page::Shown as PickerPage;
+use ui::picker_page::{LIST_ROWS, Shown as PickerPage};
 use ui::slots::Layout;
 use ui::weather_widget::Shown;
 use ui::{Cooking, Picker, View};
@@ -69,9 +70,6 @@ pub fn event(_: Page, _: Event) {}
 
 /// Runs after the page turned and was drawn.
 pub fn turned(_: Page) {}
-
-/// The most rows a list on the picker has.
-const ROWS: usize = 16;
 
 /// What a tap asked of the cooking pages, left by the app's callbacks for the next `poll`.
 #[derive(Clone, Copy)]
@@ -124,12 +122,10 @@ pub struct Live {
     /// The cookbook the picker shows, as its frame's bytes, in a buffer made at start.
     book: Vec<u8>,
     book_len: usize,
-    /// The last bulk message taken is a cookbook (its bytes are still in `incoming`).
-    incoming_book: bool,
-    /// A cookbook arrived that `book` does not hold: the page was open and touched.
-    behind: bool,
+    /// `book` is newer than the cache's cookbook and waits to be written.
+    book_dirty: bool,
     /// What each row of the list on the panel opens, as of the last draw.
-    opens: [Option<Scope>; ROWS],
+    opens: [Option<Scope>; LIST_ROWS],
     /// The picker is on the panel.
     on_panel: bool,
     /// The picker's texts, the ones on the panel while it is open.
@@ -148,6 +144,10 @@ impl Live {
         let calendars = Calendars::new(runner.next(), fonts::strings());
         let asked = Rc::new(Cell::new(None));
         connect(runner.next(), &asked);
+        let mut store = Store::open();
+        let mut incoming = Bulk::new();
+        let mut book = vec![0; BULK_BYTES];
+        let book_len = load_cookbook(store.as_mut(), &mut incoming, &mut book);
         Live {
             held: Update::new(),
             stated: false,
@@ -166,13 +166,12 @@ impl Live {
             cook: Cook::new(fresh_seq()),
             started: Instant::now(),
             asked,
-            store: Store::open(),
-            incoming: Bulk::new(),
-            book: vec![0; BULK_BYTES],
-            book_len: 0,
-            incoming_book: false,
-            behind: false,
-            opens: [None; ROWS],
+            store,
+            incoming,
+            book,
+            book_len,
+            book_dirty: false,
+            opens: [None; LIST_ROWS],
             on_panel: false,
             picker: PickerPage::new(),
             page_due: None,
@@ -186,22 +185,26 @@ impl Live {
         self.cook.touched(self.started.elapsed());
     }
 
-    /// Does one sector of the cache's open write, if one is open; says whether it did.
+    /// Does one sector of the cache's write, if one is open, and begins the write of the
+    /// cookbook in memory first if it is newer than the cache's; says whether it did a sector.
+    /// A cookbook that arrives during a write only marks `book` dirty again, so it is next.
     pub fn write_step(&mut self) -> bool {
         let on_screen = self.cook.open().then_some((Kind::Cookbook, 0));
-        let Some(store) = self.store.as_mut().filter(|store| store.writing()) else {
+        let Some(store) = self.store.as_mut() else {
             return false;
         };
-        store.step();
-        // A cookbook that came during the write is cached after it: the one in memory is the truth.
-        if !store.writing() {
-            let newest = match (self.behind, self.incoming_book) {
-                (true, true) => &self.incoming.bytes[..],
-                _ => &self.book[..self.book_len],
-            };
-            store.offer(newest, on_screen);
+        if self.book_dirty
+            && !store.writing()
+            && store.offer(&self.book[..self.book_len], on_screen)
+        {
+            self.book_dirty = false;
         }
-        true
+        if store.writing() {
+            store.step();
+            true
+        } else {
+            false
+        }
     }
 
     /// Draws what a post or the time has changed since the last call. The clock is read once,
@@ -380,31 +383,21 @@ impl Live {
         reaction
     }
 
-    /// Takes the link's bulk message, if there is one: the page first, then the cache.
+    /// Takes the link's bulk message, if there is one. A cookbook replaces the one in memory
+    /// (it arrived later, so it is newer) and waits to be cached.
     fn take_bulk(&mut self, io: &Io, time: Time) -> Reaction {
         if !io.take_bulk(&mut self.incoming) {
             return Reaction::Nothing;
         }
-        let mut reaction = Reaction::Nothing;
-        self.incoming_book = false;
-        if let Ok(Read::Message(ToDevice::Cookbook(book))) =
-            decode::<ToDevice>(&self.incoming.bytes)
-        {
-            self.incoming_book = true;
-            reaction = self.cook.cookbook(book.rev, time.up);
-            // Memory takes the newest cookbook, unless the page is open on another and touched.
-            if reaction != Reaction::Nothing || !self.cook.open() {
-                self.book[..self.incoming.bytes.len()].copy_from_slice(&self.incoming.bytes);
-                self.book_len = self.incoming.bytes.len();
-                self.behind = false;
-            } else {
-                self.behind = true;
-            }
-        }
-        let on_screen = self.cook.open().then_some((Kind::Cookbook, 0));
-        if let Some(store) = &mut self.store {
-            store.offer(&self.incoming.bytes, on_screen);
-        }
+        let Ok(Read::Message(ToDevice::Cookbook(book))) = decode::<ToDevice>(&self.incoming.bytes)
+        else {
+            return Reaction::Nothing;
+        };
+        let reaction = self.cook.cookbook(book.rev, time.up);
+        let len = self.incoming.bytes.len();
+        self.book[..len].copy_from_slice(&self.incoming.bytes);
+        self.book_len = len;
+        self.book_dirty = self.store.is_some();
         reaction
     }
 
@@ -412,7 +405,6 @@ impl Live {
     fn ask(&mut self, ask: Ask, now: Option<UtcMillis>, time: Time) -> Reaction {
         match ask {
             Ask::Cook => {
-                self.fetch_cookbook();
                 let held = {
                     let state = self.held.state();
                     let book = cookbook(&self.book[..self.book_len]);
@@ -444,30 +436,6 @@ impl Live {
         }
     }
 
-    /// Puts the newest cookbook the device has in `book`: the one there is the truth, so the
-    /// cache is read only when memory has none or a newer one went by.
-    fn fetch_cookbook(&mut self) {
-        match ui::cook::source(self.book_len > 0, self.behind, self.incoming_book) {
-            Source::Memory => {}
-            Source::Arrival => {
-                let len = self.incoming.bytes.len();
-                self.book[..len].copy_from_slice(&self.incoming.bytes);
-                self.book_len = len;
-            }
-            Source::Cache => {
-                let read = self
-                    .store
-                    .as_mut()
-                    .and_then(|store| store.read_cookbook(&mut self.book));
-                // Without one in the cache, what memory has stays.
-                if let Some(len) = read {
-                    self.book_len = len;
-                }
-            }
-        }
-        self.behind = false;
-    }
-
     /// The monotonic clocks a call of the cooking rules reads.
     fn time(&self) -> Time {
         Time {
@@ -493,10 +461,11 @@ impl Live {
     ) {
         let at = now.map(UtcMillis::seconds);
         let timed = dashboard::needs_draw(self.page_due, self.page_looked, at);
-        match reaction {
-            Reaction::Open => self.draw_picker(runner, true, now),
-            Reaction::Nothing if !posted && !timed => {}
-            _ => self.draw_picker(runner, false, now),
+        if !self.on_panel {
+            // Open but not drawn yet: the whole screen.
+            self.draw_picker(runner, true, now);
+        } else if reaction != Reaction::Nothing || posted || timed {
+            self.draw_picker(runner, false, now);
         }
     }
 
@@ -526,7 +495,7 @@ impl Live {
             day.map_or(at.next_minute(), |d| d.min(at.next_minute()))
         });
         self.page_looked = now.map(UtcMillis::seconds);
-        self.opens = [None; ROWS];
+        self.opens = [None; LIST_ROWS];
         for (slot, row) in self
             .opens
             .iter_mut()
@@ -577,7 +546,7 @@ impl Live {
             (Some(due), Some(now)) if open => Some(dashboard::wait_until(due, now)),
             _ => None,
         };
-        let writing = self.store.as_ref().is_some_and(Store::writing);
+        let writing = self.book_dirty || self.store.as_ref().is_some_and(Store::writing);
         let waits = self.cook.waits(change, self.time(), writing);
         let cook = waits.soonest().map_or(IDLE, |(_, wait)| wait);
         dashboard.min(cook).min(IDLE)
@@ -589,6 +558,24 @@ const UTC: TimeZone = TimeZone {
     offset_s: 0,
     next: None,
 };
+
+/// Reads the cache's cookbook into `book`, once at start; its length, or 0 when there is none.
+/// It is read into `scratch` (made at start) and copied only when it decodes, so a cookbook
+/// that fails its check leaves `book` as it was.
+fn load_cookbook(store: Option<&mut Store>, scratch: &mut Bulk, book: &mut [u8]) -> usize {
+    let Some(store) = store else {
+        return 0;
+    };
+    scratch.bytes.resize(BULK_BYTES, 0);
+    let len = store
+        .read_cookbook(&mut scratch.bytes)
+        .filter(|&len| cookbook(&scratch.bytes[..len]).is_some());
+    if let Some(len) = len {
+        book[..len].copy_from_slice(&scratch.bytes[..len]);
+    }
+    scratch.bytes.clear();
+    len.unwrap_or(0)
+}
 
 /// The cookbook in `frame`, read in place; none when it holds no cookbook.
 fn cookbook(frame: &[u8]) -> Option<Cookbook<'_>> {

@@ -1,4 +1,4 @@
-//! The Cook button's flow: a cached cookbook opens at once, none waits and opens on the bulk,
+//! The Cook button's flow: a held cookbook opens at once, none waits and opens on the bulk,
 //! a late answer changes nothing, and the loop's wait picks the earliest reason.
 
 use std::sync::OnceLock;
@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 
 use protocol::cooking::{Category, Cookbook, Day, Entry, Planned, RecipeId};
 use protocol::{ActResult, Acted, Action, Date, TimeZone, UtcSeconds};
-use ui::cook::{Cook, Due, Reaction, Source, Waits, held, list_of, source};
+use ui::cook::{Cook, Due, Reaction, Waits, held, list_of};
 use ui::cooking::{Held, Time};
 use ui::cooking_frame::Failure;
 use ui::picker::Row;
@@ -74,7 +74,7 @@ fn with_book<R>(rev: u32, f: impl FnOnce(&Cookbook<'_>) -> R) -> R {
 }
 
 #[test]
-fn a_cached_cookbook_opens_at_once_and_asks_quietly_for_a_fresh_one() {
+fn a_held_cookbook_opens_at_once_and_asks_quietly_for_a_fresh_one() {
     let mut cook = Cook::new(0);
     assert_eq!(cook.tap(Held::Fresh(7), at(0)), Reaction::Open);
     assert!(cook.open() && !cook.waiting());
@@ -470,24 +470,4 @@ fn the_waits_follow_the_open_page_and_the_pending_asks() {
         cook.waits(None, at(100), false).expiry,
         Some(Duration::ZERO)
     );
-}
-
-#[test]
-fn a_tap_opens_on_the_newest_cookbook_the_device_has() {
-    // (in memory, behind, last arrival is a cookbook, where it comes from)
-    for (memory, behind, arrival, from) in [
-        (true, false, false, Source::Memory),
-        (true, false, true, Source::Memory),
-        (true, true, true, Source::Arrival),
-        // A newer cookbook that was overtaken by a recipe is in the cache, if it landed.
-        (true, true, false, Source::Cache),
-        (false, false, false, Source::Cache),
-        (false, true, true, Source::Arrival),
-    ] {
-        assert_eq!(
-            source(memory, behind, arrival),
-            from,
-            "{memory} {behind} {arrival}"
-        );
-    }
 }

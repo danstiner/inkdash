@@ -2,10 +2,10 @@
 //! at a time by the UI thread while the panel is idle (an erase stops both cores, so a press
 //! must never arrive in the middle of one that could have waited).
 //!
-//! [`Store::offer`] is handed a bulk message the page has already taken and shown, and starts
-//! writing it when the cache lacks its `rev`; [`Store::step`] then does one sector of the open
-//! write, from the offered bytes it keeps. A message offered during a write is not cached (the
-//! next tap fetches it again).
+//! The cookbook is read once, at start ([`Store::read_cookbook`]); after that memory is the copy
+//! shown. [`Store::offer`] is handed the message in memory and starts writing it when the cache
+//! lacks its `rev`, if no write is open (it says so when one is, and the caller offers again);
+//! [`Store::step`] then does one sector of the open write, from the offered bytes it keeps.
 
 use cache::{Cache, Flash, Kind, Step, Write};
 use esp_idf_svc::partition::EspPartition;
@@ -71,27 +71,28 @@ impl Store {
         self.write.is_some()
     }
 
-    /// Begins writing the bulk message `frame` unless a write is open or the cache holds its
-    /// `rev`. `on_screen` is the message being shown, which the write must not give up.
-    pub fn offer(&mut self, frame: &[u8], on_screen: Option<(Kind, u64)>) {
+    /// Begins writing the bulk message `frame` unless the cache holds its `rev`. `on_screen` is
+    /// the message being shown, which the write must not give up. Says whether the message is
+    /// taken care of: false only while a write is open, when the caller offers it again.
+    pub fn offer(&mut self, frame: &[u8], on_screen: Option<(Kind, u64)>) -> bool {
         let Ok(Read::Message(message)) = decode::<ToDevice>(frame) else {
-            return;
+            return true;
         };
         let (kind, key, rev) = match message {
             ToDevice::Cookbook(c) => (Kind::Cookbook, 0, c.rev),
             ToDevice::Recipe(r) => (Kind::Recipe, recipe_key(&r.id.0), r.rev),
-            _ => return,
+            _ => return true,
         };
         if self.cache.find(kind, key).is_some_and(|m| m.rev == rev) {
-            return;
+            return true;
         }
         if self.write.is_some() {
-            log::debug!("cache: {kind:?} not written: a write is open");
-            return;
+            return false;
         }
         self.taken.bytes.clear();
         self.taken.bytes.extend_from_slice(frame);
         self.begin_with(kind, key, rev, on_screen);
+        true
     }
 
     /// Begins writing `body` as `key`'s message at `rev`, for the bench; no write may be open.
