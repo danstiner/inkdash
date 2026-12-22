@@ -368,3 +368,26 @@ fn a_second_look_at_a_cooking_page_allocates_nothing() {
     assert!(let_go);
     assert_eq!(calls(), before);
 }
+
+#[test]
+fn the_cooking_frame_s_failure_row_allocates_nothing_on_a_second_look() {
+    use protocol::{ActResult, Action};
+    use ui::actions::{End, Ended};
+    use ui::cooking_frame::{Failure, Frame};
+
+    let ended = Ended {
+        action: Action::Pause { id: 2 },
+        mark: None,
+        end: End::Answered(ActResult::Home),
+    };
+    let mut frame = Frame::new();
+    let before = calls();
+    for _ in 0..2 {
+        let failure = Failure::raised(&ended, false).unwrap();
+        frame.raise(failure);
+        assert_eq!(frame.words(None), "Timer failed");
+        assert!(frame.clear());
+        assert_eq!(frame.words(None), "");
+    }
+    assert_eq!(calls(), before);
+}
