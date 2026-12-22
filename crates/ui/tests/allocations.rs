@@ -370,24 +370,43 @@ fn a_second_look_at_a_cooking_page_allocates_nothing() {
 }
 
 #[test]
-fn the_cooking_frame_s_failure_row_allocates_nothing_on_a_second_look() {
+fn the_cooking_frame_allocates_nothing_on_a_second_look() {
     use protocol::{ActResult, Action};
+    use render::{E1003, Surface};
     use ui::actions::{End, Ended};
-    use ui::cooking_frame::{Failure, Frame};
+    use ui::cooking_frame::{Failure, Frame, show_clock};
+    use ui::dashboard::ClockText;
 
+    ui::fonts::install().unwrap();
+    let (_surface, app) = Surface::new(E1003, ui::app);
     let ended = Ended {
         action: Action::Pause { id: 2 },
         mark: None,
         end: End::Answered(ActResult::Home),
     };
+    let clock = ClockText {
+        hours: "9".into(),
+        separator: ":".into(),
+        minutes: "41".into(),
+        widest_hours: "10".into(),
+        widest_minutes: "08".into(),
+        weekday: "Thursday".into(),
+        date: "1 January".into(),
+        ..Default::default()
+    };
     let mut frame = Frame::new();
+    frame.raise(Failure::raised(&ended, false).unwrap());
+    // The first look sets Slint's texts; the second sets nothing.
+    frame.apply(&app, None, false);
+    show_clock(&app, &clock);
+
     let before = calls();
     for _ in 0..2 {
-        let failure = Failure::raised(&ended, false).unwrap();
-        frame.raise(failure);
+        frame.apply(&app, None, false);
+        show_clock(&app, &clock);
         assert_eq!(frame.words(None), "Timer failed");
-        assert!(frame.clear());
-        assert_eq!(frame.words(None), "");
     }
     assert_eq!(calls(), before);
+    assert!(frame.clear());
+    assert_eq!(frame.words(None), "");
 }

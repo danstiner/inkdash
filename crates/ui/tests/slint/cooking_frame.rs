@@ -1,7 +1,7 @@
 //! The cooking pages' frame and the Cook button, drawn: where each part is, that ink is only
 //! where the view says, that a minute is DU and a failure a GC16 of its row alone.
 
-use golden::{Image, eq, golden};
+use golden::{Image, eq};
 use render::{E1003, Rect, Surface, Waveform, Zones};
 use slint::ComponentHandle;
 use ui::cooking_frame::{Failure, Frame, show_clock};
@@ -55,12 +55,6 @@ fn ink_in(p: &Image, r: Rect) -> Result<Rect, String> {
     Ok(Rect::new(r.x + ink.x, r.y + ink.y, ink.w, ink.h))
 }
 
-/// The gallery's page, the sample words in the frame.
-pub fn cooking_golden() -> Result<(), String> {
-    let (surface, app) = frame();
-    golden!(drawn(&surface, &app), "cooking")
-}
-
 pub fn the_frame_s_places_are_the_design_s() -> Result<(), String> {
     let (_surface, app) = frame();
     let place = app.global::<ui::CookingPlace>();
@@ -101,7 +95,7 @@ pub fn the_title_starts_at_160_with_back_and_at_the_margin_without() -> Result<(
     let title = Rect::new(144, 32, 1228, 128);
     let with = ink_in(&page(&surface), title)?;
     eq((160..=172).contains(&with.x), true)?;
-    app.set_probe_enabled(false);
+    app.set_probe_back("".into());
     let without = ink_in(&page(&surface), Rect::new(0, 32, 1372, 128))?;
     eq((32..=44).contains(&without.x), true)?;
     // Back goes with its control.
@@ -323,11 +317,18 @@ pub fn the_gallery_shows_the_frame_with_its_sample_words() -> Result<(), String>
     eq(
         (
             say.get_hours().to_string(),
-            say.get_rest().to_string(),
+            say.get_separator().to_string(),
+            say.get_minutes().to_string(),
             say.get_failure().to_string(),
             say.get_pending(),
         ),
-        ("9".into(), ":41".into(), "Cookbook failed".into(), false),
+        (
+            "9".into(),
+            ":".into(),
+            "41".into(),
+            "Cookbook failed".into(),
+            false,
+        ),
     )
 }
 

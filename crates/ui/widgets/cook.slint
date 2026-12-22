@@ -11,13 +11,14 @@ export global Cooking {
     in property <string> failure;
     // The Cook button's switch is waiting for its data: the button shows pressed, and takes no press.
     in property <bool> pending;
-    // The frame's time: the hours, and the separator with the minutes after it, in ASCII digits,
-    // as the clock has them; the widest of each, which the time's block is as wide as; and the
+    // The frame's time: the hours, the separator and the minutes, in ASCII digits, as the clock
+    // has them; the widest hours and minutes, which the time's block is as wide as; and the
     // weekday and date. A device with no clock widget has no weekday and no date.
     in property <string> hours;
-    in property <string> rest;
+    in property <string> separator;
+    in property <string> minutes;
     in property <string> widest-hours;
-    in property <string> widest-rest;
+    in property <string> widest-minutes;
     in property <string> weekday;
     in property <string> date;
     callback tapped();

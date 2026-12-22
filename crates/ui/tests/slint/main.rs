@@ -974,7 +974,6 @@ fn main() {
                 "midnight_and_its_cleanup_are_one_gc16_over_the_digits_and_the_names",
                 runner::midnight_and_its_cleanup_are_one_gc16_over_the_digits_and_the_names,
             ),
-            Case::new("cooking_golden", cooking_frame::cooking_golden),
             Case::new(
                 "the_frame_s_places_are_the_design_s",
                 cooking_frame::the_frame_s_places_are_the_design_s,

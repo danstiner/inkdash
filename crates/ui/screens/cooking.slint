@@ -15,7 +15,7 @@ component Time inherits Rectangle {
     property <length> hours-width: hours-probe.preferred-width;
     property <length> block-end: self.hours-width + rest-probe.preferred-width;
     hours-probe := Headline { visible: false; text: Cooking.widest-hours; }
-    rest-probe := Headline { visible: false; text: Cooking.widest-rest; }
+    rest-probe := Headline { visible: false; text: Cooking.separator + Cooking.widest-minutes; }
     if Cooking.hours != "": Cut {
         x: 0;
         y: 0;
@@ -30,7 +30,7 @@ component Time inherits Rectangle {
     Headline {
         x: root.hours-width;
         y: 0;
-        text: Cooking.rest;
+        text: Cooking.separator + Cooking.minutes;
     }
 }
 

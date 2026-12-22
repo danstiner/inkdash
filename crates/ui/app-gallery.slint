@@ -59,7 +59,7 @@ export component App inherits Window {
     in property <length> probe-height;
     // The page of View.controls' Today list, 1 to 3.
     in-out property <int> today-page: 1;
-    // View.cooking's title, and (with probe-enabled) whether Back shows.
+    // View.cooking's title; its Back shows unless probe-back is empty.
     in property <string> probe-title;
     // View.sized-buttons' and -checkbox's state.
     in property <bool> probe-enabled: true;
@@ -67,7 +67,7 @@ export component App inherits Window {
     // View.sized-navigation's pager.
     in property <int> probe-page: 2;
     in property <int> probe-pages: 3;
-    // Back's word on View.sized-page; empty for a page with no Back.
+    // Back's word on View.sized-page, and whether View.cooking has its chevron; empty for a page with no Back.
     in property <string> probe-back: "Gallery";
     // View.touch-sizes: the size of each column, and which of its targets (eight to a column) are inked.
     in property <[length]> touch-sizes;
@@ -116,7 +116,7 @@ export component App inherits Window {
         target-tapped(i) => { root.target-tapped(i); }
         tapped(n) => { root.tapped(n); }
     }
-    if view == View.cooking: CookingPage { title: root.probe-title; back: root.probe-enabled; tapped(n) => { root.tapped(n); } }
+    if view == View.cooking: CookingPage { title: root.probe-title; back: root.probe-back != ""; tapped(n) => { root.tapped(n); } }
     if view == View.sized-page: SizedPage {
         w: root.probe-width;
         h: root.probe-height;

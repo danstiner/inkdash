@@ -39,11 +39,12 @@ impl Failure {
         }
     }
 
-    /// The failure an ended action raises: any reason does, and silence does only when what
-    /// was asked for is still `missing`.
+    /// The failure an ended action raises: a refusal or failure does, and silence does only when
+    /// what was asked for is still `missing`. `Done` and `Changed` (what the action meant is no
+    /// longer so, as a pause after the timer ended) raise nothing: nothing failed.
     pub fn raised(ended: &Ended, missing: bool) -> Option<Failure> {
         match ended.end {
-            End::Answered(ActResult::Done) => None,
+            End::Answered(ActResult::Done | ActResult::Changed) => None,
             End::Answered(_) => Some(Failure::of(&ended.action)),
             End::Silent => missing.then(|| Failure::of(&ended.action)),
         }
@@ -106,15 +107,14 @@ impl Frame {
 /// Gives the frame's time and date: the clock's text, the minute it says. Slint redraws only a
 /// text that changed, so a minute is the digits alone.
 pub fn show_clock(app: &App, clock: &ClockText) {
-    let rest = [&*clock.separator, &clock.minutes].concat();
-    let widest_rest = [&*clock.separator, &clock.widest_minutes].concat();
     set_texts(
         app,
         [
             &clock.hours,
-            &rest,
+            &clock.separator,
+            &clock.minutes,
             &clock.widest_hours,
-            &widest_rest,
+            &clock.widest_minutes,
             &clock.weekday,
             &clock.date,
         ],
@@ -123,18 +123,26 @@ pub fn show_clock(app: &App, clock: &ClockText) {
 
 /// The frame as the gallery shows it: a morning on a Thursday, and the cookbook failed.
 pub fn show_sample(app: &App) {
-    set_texts(app, ["9", ":41", "10", ":08", "Thursday", "1 January"]);
+    set_texts(app, ["9", ":", "41", "10", "08", "Thursday", "1 January"]);
     Frame {
         failure: Some(Failure::Cookbook),
     }
     .apply(app, None, false);
 }
 
-/// Sets the time's texts in the order of `Cooking`: hours, the rest, the widest of each, the
-/// weekday and the date; the ones that differ.
-fn set_texts(app: &App, texts: [&str; 6]) {
+/// Sets the time's texts in the order of `Cooking`: hours, separator, minutes, the widest hours
+/// and minutes, the weekday and the date; the ones that differ.
+fn set_texts(app: &App, texts: [&str; 7]) {
     let cooking = app.global::<Cooking>();
-    let [hours, rest, widest_hours, widest_rest, weekday, date] = texts;
+    let [
+        hours,
+        separator,
+        minutes,
+        widest_hours,
+        widest_minutes,
+        weekday,
+        date,
+    ] = texts;
     macro_rules! set {
         ($get:ident, $set:ident, $text:expr) => {
             if cooking.$get() != $text {
@@ -143,9 +151,10 @@ fn set_texts(app: &App, texts: [&str; 6]) {
         };
     }
     set!(get_hours, set_hours, hours);
-    set!(get_rest, set_rest, rest);
+    set!(get_separator, set_separator, separator);
+    set!(get_minutes, set_minutes, minutes);
     set!(get_widest_hours, set_widest_hours, widest_hours);
-    set!(get_widest_rest, set_widest_rest, widest_rest);
+    set!(get_widest_minutes, set_widest_minutes, widest_minutes);
     set!(get_weekday, set_weekday, weekday);
     set!(get_date, set_date, date);
 }
@@ -211,13 +220,15 @@ mod tests {
     }
 
     #[test]
-    fn a_reason_raises_a_failure_and_silence_only_when_what_was_asked_for_is_missing() {
+    fn a_failure_raises_a_row_changed_and_done_do_not_and_silence_only_when_what_was_asked_for_is_missing()
+     {
         let answered = |r| ended(TIMER, End::Answered(r));
-        assert_eq!(Failure::raised(&answered(ActResult::Done), true), None);
+        for quiet in [ActResult::Done, ActResult::Changed] {
+            assert_eq!(Failure::raised(&answered(quiet), true), None);
+        }
         for result in [
             ActResult::NotAllowed,
             ActResult::Unknown,
-            ActResult::Changed,
             ActResult::Home,
             ActResult::TimedOut,
             ActResult::Unconfirmed,

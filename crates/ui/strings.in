@@ -40,7 +40,7 @@
     ("pack_calendar_more", "+{} more"),
     ("pack_calendar_until", " until {}"),
     // The Cook button's word, then the cooking pages' failure row, one for each kind of failure:
-    // the cookbook, a recipe, a timer, and anything else the add-on refused.
+    // the cookbook, a recipe, a timer, and an action this build has no words for.
     ("cook", "Cook"),
     ("pack_cook_cookbook_failed", "Cookbook failed"),
     ("pack_cook_recipe_failed", "Recipe failed"),
