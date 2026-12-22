@@ -11,6 +11,9 @@
 //! A session sends the device's log to the add-on when given a `Feed` over a `Logs` source,
 //! one batch at a time and none during a pull.
 //!
+//! The UI's `Act`s wait in an `Outbox` the session writes, once or not at all; answers and bulk
+//! messages come back as changes.
+//!
 //! The last state is kept as bytes, so this crate allocates nothing per frame.
 //!
 //! This crate logs no host and no token, but tungstenite traces the upgrade request, token
@@ -20,10 +23,12 @@
 
 mod beacon;
 pub mod bench_boot;
+mod bulk;
 mod client;
 pub mod confirm;
 pub mod guard;
 mod logs;
+mod outbox;
 mod pack;
 mod pull;
 pub mod report;
@@ -40,6 +45,7 @@ pub use client::{
     run, session,
 };
 pub use logs::{ALLOWANCE, Feed, Logs, Mode, NoLogs, Taken};
+pub use outbox::{Outbox, Refused, SLOTS};
 pub use pack::{Handoff, PackTarget, Routed};
 pub use pull::{Begin, Fault, Heard, Lost, Pace, Peer, Pulled, Target, pull};
 pub use rules::{Change, Changes, GRACE, Link, Status, backoff};

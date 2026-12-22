@@ -8,7 +8,7 @@
 //! check-in after a cold reset leaves the add-on's offers standing, see [`defers_offers`].
 
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use esp_idf_svc::hal::cpu::Core;
 use esp_idf_svc::hal::delay::FreeRtos;
@@ -18,6 +18,7 @@ use esp_idf_svc::hal::task::thread::ThreadSpawnConfiguration;
 use link::Pulled;
 use link::bench_boot::{self as rules, Boot, CheckIn, Decision, Run, Why};
 use protocol::Verdict;
+use protocol::{Act, Action};
 
 use crate::{board, fonts, heap, io, ota, rtc, settings};
 
@@ -62,7 +63,22 @@ pub fn check_in(boot: Boot) -> anyhow::Result<()> {
         }
     };
     ota::watch(provisioned, waker)?;
+    let actions = io.actions();
+    let mut taps: u8 = 0;
     loop {
+        // A tap a second, from two seconds after the report: each is timed to the wire.
+        if taps < TAPS
+            && since(&REPORTED).is_some_and(|s| s >= Duration::from_secs(2 + u64::from(taps)))
+        {
+            taps += 1;
+            let act = Act {
+                seq: taps.into(),
+                action: Action::Cookbook { held: None },
+            };
+            if let Err(e) = actions.put(act, Instant::now() + Duration::from_secs(5)) {
+                log::error!("act: not put: {e:?}");
+            }
+        }
         let seen = CheckIn {
             boot,
             provisioned,
@@ -106,6 +122,33 @@ fn restart(why: Why) -> ! {
 /// Uptime in milliseconds, plus one, of an event; 0 for none yet. (A 32-bit word: the chip has no
 /// 64-bit atomics.)
 type Stamp = AtomicU32;
+
+/// How many actions a check-in boot puts in the outbox, to time each to the wire.
+const TAPS: u8 = 3;
+
+/// When the last action was put, as a [`Stamp`].
+static TAPPED: Stamp = Stamp::new(0);
+
+/// An action is about to be put in the outbox.
+pub fn tapped() {
+    let now = ota::uptime().as_millis().min(u128::from(u32::MAX - 1)) as u32;
+    TAPPED.store(now + 1, Ordering::Release);
+}
+
+/// The put was refused: no tap to time.
+pub fn untapped() {
+    TAPPED.store(0, Ordering::Release);
+}
+
+/// The link wrote to the socket: the first write after a tap is its action. (A log batch or a
+/// pong in the same 200 ms would take the stamp early and show a shorter time.)
+pub fn written() {
+    let at = TAPPED.swap(0, Ordering::AcqRel);
+    if at != 0 {
+        let waited = ota::uptime().saturating_sub(Duration::from_millis(u64::from(at - 1)));
+        log::info!("act: tap to wire {} ms", waited.as_millis());
+    }
+}
 
 /// When the first report was made, and when contact confirmed the app.
 static REPORTED: Stamp = Stamp::new(0);

@@ -27,7 +27,11 @@ impl UiAction {
     pub fn link_update(&mut self, change: Change) -> UiAction {
         match change {
             Change::Connected => *self = UiAction::Nothing,
-            Change::Time | Change::Status(Status::Online | Status::UpdateNeeded) => {
+            Change::Time
+            | Change::Acted(_)
+            | Change::Bulk
+            | Change::BulkRefused
+            | Change::Status(Status::Online | Status::UpdateNeeded) => {
                 *self = (*self).max(UiAction::Poll);
             }
             Change::State => *self = UiAction::PostState,
