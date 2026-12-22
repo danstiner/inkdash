@@ -37,6 +37,9 @@ jobs:
         run: cargo clippy -p ui --all-targets --locked -- -D warnings
       - name: Test
         run: cargo test --workspace --locked
+      # The workspace's UI is the gallery's; the production app's allocations are tested here.
+      - name: Test, the UI's allocations without its gallery
+        run: cargo test -p ui --test allocations --locked
       - name: Upload the renders that differ from their goldens
         if: failure()
         uses: actions/upload-artifact@v7
