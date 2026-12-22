@@ -147,10 +147,13 @@ impl Radio {
     }
 
     /// Blocks until the radio is wanted, then marks it running before it lets go of the lock, so
-    /// `is_off` is false from the moment the wait ends.
-    pub fn start_when_wanted(&self) -> Running<'_> {
+    /// `is_off` is false from the moment the wait ends. It calls `off` each time it finds the
+    /// radio not wanted, before it sleeps and under the lock a request is made under, so no
+    /// request off is waited out without the call.
+    pub fn start_when_wanted(&self, off: impl Fn()) -> Running<'_> {
         let mut guard = self.lock.lock().unwrap_or_else(PoisonError::into_inner);
         while !self.wanted() {
+            off();
             guard = self
                 .changed
                 .wait(guard)
@@ -190,7 +193,7 @@ mod tests {
     fn it_is_joining_from_the_start_until_the_station_has_the_network() {
         let radio = Radio::new();
         assert!(!radio.joining());
-        let running = radio.start_when_wanted();
+        let running = radio.start_when_wanted(|| ());
         assert!(radio.joining());
         radio.set_joined(true);
         assert!(!radio.joining());
@@ -292,12 +295,14 @@ mod tests {
         let (tx, rx) = channel();
         let r = radio.clone();
         let t = std::thread::spawn(move || {
-            let _running = r.start_when_wanted();
-            tx.send(()).unwrap();
+            let _running = r.start_when_wanted(|| tx.send("off").unwrap());
+            tx.send("wanted").unwrap();
         });
+        // The caller hears that the radio is off as the wait begins, and nothing more.
+        assert_eq!(rx.recv_timeout(Duration::from_secs(5)), Ok("off"));
         assert!(rx.recv_timeout(Duration::from_millis(200)).is_err());
         radio.set(true);
-        assert!(rx.recv_timeout(Duration::from_secs(5)).is_ok());
+        assert_eq!(rx.recv_timeout(Duration::from_secs(5)), Ok("wanted"));
         t.join().unwrap();
     }
 
@@ -306,7 +311,7 @@ mod tests {
         let radio = Radio::new();
         radio.set(false);
         radio.set(true);
-        let _running = radio.start_when_wanted();
+        let _running = radio.start_when_wanted(|| panic!("the radio is wanted"));
         assert!(radio.wanted());
     }
 
@@ -316,7 +321,7 @@ mod tests {
         radio.set(false);
         assert!(radio.is_off());
         radio.set(true);
-        let running = radio.start_when_wanted();
+        let running = radio.start_when_wanted(|| ());
         // Asked off during the start: not off yet.
         radio.set(false);
         assert!(!radio.is_off());
@@ -336,7 +341,7 @@ mod tests {
         radio.set(false);
         let r = radio.clone();
         let t = std::thread::spawn(move || {
-            let _running = r.start_when_wanted();
+            let _running = r.start_when_wanted(|| ());
         });
         std::thread::sleep(Duration::from_millis(200));
         assert!(radio.is_off());
@@ -347,7 +352,7 @@ mod tests {
     #[test]
     fn the_link_waits_for_the_join_and_for_the_radio() {
         let radio = Arc::new(Radio::new());
-        let _running = radio.start_when_wanted();
+        let _running = radio.start_when_wanted(|| ());
         let (tx, rx) = channel();
         let r = radio.clone();
         let t = std::thread::spawn(move || {
@@ -375,7 +380,7 @@ mod tests {
     #[test]
     fn dropping_the_guard_ends_joined() {
         let radio = Arc::new(Radio::new());
-        let running = radio.start_when_wanted();
+        let running = radio.start_when_wanted(|| ());
         radio.set_joined(true);
         drop(running);
         let (tx, rx) = channel();
@@ -385,7 +390,7 @@ mod tests {
             tx.send(()).unwrap();
         });
         assert!(rx.recv_timeout(Duration::from_millis(200)).is_err());
-        let _again = radio.start_when_wanted();
+        let _again = radio.start_when_wanted(|| ());
         radio.set_joined(true);
         assert!(rx.recv_timeout(Duration::from_secs(5)).is_ok());
         t.join().unwrap();

@@ -104,6 +104,7 @@ fn report() -> Report {
         app: Id::new([1; 16]),
         locale: Held::Empty,
         using: Using::BuiltIn(Why::NoPack),
+        battery: None,
     }
 }
 
@@ -558,6 +559,7 @@ impl Updates for Rig {
     fn facts(&mut self) -> Facts {
         Facts {
             pending: self.pending,
+            plugged_in: true,
         }
     }
 

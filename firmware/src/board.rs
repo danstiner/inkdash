@@ -236,11 +236,12 @@ impl Power {
         self.0.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    /// Cuts both rails for 300 ms so the controller starts clean.
+    /// Cuts both rails for 300 ms so the controller starts clean. The panel's drive goes first
+    /// and comes back last, as in `off`, so it is never on without the controller.
     pub fn cycle(&self) -> anyhow::Result<()> {
         let mut rails = self.rails();
-        rails.controller.set_low()?;
         rails.panel.set_low()?;
+        rails.controller.set_low()?;
         FreeRtos::delay_ms(300);
         rails.controller.set_high()?;
         rails.panel.set_high()?;

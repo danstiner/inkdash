@@ -235,10 +235,10 @@ fn sample_seen<'a>(home: &'a DashState<'a>, minutes: i64) -> Seen<'a> {
     }
 }
 
-/// The battery in the sample: 70 percent, not charging.
+/// The battery in the sample: 70 percent, unplugged.
 const SAMPLE_BATTERY: battery::Mark = battery::Mark {
     segments: 3,
-    charging: false,
+    plugged_in: false,
 };
 
 /// What the clock says in `sample_state` at 13:05, for a device to time `clock_text` on at
@@ -291,14 +291,14 @@ pub fn show(
 /// and says whether it did: Slint redraws the mark only then.
 pub fn show_battery(app: &App, mark: Option<battery::Mark>) -> bool {
     let status = app.global::<crate::Status>();
-    let (segments, charging) = match mark {
-        Some(mark) => (i32::from(mark.segments), mark.charging),
+    let (segments, plugged_in) = match mark {
+        Some(mark) => (i32::from(mark.segments), mark.plugged_in),
         None => (-1, false),
     };
-    let changed = status.get_battery() != segments || status.get_charging() != charging;
+    let changed = status.get_battery() != segments || status.get_plugged_in() != plugged_in;
     if changed {
         status.set_battery(segments);
-        status.set_charging(charging);
+        status.set_plugged_in(plugged_in);
     }
     changed
 }

@@ -425,6 +425,7 @@ fn report() -> Report {
         app: Id::new(*b"inkdash-desktop\0"),
         locale: Held::Checking,
         using: Using::BuiltIn(Why::NotSettled),
+        battery: None,
     }
 }
 

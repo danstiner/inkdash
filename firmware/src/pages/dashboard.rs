@@ -1,7 +1,7 @@
 //! The production build's pages: the dashboard, which `Live` fills from the add-on and the
 //! clock. `pages/gallery.rs` has the same interface.
 //!
-//! The loop wakes for a touch, a post from the link thread (`io::Waker`), a bare wake from it
+//! The loop wakes for a touch, a post from the link thread (`io::Handle`), a bare wake from it
 //! (the clock was set) and the dashboard's next change by itself (`Live::wait`): the earliest
 //! of the minute's end, if a clock is drawn, and the times its calendars and weather give.
 //!

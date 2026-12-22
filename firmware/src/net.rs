@@ -27,7 +27,7 @@ use link::{
 };
 use log::LevelFilter;
 
-use crate::io::Waker;
+use crate::io::Handle;
 use crate::live::STATE_BYTES;
 use crate::{clock, fonts, heap, kept_log, ota, update_boot};
 
@@ -86,8 +86,7 @@ pub fn radio_is_joining() -> bool {
 /// A joined station.
 pub struct Net {
     wifi: BlockingWifi<EspWifi<'static>>,
-    /// The system event loop the driver runs on. `take` works once per loop, so the session
-    /// keeps its handle for `wait_for_drop`.
+    /// The system event loop the driver runs on, for `wait_for_drop`.
     sysloop: EspSystemEventLoop,
     /// Declared last, so it is dropped after the driver.
     _running: Running<'static>,
@@ -96,10 +95,12 @@ pub struct Net {
 /// Starts the radio as a station and joins, as often as it takes, or until the radio is not
 /// wanted: then it stops the radio again and returns `None`. Blocks, so not on the UI thread,
 /// and on core 0 so the radio's interrupt lands there. `running` is the radio's hold from
-/// `start_when_wanted`; it ends when this fails, returns `None` or the `Net` is dropped.
+/// `start_when_wanted`; it ends when this fails, returns `None` or the `Net` is dropped. `sysloop`
+/// is the system event loop, taken here the first time.
 pub fn up(
     modem: Modem<'static>,
     wifi: &Wifi,
+    sysloop: &mut Option<EspSystemEventLoop>,
     running: Running<'static>,
 ) -> Result<Option<Net>, EspError> {
     // Asked off between the end of the wait and here: no driver is made.
@@ -108,7 +109,10 @@ pub fn up(
     }
     let t = Instant::now();
     let invalid = || EspError::from_infallible::<ESP_ERR_INVALID_ARG>();
-    let sysloop = EspSystemEventLoop::take()?;
+    let sysloop = match sysloop {
+        Some(sysloop) => sysloop.clone(),
+        None => sysloop.insert(EspSystemEventLoop::take()?).clone(),
+    };
     // No NVS partition: ESP-IDF stores nothing of the network.
     let driver = EspWifi::new(modem, sysloop.clone(), None)?;
     let mut wifi_driver = BlockingWifi::wrap(driver, sysloop.clone())?;
@@ -259,7 +263,7 @@ pub fn start(
     modem: Modem<'static>,
     wifi: Wifi,
     mut addon: Settings,
-    waker: Waker,
+    handle: Handle,
     mode: Mode,
 ) -> anyhow::Result<()> {
     let (ready_tx, ready_rx) = channel();
@@ -283,11 +287,11 @@ pub fn start(
             addon.device = device;
             match mode {
                 Mode::Normal => {
-                    let updates = ota::Updates::new(waker.clone());
-                    hold(&addon, &waker, updates)
+                    let updates = ota::Updates::new(handle.clone());
+                    hold(&addon, &handle, updates)
                 }
                 Mode::Update => match update_boot::Updates::new() {
-                    Ok(updates) => hold(&addon, &waker, updates),
+                    Ok(updates) => hold(&addon, &handle, updates),
                     // The main task sees the boot has ended and restarts.
                     Err(e) => {
                         log::error!("opening the locale partition: {e:?}");
@@ -309,6 +313,9 @@ pub fn start(
 /// as the radio is wanted: this thread never ends.
 fn serve(modem: Modem<'static>, wifi: &Wifi, ready: &Sender<Ready>) {
     let mut modem = Some(modem);
+    // The system event loop, from the first session that takes it. Kept for good: dropping its
+    // last handle deletes its task, which `heap::log_event_task_stack` reads from the link thread.
+    let mut sysloop = None;
     let mut told = false;
     // Starts and sessions that end in an error; reset once a session has stayed up.
     let mut failures = 0;
@@ -316,17 +323,14 @@ fn serve(modem: Modem<'static>, wifi: &Wifi, ready: &Sender<Ready>) {
     loop {
         // The link is not trying while the radio is off, so none of it counts against the
         // add-on's being out of reach; `trying` ends this once the radio is wanted again.
-        if !RADIO.wanted() {
-            ota::not_trying();
-        }
-        let running = RADIO.start_when_wanted();
+        let running = RADIO.start_when_wanted(ota::not_trying);
         ota::trying();
         // SAFETY: this thread makes one session at a time, and the one before was dropped before
         // the next is made, on every path: `down` for a session, and for a start that fails the
         // `?` in `up`, whose `EspWifi` drop deinitialises the driver and drops its netifs before
         // this loop comes round. So only one driver uses the modem.
         let modem = modem.take().unwrap_or_else(|| unsafe { Modem::steal() });
-        let mut net = match up(modem, wifi, running) {
+        let mut net = match up(modem, wifi, &mut sysloop, running) {
             Ok(Some(net)) => net,
             Ok(None) => {
                 // Turned off before or during the join, and the radio is stopped.
@@ -404,7 +408,7 @@ fn failed(failures: &mut u32, failing: &mut Streak, what: &str, e: &EspError) {
 
 /// The link thread: runs `link::run` against the settings' address, logs what changes and
 /// drops it. A connect waits while the network is down or the radio is off.
-fn hold(settings: &Settings, waker: &Waker, updates: impl link::Updates) -> ! {
+fn hold(settings: &Settings, handle: &Handle, updates: impl link::Updates) -> ! {
     let timing = Timing::default();
     let started = Instant::now();
     let connected = Cell::new(None::<Instant>);
@@ -454,7 +458,7 @@ fn hold(settings: &Settings, waker: &Waker, updates: impl link::Updates) -> ! {
         if speaking {
             crate::ota::contact();
         }
-        if speaking && waker.clear_offline() {
+        if speaking && handle.clear_offline() {
             pending.borrow_mut().clear_offline();
         }
         // The add-on's time sets the clock. The frame needs a poll from the UI for it, and the
@@ -466,8 +470,8 @@ fn hold(settings: &Settings, waker: &Waker, updates: impl link::Updates) -> ! {
         }
         match pending.borrow_mut().link_update(change) {
             UiAction::Nothing => {}
-            UiAction::Poll => waker.wake(),
-            UiAction::PostState => post(waker, link),
+            UiAction::Poll => handle.wake(),
+            UiAction::PostState => post(handle, link),
         }
         match change {
             Change::Connected => {
@@ -507,8 +511,8 @@ fn hold(settings: &Settings, waker: &Waker, updates: impl link::Updates) -> ! {
         settings,
         &timing,
         connect,
-        running,
-        || ota::take_facts_changed().then(running).flatten(),
+        || running(handle),
+        || ota::take_facts_changed().then(|| running(handle)).flatten(),
         updates,
         // Eager while nothing sleeps: a batch goes whenever lines wait. Once light sleep comes
         // the feed is to ride on the add-on's frames (`Mode::Riding`), so the log wakes nothing.
@@ -520,9 +524,10 @@ fn hold(settings: &Settings, waker: &Waker, updates: impl link::Updates) -> ! {
 
 /// What the device runs, for the add-on. Made on each connection that opens, never per frame,
 /// and from what is known at once: the running slot from the snapshot taken at boot, and the
-/// fonts as far as they have settled (see `fonts::facts`). `None` only when the slot is
-/// unknown, which is logged as an error.
-fn running() -> Option<protocol::Report> {
+/// fonts as far as they have settled (see `fonts::facts`), and the latest battery reading. A
+/// plug or unplug sends a report (`PlugWatcher`); a change of the percent alone sends none and
+/// goes with the next one. `None` only when the slot is unknown, which is logged as an error.
+fn running(handle: &Handle) -> Option<protocol::Report> {
     let running = ota::running()
         .inspect_err(|e| log::error!("link: no report, {e}"))
         .ok()?;
@@ -531,6 +536,7 @@ fn running() -> Option<protocol::Report> {
         running,
         locale,
         using,
+        battery: handle.battery(),
     });
     log::debug!("report: {report}");
     Some(report)
@@ -546,8 +552,8 @@ fn log_connect_failed(s: &Settings, e: &io::Error) {
 }
 
 /// Gives the UI the last state.
-fn post(waker: &Waker, link: &Link) {
-    waker.post(|update| {
+fn post(handle: &Handle, link: &Link) {
+    handle.post(|update| {
         update.bytes.clear();
         update.bytes.extend_from_slice(link.state_bytes());
     });
