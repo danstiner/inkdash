@@ -275,7 +275,11 @@ pub fn each_change_is_one_update_in_its_own_place() -> Result<(), String> {
         // Done lights the remaining segments, with the bolt as it was.
         (Look::of(4, false), BODY),
         (Look::of(4, true), BOLT),
-        (Look::of(2, true), BODY),
+        // Unplugged at a lower level and plugged in again, then done.
+        (Look::of(4, false), BOLT),
+        (Look::of(2, false), BODY),
+        (Look::of(2, true), BOLT),
+        (Look::of(4, true), BODY),
     ] {
         let sent = panel.to(look);
         eq(sent.len(), 1)?;

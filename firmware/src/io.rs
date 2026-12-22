@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex};
 use std::task::{Context, Poll};
 use std::time::{Duration, Instant};
 
-use battery::{Battery, Mark};
+use battery::{Battery, Mark, MarkState};
 use embedded_hal::i2c::I2c;
 use esp_idf_svc::hal::cpu;
 use esp_idf_svc::hal::gpio::AnyInputPin;
@@ -293,8 +293,8 @@ impl Worker {
         battery.check_charger(&mut i2c);
         let mut battery_due = Duration::ZERO;
         let mut plug = link::PlugWatcher::default();
-        // The mark last shown, which holds the level steady, and while plugged in is the level held.
-        let mut level: Option<Mark> = None;
+        // What the battery mark's rules keep between readings.
+        let mut marks = MarkState::default();
         loop {
             let due = sht
                 .deadline()
@@ -331,7 +331,7 @@ impl Worker {
                 let reading = battery.read(&mut i2c);
                 self.keep(reading);
                 self.watch_plug(&mut plug, &reading);
-                level = self.show_battery(level, &reading);
+                self.show_battery(&mut marks, &reading);
                 battery_due = now + gauge::EVERY;
             } else if sensor_turn {
                 // The charger's status rides the start of the sensor's cycle, once a cycle.
@@ -341,10 +341,20 @@ impl Worker {
                         charger: None,
                     },
                 );
-                let reading = battery.check(&mut i2c, last);
+                let mut reading = battery.check(&mut i2c, last);
+                // The kept percent may be from while charging, when the voltage reads high, or
+                // missing after a failed read: then the voltage is read again. If that cannot
+                // read the charger, its percent goes with the check's charger, which did.
+                if marks.wants_fresh_read(&reading) {
+                    let fresh = battery.read(&mut i2c);
+                    reading = Battery {
+                        charger: fresh.charger.or(reading.charger),
+                        ..fresh
+                    };
+                }
                 self.keep(reading);
                 self.watch_plug(&mut plug, &reading);
-                level = self.show_battery(level, &reading);
+                self.show_battery(&mut marks, &reading);
             }
         }
     }
@@ -369,11 +379,10 @@ impl Worker {
 
     /// Hands the UI the mark of `reading` and whether the battery is empty, and wakes its loop
     /// only when either changed: the segments or the bolt, or the empty screen, not each reading
-    /// of the percent. `level` is the mark last shown, which carries the held level through
-    /// charging; the one to pass next is returned.
-    fn show_battery(&self, level: Option<Mark>, reading: &Battery) -> Option<Mark> {
-        let mark = Mark::next(level, reading);
-        let packed = Mark::pack(mark);
+    /// of the percent. `marks` is what the mark rules keep between readings: the level held
+    /// through charging, apart from the mark shown.
+    fn show_battery(&self, marks: &mut MarkState, reading: &Battery) {
+        let packed = Mark::pack(marks.next(reading));
         let marked = self.shared.mark.swap(packed, Ordering::AcqRel) != packed;
         let was = self.shared.empty.load(Ordering::Acquire);
         let empty = battery::empty(was, reading);
@@ -381,7 +390,6 @@ impl Worker {
         if marked || empty != was {
             self.shared.reports.wake();
         }
-        mark
     }
 
     fn send(&mut self, report: Stamped) {
