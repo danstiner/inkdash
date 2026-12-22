@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 
 use protocol::cooking::{Category, Cookbook, Day, Entry, Planned, RecipeId};
 use protocol::{ActResult, Acted, Action, Date, TimeZone, UtcSeconds};
-use ui::cook::{Cook, Due, Reaction, Waits, held, list_of};
+use ui::cook::{Cook, Due, Fate, Reaction, Waits, fate, held, list_of};
 use ui::cooking::{Held, Time};
 use ui::cooking_frame::Failure;
 use ui::picker::Row;
@@ -470,4 +470,27 @@ fn the_waits_follow_the_open_page_and_the_pending_asks() {
         cook.waits(None, at(100), false).expiry,
         Some(Duration::ZERO)
     );
+}
+
+#[test]
+fn only_a_newer_cookbook_waits_for_a_touched_page_to_close() {
+    // (what the page said, open, same rev, fate)
+    for (reaction, open, same, want) in [
+        // A resend of the copy held holds nothing up.
+        (Reaction::Nothing, true, true, Fate::Drop),
+        (Reaction::Nothing, false, true, Fate::Drop),
+        // A newer one waits for a touched page, and replaces the copy of a closed one.
+        (Reaction::Nothing, true, false, Fate::Wait),
+        (Reaction::Nothing, false, false, Fate::Keep),
+        // An untouched page draws it again, and a waiting switch opens on it.
+        (Reaction::Update, true, false, Fate::Keep),
+        (Reaction::Open, false, false, Fate::Keep),
+        (Reaction::Open, false, true, Fate::Keep),
+    ] {
+        assert_eq!(
+            fate(reaction, open, same),
+            want,
+            "{reaction:?} {open} {same}"
+        );
+    }
 }

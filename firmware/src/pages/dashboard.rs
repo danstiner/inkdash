@@ -11,20 +11,19 @@
 //! that arrives replaces it and is written to the cache when the panel is idle. While a page
 //! is open the dashboard draws nothing, and the loop wakes for the earliest of the page's
 //! change, its idle close, the asks' time limits and the cache's next sector; closing draws
-//! the dashboard again, whole.
+//! the dashboard again, whole. Recipes are not cached here: that comes with the recipe page.
 
 use std::cell::Cell;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use cache::Kind;
 use protocol::cooking::Cookbook;
 use protocol::{Date, Read, TimeZone, ToDevice, UtcMillis, UtcSeconds, decode};
 use render::{Cleanup, Event, Runner};
 use slint::ComponentHandle;
 use ui::calendar_widget::Shown as Calendars;
 use ui::clock::Widest;
-use ui::cook::{Cook, Reaction};
+use ui::cook::{Cook, Fate, Reaction};
 use ui::cooking::Time;
 use ui::dashboard::{self, ClockText, Seen};
 use ui::picker::Scope;
@@ -79,6 +78,7 @@ enum Ask {
     Back,
     Previous,
     Next,
+    Planned,
     Picked(usize),
 }
 
@@ -194,14 +194,10 @@ impl Live {
     /// cookbook in memory first if it is newer than the cache's; says whether it did a sector.
     /// A cookbook that arrives during a write only marks `book` dirty again, so it is next.
     pub fn write_step(&mut self) -> bool {
-        let on_screen = self.cook.open().then_some((Kind::Cookbook, 0));
         let Some(store) = self.store.as_mut() else {
             return false;
         };
-        if self.book_dirty
-            && !store.writing()
-            && store.offer(&self.book[..self.book_len], on_screen)
-        {
+        if self.book_dirty && !store.writing() && store.offer(&self.book[..self.book_len], None) {
             self.book_dirty = false;
         }
         if store.writing() {
@@ -410,11 +406,13 @@ impl Live {
         else {
             return Reaction::Nothing;
         };
+        let same_rev =
+            cookbook(&self.book[..self.book_len]).is_some_and(|held| held.rev == book.rev);
         let reaction = self.cook.cookbook(book.rev, time.up);
-        if reaction == Reaction::Nothing && self.cook.open() {
-            self.pending = true;
-        } else {
-            self.keep_incoming();
+        match ui::cook::fate(reaction, self.cook.open(), same_rev) {
+            Fate::Drop => {}
+            Fate::Wait => self.pending = true,
+            Fate::Keep => self.keep_incoming(),
         }
         reaction
     }
@@ -443,6 +441,8 @@ impl Live {
                 self.cook.tap(held, time)
             }
             Ask::Close => self.cook.close(),
+            // A meal's recipe opens with the recipe page.
+            Ask::Planned => self.cook.no_list(),
             Ask::Back => self.cook.go_back(),
             // What a row opens is what the last draw put there, not what a look now would.
             Ask::Picked(i) => match self.opens.get(i).copied().flatten() {
@@ -624,8 +624,14 @@ fn connect(app: &ui::App, asked: &Rc<Cell<Option<Ask>>>) {
     picker.on_went_back(ask(Ask::Back));
     picker.on_previous(ask(Ask::Previous));
     picker.on_next(ask(Ask::Next));
+    let planned = ask(Ask::Planned);
+    picker.on_planned(move |_| planned());
     let asked = Rc::clone(asked);
-    picker.on_picked(move |i| asked.set(usize::try_from(i).ok().map(Ask::Picked)));
+    picker.on_picked(move |i| {
+        if let Ok(i) = usize::try_from(i) {
+            asked.set(Some(Ask::Picked(i)));
+        }
+    });
 }
 
 /// The first number the asks carry, from the hardware RNG, so an answer from before a restart

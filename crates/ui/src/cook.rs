@@ -82,8 +82,8 @@ impl Cook {
         &self.frame
     }
 
-    /// A tap on the Cook button, with what the cookbook in memory is good for. A held cookbook opens the picker at
-    /// once and asks quietly for a fresh one; otherwise the button waits.
+    /// A tap on the Cook button, with what the cookbook in memory is good for. A held cookbook
+    /// opens the picker at once and asks quietly for a fresh one; otherwise the button waits.
     pub fn tap(&mut self, held: Held, at: Time) -> Reaction {
         let cleared = self.frame.clear();
         // The picker is the one page there is to open; the recipe a closed page kept comes later.
@@ -324,6 +324,28 @@ pub fn list_of(row: &Row<'_>) -> Option<Scope> {
         Row::Category { index, .. } => Some(Scope::Category(index)),
         Row::All { .. } => Some(Scope::All),
         Row::Recipe(_) | Row::More(_) => None,
+    }
+}
+
+/// What becomes of a cookbook that arrived, given what `Cook::cookbook` said and whether the
+/// picker is `open`. A touched page keeps its copy, so a newer cookbook waits for it to close;
+/// a resend of the copy held is dropped, and holds nothing up.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Fate {
+    /// Nothing changes: the copy held has this `rev`, and nothing draws it again.
+    Drop,
+    /// It waits until the page closes.
+    Wait,
+    /// It replaces the copy held.
+    Keep,
+}
+
+/// See [`Fate`]. `same_rev`: the copy held has the arrived cookbook's `rev`.
+pub fn fate(reaction: Reaction, open: bool, same_rev: bool) -> Fate {
+    match (reaction, open, same_rev) {
+        (Reaction::Nothing, _, true) => Fate::Drop,
+        (Reaction::Nothing, true, false) => Fate::Wait,
+        _ => Fate::Keep,
     }
 }
 
