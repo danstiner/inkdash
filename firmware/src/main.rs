@@ -496,16 +496,19 @@ fn serve(board: &mut board::Board, io: &io::Io, declared: u16) -> anyhow::Result
         if step.sent || step.event.is_some() {
             continue;
         }
-        // A sector a step, only once nothing is in flight and no finger is down (a press is
-        // not settled until it lifts): an erase stops both cores.
-        if let Some(cache) = cache.as_mut().filter(|_| runner.settled()) {
+        // A sector a step, only once nothing is in flight and no touch is down (a press is
+        // not settled until it lifts, and a swipe is no press): an erase stops both cores.
+        if let Some(cache) = cache
+            .as_mut()
+            .filter(|_| runner.settled() && !runner.touching())
+        {
             cache.poll(io, None);
             if cache.writing() {
                 cache.step();
                 continue;
             }
         }
-        let timeout = if runner.settled() {
+        let timeout = if runner.settled() && !runner.touching() {
             live.wait()
         } else {
             BRIEFLY

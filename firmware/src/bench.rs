@@ -756,6 +756,11 @@ fn drive(runner: &mut Runner<ui::App, Device>, span: Duration) -> anyhow::Result
 
 /// Photo-sized writes to the cache, each with a press that arrives as a sector goes in.
 const CACHE_RUNS: u64 = 3;
+/// The sectors written before the press arrives.
+const PRESS_AFTER: u32 = 2;
+/// The photo key the bench writes under. A recipe key is the first 8 bytes of a UUID, whose
+/// version nibble keeps one of them from being 0xFF, so no real photo takes this slot.
+const BENCH_KEY: u64 = u64::MAX;
 
 /// Writes a full photo-sized message to the flash cache, a sector a step while the runner is
 /// settled as the product loop does, and presses at `tap` as one of the first sectors goes in.
@@ -772,9 +777,13 @@ fn cache_press(runner: &mut Runner<ui::App, Device>, tap: (u16, u16)) -> anyhow:
         .collect();
     let (mut inks, mut sectors) = (Vec::new(), Vec::new());
     for run in 0..CACHE_RUNS {
-        store.begin(Kind::Photo, 1, run as u32 + 1, &body);
+        store.begin(Kind::Photo, BENCH_KEY, run as u32 + 1, &body);
         anyhow::ensure!(store.writing(), "the photo write did not begin");
-        drive_writing(runner, &mut store, Duration::from_millis(300), &mut sectors)?;
+        for _ in 0..PRESS_AFTER {
+            let t = Instant::now();
+            store.step();
+            sectors.push(t.elapsed().as_micros() as u64);
+        }
         anyhow::ensure!(store.writing(), "the write ended before the press");
         // The press arrives as a sector goes in: it is stamped before the step.
         let at = runner.controller().now();
@@ -793,7 +802,7 @@ fn cache_press(runner: &mut Runner<ui::App, Device>, tap: (u16, u16)) -> anyhow:
         inks.push(press.ink.saturating_sub(press.touch).as_micros() as u64);
         let mut back = vec![0u8; Kind::Photo.capacity()];
         anyhow::ensure!(
-            store.read(Kind::Photo, 1, &mut back) == Some(body.len()) && back == body,
+            store.read_photo(BENCH_KEY, &mut back) == Some(body.len()) && back == body,
             "the photo did not read back"
         );
     }
@@ -902,6 +911,10 @@ fn runner_phases(board: &mut Board, io: &Io, declared: u16) -> anyhow::Result<()
     );
     alloc::mark("release and tap");
     cache_press(&mut runner, at)?;
+    // Its buffers are the bench's own: logged as the draw cases are, out of the floors.
+    alloc::log_allocs("cache");
+    log::info!("{}", heap::phase_text("cache"));
+    alloc::reset();
 
     // A small change: one touch-sizes target flips, and Slint redraws that target alone.
     runner.change(|app| app.show_touch_sizes());

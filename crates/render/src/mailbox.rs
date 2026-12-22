@@ -19,11 +19,11 @@ impl<T> Mailbox<T> {
     }
 
     /// Fills the slot, which holds a value left by an earlier take or post: `fill` must
-    /// overwrite all of it. An unread post is lost.
-    pub fn post(&self, fill: impl FnOnce(&mut T)) {
+    /// overwrite all of it. An unread post is lost, and the call says whether there was one.
+    pub fn post(&self, fill: impl FnOnce(&mut T)) -> bool {
         let mut slot = self.lock();
         fill(&mut slot.0);
-        slot.1 = true;
+        std::mem::replace(&mut slot.1, true)
     }
 
     /// Swaps the post, if there is an unread one, with `into`, and says whether it did. The
@@ -49,8 +49,11 @@ mod tests {
             v.clear();
             v.extend_from_slice(bytes);
         };
-        mail.post(|v| set(v, b"first"));
-        mail.post(|v| set(v, b"second"));
+        assert!(!mail.post(|v| set(v, b"first")));
+        assert!(
+            mail.post(|v| set(v, b"second")),
+            "the replaced post is reported"
+        );
         let mut mine = Vec::new();
         assert!(mail.take(&mut mine));
         assert_eq!(mine, b"second");

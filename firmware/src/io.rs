@@ -56,8 +56,8 @@ struct Shared {
     reports: Queue<Stamped>,
     /// What the link thread last posted, for the UI loop.
     mail: Mailbox<Update>,
-    /// The add-on's answers, oldest first. Nothing reads this or `bulk` until the cooking pages
-    /// land, so both fill and drop their oldest meanwhile.
+    /// The add-on's answers, oldest first. Nothing reads this until the cooking pages land, so
+    /// it fills and drops its oldest meanwhile.
     acted: Queue<Acted>,
     /// What the link thread last posted as a bulk message, for the UI loop.
     bulk: Mailbox<Bulk>,
@@ -119,13 +119,16 @@ impl Waker {
         self.shared.reports.wake();
     }
 
-    /// Copies a bulk message into the mailbox, replacing one the UI has not taken, and wakes
-    /// the UI loop.
+    /// Copies a bulk message into the mailbox, replacing one the UI has not taken (logged), and
+    /// wakes the UI loop.
     pub fn post_bulk(&self, frame: &[u8]) {
-        self.shared.bulk.post(|bulk| {
+        let replaced = self.shared.bulk.post(|bulk| {
             bulk.bytes.clear();
             bulk.bytes.extend_from_slice(frame);
         });
+        if replaced {
+            log::warn!("bulk: a message was replaced before the UI took it");
+        }
         self.shared.reports.wake();
     }
 
@@ -250,7 +253,6 @@ impl Io {
     }
 
     /// Swaps the link's last bulk message for `into`, if there is one the UI has not taken.
-    #[allow(dead_code, reason = "the cooking pages use it in a later change")]
     pub fn take_bulk(&self, into: &mut Bulk) -> bool {
         self.shared.bulk.take(into)
     }

@@ -3,18 +3,19 @@
 //! must never arrive in the middle of one that could have waited).
 //!
 //! [`Store::poll`] takes the link's last bulk message and starts writing it when the cache
-//! lacks its `rev`; [`Store::step`] then does one sector of the open write. The body is copied
-//! into a buffer made at [`Store::open`], so the mailbox is free for the next message while the
-//! write goes on and nothing allocates per message.
+//! lacks its `rev`; [`Store::step`] then does one sector of the open write, from the taken
+//! message's own bytes. While a write is open the mailbox is not read, so only the latest
+//! message that arrives meanwhile waits (an earlier one is lost, and the mailbox logs it).
 
 use cache::{Cache, Flash, Kind, Step, Write};
 use esp_idf_svc::partition::EspPartition;
 use esp_idf_svc::sys::EspError;
+use protocol::cooking::RecipeId;
 use protocol::{Read, ToDevice, decode};
 
 use crate::flash_check;
 use crate::io::Io;
-use crate::live::{BULK_BYTES, Bulk};
+use crate::live::Bulk;
 
 const LABEL: &str = "cache";
 
@@ -22,10 +23,9 @@ const LABEL: &str = "cache";
 pub struct Store {
     flash: Partition,
     cache: Cache,
-    write: Option<Write>,
-    /// The open write's body, copied in at `begin`.
-    body: Vec<u8>,
-    /// What `poll` swaps the mailbox's message into.
+    /// The open write, and what it writes.
+    write: Option<(Write, Kind, u64, u32)>,
+    /// The message `poll` swapped out of the mailbox, which the open write is from.
     taken: Bulk,
 }
 
@@ -63,7 +63,6 @@ impl Store {
             flash,
             cache,
             write: None,
-            body: Vec::with_capacity(BULK_BYTES),
             taken: Bulk::new(),
         })
     }
@@ -91,51 +90,82 @@ impl Store {
         if self.cache.find(kind, key).is_some_and(|m| m.rev == rev) {
             return;
         }
-        // The link keeps frames within `BULK_BYTES`, the capacity made at `open`.
-        self.body.clear();
-        self.body.extend_from_slice(&self.taken.bytes);
         self.begin_with(kind, key, rev, on_screen);
     }
 
     /// Begins writing `body` as `key`'s message at `rev`, for the bench; no write may be open.
     #[cfg(feature = "bench")]
     pub fn begin(&mut self, kind: Kind, key: u64, rev: u32, body: &[u8]) {
-        self.body.clear();
-        self.body.extend_from_slice(body);
+        self.taken.bytes.clear();
+        self.taken.bytes.extend_from_slice(body);
         self.begin_with(kind, key, rev, None);
     }
 
     fn begin_with(&mut self, kind: Kind, key: u64, rev: u32, on_screen: Option<(Kind, u64)>) {
-        match self.cache.begin(kind, key, rev, &self.body, on_screen) {
-            Ok(write) => self.write = Some(write),
+        match self
+            .cache
+            .begin(kind, key, rev, &self.taken.bytes, on_screen)
+        {
+            Ok(write) => self.write = Some((write, kind, key, rev)),
             Err(why) => log::warn!("cache: {kind:?} not written: {why:?}"),
         }
     }
 
-    /// Does one sector of the open write. A failure is logged and leaves the slot empty.
+    /// Does one sector of the open write. A failure is logged; before the header landed it
+    /// leaves the slot empty.
     pub fn step(&mut self) {
-        let Some(write) = self.write.as_mut() else {
+        let Some((write, kind, key, rev)) = self.write.as_mut() else {
             return;
         };
-        match self.cache.step(&mut self.flash, write, &self.body) {
+        let (kind, key, rev) = (*kind, *key, *rev);
+        match self.cache.step(&mut self.flash, write, &self.taken.bytes) {
             Ok(Step::More) => {}
             Ok(Step::Done) => {
                 self.write = None;
-                log::debug!("cache: wrote {} bytes", self.body.len());
+                log::debug!("cache: wrote {} bytes", self.taken.bytes.len());
             }
             Err(e) => {
                 self.write = None;
-                log::warn!("cache: write failed, slot left empty: {e:?}");
+                let landed = self.cache.find(kind, key).is_some_and(|m| m.rev == rev);
+                if landed {
+                    log::warn!("cache: write ended with an error after the message landed: {e:?}");
+                } else {
+                    log::warn!("cache: write ended with an error, slot left empty: {e:?}");
+                }
             }
         }
     }
 
-    /// Copies the body held for `key` into `out`; its length, or `None` when there is none.
+    /// Copies the cookbook into `out`; its length, or `None` when there is none.
     #[allow(
         dead_code,
         reason = "the cooking pages open from the cache in a later change"
     )]
-    pub fn read(&mut self, kind: Kind, key: u64, out: &mut [u8]) -> Option<usize> {
+    pub fn read_cookbook(&mut self, out: &mut [u8]) -> Option<usize> {
+        self.read(Kind::Cookbook, 0, out)
+    }
+
+    /// Copies the recipe `id` into `out`; its length, or `None` when there is none. A slot
+    /// is found by the first 8 bytes of the id, so a message of another recipe is missing.
+    #[allow(
+        dead_code,
+        reason = "the cooking pages open from the cache in a later change"
+    )]
+    pub fn read_recipe(&mut self, id: &RecipeId, out: &mut [u8]) -> Option<usize> {
+        let len = self.read(Kind::Recipe, recipe_key(&id.0), out)?;
+        match decode::<ToDevice>(&out[..len]) {
+            Ok(Read::Message(ToDevice::Recipe(r))) if r.id == *id => Some(len),
+            _ => None,
+        }
+    }
+
+    /// The bench's photo, by its own key.
+    #[cfg(feature = "bench")]
+    pub fn read_photo(&mut self, key: u64, out: &mut [u8]) -> Option<usize> {
+        self.read(Kind::Photo, key, out)
+    }
+
+    fn read(&mut self, kind: Kind, key: u64, out: &mut [u8]) -> Option<usize> {
         match self.cache.read(&mut self.flash, kind, key, out) {
             Ok(len) => len,
             Err(e) => {
