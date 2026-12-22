@@ -14,6 +14,11 @@ use crate::cooking::{DURATION_MAX_S, List, RecipeId, STEPS_MAX};
 use crate::state::{has_item, skip_rest};
 use crate::time::UtcSeconds;
 
+/// The most seconds a running timer may end past the state's time, or a paused one have left:
+/// two days. A timer starts at most a day long ([`DURATION_MAX_S`]); the other day is slack for
+/// the add-on's clock stepping, so a step back does not make a timer unsendable.
+pub const TIMER_WIRE_MAX_S: u32 = 2 * DURATION_MAX_S;
+
 /// The most timers at once: the four places of the cook page.
 pub const TIMERS_MAX: usize = 4;
 
@@ -45,7 +50,7 @@ pub enum TimerState {
     Running {
         ends: UtcSeconds,
     },
-    /// Stopped with this many seconds left, from 1 to [`DURATION_MAX_S`].
+    /// Stopped with this many seconds left, from 1 to [`TIMER_WIRE_MAX_S`].
     Paused {
         left_s: u32,
     },
@@ -66,8 +71,8 @@ impl Timer {
             return Err("timer step past the recipe's steps");
         }
         match self.state {
-            TimerState::Paused { left_s } if !(1..=DURATION_MAX_S).contains(&left_s) => {
-                Err("timer paused with no time left, or over a day")
+            TimerState::Paused { left_s } if !(1..=TIMER_WIRE_MAX_S).contains(&left_s) => {
+                Err("timer paused with no time left, or over two days")
             }
             _ => Ok(()),
         }
