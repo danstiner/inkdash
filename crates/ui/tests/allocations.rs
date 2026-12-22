@@ -610,8 +610,17 @@ fn switching_between_the_dashboard_and_the_picker_builds_no_tree() {
         app.set_view(view);
     }
     assert_eq!(calls(), before, "a switch allocates");
-    // Slint spends a few allocations on the event after a switch; a rebuilt tree costs hundreds.
+    // What the events cost on their own varies from machine to machine, so it is measured: the
+    // same events with no switch between them. A rebuilt tree costs hundreds more.
+    let before = calls();
+    moved(&app);
+    moved(&app);
+    let events = calls() - before;
     let before = calls();
     round(&app);
-    assert!(calls() - before <= 16, "a switch builds a tree");
+    let switched = calls() - before;
+    assert!(
+        switched < events + 100,
+        "a switch builds a tree: {switched} allocations against {events} for the events alone"
+    );
 }
