@@ -82,8 +82,7 @@ pub fn radio_is_off() -> bool {
 /// A joined station.
 pub struct Net {
     wifi: BlockingWifi<EspWifi<'static>>,
-    /// The system event loop the driver runs on. `take` works once per loop, so the session
-    /// keeps its handle for `wait_for_drop`.
+    /// The system event loop the driver runs on, for `wait_for_drop`.
     sysloop: EspSystemEventLoop,
     /// Declared last, so it is dropped after the driver.
     _running: Running<'static>,
@@ -92,10 +91,12 @@ pub struct Net {
 /// Starts the radio as a station and joins, as often as it takes, or until the radio is not
 /// wanted: then it stops the radio again and returns `None`. Blocks, so not on the UI thread,
 /// and on core 0 so the radio's interrupt lands there. `running` is the radio's hold from
-/// `start_when_wanted`; it ends when this fails, returns `None` or the `Net` is dropped.
+/// `start_when_wanted`; it ends when this fails, returns `None` or the `Net` is dropped. `sysloop`
+/// is the system event loop, taken here the first time.
 pub fn up(
     modem: Modem<'static>,
     wifi: &Wifi,
+    sysloop: &mut Option<EspSystemEventLoop>,
     running: Running<'static>,
 ) -> Result<Option<Net>, EspError> {
     // Asked off between the end of the wait and here: no driver is made.
@@ -104,7 +105,10 @@ pub fn up(
     }
     let t = Instant::now();
     let invalid = || EspError::from_infallible::<ESP_ERR_INVALID_ARG>();
-    let sysloop = EspSystemEventLoop::take()?;
+    let sysloop = match sysloop {
+        Some(sysloop) => sysloop.clone(),
+        None => sysloop.insert(EspSystemEventLoop::take()?).clone(),
+    };
     // No NVS partition: ESP-IDF stores nothing of the network.
     let driver = EspWifi::new(modem, sysloop.clone(), None)?;
     let mut wifi_driver = BlockingWifi::wrap(driver, sysloop.clone())?;
@@ -305,6 +309,9 @@ pub fn start(
 /// as the radio is wanted: this thread never ends.
 fn serve(modem: Modem<'static>, wifi: &Wifi, ready: &Sender<Ready>) {
     let mut modem = Some(modem);
+    // The system event loop, from the first session that takes it. Kept for good: dropping its
+    // last handle deletes its task, which `heap::log_event_task_stack` reads from the link thread.
+    let mut sysloop = None;
     let mut told = false;
     // Starts and sessions that end in an error; reset once a session has stayed up.
     let mut failures = 0;
@@ -312,17 +319,14 @@ fn serve(modem: Modem<'static>, wifi: &Wifi, ready: &Sender<Ready>) {
     loop {
         // The link is not trying while the radio is off, so none of it counts against the
         // add-on's being out of reach; `trying` ends this once the radio is wanted again.
-        if !RADIO.wanted() {
-            ota::not_trying();
-        }
-        let running = RADIO.start_when_wanted();
+        let running = RADIO.start_when_wanted(ota::not_trying);
         ota::trying();
         // SAFETY: this thread makes one session at a time, and the one before was dropped before
         // the next is made, on every path: `down` for a session, and for a start that fails the
         // `?` in `up`, whose `EspWifi` drop deinitialises the driver and drops its netifs before
         // this loop comes round. So only one driver uses the modem.
         let modem = modem.take().unwrap_or_else(|| unsafe { Modem::steal() });
-        let mut net = match up(modem, wifi, running) {
+        let mut net = match up(modem, wifi, &mut sysloop, running) {
             Ok(Some(net)) => net,
             Ok(None) => {
                 // Turned off before or during the join, and the radio is stopped.
