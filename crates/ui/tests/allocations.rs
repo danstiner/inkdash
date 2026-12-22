@@ -9,8 +9,9 @@ use std::cell::Cell;
 use std::fmt::Write;
 
 use protocol::calendar::{Calendar, DAYS_MAX, Event, Events, When};
+use protocol::cooking::List;
 use protocol::weather::{Condition, Day, Forecast, Reading};
-use protocol::{DashState, Date, Locale, TimeZone, UtcSeconds};
+use protocol::{DashState, Date, Kitchen, Locale, TimeZone, Timer, TimerState, UtcSeconds};
 use ui::calendar::{Line, changes_at};
 use ui::weather::view;
 use ui::weather_widget::Shown;
@@ -220,6 +221,7 @@ fn state_of<'a>(
         ]
         .into(),
         locale: sample.locale,
+        kitchen: None,
     }
 }
 
@@ -305,4 +307,277 @@ fn the_calendar_widget_keeps_every_state_without_allocating() {
         look(state, at(*date, 12));
     }
     assert_eq!(calls(), before);
+}
+
+#[test]
+fn a_tap_an_answer_and_a_tick_allocate_nothing() {
+    use protocol::{ActResult, Acted, Action};
+    use ui::actions::{Actions, Mark};
+
+    let now = std::time::Instant::now();
+    let mut actions = Actions::new(0);
+    let before = calls();
+    for round in 0..40u16 {
+        let action = Action::Pause { id: round % 3 };
+        let seq = actions.tap(action, Some(Mark(1)), now).unwrap();
+        actions.take_unsent().unwrap();
+        actions.expires_at().unwrap();
+        actions.marked(Mark(1));
+        if round % 2 == 0 {
+            actions
+                .acted(Acted {
+                    seq,
+                    result: ActResult::Done,
+                })
+                .unwrap();
+        } else {
+            actions
+                .tick(now + std::time::Duration::from_secs(60))
+                .unwrap();
+        }
+    }
+    assert_eq!(calls(), before);
+}
+
+#[test]
+fn a_second_look_at_a_cooking_page_allocates_nothing() {
+    use protocol::cooking::RecipeId;
+    use std::time::{Duration, Instant};
+    use ui::actions::Actions;
+    use ui::cooking::{Held, Settled, Target, Time, View};
+    use ui::pages::{IDLE_CLOSE, Pages};
+
+    let mut view = View::new();
+    let mut actions = Actions::new(0);
+    let mut pages = Pages::new(IDLE_CLOSE);
+    let at = Time {
+        steady: Instant::now(),
+        up: Duration::from_secs(1),
+    };
+    let id = Target::Recipe(RecipeId([3; 16]));
+
+    let before = calls();
+    // From the cache: the page opens, a fresh copy arrives, the page closes.
+    view.tap(id, Held::Fresh(1), &mut actions, &mut pages, at);
+    view.arrived(id, 2, &mut pages, at.up);
+    view.close(&mut pages);
+    // Waiting, then silence: every ask ends, and the cookbook's lets go.
+    view.tap(Target::Picker, Held::Nothing, &mut actions, &mut pages, at);
+    let mut let_go = false;
+    while let Some(ended) = actions.tick(at.steady + Duration::from_secs(41)) {
+        let_go |= view.ended(ended, &mut actions, &mut pages, at) == Settled::LetGo;
+    }
+    assert!(let_go);
+    assert_eq!(calls(), before);
+}
+
+#[test]
+fn the_cooking_frame_allocates_nothing_on_a_second_look() {
+    use protocol::{ActResult, Action};
+    use render::{E1003, Surface};
+    use ui::actions::{End, Ended};
+    use ui::cooking_frame::{Failure, Frame, show_clock};
+    use ui::dashboard::ClockText;
+
+    ui::fonts::install().unwrap();
+    let (_surface, app) = Surface::new(E1003, ui::app);
+    let ended = Ended {
+        action: Action::Pause { id: 2 },
+        mark: None,
+        end: End::Answered(ActResult::Home),
+    };
+    let clock = ClockText {
+        hours: "9".into(),
+        separator: ":".into(),
+        minutes: "41".into(),
+        widest_hours: "10".into(),
+        widest_minutes: "08".into(),
+        weekday: "Thursday".into(),
+        date: "1 January".into(),
+        ..Default::default()
+    };
+    let mut frame = Frame::new();
+    frame.raise(Failure::raised(&ended, false).unwrap());
+    // The first look sets Slint's texts; the second sets nothing.
+    frame.apply(&app, None, false);
+    show_clock(&app, &clock);
+
+    let before = calls();
+    for _ in 0..2 {
+        frame.apply(&app, None, false);
+        show_clock(&app, &clock);
+        assert_eq!(frame.words(None), "Timer failed");
+    }
+    assert_eq!(calls(), before);
+    assert!(frame.clear());
+    assert_eq!(frame.words(None), "");
+}
+
+#[test]
+fn the_picker_page_allocates_nothing_on_a_second_look() {
+    use protocol::cooking::{Category, Cookbook, Day, Entry, Planned, RecipeId};
+    use render::{E1003, Surface};
+    use ui::picker::{Room, Scope, view};
+    use ui::picker_page::Shown;
+
+    ui::fonts::install().unwrap();
+    let (_surface, app) = Surface::new(E1003, ui::app);
+    let id = |n: u8| RecipeId([n; 16]);
+    let meals = [Planned {
+        id: id(1),
+        name: "Soup",
+    }];
+    let days = [
+        Day {
+            meals: meals.as_slice().into(),
+            more: 2,
+        },
+        Day {
+            meals: [].as_slice().into(),
+            more: 0,
+        },
+    ];
+    let categories = ["Mains", "Soups"].map(Category);
+    let recipes = [Entry {
+        id: id(2),
+        name: "Stew",
+        categories: 1,
+    }];
+    let book = Cookbook {
+        date: Date(20_000),
+        rev: 1,
+        partial: true,
+        planned: days.as_slice().into(),
+        categories: categories.as_slice().into(),
+        more_categories: 0,
+        recipes: recipes.as_slice().into(),
+        more: 0,
+    };
+    let zone = TimeZone {
+        offset_s: 0,
+        next: None,
+    };
+    let now = UtcSeconds(20_000 * 86_400 + 12 * 3600);
+    let mut shown = Shown::new();
+    let said = view(Some(&book), &zone, now, None, Scope::Home, 0, Room::E1003);
+    // The first look sets Slint's texts; the second sets nothing.
+    shown.apply(&app, said.as_ref());
+
+    let before = calls();
+    for _ in 0..2 {
+        let said = view(Some(&book), &zone, now, None, Scope::Home, 0, Room::E1003);
+        shown.apply(&app, said.as_ref());
+    }
+    assert_eq!(calls(), before);
+}
+
+#[test]
+#[cfg(feature = "gallery")]
+fn a_turn_onto_the_gallery_s_picker_allocates_nothing_once_it_has_been_shown() {
+    use render::{E1003, Surface};
+    use ui::View;
+
+    ui::fonts::install().unwrap();
+    let (_surface, app) = Surface::new(E1003, ui::app);
+    // The first turn builds the sample's models; the next finds the same page.
+    ui::gallery::show(&app, View::Picker);
+    let before = calls();
+    for _ in 0..2 {
+        ui::gallery::show(&app, View::Picker);
+    }
+    assert_eq!(calls(), before);
+    // A second app on the thread is given the kept models, and then the same.
+    let (_other_surface, other) = Surface::new(E1003, ui::app);
+    ui::gallery::show(&other, View::Picker);
+    let before = calls();
+    ui::gallery::show(&other, View::Picker);
+    assert_eq!(calls(), before);
+}
+
+#[test]
+fn opening_a_recipe_and_reading_its_pages_allocates_nothing() {
+    use protocol::cooking::{Durations, Ingredient, List, Recipe, RecipeId, Step};
+    use protocol::{Read, ToDevice, decode, encode};
+    use ui::recipe::{Layout as Pages, Ticks};
+
+    let ingredients = [Ingredient {
+        heading: false,
+        quantity: "2½ cups",
+        text: "plain flour, sifted",
+    }; 40];
+    let steps = [Step {
+        heading: false,
+        continues: false,
+        text: "Bring a large pot of salted water to the boil.",
+        durations: Durations::new(&[480, 900]).unwrap(),
+    }; 48];
+    let sent = ToDevice::Recipe(Recipe {
+        id: RecipeId([3; 16]),
+        rev: 9,
+        name: "Pasta",
+        meta: "Serves 4",
+        photo: None,
+        ingredients: List::from(&ingredients[..]),
+        steps: List::from(&steps[..]),
+        more: 0,
+    });
+    // The recipe is read in place from its bytes, as the device reads it.
+    let bytes = encode(&sent);
+    let Ok(Read::Message(ToDevice::Recipe(recipe))) = decode::<ToDevice>(&bytes) else {
+        panic!("the recipe reads back");
+    };
+    let mut pages = Pages::new();
+    let before = calls();
+    for _ in 0..2 {
+        pages.open(&recipe, |_| 2, |_| 5, |_| 150);
+        let mut seen = 0;
+        for page in 0..pages.ingredients.pages() {
+            let ticks = pages.toggle_tick(&recipe, Ticks::NONE, 1);
+            seen += pages
+                .ingredients_on(&recipe, page, ticks)
+                .filter(|r| r.ticked || !r.text.is_empty())
+                .count();
+        }
+        for page in 0..pages.steps.pages() {
+            seen += pages
+                .steps_on(&recipe, page)
+                .map(|s| s.chips.as_slice().len())
+                .sum::<usize>();
+        }
+        assert!(seen > 0);
+    }
+    assert_eq!(calls(), before);
+}
+
+#[test]
+fn the_timers_view_and_their_wake_up_allocate_nothing() {
+    let now = UtcSeconds(1_000_000);
+    let timer = |id, place, state| Timer {
+        id,
+        place,
+        key: 1,
+        step: 2,
+        state,
+    };
+    let timers = [
+        timer(1, 0, TimerState::Running { ends: now + 700 }),
+        timer(2, 1, TimerState::Paused { left_s: 5500 }),
+        timer(3, 3, TimerState::Running { ends: now + 40_000 }),
+    ];
+    let kitchen = Kitchen {
+        timers: List::from(&timers[..]),
+    };
+    let mut out = String::with_capacity(256);
+
+    let before = calls();
+    for at in [now, now + 300, now + 800] {
+        for place in ui::timers::view(Some(&kitchen), at, None).iter().flatten() {
+            write!(out, "{}{}", place.label, place.left).unwrap();
+        }
+        for open in [true, false] {
+            ui::timers::changes_at(Some(&kitchen), at, open).unwrap();
+        }
+    }
+    assert_eq!(calls(), before);
+    assert!(out.contains("12 min") && out.contains("Done") && out.contains("1 hr 32 min"));
 }
