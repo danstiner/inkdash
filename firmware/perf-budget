@@ -30,6 +30,10 @@ device.page.controls.cold_us 1234917
 device.page.controls.warm_us 345964
 device.page.controls.turn_ms 1745
 
+device.page.cooking.cold_us 478160
+device.page.cooking.warm_us 200733
+device.page.cooking.turn_ms 1469
+
 device.page.dashboard.cold_us 1521242
 device.page.dashboard.warm_us 446460
 device.page.dashboard.turn_ms 2101
