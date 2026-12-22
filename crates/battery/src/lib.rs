@@ -93,8 +93,6 @@ impl Mark {
 pub struct MarkState {
     /// The last level trusted, in segments.
     held: Option<u8>,
-    /// Whether the last readable charger said plugged in.
-    plugged: bool,
     /// Whether the next unplugged percent maps directly, with no hysteresis: the held level is
     /// from before, and not the percent's own.
     fresh: bool,
@@ -109,12 +107,14 @@ pub struct MarkState {
 pub const UNREAD_HOLD: u8 = 5;
 
 impl MarkState {
-    /// Whether `reading` is the unplugging: its charger was read and says unplugged, and the
-    /// last readable one said plugged in. The percent kept with a charger-only check may have
-    /// been read while charging, when the voltage reads high, so the caller reads the battery
-    /// afresh before `next`. True once, as `next` then clears the plug.
+    /// Whether the caller is to read the battery afresh before `next`: `reading` says unplugged,
+    /// and its percent is from while plugged in, when the voltage reads high, or is missing. A
+    /// read that fails is wanted again at the next check, so one failure does not hide the mark
+    /// until the next full reading.
     pub fn wants_fresh_read(&self, reading: &Battery) -> bool {
-        self.plugged && reading.charger.is_some() && !reading.plugged_in()
+        reading.charger.is_some()
+            && !reading.plugged_in()
+            && (self.fresh || reading.percent.is_none())
     }
 
     /// The mark to show for `reading`, and the state after it.
@@ -140,14 +140,12 @@ impl MarkState {
             if reading.done() {
                 self.held = Some(4);
             }
-            self.plugged = true;
             self.fresh = true;
             return Some(Mark {
                 segments: self.held.unwrap_or(0),
                 plugged_in: true,
             });
         }
-        self.plugged = false;
         let percent = reading.percent?;
         let level = match self.held {
             Some(held) if !self.fresh => steadied(held, percent),
@@ -521,6 +519,26 @@ mod tests {
         assert!(state.wants_fresh_read(&unplugged));
         state.next(&unplugged);
         assert!(!state.wants_fresh_read(&unplugged));
+    }
+
+    #[test]
+    fn a_fresh_read_is_wanted_until_a_voltage_reads() {
+        // The read at the unplugging failed: the checks after it carry no percent, and ask again.
+        let mut state = resting(50);
+        state.next(&reading(Some(90), FAST));
+        let failed = reading(None, OFF);
+        for _ in 0..3 {
+            assert!(state.wants_fresh_read(&failed));
+            assert_eq!(state.next(&failed), None);
+        }
+        assert_eq!(state.next(&reading(Some(50), OFF)), level(2));
+        assert!(!state.wants_fresh_read(&reading(Some(50), OFF)));
+
+        // So does a failed read at boot, or an hourly one.
+        for mut state in [MarkState::default(), resting(50)] {
+            state.next(&failed);
+            assert!(state.wants_fresh_read(&failed));
+        }
     }
 
     #[test]

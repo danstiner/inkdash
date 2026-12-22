@@ -316,9 +316,9 @@ impl Worker {
                     },
                 );
                 let mut reading = battery.check(&mut i2c, last);
-                // The kept percent may have been read while charging, when the voltage reads
-                // high, so the unplugging takes a fresh read. If that cannot read the charger,
-                // its percent goes with the check's charger, which read and said unplugged.
+                // The kept percent may be from while charging, when the voltage reads high, or
+                // missing after a failed read: then the voltage is read again. If that cannot
+                // read the charger, its percent goes with the check's charger, which did.
                 if marks.wants_fresh_read(&reading) {
                     let fresh = battery.read(&mut i2c);
                     reading = Battery {
