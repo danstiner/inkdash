@@ -1154,12 +1154,18 @@ fn main() {
                 recipe::a_method_heading_wraps_at_the_methods_width_and_not_the_ingredients,
             ),
             Case::new(
+                "the_title_is_at_the_top_margin_with_the_meta_line_under_it",
+                recipe::the_title_is_at_the_top_margin_with_the_meta_line_under_it,
+            ),
+            Case::new(
                 "the_taps_say_which_row_and_which_pager_and_a_chip_takes_none",
                 recipe::the_taps_say_which_row_and_which_pager_and_a_chip_takes_none,
             ),
             Case::new(
                 "the_gallery_shows_a_recipe_with_both_columns_paged",
                 recipe::the_gallery_shows_a_recipe_with_both_columns_paged,
+            ),
+            Case::new(
                 "texts_wrap_in_each_columns_width_and_a_heading_in_the_one_it_is_given",
                 measure::texts_wrap_in_each_columns_width_and_a_heading_in_the_one_it_is_given,
             ),

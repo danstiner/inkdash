@@ -295,6 +295,23 @@ pub fn a_method_heading_wraps_at_the_methods_width_and_not_the_ingredients() -> 
     eq((heading.kind, heading.height), (ItemKind::Heading, 56.0))
 }
 
+pub fn the_title_is_at_the_top_margin_with_the_meta_line_under_it() -> Result<(), String> {
+    let r = recipe(3, false, 2);
+    let (surface, _app, _page) = shown(&r);
+    let p = page(&surface);
+    // Title from y 32 to its descenders above the meta line, which has its own rows to 160.
+    let title = p
+        .crop(Rect::new(160, 24, 1200, 80))
+        .ink()
+        .ok_or("no title")?;
+    let meta = p
+        .crop(Rect::new(160, 104, 1200, 56))
+        .ink()
+        .ok_or("no meta")?;
+    eq((title.y >= 8, 24 + title.y + title.h <= 104), (true, true))?;
+    eq(104 + meta.y + meta.h <= 160, true)
+}
+
 pub fn the_taps_say_which_row_and_which_pager_and_a_chip_takes_none() -> Result<(), String> {
     let r = recipe(30, true, 40);
     let (surface, app, _page) = shown(&r);
