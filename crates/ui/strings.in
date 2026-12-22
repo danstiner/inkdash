@@ -53,4 +53,12 @@
     ("pack_cook_recipe_failed", "Recipe failed"),
     ("pack_cook_timer_failed", "Timer failed"),
     ("pack_cook_not_done", "Not done"),
+    // A timer's place on the cooking pages: its label, where `{}` is the recipe step's number;
+    // the time left, where each `{}` is a number (minutes, then hours and minutes, or hours);
+    // and what a finished timer says.
+    ("pack_timer_step", "Step {}"),
+    ("pack_timer_min", "{} min"),
+    ("pack_timer_hr_min", "{} hr {} min"),
+    ("pack_timer_hr", "{} hr"),
+    ("pack_timer_done", "Done"),
 ]
