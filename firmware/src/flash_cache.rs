@@ -24,7 +24,7 @@ pub struct Store {
     cache: Cache,
     /// The open write, and what it writes.
     write: Option<(Write, Kind, u64, u32)>,
-    /// The message `poll` swapped out of the mailbox, which the open write is from.
+    /// The message `offer` copied, which the open write is from.
     taken: Bulk,
 }
 

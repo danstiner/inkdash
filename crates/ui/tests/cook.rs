@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 
 use protocol::cooking::{Category, Cookbook, Day, Entry, Planned, RecipeId};
 use protocol::{ActResult, Acted, Action, Date, TimeZone, UtcSeconds};
-use ui::cook::{Cook, Due, Reaction, Waits, held};
+use ui::cook::{Cook, Due, Reaction, Source, Waits, held, list_of, source};
 use ui::cooking::{Held, Time};
 use ui::cooking_frame::Failure;
 use ui::picker::Row;
@@ -222,7 +222,7 @@ fn the_lists_turn_and_fall_back_to_the_first_when_their_category_goes() {
         let rows: Vec<_> = look.rows().collect();
         // The categories, then all recipes.
         assert!(matches!(rows[1], Row::Category { index: 1, .. }));
-        assert_eq!(cook.pick(rows[1]), Reaction::Update);
+        assert_eq!(cook.open_list(list_of(&rows[1]).unwrap()), Reaction::Update);
         let look = cook.look(Some(b), &ZONE, noon(0), None).unwrap();
         assert!(look.back());
         assert_eq!(look.title, "Bakes");
@@ -232,13 +232,14 @@ fn the_lists_turn_and_fall_back_to_the_first_when_their_category_goes() {
         assert_eq!(cook.turn(&look, false), Reaction::Nothing);
         assert_eq!(cook.go_back(), Reaction::Update);
         assert_eq!(cook.go_back(), Reaction::Nothing);
-        cook.pick(rows[1]);
+        cook.open_list(list_of(&rows[1]).unwrap());
         // A newer cookbook with no such category shows the first list.
         let mut fewer = *b;
         fewer.categories = [Category("Soups")].as_slice().into();
         let look = cook.look(Some(&fewer), &ZONE, noon(0), None).unwrap();
         assert!(!look.back());
-        assert_eq!(cook.pick(Row::Recipe(RECIPES[0])), Reaction::Nothing);
+        assert_eq!(list_of(&Row::Recipe(RECIPES[0])), None);
+        assert_eq!(cook.no_list(), Reaction::Nothing);
     });
 }
 
@@ -266,7 +267,7 @@ fn a_tap_on_the_page_takes_the_failure_row_away_and_says_so() {
             at(51),
         );
         assert_eq!(cook.frame().failure(), Some(Failure::Cookbook));
-        assert_eq!(cook.pick(rows[1]), Reaction::Update);
+        assert_eq!(cook.open_list(list_of(&rows[1]).unwrap()), Reaction::Update);
         assert_eq!(cook.frame().failure(), None);
     });
 }
@@ -469,4 +470,24 @@ fn the_waits_follow_the_open_page_and_the_pending_asks() {
         cook.waits(None, at(100), false).expiry,
         Some(Duration::ZERO)
     );
+}
+
+#[test]
+fn a_tap_opens_on_the_newest_cookbook_the_device_has() {
+    // (in memory, behind, last arrival is a cookbook, where it comes from)
+    for (memory, behind, arrival, from) in [
+        (true, false, false, Source::Memory),
+        (true, false, true, Source::Memory),
+        (true, true, true, Source::Arrival),
+        // A newer cookbook that was overtaken by a recipe is in the cache, if it landed.
+        (true, true, false, Source::Cache),
+        (false, false, false, Source::Cache),
+        (false, true, true, Source::Arrival),
+    ] {
+        assert_eq!(
+            source(memory, behind, arrival),
+            from,
+            "{memory} {behind} {arrival}"
+        );
+    }
 }

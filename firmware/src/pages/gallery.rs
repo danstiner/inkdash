@@ -5,6 +5,7 @@ use std::time::Duration;
 
 use crate::device::Device;
 use crate::io::Io;
+use crate::live::Bulk;
 use render::{Direction, Event, Runner};
 use ui::gallery::{Gallery, TARGETS_PER_COLUMN, TOUCH_SIZES, target_rect};
 
@@ -129,14 +130,21 @@ fn log_tap(x: u16, y: u16) {
 }
 
 /// The gallery has no add-on: nothing posts and no time shows.
-pub struct Live;
+pub struct Live {
+    /// Where the link's bulk messages are drained to, so the mailbox never reports a loss.
+    bulk: Bulk,
+}
 
 impl Live {
     pub fn new(_: &mut Runner<ui::App, Device>) -> Live {
-        Live
+        Live { bulk: Bulk::new() }
     }
 
-    pub fn poll(&mut self, _: &mut Runner<ui::App, Device>, _: &Io) {}
+    /// Takes what the link posted and answers to nothing: the gallery has no cooking pages.
+    pub fn poll(&mut self, _: &mut Runner<ui::App, Device>, io: &Io) {
+        io.take_bulk(&mut self.bulk);
+        while io.next_acted().is_some() {}
+    }
 
     /// There are no pages to leave idle.
     pub fn touched(&mut self) {}

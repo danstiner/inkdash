@@ -162,7 +162,6 @@ pub struct Actions {
     event: Option<Arc<Event>>,
 }
 
-#[allow(dead_code, reason = "the cooking pages use it in a later change")]
 impl Actions {
     /// Puts `act` in the outbox and wakes the link; it is never written after `expires`.
     pub fn put(&self, act: Act, expires: Instant) -> Result<(), Refused> {
@@ -180,6 +179,7 @@ impl Actions {
     }
 
     /// Takes back an `Act` that has not been written; see `Outbox::cancel`.
+    #[allow(dead_code, reason = "an ended ask is cancelled by its time, so far")]
     pub fn cancel(&self, seq: u16) -> bool {
         self.outbox.cancel(seq)
     }
@@ -238,7 +238,6 @@ impl Io {
     }
 
     /// The UI's end of the outbox.
-    #[allow(dead_code, reason = "the cooking pages use it in a later change")]
     pub fn actions(&self) -> Actions {
         Actions {
             outbox: self.shared.outbox.clone(),
@@ -247,7 +246,6 @@ impl Io {
     }
 
     /// The oldest answer the add-on gave to an action, if any.
-    #[allow(dead_code, reason = "the cooking pages use it in a later change")]
     pub fn next_acted(&self) -> Option<Acted> {
         self.shared.acted.pop()
     }

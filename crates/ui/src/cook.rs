@@ -247,17 +247,17 @@ impl Cook {
         self.moved(moved)
     }
 
-    /// A tap on a row of the list: a category or all recipes opens its list. A recipe's page comes
-    /// with the recipe.
-    pub fn pick(&mut self, row: Row<'_>) -> Reaction {
-        let scope = match row {
-            Row::Category { index, .. } => Scope::Category(index),
-            Row::All { .. } => Scope::All,
-            Row::Recipe(_) | Row::More(_) => return self.moved(false),
-        };
+    /// A tap on a row of the list that opens `scope`, from [`list_of`].
+    pub fn open_list(&mut self, scope: Scope) -> Reaction {
         self.scope = scope;
         self.page = 0;
         self.moved(true)
+    }
+
+    /// A tap on a row that opens no list (a recipe's page comes with the recipe): only the
+    /// failure row goes.
+    pub fn no_list(&mut self) -> Reaction {
+        self.moved(false)
     }
 
     /// A tap on the page: the failure row goes, and the list is drawn if it changed or the row did.
@@ -315,6 +315,37 @@ impl Cook {
             Settled::LetGo => Reaction::Update,
             Settled::Nothing => Reaction::of(raised),
         }
+    }
+}
+
+/// The list a row opens: a category or all recipes; none for a recipe or a "+N more" note.
+pub fn list_of(row: &Row<'_>) -> Option<Scope> {
+    match *row {
+        Row::Category { index, .. } => Some(Scope::Category(index)),
+        Row::All { .. } => Some(Scope::All),
+        Row::Recipe(_) | Row::More(_) => None,
+    }
+}
+
+/// Where a tap gets the cookbook it opens on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Source {
+    /// The copy in memory, which is the newest the device has.
+    Memory,
+    /// The last cookbook the link handed over, which memory has not taken yet.
+    Arrival,
+    /// The flash cache, which may hold one newer than memory or the only one.
+    Cache,
+}
+
+/// The newest cookbook: memory's when it holds one nothing newer has passed (a cookbook that
+/// arrived while the page was open and touched is `behind`), else the last arrival if it was a
+/// cookbook, else the cache.
+pub fn source(in_memory: bool, behind: bool, last_arrival_is_cookbook: bool) -> Source {
+    match (in_memory, behind, last_arrival_is_cookbook) {
+        (true, false, _) => Source::Memory,
+        (_, true, true) => Source::Arrival,
+        _ => Source::Cache,
     }
 }
 
