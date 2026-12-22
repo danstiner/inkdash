@@ -9,8 +9,9 @@ use std::cell::Cell;
 use std::fmt::Write;
 
 use protocol::calendar::{Calendar, DAYS_MAX, Event, Events, When};
+use protocol::cooking::List;
 use protocol::weather::{Condition, Day, Forecast, Reading};
-use protocol::{DashState, Date, Locale, TimeZone, UtcSeconds};
+use protocol::{DashState, Date, Kitchen, Locale, TimeZone, Timer, TimerState, UtcSeconds};
 use ui::calendar::{Line, changes_at};
 use ui::weather::view;
 use ui::weather_widget::Shown;
@@ -220,6 +221,7 @@ fn state_of<'a>(
         ]
         .into(),
         locale: sample.locale,
+        kitchen: None,
     }
 }
 
@@ -367,4 +369,92 @@ fn a_second_look_at_a_cooking_page_allocates_nothing() {
     }
     assert!(let_go);
     assert_eq!(calls(), before);
+}
+
+#[test]
+fn opening_a_recipe_and_reading_its_pages_allocates_nothing() {
+    use protocol::cooking::{Durations, Ingredient, List, Recipe, RecipeId, Step};
+    use protocol::{Read, ToDevice, decode, encode};
+    use ui::recipe::{Layout as Pages, Ticks};
+
+    let ingredients = [Ingredient {
+        heading: false,
+        quantity: "2½ cups",
+        text: "plain flour, sifted",
+    }; 40];
+    let steps = [Step {
+        heading: false,
+        continues: false,
+        text: "Bring a large pot of salted water to the boil.",
+        durations: Durations::new(&[480, 900]).unwrap(),
+    }; 48];
+    let sent = ToDevice::Recipe(Recipe {
+        id: RecipeId([3; 16]),
+        rev: 9,
+        name: "Pasta",
+        meta: "Serves 4",
+        photo: None,
+        ingredients: List::from(&ingredients[..]),
+        steps: List::from(&steps[..]),
+        more: 0,
+    });
+    // The recipe is read in place from its bytes, as the device reads it.
+    let bytes = encode(&sent);
+    let Ok(Read::Message(ToDevice::Recipe(recipe))) = decode::<ToDevice>(&bytes) else {
+        panic!("the recipe reads back");
+    };
+    let mut pages = Pages::new();
+    let before = calls();
+    for _ in 0..2 {
+        pages.open(&recipe, |_| 2, |_| 5, |_| 150);
+        let mut seen = 0;
+        for page in 0..pages.ingredients.pages() {
+            let ticks = pages.toggle_tick(&recipe, Ticks::NONE, 1);
+            seen += pages
+                .ingredients_on(&recipe, page, ticks)
+                .filter(|r| r.ticked || !r.text.is_empty())
+                .count();
+        }
+        for page in 0..pages.steps.pages() {
+            seen += pages
+                .steps_on(&recipe, page)
+                .map(|s| s.chips.as_slice().len())
+                .sum::<usize>();
+        }
+        assert!(seen > 0);
+    }
+    assert_eq!(calls(), before);
+}
+
+#[test]
+fn the_timers_view_and_their_wake_up_allocate_nothing() {
+    let now = UtcSeconds(1_000_000);
+    let timer = |id, place, state| Timer {
+        id,
+        place,
+        key: 1,
+        step: 2,
+        state,
+    };
+    let timers = [
+        timer(1, 0, TimerState::Running { ends: now + 700 }),
+        timer(2, 1, TimerState::Paused { left_s: 5500 }),
+        timer(3, 3, TimerState::Running { ends: now + 40_000 }),
+    ];
+    let kitchen = Kitchen {
+        timers: List::from(&timers[..]),
+    };
+    let mut out = String::with_capacity(256);
+
+    let before = calls();
+    for at in [now, now + 300, now + 800] {
+        for place in ui::timers::view(Some(&kitchen), at, None).iter().flatten() {
+            write!(out, "{}{}", place.label, place.left).unwrap();
+        }
+        for open in [true, false] {
+            ui::timers::changes_at(Some(&kitchen), at, open).unwrap();
+        }
+    }
+    assert_eq!(calls(), before);
+    assert!(out.contains("12 min") && out.contains("Done") && out.contains("1 hr 32 min"));
 }
