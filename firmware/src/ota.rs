@@ -241,9 +241,8 @@ pub fn connected() {
     FAILING_SINCE.store(0, Ordering::Release);
 }
 
-/// The radio is off by request, so nothing is trying to reach the add-on: the time spent so does
-/// not count as the add-on being out of reach. Until `trying`, an attempt that was already under
-/// way and fails late counts nothing either.
+/// The radio is off by request: holds the out-of-reach clock. Until `trying`, a late failure
+/// from an attempt already under way counts nothing either.
 pub fn not_trying() {
     NOT_TRYING.store(true, Ordering::SeqCst);
     FAILING_SINCE.store(0, Ordering::SeqCst);
