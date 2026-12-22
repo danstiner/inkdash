@@ -124,6 +124,10 @@ pub struct Live {
     book_len: usize,
     /// `book` is newer than the cache's cookbook and waits to be written.
     book_dirty: bool,
+    /// A cookbook that came while the picker was open and touched waits in `incoming`, which
+    /// is then left alone (no bulk message is taken, nothing is read into it) until the page
+    /// closes: rows never shift under a finger.
+    pending: bool,
     /// What each row of the list on the panel opens, as of the last draw.
     opens: [Option<Scope>; LIST_ROWS],
     /// The picker is on the panel.
@@ -171,6 +175,7 @@ impl Live {
             book,
             book_len,
             book_dirty: false,
+            pending: false,
             opens: [None; LIST_ROWS],
             on_panel: false,
             picker: PickerPage::new(),
@@ -363,7 +368,6 @@ impl Live {
             reaction = reaction.max(self.cook.acted(acted, time));
         }
         reaction = reaction.max(self.cook.expire(time));
-        reaction = reaction.max(self.take_bulk(io, time));
         if posted
             && let Some(state) = self.held.state()
             && !Layout::of(Some(&state)).has_cook()
@@ -374,6 +378,8 @@ impl Live {
             reaction = reaction.max(self.ask(ask, now, time));
         }
         reaction = reaction.max(self.cook.idle(time.up));
+        self.take_pending();
+        reaction = reaction.max(self.take_bulk(io, time));
         let actions = io.actions();
         while let Some((act, expires)) = self.cook.outgoing() {
             if let Err(why) = actions.put(act, expires) {
@@ -383,10 +389,21 @@ impl Live {
         reaction
     }
 
-    /// Takes the link's bulk message, if there is one. A cookbook replaces the one in memory
-    /// (it arrived later, so it is newer) and waits to be cached.
+    /// Once the page is closed, the cookbook that waited in `incoming` replaces the one in
+    /// memory and waits to be cached.
+    fn take_pending(&mut self) {
+        if self.pending && !self.cook.open() {
+            self.pending = false;
+            self.keep_incoming();
+        }
+    }
+
+    /// Takes the link's bulk message, if there is one and none waits. A cookbook replaces the
+    /// one in memory (it arrived later, so it is newer) and waits to be cached, unless the
+    /// open page is touched: that page keeps its copy, and the new one waits in `incoming`.
     fn take_bulk(&mut self, io: &Io, time: Time) -> Reaction {
-        if !io.take_bulk(&mut self.incoming) {
+        // Later messages wait in the mailbox, where a newer one replaces them.
+        if self.pending || !io.take_bulk(&mut self.incoming) {
             return Reaction::Nothing;
         }
         let Ok(Read::Message(ToDevice::Cookbook(book))) = decode::<ToDevice>(&self.incoming.bytes)
@@ -394,11 +411,20 @@ impl Live {
             return Reaction::Nothing;
         };
         let reaction = self.cook.cookbook(book.rev, time.up);
+        if reaction == Reaction::Nothing && self.cook.open() {
+            self.pending = true;
+        } else {
+            self.keep_incoming();
+        }
+        reaction
+    }
+
+    /// Copies the cookbook in `incoming` into `book`, to be cached.
+    fn keep_incoming(&mut self) {
         let len = self.incoming.bytes.len();
         self.book[..len].copy_from_slice(&self.incoming.bytes);
         self.book_len = len;
         self.book_dirty = self.store.is_some();
-        reaction
     }
 
     /// Does what a tap on the cooking pages asked.
@@ -559,7 +585,8 @@ const UTC: TimeZone = TimeZone {
     next: None,
 };
 
-/// Reads the cache's cookbook into `book`, once at start; its length, or 0 when there is none.
+/// Reads the cache's cookbook into `book`, once at start (before any message arrives, so
+/// `scratch` is free); its length, or 0 when there is none.
 /// It is read into `scratch` (made at start) and copied only when it decodes, so a cookbook
 /// that fails its check leaves `book` as it was.
 fn load_cookbook(store: Option<&mut Store>, scratch: &mut Bulk, book: &mut [u8]) -> usize {
