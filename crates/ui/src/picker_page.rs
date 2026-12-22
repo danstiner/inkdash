@@ -2,6 +2,7 @@
 //! models made at start, so a page turn sets the rows that changed and a second look sets nothing.
 //! Where each part is drawn is the page's own; the view says where the list starts.
 
+use std::cell::RefCell;
 use std::fmt::Write as _;
 use std::rc::Rc;
 
@@ -16,8 +17,9 @@ use crate::{App, Picker, PickerRow, RowKind};
 /// The rows a list holds at most: the room from the first label to the bottom margin.
 const LIST_ROWS: usize = (Room::E1003.end - Room::E1003.top) as usize / Room::E1003.row as usize;
 
-/// The bytes made at start for a count or a "+N more" row.
-const ROOM: usize = 64;
+/// The bytes made at start for a count or a "+N more" row. A longer text is cut, and logged
+/// once, so that no look allocates.
+const ROOM: usize = 256;
 
 /// What the picker page shows now.
 pub struct Shown {
@@ -25,8 +27,8 @@ pub struct Shown {
     rows: Rc<VecModel<PickerRow>>,
     /// Where a count or a "+N more" is written before it is compared with the row's.
     text: String,
-    /// The models are in the app.
-    installed: bool,
+    /// The text was too long for its room, and the log has said so.
+    overflowed: bool,
 }
 
 impl Default for Shown {
@@ -43,17 +45,17 @@ impl Shown {
             plan: blank(PLAN_ROWS),
             rows: blank(LIST_ROWS),
             text: String::with_capacity(ROOM),
-            installed: false,
+            overflowed: false,
         }
     }
 
     /// Gives the app `view`, or an empty page for none; Slint redraws only what differs.
     pub fn apply(&mut self, app: &App, view: Option<&View<'_>>) {
         let picker = app.global::<Picker>();
-        if !self.installed {
+        // An app that has no models yet is given these, whichever it is.
+        if picker.get_rows().row_count() != LIST_ROWS {
             picker.set_plan(ModelRc::from(self.plan.clone()));
             picker.set_rows(ModelRc::from(self.rows.clone()));
-            self.installed = true;
         }
         let plan = view.and_then(|v| v.plan.as_ref());
         let mut count = 0;
@@ -67,7 +69,7 @@ impl Shown {
         });
         self.text.clear();
         if let Some(more) = plan.and_then(|p| p.more) {
-            let _ = write!(self.text, "{more}");
+            self.write(format_args!("{more}"));
         }
         set_text(&picker.get_plan_more(), &self.text, |t| {
             picker.set_plan_more(t.into())
@@ -105,8 +107,30 @@ impl Shown {
         });
     }
 
+    /// Appends `text` to the buffer, to its room: the rest is cut, and logged once.
+    fn write(&mut self, text: std::fmt::Arguments<'_>) {
+        struct Bounded<'a>(&'a mut String);
+        impl std::fmt::Write for Bounded<'_> {
+            fn write_str(&mut self, s: &str) -> std::fmt::Result {
+                if self.0.len() + s.len() > ROOM {
+                    return Err(std::fmt::Error);
+                }
+                self.0.push_str(s);
+                Ok(())
+            }
+        }
+        if Bounded(&mut self.text).write_fmt(text).is_err() && !self.overflowed {
+            self.overflowed = true;
+            log::warn!("a picker text is longer than {ROOM} bytes; the rest is cut");
+        }
+    }
+
     /// Writes the list's rows into the model; how many there are.
     fn apply_rows(&mut self, view: Option<&View<'_>>) -> usize {
+        debug_assert!(
+            view.is_none_or(|v| v.rows().count() <= LIST_ROWS),
+            "a page has more rows than the models hold"
+        );
         let mut count = 0;
         for (at, row) in view
             .iter()
@@ -117,16 +141,16 @@ impl Shown {
             self.text.clear();
             let (kind, name) = match row {
                 Row::Category { name, count, .. } => {
-                    let _ = write!(self.text, "{count}");
+                    self.write(format_args!("{count}"));
                     (RowKind::Tap, name)
                 }
                 Row::All { label, count } => {
-                    let _ = write!(self.text, "{count}");
+                    self.write(format_args!("{count}"));
                     (RowKind::Tap, label)
                 }
                 Row::Recipe(entry) => (RowKind::Tap, entry.name),
                 Row::More(more) => {
-                    let _ = write!(self.text, "{more}");
+                    self.write(format_args!("{more}"));
                     (RowKind::Note, "")
                 }
             };
@@ -183,13 +207,30 @@ fn set_text(now: &slint::SharedString, new: &str, set: impl FnOnce(&str)) {
 }
 
 /// The page as the gallery shows it: a cookbook of eleven categories, so the list has a pager,
-/// four meals planned today, and recipes it may lack.
+/// four meals planned today, and recipes it may lack. The page's models are kept for the thread,
+/// made on the first look, so a later turn onto the page allocates nothing.
 pub fn show_sample(app: &App) {
+    thread_local! {
+        static KEPT: RefCell<Option<Shown>> = const { RefCell::new(None) };
+    }
     const DATE: Date = Date(20_454);
     const MEALS: [&str; 3] = [
         "Porridge with stewed plums",
         "Leek and potato soup",
         "Slow-braised short ribs",
+    ];
+    const RECIPES: [&str; 11] = [
+        "Slow-braised short ribs",
+        "Leek and potato soup",
+        "Honey oat loaf",
+        "Roast carrots",
+        "Sticky toffee pudding",
+        "Porridge with stewed plums",
+        "Herb salad",
+        "Plum jam",
+        "Ginger cordial",
+        "Cheese straws",
+        "Tomato sauce",
     ];
     const NAMES: [&str; 11] = [
         "Mains",
@@ -220,9 +261,10 @@ pub fn show_sample(app: &App) {
         },
     ];
     let categories = NAMES.map(Category);
-    let recipes: [Entry<'_>; 3] = std::array::from_fn(|i| Entry {
+    // Each category has a recipe, as the add-on sends only categories that do.
+    let recipes: [Entry<'_>; 11] = std::array::from_fn(|i| Entry {
         id: id(i as u8),
-        name: MEALS[i],
+        name: RECIPES[i],
         categories: 1 << i,
     });
     let book = Cookbook {
@@ -241,5 +283,8 @@ pub fn show_sample(app: &App) {
     };
     let noon = UtcSeconds(i64::from(DATE.0) * 86_400 + 12 * 3600);
     let sample = view(Some(&book), &zone, noon, None, Scope::Home, 0, Room::E1003);
-    Shown::new().apply(app, sample.as_ref());
+    KEPT.with_borrow_mut(|kept| {
+        kept.get_or_insert_with(Shown::new)
+            .apply(app, sample.as_ref());
+    });
 }

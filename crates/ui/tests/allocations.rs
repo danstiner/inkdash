@@ -468,3 +468,26 @@ fn the_picker_page_allocates_nothing_on_a_second_look() {
     }
     assert_eq!(calls(), before);
 }
+
+#[test]
+#[cfg(feature = "gallery")]
+fn a_turn_onto_the_gallery_s_picker_allocates_nothing_once_it_has_been_shown() {
+    use render::{E1003, Surface};
+    use ui::View;
+
+    ui::fonts::install().unwrap();
+    let (_surface, app) = Surface::new(E1003, ui::app);
+    // The first turn builds the sample's models; the next finds the same page.
+    ui::gallery::show(&app, View::Picker);
+    let before = calls();
+    for _ in 0..2 {
+        ui::gallery::show(&app, View::Picker);
+    }
+    assert_eq!(calls(), before);
+    // A second app on the thread is given the kept models, and then the same.
+    let (_other_surface, other) = Surface::new(E1003, ui::app);
+    ui::gallery::show(&other, View::Picker);
+    let before = calls();
+    ui::gallery::show(&other, View::Picker);
+    assert_eq!(calls(), before);
+}

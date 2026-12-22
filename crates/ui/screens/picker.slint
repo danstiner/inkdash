@@ -110,6 +110,7 @@ export component PickerPage inherits Rectangle {
             root.tapped("close");
         }
         if Picker.plan-label != "": SectionLabel {
+            elide: true;
             x: 0;
             y: 0;
             width: CookingPlace.main-width;
@@ -133,6 +134,7 @@ export component PickerPage inherits Rectangle {
             vertical-alignment: center;
         }
         if Picker.browse-label != "": SectionLabel {
+            elide: true;
             x: 0;
             y: root.list-y - Size.row;
             width: CookingPlace.main-width;
