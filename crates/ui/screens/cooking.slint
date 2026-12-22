@@ -38,12 +38,14 @@ export component CookingFrame inherits Rectangle {
     in property <string> title;
     // Whether Back shows; the title then starts after it.
     in property <bool> back: true;
+    // Room kept free at the title's end, for a mark placed after it.
+    in property <length> title-trail: 0;
     callback went-back();
     callback closed();
     // The header's controls reach the gap under them, and the screen's edge outward.
     property <length> below: (Grid.margin + Size.header + Space.m - Grid.margin - Size.header / 2 - Size.control / 2) / 2;
     property <length> middle: Grid.margin + Size.header / 2;
-    property <length> title-x: root.back ? Grid.margin + Size.control + Space.s : Grid.margin;
+    out property <length> title-x: root.back ? Grid.margin + Size.control + Space.s : Grid.margin;
     width: Screen.width;
     height: Screen.height;
     background: Palette.paper;
@@ -60,7 +62,7 @@ export component CookingFrame inherits Rectangle {
         elide: true;
         x: root.title-x;
         y: root.middle - self.height / 2;
-        width: CookingPlace.main-width + Grid.margin - self.x;
+        width: CookingPlace.main-width + Grid.margin - self.x - root.title-trail;
         text: root.title;
     }
     Time {

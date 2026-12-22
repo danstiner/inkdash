@@ -13,6 +13,7 @@ pub mod gallery;
 pub mod icons;
 pub mod pages;
 pub mod picker;
+pub mod picker_page;
 pub mod slots;
 pub mod strings;
 pub mod weather;

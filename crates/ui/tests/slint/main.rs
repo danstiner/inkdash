@@ -13,6 +13,7 @@ mod icons;
 mod looks;
 mod navigation;
 mod offline;
+mod picker;
 mod reach;
 mod runner;
 mod text;
@@ -1085,6 +1086,50 @@ fn main() {
             Case::new(
                 "the_cook_widget_draws_in_the_bottom_right_slot_and_its_control_stays_in_it",
                 cooking_frame::the_cook_widget_draws_in_the_bottom_right_slot_and_its_control_stays_in_it,
+            ),
+            Case::new(
+                "the_rows_are_where_the_view_says_and_the_gaps_between_are_clear",
+                picker::the_rows_are_where_the_view_says_and_the_gaps_between_are_clear,
+            ),
+            Case::new(
+                "the_controls_are_close_the_meals_the_rows_and_the_pager_and_no_tap_boxes_meet",
+                picker::the_controls_are_close_the_meals_the_rows_and_the_pager_and_no_tap_boxes_meet,
+            ),
+            Case::new(
+                "a_page_turn_changes_only_the_list_and_its_pager",
+                picker::a_page_turn_changes_only_the_list_and_its_pager,
+            ),
+            Case::new(
+                "a_page_turn_sends_gc16_over_the_list_alone",
+                picker::a_page_turn_sends_gc16_over_the_list_alone,
+            ),
+            Case::new(
+                "a_stale_cookbook_keeps_its_lists_and_loses_its_plan",
+                picker::a_stale_cookbook_keeps_its_lists_and_loses_its_plan,
+            ),
+            Case::new(
+                "no_categories_lists_the_recipes_under_browse_with_no_all_recipes_row",
+                picker::no_categories_lists_the_recipes_under_browse_with_no_all_recipes_row,
+            ),
+            Case::new(
+                "a_category_shows_back_its_name_and_its_recipes_from_the_first_row",
+                picker::a_category_shows_back_its_name_and_its_recipes_from_the_first_row,
+            ),
+            Case::new(
+                "a_partial_cookbook_has_the_cloud_off_mark_after_the_title",
+                picker::a_partial_cookbook_has_the_cloud_off_mark_after_the_title,
+            ),
+            Case::new(
+                "a_tap_on_a_meal_a_row_and_the_pager_says_which",
+                picker::a_tap_on_a_meal_a_row_and_the_pager_says_which,
+            ),
+            Case::new(
+                "the_gallery_shows_the_picker_with_its_sample_cookbook",
+                picker::the_gallery_shows_the_picker_with_its_sample_cookbook,
+            ),
+            Case::new(
+                "the_picker_s_room_is_the_page_s_tokens",
+                picker::the_picker_s_room_is_the_page_s_tokens,
             ),
         ],
     )

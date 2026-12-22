@@ -181,6 +181,11 @@ pub struct View<'a> {
 }
 
 impl<'a> View<'a> {
+    /// Back shows: the list is a category's or every recipe, not the first page.
+    pub fn back(&self) -> bool {
+        self.scope != Scope::Home
+    }
+
     /// The rows of the page, top to bottom.
     pub fn rows(&self) -> impl Iterator<Item = Row<'a>> + '_ {
         let book = self.book;

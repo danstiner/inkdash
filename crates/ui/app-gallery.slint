@@ -14,12 +14,13 @@ import { Dashboard } from "screens/dashboard.slint";
 import { Samples } from "gallery/samples.slint";
 import { Reaching } from "gallery/reach.slint";
 import { TouchSizes } from "gallery/touch.slint";
+import { PickerPage } from "screens/picker.slint";
 import { CookingPage } from "gallery/cooking.slint";
 import { SizedNavigation, SizedPage } from "gallery/navigation.slint";
 
 export * from "common.slint";
 
-export enum View { type, controls, fit, sized-buttons, sized-checkbox, sized-icon, sized-navigation, sized-page, reach, dashboard, sized-widgets, reach-widget, touch-sizes, cuts, samples, cooking }
+export enum View { type, controls, fit, sized-buttons, sized-checkbox, sized-icon, sized-navigation, sized-page, reach, dashboard, sized-widgets, reach-widget, touch-sizes, cuts, samples, cooking, picker }
 
 // The production build's `App` (app.slint) with the gallery's pages beside the dashboard.
 export component App inherits Window {
@@ -117,6 +118,7 @@ export component App inherits Window {
         tapped(n) => { root.tapped(n); }
     }
     if view == View.cooking: CookingPage { title: root.probe-title; back: root.probe-back != ""; tapped(n) => { root.tapped(n); } }
+    if view == View.picker: PickerPage { tapped(n) => { root.tapped(n); } }
     if view == View.sized-page: SizedPage {
         w: root.probe-width;
         h: root.probe-height;

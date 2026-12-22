@@ -410,3 +410,61 @@ fn the_cooking_frame_allocates_nothing_on_a_second_look() {
     assert!(frame.clear());
     assert_eq!(frame.words(None), "");
 }
+
+#[test]
+fn the_picker_page_allocates_nothing_on_a_second_look() {
+    use protocol::cooking::{Category, Cookbook, Day, Entry, Planned, RecipeId};
+    use render::{E1003, Surface};
+    use ui::picker::{Room, Scope, view};
+    use ui::picker_page::Shown;
+
+    ui::fonts::install().unwrap();
+    let (_surface, app) = Surface::new(E1003, ui::app);
+    let id = |n: u8| RecipeId([n; 16]);
+    let meals = [Planned {
+        id: id(1),
+        name: "Soup",
+    }];
+    let days = [
+        Day {
+            meals: meals.as_slice().into(),
+            more: 2,
+        },
+        Day {
+            meals: [].as_slice().into(),
+            more: 0,
+        },
+    ];
+    let categories = ["Mains", "Soups"].map(Category);
+    let recipes = [Entry {
+        id: id(2),
+        name: "Stew",
+        categories: 1,
+    }];
+    let book = Cookbook {
+        date: Date(20_000),
+        rev: 1,
+        partial: true,
+        planned: days.as_slice().into(),
+        categories: categories.as_slice().into(),
+        more_categories: 0,
+        recipes: recipes.as_slice().into(),
+        more: 0,
+    };
+    let zone = TimeZone {
+        offset_s: 0,
+        next: None,
+    };
+    let now = UtcSeconds(20_000 * 86_400 + 12 * 3600);
+    let mut shown = Shown::new();
+    let said = view(Some(&book), &zone, now, None, Scope::Home, 0, Room::E1003);
+    // The first look sets Slint's texts; the second sets nothing.
+    shown.apply(&app, said.as_ref());
+
+    let before = calls();
+    for _ in 0..2 {
+        let said = view(Some(&book), &zone, now, None, Scope::Home, 0, Room::E1003);
+        shown.apply(&app, said.as_ref());
+    }
+    assert_eq!(calls(), before);
+}
