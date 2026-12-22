@@ -13,8 +13,8 @@ use std::time::Duration;
 
 use futures_util::{SinkExt, StreamExt};
 use protocol::{
-    ADDON_HEADER, CURRENT, Context, FromDevice, Hello, Read, Report, Secret, ToDevice, decode,
-    encode,
+    ADDON_HEADER, Acted, CURRENT, Context, FromDevice, Hello, Read, Report, Secret, ToDevice,
+    decode, encode,
 };
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::TcpListener;
@@ -28,6 +28,7 @@ use tokio_tungstenite::tungstenite::http::{self, StatusCode};
 use tokio_tungstenite::tungstenite::protocol::WebSocketConfig;
 use tokio_tungstenite::tungstenite::{Bytes, Message};
 
+use crate::actions::{Actions, Running};
 use crate::devicelog::DeviceLogs;
 use crate::update::{Offering, Reply, Session};
 
@@ -153,6 +154,7 @@ pub struct Server<A, C> {
     refusals: Refusals,
     offering: Option<Offering>,
     logs: DeviceLogs,
+    actions: Actions,
 }
 
 impl<A, C> Server<A, C>
@@ -170,12 +172,19 @@ where
             refusals: Refusals::default(),
             offering: None,
             logs: DeviceLogs::default(),
+            actions: Actions::default(),
         }
     }
 
     /// Offers images to devices that report in.
     pub fn offering(mut self, offering: Offering) -> Self {
         self.offering = Some(offering);
+        self
+    }
+
+    /// Answers devices' actions from this table; without one every action is `Unknown`.
+    pub fn actions(mut self, actions: Actions) -> Self {
+        self.actions = actions;
         self
     }
 
@@ -297,7 +306,13 @@ where
             .offering
             .as_ref()
             .map(|o| Session::new(o, &hello.device));
+        let mut running = Running::new(&self.actions, &hello.device);
+        // Answers wait here until what they promise has gone out.
+        let mut owed: Vec<Acted> = Vec::new();
         loop {
+            if state.has_changed().unwrap_or(false) {
+                pending = state.borrow_and_update().clone();
+            }
             if let Some(bytes) = pending.take()
                 && last_sent.as_deref() != Some(&*bytes)
             {
@@ -306,6 +321,22 @@ where
                     return;
                 }
                 last_sent = Some(bytes);
+            }
+            if !owed.is_empty() {
+                // `Done` comes after the bulk messages and the state it promises.
+                let mut frames: Vec<Vec<u8>> = running.queued();
+                frames.extend(owed.drain(..).map(|a| encode(&ToDevice::Acted(a))));
+                for frame in frames {
+                    if !send(
+                        &mut ws,
+                        Message::Binary(frame.into()),
+                        last_heard + quiet_limit,
+                    )
+                    .await
+                    {
+                        return;
+                    }
+                }
             }
             tokio::select! {
                 frame = ws.next() => {
@@ -328,6 +359,9 @@ where
                                     if !send(&mut ws, frame, last_heard + quiet_limit).await {
                                         return;
                                     }
+                                }
+                                Ok(Read::Message(FromDevice::Act(act))) => {
+                                    owed.extend(running.start(act));
                                 }
                                 _ => log::debug!("server: {} sent a binary frame", hello.device),
                             }
@@ -359,6 +393,7 @@ where
                         return;
                     }
                 }
+                acted = running.next(), if !running.is_idle() => owed.push(acted),
                 changed = state.changed(), if state_open => {
                     if changed.is_ok() {
                         pending = state.borrow_and_update().clone();
@@ -396,7 +431,33 @@ where
     A: Fn(&Hello, &Secret) -> bool + Send + Sync + 'static,
     C: Fn() -> Context + Send + Sync + 'static,
 {
-    let mut server = Server::new(allow, state, context, timing);
+    serve_actions(
+        listener,
+        allow,
+        state,
+        context,
+        timing,
+        offering,
+        Actions::default(),
+    )
+    .await
+}
+
+/// [`serve`], answering actions from `actions`.
+pub async fn serve_actions<A, C>(
+    listener: TcpListener,
+    allow: A,
+    state: watch::Receiver<Encoded>,
+    context: C,
+    timing: Timing,
+    offering: Option<Offering>,
+    actions: Actions,
+) -> Infallible
+where
+    A: Fn(&Hello, &Secret) -> bool + Send + Sync + 'static,
+    C: Fn() -> Context + Send + Sync + 'static,
+{
+    let mut server = Server::new(allow, state, context, timing).actions(actions);
     if let Some(offering) = offering {
         server = server.offering(offering);
     }

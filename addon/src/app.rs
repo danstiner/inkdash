@@ -6,6 +6,7 @@ use protocol::Secret;
 use tokio::net::TcpListener;
 use tokio::sync::watch;
 
+use crate::actions::Actions;
 use crate::ha::calendar::Answers;
 use crate::ha::states::States;
 use crate::ha::{self, Home};
@@ -80,13 +81,19 @@ where
         },
     };
     let context_now = now.clone();
-    let serving = server::serve(
+    // A fixed home has canned handlers; the link has no TLS yet.
+    let actions = match &source {
+        Source::Fixed { .. } => Actions::canned(false),
+        Source::HomeAssistant { .. } => Actions::new(false),
+    };
+    let serving = server::serve_actions(
         listener,
         move |_, given| server::token_matches(&token, given),
         state_rx,
         move || shape::context(&zone_rx.borrow(), context_now()),
         timing,
         offering,
+        actions,
     );
     let wall = now.clone();
     let shaping = home::run(home_rx, zone_tx, state_tx, widgets, now);
