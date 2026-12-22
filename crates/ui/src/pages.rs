@@ -15,12 +15,21 @@ pub const IDLE_CLOSE: Duration = Duration::from_secs(60 * 60);
 pub struct Pages {
     idle: Duration,
     open: Option<(PageKind, Duration)>,
+    /// A touch has come since the page opened.
+    touched: bool,
+    /// A timer is live: a cooking page does not close by itself.
+    holding: bool,
 }
 
 impl Pages {
     /// No page open; an open one closes after `idle` without a touch.
     pub const fn new(idle: Duration) -> Self {
-        Pages { idle, open: None }
+        Pages {
+            idle,
+            open: None,
+            touched: false,
+            holding: false,
+        }
     }
 
     /// The open page, if any.
@@ -34,11 +43,36 @@ impl Pages {
     /// Opens `kind` at monotonic time `now`, replacing the open page if there is one.
     pub fn open(&mut self, kind: PageKind, now: Duration) {
         self.open = Some((kind, now));
+        self.touched = false;
     }
 
     /// Closes the open page; nothing happens when none is open.
     pub fn close(&mut self) {
         self.open = None;
+        self.touched = false;
+    }
+
+    /// Whether no touch has come since the open page opened.
+    pub const fn untouched(&self) -> bool {
+        self.open.is_some() && !self.touched
+    }
+
+    /// Says whether a timer is live. While one is, a cooking page does not close by itself;
+    /// when the last one goes, the idle time counts from `now` or the last touch, whichever
+    /// is later.
+    pub fn hold(&mut self, live: bool, now: Duration) {
+        if self.holding
+            && !live
+            && let Some((kind, last)) = &mut self.open
+            && kind.is_cooking()
+        {
+            *last = (*last).max(now);
+        }
+        self.holding = live;
+    }
+
+    fn held(&self) -> bool {
+        self.holding && self.open.is_some_and(|(kind, _)| kind.is_cooking())
     }
 
     /// Restarts the idle time at `now` if a page is open, whatever was touched. Nothing
@@ -46,12 +80,16 @@ impl Pages {
     pub fn touched(&mut self, now: Duration) {
         if let Some((_, last)) = &mut self.open {
             *last = (*last).max(now);
+            self.touched = true;
         }
     }
 
     /// When the open page closes if it is not touched again, on the monotonic clock; `None`
     /// when none is open.
     pub fn closes_at(&self) -> Option<Duration> {
+        if self.held() {
+            return None;
+        }
         self.open.map(|(_, last)| last.saturating_add(self.idle))
     }
 
@@ -61,8 +99,11 @@ impl Pages {
         let Some((_, last)) = self.open else {
             return false;
         };
+        if self.held() {
+            return false;
+        }
         if now >= last.saturating_add(self.idle) {
-            self.open = None;
+            self.close();
             true
         } else {
             false
@@ -74,6 +115,17 @@ impl Pages {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PageKind {
     Calendar,
+    /// What to cook: today's plan and the cookbook.
+    Picker,
+    /// One recipe.
+    Recipe,
+}
+
+impl PageKind {
+    /// Whether the page belongs to Cooking.
+    pub const fn is_cooking(self) -> bool {
+        matches!(self, PageKind::Picker | PageKind::Recipe)
+    }
 }
 
 #[cfg(test)]

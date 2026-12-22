@@ -26,6 +26,12 @@ pub const DOWNLOAD: (&str, &str) = (
     "v1 24 24;s2 M21 15L21 19C21 20.1 20.1 21 19 21L5 21C3.9 21 3 20.1 3 19L3 15M7 10L12 15L17 10M12 15L12 3",
 );
 
+// Lucide's `chef-hat`, its arcs as cubics.
+pub const CHEF_HAT: (&str, &str) = (
+    "chef-hat",
+    "v1 24 24;s2 M17 21C17.552 21 18 20.552 18 20L18 14.65C18 14.193 18.316 13.806 18.727 13.609C20.484 12.771 21.382 10.79 20.855 8.916C20.329 7.042 18.529 5.82 16.593 6.02C15.804 4.185 13.998 2.996 12 2.996C10.002 2.996 8.196 4.185 7.407 6.02C5.472 5.821 3.674 7.043 3.147 8.916C2.621 10.789 3.518 12.769 5.273 13.608C5.684 13.806 6 14.193 6 14.649L6 20C6 20.552 6.448 21 7 21ZM6 17L18 17",
+);
+
 // The weather conditions' icons that are Lucide's own, on the weather icons' 24 x 28 grid: the
 // drawings are moved down to the middle of the taller box.
 
