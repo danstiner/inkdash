@@ -382,6 +382,12 @@ fn start_touch(
 ) -> Option<Touch> {
     let (gt, pin) = match found {
         Ok(found) => found,
+        Err(gt911::Error::NotGt911(id)) => {
+            log::error!(
+                "touch: the controller's ID is {id:?}, not a GT911; the I/O thread runs without touch"
+            );
+            return None;
+        }
         Err(e) => {
             log::info!("touch: no controller found ({e:?}); the I/O thread runs without touch");
             return None;

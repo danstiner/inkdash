@@ -42,6 +42,17 @@ pub enum Error<E> {
     NotGt911([u8; 4]),
 }
 
+impl<E: core::fmt::Debug> core::fmt::Display for Error<E> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        match self {
+            Error::Bus(e) => write!(f, "touch bus error: {e:?}"),
+            Error::NotGt911(id) => write!(f, "product ID {id:?} is not a GT911's"),
+        }
+    }
+}
+
+impl<E: core::fmt::Debug> core::error::Error for Error<E> {}
+
 impl<E> From<E> for Error<E> {
     fn from(e: E) -> Self {
         Error::Bus(e)
@@ -58,20 +69,23 @@ const STATUS: u16 = 0x814E;
 
 impl Gt911 {
     /// Looks for the controller at 0x5d, then at 0x14, and checks its product ID.
-    /// A device that answers with another ID is refused, not taken for a GT911.
+    /// A device with another ID is not taken for a GT911: the other address is tried, and
+    /// `NotGt911` carries the first foreign ID read when neither address has one.
     pub fn find<B: I2c>(bus: &mut B) -> Result<Gt911, Error<B::Error>> {
-        let mut id = [0u8; 4];
-        let address = match read(bus, 0x5d, ID, &mut id) {
-            Ok(()) => 0x5d,
-            Err(_) => {
-                read(bus, 0x14, ID, &mut id)?;
-                0x14
+        let mut foreign = None;
+        let mut last = None;
+        for address in [0x5d, 0x14] {
+            let mut id = [0u8; 4];
+            match read(bus, address, ID, &mut id) {
+                Ok(()) if id == PRODUCT_ID => return Ok(Gt911 { address }),
+                Ok(()) => foreign = foreign.or(Some(id)),
+                Err(e) => last = Some(e),
             }
-        };
-        if id == PRODUCT_ID {
-            Ok(Gt911 { address })
-        } else {
-            Err(Error::NotGt911(id))
+        }
+        match (foreign, last) {
+            (Some(id), _) => Err(Error::NotGt911(id)),
+            (None, Some(e)) => Err(Error::Bus(e)),
+            (None, None) => unreachable!("both addresses were tried"),
         }
     }
 
@@ -319,6 +333,43 @@ mod tests {
             Gt911::find(&mut blank),
             Err(Error::NotGt911([0; 4])),
             "a chip that reads zeros"
+        );
+    }
+
+    #[test]
+    fn a_foreign_device_at_5d_does_not_hide_a_gt911_at_14() {
+        struct Two(FakeBus, FakeBus);
+        impl ErrorType for Two {
+            type Error = Nack;
+        }
+        impl I2c for Two {
+            fn transaction(&mut self, a: u8, ops: &mut [Operation<'_>]) -> Result<(), Nack> {
+                if a == 0x5d {
+                    self.0.transaction(a, ops)
+                } else {
+                    self.1.transaction(a, ops)
+                }
+            }
+        }
+        let mut bus = Two(
+            FakeBus::at(0x5d).with(0x8140, b"abcd"),
+            FakeBus::at(0x14).with(0x8140, b"911\0"),
+        );
+        assert_eq!(Gt911::find(&mut bus), Ok(Gt911 { address: 0x14 }));
+    }
+
+    #[test]
+    fn a_foreign_device_at_5d_and_nothing_at_14_reports_the_bytes_from_5d() {
+        let mut bus = FakeBus::at(0x5d).with(0x8140, b"abcd");
+        assert_eq!(Gt911::find(&mut bus), Err(Error::NotGt911(*b"abcd")));
+    }
+
+    #[test]
+    fn the_error_text_names_the_bytes() {
+        use std::string::ToString;
+        assert_eq!(
+            Error::<Nack>::NotGt911(*b"912\0").to_string(),
+            "product ID [57, 49, 50, 0] is not a GT911's"
         );
     }
 
