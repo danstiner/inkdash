@@ -378,17 +378,17 @@ pub struct DashState<'a> {
 }
 
 impl DashState<'_> {
-    /// What the layout of the bytes cannot check: a running timer ends no later than a day
-    /// after the state's own `now`.
+    /// What the layout of the bytes cannot check: a running timer ends no later than
+    /// [`TIMER_WIRE_MAX_S`](crate::TIMER_WIRE_MAX_S) after the state's own `now`.
     pub(crate) fn check(&self) -> Result<(), &'static str> {
         let Some(kitchen) = &self.kitchen else {
             return Ok(());
         };
         let now = self.context.now.0.div_euclid(1000);
-        let latest = now.saturating_add(i64::from(crate::cooking::DURATION_MAX_S));
+        let latest = now.saturating_add(i64::from(crate::TIMER_WIRE_MAX_S));
         for timer in kitchen.timers.iter() {
             if matches!(timer.state, crate::TimerState::Running { ends } if ends.0 > latest) {
-                return Err("timer ends over a day from now");
+                return Err("timer ends over two days from now");
             }
         }
         Ok(())
