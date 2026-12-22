@@ -142,7 +142,11 @@ mod tests {
     #[test]
     fn a_step_never_makes_two_transactions() {
         // Whatever the state, the time or the ask.
-        let states = [Schedule::Idle(ms(100)), Schedule::Measuring(ms(100))];
+        let states = [
+            Schedule::Idle(ms(100)),
+            Schedule::Backoff(ms(100)),
+            Schedule::Measuring(ms(100)),
+        ];
         for broken in [false, true] {
             for s in states {
                 for now in [0, 99, 100, 109, 110, 100_000] {
