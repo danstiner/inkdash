@@ -5,25 +5,27 @@
 //! the same state. A running timer holds its end as a UTC instant and a paused one the seconds
 //! it has left. Each timer keeps its place of four until it is dismissed, so no row moves. A
 //! running timer that has ended stays 12 hours, for the device to show and dismiss, and then
-//! goes the next time a state is built or a timer changes.
+//! goes at the moment it is due, which wakes [`Timers::show`], so a restart finds the panel as it was.
 //!
 //! [`Timers::show`] puts the timers into the state the devices get. A handler answers `Done`
 //! only once that state has been published with its change in it, and the connection sends a
 //! published state before an answer.
 
-use std::path::PathBuf;
+use std::io::Write as _;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
 
 use protocol::cooking::{DURATION_MAX_S, DURATION_MIN_S, List, STEPS_MAX};
 use protocol::{
     ActResult, Action, Kitchen, TIMERS_MAX, Timer, TimerState, ToDevice, UtcMillis, UtcSeconds,
 };
-use protocol::{Read, decode, encode};
+use protocol::{Read, decode};
 use serde_json::{Value, json};
-use tokio::sync::watch;
+use tokio::sync::{Mutex as AsyncMutex, watch};
 
 use crate::actions::{Actions, Kind};
-use crate::server::Encoded;
+use crate::server::{Encoded, try_encode};
 
 /// The timers' file, in the add-on's data directory.
 pub const FILE: &str = "kitchen-timers.json";
@@ -40,6 +42,8 @@ struct Inner {
     /// Where the timers are written on each change; none keeps them in memory only.
     file: Option<PathBuf>,
     now: Box<dyn Fn() -> UtcSeconds + Send + Sync>,
+    /// The change count last written, so writes in flight cannot land out of order.
+    written: AsyncMutex<u64>,
     /// The store's change count, so [`Timers::show`] builds again.
     stored: watch::Sender<u64>,
     /// The change count of the last state published with the timers in it.
@@ -54,7 +58,7 @@ impl Timers {
         now: impl Fn() -> UtcSeconds + Send + Sync + 'static,
     ) -> Self {
         let store = match file.as_deref().map(std::fs::read_to_string) {
-            Some(Ok(text)) => Store::parse(&text).unwrap_or_else(|why| {
+            Some(Ok(text)) => Store::parse(&text, now()).unwrap_or_else(|why| {
                 log::error!("kitchen: the timers file is not usable ({why}); starting with none");
                 Store::default()
             }),
@@ -68,6 +72,7 @@ impl Timers {
             store: Mutex::new(store),
             file,
             now: Box::new(now),
+            written: AsyncMutex::new(0),
             stored: watch::channel(0).0,
             shown: watch::channel(0).0,
         }))
@@ -89,37 +94,66 @@ impl Timers {
     }
 
     /// Publishes `base` to `out` with the timers in its state, for as long as `base` lasts.
-    /// Nothing is published while `base` has no state.
+    /// Nothing is published while `base` has no state. It builds again when `base` or the
+    /// timers change, and when a timer is due to go.
     pub async fn show(&self, mut base: watch::Receiver<Encoded>, out: watch::Sender<Encoded>) {
         let mut stored = self.0.stored.subscribe();
+        let mut published: Encoded = None;
         loop {
             // Marked first: a change after this builds again.
             let state = base.borrow_and_update().clone();
             stored.borrow_and_update();
-            let (timers, count) = self.snapshot();
-            out.send_replace(state.as_deref().map(|bytes| with_timers(bytes, &timers)));
-            if state.is_some() {
+            let (timers, count, now, goes) = self.snapshot().await;
+            let built = state
+                .as_deref()
+                .map(|bytes| with_timers(bytes, &timers, now));
+            let put = built.as_ref().is_some_and(|(_, put)| *put);
+            // The state carries the real time, so a build that differs only in it is not new.
+            let bytes = built.map(|(bytes, _)| bytes);
+            if !same_but_time(bytes.as_deref(), published.as_deref()) {
+                published = bytes.clone();
+                out.send_replace(bytes);
+            }
+            if put {
                 self.0.shown.send_replace(count);
             }
+            // A clock stepped back makes this wake early, which only builds again.
+            let wait = goes.map(|at| {
+                let s = (at.0 - now.0).clamp(1, 2 * i64::from(DURATION_MAX_S));
+                Duration::from_secs(s.unsigned_abs())
+            });
             tokio::select! {
                 changed = base.changed() => if changed.is_err() { return },
                 _ = stored.changed() => {}
+                () = async {
+                    match wait {
+                        Some(wait) => tokio::time::sleep(wait).await,
+                        None => std::future::pending().await,
+                    }
+                } => {}
             }
         }
     }
 
-    /// The timers now, after dropping those past [`KEPT_S`], with the change count they are at.
-    fn snapshot(&self) -> (Vec<Timer>, u64) {
+    /// The timers now, after dropping those due to go, with the change count they are at, the
+    /// time, and when the next running timer is due to go.
+    async fn snapshot(&self) -> (Vec<Timer>, u64, UtcSeconds, Option<UtcSeconds>) {
         let now = (self.0.now)();
-        let mut store = self.lock();
-        let before = store.count;
-        store.prune(now);
-        self.saved(&store, before);
-        (store.timers.clone(), store.count)
+        let (timers, count, written, goes) = {
+            let mut store = self.lock();
+            let before = store.count;
+            store.prune(now);
+            let written = (store.count != before).then(|| store.to_json());
+            (store.timers.clone(), store.count, written, store.goes())
+        };
+        if let Some(json) = written {
+            self.write(json, count).await;
+        }
+        (timers, count, now, goes)
     }
 
     async fn act(&self, action: Action) -> ActResult {
-        let (result, count) = {
+        let (result, count, written) = {
             let now = (self.0.now)();
             let mut store = self.lock();
             let before = store.count;
@@ -131,10 +165,13 @@ impl Timers {
                 Action::Dismiss { id } => store.dismiss(id),
                 _ => ActResult::Unknown,
             };
-            self.saved(&store, before);
+            let written = (store.count != before).then(|| store.to_json());
             self.0.stored.send_replace(store.count);
-            (result, store.count)
+            (result, store.count, written)
         };
+        if let Some(json) = written {
+            self.write(json, count).await;
+        }
         if result != ActResult::Done {
             return result;
         }
@@ -145,17 +182,26 @@ impl Timers {
         }
     }
 
-    /// Writes the timers if they changed since `before`. A file that cannot be written is
-    /// logged as an error and the timers go on in memory.
-    fn saved(&self, store: &Store, before: u64) {
-        let Some(file) = self.0.file.as_deref().filter(|_| store.count != before) else {
+    /// Writes the timers as of change `count`, off the runtime's thread, unless a later change
+    /// has been written already. A file that cannot be written is logged as an error and the
+    /// timers go on in memory.
+    async fn write(&self, json: String, count: u64) {
+        let Some(file) = self.0.file.clone() else {
             return;
         };
-        let temp = file.with_extension("json.tmp");
-        let written =
-            std::fs::write(&temp, store.to_json()).and_then(|()| std::fs::rename(&temp, file));
-        if let Err(e) = written {
-            log::error!("kitchen: the timers file cannot be written ({e}); a restart loses them");
+        let mut written = self.0.written.lock().await;
+        if count <= *written {
+            return;
+        }
+        let done = tokio::task::spawn_blocking(move || write_file(&file, &json)).await;
+        match done {
+            Ok(Ok(())) => *written = count,
+            Ok(Err(e)) => {
+                log::error!(
+                    "kitchen: the timers file cannot be written ({e}); a restart loses them"
+                );
+            }
+            Err(e) => log::error!("kitchen: writing the timers file failed ({e})"),
         }
     }
 
@@ -164,29 +210,69 @@ impl Timers {
     }
 }
 
-/// `state` with `timers` in it. Bytes that are not a state go out as they are, with a warning.
-///
-/// A running timer may end a day from now at most, counted from the state's own time, and the
-/// state was built a while before the timer. So the time is raised to what the longest timer
-/// allows, which keeps the bytes the same for the same timers; the connection stamps the time of
-/// sending over it.
-fn with_timers(state: &[u8], timers: &[Timer]) -> Arc<[u8]> {
-    match decode::<ToDevice>(state) {
-        Ok(Read::Message(ToDevice::State(mut s))) => {
-            let latest = timers.iter().filter_map(|t| match t.state {
-                TimerState::Running { ends } => Some(ends.0 - i64::from(DURATION_MAX_S)),
-                TimerState::Paused { .. } => None,
-            });
-            let floor = latest.max().unwrap_or(i64::MIN).saturating_mul(1000);
-            s.context.now = UtcMillis(s.context.now.0.max(floor));
-            s.kitchen = (!timers.is_empty()).then_some(Kitchen {
-                timers: List::from(timers),
-            });
-            encode(&ToDevice::State(s)).into()
+/// Whether two encoded states are the same but for their time.
+fn same_but_time(a: Option<&[u8]>, b: Option<&[u8]>) -> bool {
+    let (Some(a), Some(b)) = (a, b) else {
+        return a.is_none() && b.is_none();
+    };
+    if a == b {
+        return true;
+    }
+    match (decode::<ToDevice>(a), decode::<ToDevice>(b)) {
+        (Ok(Read::Message(ToDevice::State(mut a))), Ok(Read::Message(ToDevice::State(b)))) => {
+            a.context.now = b.context.now;
+            a == b
         }
-        _ => {
-            log::warn!("kitchen: not a state, sent without timers");
-            state.into()
+        _ => false,
+    }
+}
+
+/// The file at `file` replaced by `text`, durably: the new file is flushed before it takes the
+/// old one's name, and the directory after.
+fn write_file(file: &Path, text: &str) -> std::io::Result<()> {
+    let temp = file.with_extension("json.tmp");
+    let mut out = std::fs::File::create(&temp)?;
+    out.write_all(text.as_bytes())?;
+    out.sync_all()?;
+    drop(out);
+    std::fs::rename(&temp, file)?;
+    let dir = file.parent().filter(|d| !d.as_os_str().is_empty());
+    std::fs::File::open(dir.unwrap_or(Path::new(".")))?.sync_all()
+}
+
+/// `state` with `timers` in it, made at `now`, and whether it is a state with the timers in.
+/// Bytes that are not a state go out as they are, with a warning.
+///
+/// A running timer may end a day from the state's time at most, and the state has the real
+/// time. One that ends later, which a clock stepped back can bring about, is left out of this
+/// state and logged, and shows again when the clock allows. The connection stamps the time of
+/// sending over this one.
+fn with_timers(state: &[u8], timers: &[Timer], now: UtcSeconds) -> (Arc<[u8]>, bool) {
+    let Ok(Read::Message(ToDevice::State(mut s))) = decode::<ToDevice>(state) else {
+        log::warn!("kitchen: not a state, sent without timers");
+        return (state.into(), false);
+    };
+    let latest = now + i64::from(DURATION_MAX_S);
+    let held: Vec<Timer> = timers
+        .iter()
+        .copied()
+        .filter(|t| {
+            let late = matches!(t.state, TimerState::Running { ends } if ends > latest);
+            if late {
+                log::error!("kitchen: timer {} ends over a day from now, left out", t.id);
+            }
+            !late
+        })
+        .collect();
+    s.context.now = UtcMillis(now.0.saturating_mul(1000));
+    s.kitchen = (!held.is_empty()).then_some(Kitchen {
+        timers: List::from(&held[..]),
+    });
+    match try_encode(&ToDevice::State(s)) {
+        Some(bytes) => (bytes.into(), true),
+        None => {
+            log::error!("kitchen: the state with the timers is not valid, sent without them");
+            (state.into(), false)
         }
     }
 }
@@ -207,16 +293,20 @@ impl Store {
         if self.timers.iter().any(|t| t.key == key) {
             return ActResult::Done;
         }
-        let place = (0..TIMERS_MAX as u8).find(|p| self.timers.iter().all(|t| t.place != *p));
-        let in_range = (DURATION_MIN_S..=DURATION_MAX_S).contains(&seconds);
-        let (Some(place), true, true) = (place, in_range, usize::from(step) < STEPS_MAX) else {
-            // The device offered a chip the add-on cannot take: what it showed has changed.
-            log::info!(
-                "kitchen: a timer was not started: {} held",
-                self.timers.len()
-            );
+        let Some(place) = (0..TIMERS_MAX as u8).find(|p| self.timers.iter().all(|t| t.place != *p))
+        else {
+            log::info!("kitchen: a timer was not started: no free place");
             return ActResult::Changed;
         };
+        // The device offered a chip the add-on cannot take: what it showed has changed.
+        if !(DURATION_MIN_S..=DURATION_MAX_S).contains(&seconds) {
+            log::info!("kitchen: a timer was not started: {seconds} s is out of range");
+            return ActResult::Changed;
+        }
+        if usize::from(step) >= STEPS_MAX {
+            log::info!("kitchen: a timer was not started: step {step} is past the recipe's steps");
+            return ActResult::Changed;
+        }
         let id = (self.next_id..=u16::MAX)
             .chain(0..self.next_id)
             .find(|id| self.timers.iter().all(|t| t.id != *id))
@@ -228,7 +318,7 @@ impl Store {
             key,
             step,
             state: TimerState::Running {
-                ends: UtcSeconds(now.0 + i64::from(seconds)),
+                ends: now + i64::from(seconds),
             },
         });
         self.count += 1;
@@ -244,8 +334,8 @@ impl Store {
             TimerState::Paused { .. } => ActResult::Done,
             TimerState::Running { ends } if ends <= now => ActResult::Changed,
             TimerState::Running { ends } => {
-                let left_s =
-                    u32::try_from(ends.0 - now.0).map_or(DURATION_MAX_S, |s| s.min(DURATION_MAX_S));
+                let left_s = u32::try_from(ends.0.saturating_sub(now.0))
+                    .map_or(DURATION_MAX_S, |s| s.min(DURATION_MAX_S));
                 timer.state = TimerState::Paused { left_s };
                 self.count += 1;
                 ActResult::Done
@@ -258,7 +348,7 @@ impl Store {
             return ActResult::Changed;
         };
         if let TimerState::Paused { left_s } = timer.state {
-            let ends = UtcSeconds(now.0 + i64::from(left_s));
+            let ends = now + i64::from(left_s);
             timer.state = TimerState::Running { ends };
             self.count += 1;
         }
@@ -277,10 +367,21 @@ impl Store {
     fn prune(&mut self, now: UtcSeconds) {
         let before = self.timers.len();
         self.timers.retain(|t| match t.state {
-            TimerState::Running { ends } => ends.0 + KEPT_S > now.0,
+            TimerState::Running { ends } => ends + KEPT_S > now,
             TimerState::Paused { .. } => true,
         });
         self.count += u64::from(self.timers.len() != before);
+    }
+
+    /// When the first running timer is due to be dropped.
+    fn goes(&self) -> Option<UtcSeconds> {
+        self.timers
+            .iter()
+            .filter_map(|t| match t.state {
+                TimerState::Running { ends } => Some(ends + KEPT_S),
+                TimerState::Paused { .. } => None,
+            })
+            .min()
     }
 
     /// The same timers always give the same text, so a restart changes nothing.
@@ -301,7 +402,7 @@ impl Store {
     }
 
     /// What [`Self::to_json`] wrote. Anything the state could not carry is refused.
-    fn parse(text: &str) -> Result<Store, String> {
+    fn parse(text: &str, now: UtcSeconds) -> Result<Store, String> {
         let root: Value = serde_json::from_str(text).map_err(|e| e.to_string())?;
         let number = |v: &Value, field: &str| {
             v.get(field)
@@ -334,6 +435,10 @@ impl Store {
                 step: u8::try_from(number(t, "step")?).map_err(|_| "a step is too big")?,
                 state,
             };
+            if matches!(state, TimerState::Running { ends } if ends > now + i64::from(DURATION_MAX_S))
+            {
+                return Err("a timer ends over a day from now".into());
+            }
             store.timers.push(timer);
         }
         // The wire's own rules: places, ids, steps and the time left.

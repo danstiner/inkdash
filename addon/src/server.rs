@@ -112,21 +112,44 @@ fn log_due(logged: &AtomicU64, period: u64) -> bool {
     logged.fetch_max(period, Relaxed) < period
 }
 
+/// `message` encoded, or `None` for one the wire may not carry, such as a state with a timer
+/// ending over a day from its own time.
+pub fn try_encode(message: &ToDevice<'_>) -> Option<Vec<u8>> {
+    let mut size = 4 * 1024;
+    loop {
+        let mut buf = vec![0; size];
+        match protocol::encode_into(message, &mut buf) {
+            Ok(n) => {
+                buf.truncate(n);
+                return Some(buf);
+            }
+            Err(protocol::EncodeError::TooSmall) if size < 1 << 20 => size *= 4,
+            Err(_) => return None,
+        }
+    }
+}
+
 /// `state` with `context` in place of its own. Bytes that are not a state go out as they are,
-/// with a warning: the device then shows the context they were built with.
-fn stamped(state: &[u8], context: Context) -> Vec<u8> {
+/// with a warning: the device then shows the context they were built with. `None` when the
+/// state cannot be encoded with `context`, as when a clock has stepped back so that a timer ends
+/// over a day from it: nothing is sent then.
+fn stamped(state: &[u8], context: Context) -> Option<Vec<u8>> {
     match decode::<ToDevice>(state) {
         Ok(Read::Message(ToDevice::State(mut s))) => {
             s.context = context;
-            encode(&ToDevice::State(s))
+            let bytes = try_encode(&ToDevice::State(s));
+            if bytes.is_none() {
+                log::error!("server: a state is not valid at the time of sending, not sent");
+            }
+            bytes
         }
         Ok(_) => {
             log::warn!("server: not a state, sent unstamped");
-            state.to_vec()
+            Some(state.to_vec())
         }
         Err(e) => {
             log::warn!("server: state did not decode ({e:?}), sent unstamped");
-            state.to_vec()
+            Some(state.to_vec())
         }
     }
 }
@@ -315,8 +338,9 @@ where
             }
             if let Some(bytes) = pending.take()
                 && last_sent.as_deref() != Some(&*bytes)
+                && let Some(stamped) = stamped(&bytes, (self.context)())
             {
-                let frame = Message::Binary(stamped(&bytes, (self.context)()).into());
+                let frame = Message::Binary(stamped.into());
                 if !send(&mut ws, frame, last_heard + quiet_limit).await {
                     return;
                 }
@@ -508,6 +532,42 @@ mod tests {
     }
 
     #[test]
+    fn a_state_that_is_not_valid_at_the_time_of_sending_is_not_sent() {
+        use protocol::{DashState, Kitchen, LayoutId, Slots, Timer, TimerState, UtcSeconds};
+        let timers = [Timer {
+            id: 1,
+            place: 0,
+            key: 1,
+            step: 0,
+            state: TimerState::Running {
+                ends: UtcSeconds(2_000_000_000),
+            },
+        }];
+        let at = |now: i64| Context {
+            now: UtcMillis(now),
+            tz: TimeZone {
+                offset_s: 0,
+                next: None,
+            },
+        };
+        let state = DashState {
+            context: at(1_999_999_000_000),
+            layout: LayoutId(2),
+            slots: Slots::from(Vec::new()),
+            locale: None,
+            kitchen: Some(Kitchen {
+                timers: protocol::cooking::List::from(&timers[..]),
+            }),
+        };
+        let bytes = encode(&ToDevice::State(state));
+        assert!(stamped(&bytes, at(1_999_999_000_000)).is_some());
+        assert!(
+            stamped(&bytes, at(1_000_000_000_000)).is_none(),
+            "a day before its end, it cannot be encoded"
+        );
+    }
+
+    #[test]
     fn bytes_that_are_not_a_state_go_out_as_they_are() {
         let junk = [0xff, 0x00, 0x13];
         let context = Context {
@@ -517,7 +577,11 @@ mod tests {
                 next: None,
             },
         };
-        assert_eq!(stamped(&junk, context), junk, "the explicit fallback");
+        assert_eq!(
+            stamped(&junk, context).unwrap(),
+            junk,
+            "the explicit fallback"
+        );
     }
 
     fn hello() -> Hello {

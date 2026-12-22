@@ -2,8 +2,8 @@
 //! the state each change reaches the device in.
 
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicI64, Ordering::SeqCst};
+use std::sync::{Arc, Mutex, Once};
 use std::time::Duration;
 
 use addon::actions::Actions;
@@ -404,4 +404,84 @@ async fn a_file_the_add_on_cannot_use_means_no_timers_and_is_written_over() {
             .unwrap()
             .contains("\"place\":0")
     );
+}
+
+static LINES: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+struct Capture;
+
+impl log::Log for Capture {
+    fn enabled(&self, _: &log::Metadata) -> bool {
+        true
+    }
+    fn log(&self, record: &log::Record) {
+        LINES.lock().unwrap().push(format!("{}", record.args()));
+    }
+    fn flush(&self) {}
+}
+
+fn capture() {
+    static ONCE: Once = Once::new();
+    ONCE.call_once(|| {
+        log::set_logger(&Capture).unwrap();
+        log::set_max_level(log::LevelFilter::Trace);
+    });
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_clock_stepped_back_leaves_a_day_long_timer_out_until_it_is_valid_again() {
+    capture();
+    let mut rig = launch(&file("stepped"), 0).await;
+    assert_eq!(rig.start(1, 24 * 60 * 60).await.result, ActResult::Done);
+    rig.clock.fetch_sub(60, SeqCst);
+    let left_out = rig.rebuilt(3).await;
+    assert!(
+        left_out.timers.is_empty(),
+        "it ends over a day from the earlier time"
+    );
+    assert!(
+        LINES
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|l| l.contains("over a day from now, left out")),
+        "the log says so"
+    );
+    rig.clock.fetch_add(60, SeqCst);
+    assert_eq!(rig.rebuilt(4).await.timers.len(), 1, "it is back");
+}
+
+/// A file with one running timer that ends at `T0 + ends`.
+fn file_with(name: &str, ends: &str) -> PathBuf {
+    let path = file(name);
+    let timer = format!(r#"{{"id":0,"place":0,"key":1,"step":0,"ends":{ends},"left_s":null}}"#);
+    std::fs::write(&path, format!(r#"{{"next_id":1,"timers":[{timer}]}}"#)).unwrap();
+    path
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_finished_timer_goes_at_its_time_without_any_other_change() {
+    let path = file_with("wake", &(T0 + 60).to_string());
+    let clock = Arc::new(AtomicI64::new(T0));
+    let now = clock.clone();
+    let timers = Timers::open(Some(path), move || UtcSeconds(now.load(SeqCst)));
+    let (_base, shaped) = watch::channel(base(2));
+    let (out, mut states) = watch::channel(None);
+    tokio::spawn(async move { timers.show(shaped, out).await });
+    let timers_in = |s: &Encoded| seen(s.as_deref().unwrap()).unwrap().timers.len();
+    states.changed().await.unwrap();
+    assert_eq!(timers_in(&states.borrow()), 1);
+    clock.store(T0 + 60 + KEPT_S, SeqCst);
+    states.changed().await.unwrap();
+    assert_eq!(timers_in(&states.borrow()), 0, "gone, with no other change");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_file_with_an_end_no_timer_could_have_is_not_used() {
+    for (name, ends) in [("max", i64::MAX), ("far", T0 + 24 * 60 * 60 + 1)] {
+        let path = file_with(name, &ends.to_string());
+        let mut rig = launch(&path, 0).await;
+        assert!(rig.state().await.timers.is_empty(), "{name}");
+        assert_eq!(rig.start(1, 60).await.result, ActResult::Done);
+    }
 }
