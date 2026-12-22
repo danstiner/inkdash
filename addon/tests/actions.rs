@@ -364,6 +364,7 @@ async fn a_state_changed_by_a_write_arrives_before_its_done() {
                 layout: protocol::LayoutId(2),
                 slots: protocol::Slots::from(Vec::new()),
                 locale: None,
+                kitchen: None,
             };
             tx.send_replace(Some(encode(&ToDevice::State(next)).into()));
             ActResult::Done
