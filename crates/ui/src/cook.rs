@@ -12,7 +12,7 @@ use localepack::Strings;
 use protocol::cooking::{Cookbook, Day};
 use protocol::{Act, Acted, TimeZone, UtcSeconds};
 
-use crate::actions::{self, Actions, Ended};
+use crate::actions::{Actions, Ended};
 use crate::cooking::{Arrival, Held, Settled, Tap, Target, Time, View};
 use crate::cooking_frame::{Failure, Frame};
 use crate::pages::{IDLE_CLOSE, PageKind, Pages};
@@ -102,9 +102,8 @@ impl Cook {
 
     /// The next ask for the link, with when it may no longer be written. Call after a tap or
     /// an end until it gives none.
-    pub fn outgoing(&mut self, at: Instant) -> Option<(Act, Instant)> {
-        let act = self.actions.take_unsent()?;
-        Some((act, at + actions::wait(&act.action)))
+    pub fn outgoing(&mut self) -> Option<(Act, Instant)> {
+        self.actions.take_unsent()
     }
 
     /// The add-on's answer to an ask.
@@ -133,7 +132,11 @@ impl Cook {
                 self.start(true);
                 Reaction::Open
             }
-            Arrival::Redraw => Reaction::Update,
+            // A copy that just arrived is current.
+            Arrival::Redraw => {
+                self.plan = true;
+                Reaction::Update
+            }
             Arrival::Stored => Reaction::Nothing,
         }
     }
@@ -171,11 +174,11 @@ impl Cook {
         let was = self.open();
         let waiting = self.waiting();
         self.view.widget_lost(&mut self.pages);
+        let cleared = self.frame.clear();
         if was {
-            self.frame.clear();
             Reaction::Closed
         } else {
-            Reaction::of(waiting)
+            Reaction::of(waiting || cleared)
         }
     }
 
@@ -224,16 +227,16 @@ impl Cook {
         look
     }
 
-    /// Back from a list to the first. Says whether the list changed.
-    pub fn go_back(&mut self) -> bool {
+    /// Back from a list to the first. The failure row goes with a change of list.
+    pub fn go_back(&mut self) -> Reaction {
         let moved = self.scope != Scope::Home;
         self.scope = Scope::Home;
         self.page = 0;
-        moved
+        self.moved(moved)
     }
 
-    /// The pager: a page on from `look`, or back. Says whether the list changed.
-    pub fn turn(&mut self, look: &Look<'_>, forward: bool) -> bool {
+    /// The pager: a page on from `look`, or back.
+    pub fn turn(&mut self, look: &Look<'_>, forward: bool) -> Reaction {
         let page = if forward {
             (look.page + 1).min(look.pages - 1)
         } else {
@@ -241,20 +244,26 @@ impl Cook {
         };
         let moved = page != look.page;
         self.page = page;
-        moved
+        self.moved(moved)
     }
 
     /// A tap on a row of the list: a category or all recipes opens its list. A recipe's page comes
-    /// with the recipe. Says whether the list changed.
-    pub fn pick(&mut self, row: Row<'_>) -> bool {
+    /// with the recipe.
+    pub fn pick(&mut self, row: Row<'_>) -> Reaction {
         let scope = match row {
             Row::Category { index, .. } => Scope::Category(index),
             Row::All { .. } => Scope::All,
-            Row::Recipe(_) | Row::More(_) => return false,
+            Row::Recipe(_) | Row::More(_) => return self.moved(false),
         };
         self.scope = scope;
         self.page = 0;
-        true
+        self.moved(true)
+    }
+
+    /// A tap on the page: the failure row goes, and the list is drawn if it changed or the row did.
+    fn moved(&mut self, moved: bool) -> Reaction {
+        let cleared = self.frame.clear();
+        Reaction::of(moved || cleared)
     }
 
     /// What the loop may wait for, as of `at`: the page's own `change` from the caller, its close,
@@ -281,18 +290,30 @@ impl Cook {
     }
 
     fn settle(&mut self, ended: Ended, at: Time) -> Reaction {
+        let open = self.open();
         let settled = self
             .view
             .ended(ended, &mut self.actions, &mut self.pages, at);
-        let missing = settled == Settled::LetGo;
-        let failed = Failure::raised(&ended, missing).is_some_and(|f| self.frame.raise(f));
+        // A failure shows only for what is still asked: the switch that ended with nothing to
+        // show, a stale copy the ask failed to refresh, or the page still open. A late refusal,
+        // or the first ask's during a new one, raises nothing.
+        let failure = match settled {
+            Settled::LetGo => Some(Failure::of(&ended.action)),
+            Settled::Opened { .. } => Failure::raised(&ended, false),
+            Settled::Nothing if open => Failure::raised(&ended, false),
+            Settled::Nothing => None,
+        };
+        let raised = failure.is_some_and(|f| self.frame.raise(f));
         match settled {
             Settled::Opened { plan, .. } => {
+                if failure.is_none() {
+                    self.frame.clear();
+                }
                 self.start(plan);
                 Reaction::Open
             }
             Settled::LetGo => Reaction::Update,
-            Settled::Nothing => Reaction::of(failed),
+            Settled::Nothing => Reaction::of(raised),
         }
     }
 }

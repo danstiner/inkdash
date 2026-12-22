@@ -621,7 +621,7 @@ fn a_cook_tap_its_answer_a_look_and_a_turn_allocate_nothing() {
             },
             at(round),
         );
-        let (act, _) = cook.outgoing(at(round).steady).unwrap();
+        let (act, _) = cook.outgoing().unwrap();
         cook.cookbook(1, at(round).up);
         cook.acted(
             Acted {
