@@ -13,12 +13,14 @@ options:
   device_token: ""
   log_level: info
   updates: packs
+  mealie_url: ""
   widgets:
     - widget: clock
 schema:
   device_token: password
   log_level: list(debug|info|warning|error)
   updates: list(off|packs|all)
+  mealie_url: str?
   weather_entity: str?
   widgets:
     - widget: list(clock|weather|calendar|cook)?

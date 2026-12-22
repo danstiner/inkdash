@@ -7,6 +7,7 @@ The add-on for the inkDash e-paper screen. It sends the screen the date, the wea
 - `device_token`: the secret the screen presents when it connects. At least 32 characters; the add-on won't start without it.
 - `log_level`: how much the add-on logs: `debug`, `info` (the default), `warning` or `error`.
 - `updates`: what the add-on hands the screen from the release it carries: `off` (nothing), `packs` (the default: language packs only) or `all` (packs and the app itself). Any other value stops the add-on at start.
+- `mealie_url`: where the add-on fetches recipe pictures from, such as `http://192.168.1.20:9000`: the address of Mealie itself, over plain HTTP (`https` is refused), with no login. Leave it empty and recipes have no picture. See Cookbook.
 - `widgets`: a list of the widgets on the screen, one entry for each slot in order, and what each shows. See below. The default is the clock alone.
 
 ### Widgets
@@ -81,6 +82,8 @@ If the home's clocks change twice within the four days, the days from the second
 ### Cookbook
 
 With a `cook` widget, the add-on answers the screen's requests for the cookbook (the recipes to browse and the meal plan for today and tomorrow) and for one recipe. It reads them from the Mealie integration's loaded entry in Home Assistant, and sends them only when the screen asks. A screen that already holds the current copy is told so and sent nothing. A read that takes over 30 seconds, or finds no loaded Mealie entry, fails on the screen.
+
+With `mealie_url` set, the add-on also answers the screen's request for a recipe's picture. It fetches `/api/media/recipes/<id>/images/original.webp` from that address, crops it to the picture's frame, and sends it in 16 greys. A recipe with no picture, an address that answers with a login page or anything but a WebP picture, or a picture too big to send gets no picture, and the add-on logs why. Mealie must answer that address without a login.
 
 ### Development
 

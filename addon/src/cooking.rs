@@ -603,7 +603,7 @@ fn saturate(n: usize) -> u16 {
 }
 
 /// 32-bit FNV-1a, pinned: the same bytes always give the same revision.
-fn fnv1a(bytes: &[u8]) -> u32 {
+pub(crate) fn fnv1a(bytes: &[u8]) -> u32 {
     bytes.iter().fold(0x811c_9dc5, |hash, b| {
         (hash ^ u32::from(*b)).wrapping_mul(0x0100_0193)
     })
