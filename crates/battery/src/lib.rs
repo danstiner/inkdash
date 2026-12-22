@@ -19,31 +19,21 @@ pub struct Battery {
 }
 
 impl Battery {
-    /// The charger's say on the mark, when it has one: pre-charge or fast charge is an outline
-    /// and a bolt with no segments, and charge done with the supply still good is four segments
-    /// and no bolt. Otherwise the mark is the percent's level.
-    fn charger_mark(&self) -> Option<Mark> {
-        match self.charger? {
-            Charger { charging: true, .. } => Some(Mark {
-                segments: 0,
-                charging: true,
-            }),
-            Charger {
-                full: true,
-                power_good: true,
-                ..
-            } => Some(Mark {
-                segments: 4,
-                charging: false,
-            }),
-            _ => None,
-        }
+    /// Whether the input supply is good, which is to say, whether something is plugged in. A
+    /// charger that charges has a supply, whatever its other flag says.
+    pub fn plugged_in(&self) -> bool {
+        self.charger.is_some_and(|c| c.power_good || c.charging)
     }
 
-    /// Whether the charger decides the mark, so the percent, which reads high while it runs, does
-    /// not.
+    /// Whether the charge is done with the supply still good.
+    fn done(&self) -> bool {
+        self.charger.is_some_and(|c| c.full && c.power_good)
+    }
+
+    /// Whether plugging in decides the mark, so the percent, which reads high while the charger
+    /// runs, does not: the segments are then the level held from before, or four once done.
     pub fn charger_decides(&self) -> bool {
-        self.percent.is_some() && self.charger_mark().is_some()
+        self.percent.is_some() && self.plugged_in()
     }
 }
 
@@ -67,44 +57,54 @@ pub fn with_charger(last: Battery, checked: Option<Charger>) -> Battery {
     }
 }
 
-/// What the battery mark draws: lit segments of four, and whether a bolt says it is charging.
+/// What the battery mark draws: lit segments of four, and whether a bolt says it is plugged in.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Mark {
     /// 0 to 4, one per 20 percent above the first 20.
     pub segments: u8,
-    /// The charger is pre-charging or fast charging. Done and not charging show no bolt.
-    pub charging: bool,
+    /// Input power is good, charging or not.
+    pub plugged_in: bool,
 }
 
 impl Mark {
-    /// The mark to show for `reading`, or none when the percent is unknown.
+    /// The mark to show for `reading`, or none when the percent is unknown. `last` is the mark
+    /// last shown, which is also the level held while plugged in.
     ///
-    /// The charger decides while it charges or is done (see `charger_mark`). Otherwise the level
-    /// is the percent's, and `shown`, the mark last shown from the percent, holds it steady: the
-    /// segments change only when the level is past a boundary by `HYSTERESIS_PERCENT`, in the
-    /// direction of the change, so a reading near a boundary does not flip the mark and
-    /// refresh the panel at each reading. With no `shown`, which is at the start and on the first
-    /// mark after the charger decided, the level maps directly.
-    pub fn next(shown: Option<Mark>, reading: &Battery) -> Option<Mark> {
+    /// While plugged in the percent reads high, so the segments are the last level the device
+    /// trusted: the one shown before plugging in (none at boot, so an empty outline), then four
+    /// once the charger says done, and after that the charger going back to charging changes
+    /// nothing. Unplugged, the level is the percent's, and `last` holds it steady: the segments
+    /// change only when the level is past a boundary by `HYSTERESIS_PERCENT`, in the direction
+    /// of the change, so a reading near a boundary does not flip the mark and refresh the panel
+    /// at each reading. With no `last`, or one from while plugged in, the level maps directly.
+    pub fn next(last: Option<Mark>, reading: &Battery) -> Option<Mark> {
         let level = reading.percent?;
-        if let Some(fixed) = reading.charger_mark() {
-            return Some(fixed);
+        if reading.charger_decides() {
+            let segments = if reading.done() {
+                4
+            } else {
+                last.map_or(0, |m| m.segments.min(4))
+            };
+            return Some(Mark {
+                segments,
+                plugged_in: true,
+            });
         }
-        let segments = match shown {
-            Some(shown) => held(shown.segments.min(4), level),
-            None => segments(level),
+        let segments = match last {
+            Some(last) if !last.plugged_in => held(last.segments.min(4), level),
+            _ => segments(level),
         };
         Some(Mark {
             segments,
-            charging: false,
+            plugged_in: false,
         })
     }
 
     /// The mark, or none, in one byte for a thread to hand on in an atomic: 0 is none, and
-    /// otherwise 1 plus the segments, plus 5 when charging.
+    /// otherwise 1 plus the segments, plus 5 when plugged in.
     pub fn pack(mark: Option<Mark>) -> u8 {
         mark.map_or(0, |m| {
-            1 + m.segments.min(4) + if m.charging { 5 } else { 0 }
+            1 + m.segments.min(4) + if m.plugged_in { 5 } else { 0 }
         })
     }
 
@@ -113,7 +113,7 @@ impl Mark {
         let n = byte.checked_sub(1).filter(|&n| n < 10)?;
         Some(Mark {
             segments: n % 5,
-            charging: n >= 5,
+            plugged_in: n >= 5,
         })
     }
 }
@@ -295,15 +295,23 @@ mod tests {
         assert_eq!(Mark::pack(None), 0);
         assert_eq!(Mark::unpack(0), None);
         for segments in 0..=4 {
-            for charging in [false, true] {
-                let mark = Some(Mark { segments, charging });
+            for plugged_in in [false, true] {
+                let mark = Some(Mark {
+                    segments,
+                    plugged_in,
+                });
                 assert_eq!(Mark::unpack(Mark::pack(mark)), mark);
             }
         }
         // Every mark has its own byte.
         let bytes: std::vec::Vec<u8> = (0..=4)
             .flat_map(|segments| {
-                [false, true].map(|charging| Mark::pack(Some(Mark { segments, charging })))
+                [false, true].map(|plugged_in| {
+                    Mark::pack(Some(Mark {
+                        segments,
+                        plugged_in,
+                    }))
+                })
             })
             .collect();
         assert_eq!(
@@ -332,16 +340,43 @@ mod tests {
     const FAST: Option<Charger> = plugged(true, false);
     const DONE: Option<Charger> = plugged(false, true);
     const IDLE: Option<Charger> = plugged(false, false);
+    const OFF: Option<Charger> = Some(Charger {
+        charging: false,
+        full: false,
+        power_good: false,
+    });
 
-    fn mark(shown: Option<Mark>, percent: Option<u8>, charger: Option<Charger>) -> Option<Mark> {
-        Mark::next(shown, &reading(percent, charger))
+    fn mark(last: Option<Mark>, percent: Option<u8>, charger: Option<Charger>) -> Option<Mark> {
+        Mark::next(last, &reading(percent, charger))
     }
 
     fn level(segments: u8) -> Option<Mark> {
         Some(Mark {
             segments,
-            charging: false,
+            plugged_in: false,
         })
+    }
+
+    fn bolt(segments: u8) -> Option<Mark> {
+        Some(Mark {
+            segments,
+            plugged_in: true,
+        })
+    }
+
+    /// Feeds `steps`, each a percent and a charger, through `Mark::next` from `last`, and
+    /// returns the marks shown.
+    fn run(
+        mut last: Option<Mark>,
+        steps: &[(Option<u8>, Option<Charger>)],
+    ) -> std::vec::Vec<Option<Mark>> {
+        steps
+            .iter()
+            .map(|&(percent, charger)| {
+                last = mark(last, percent, charger);
+                last
+            })
+            .collect()
     }
 
     #[test]
@@ -358,25 +393,78 @@ mod tests {
     }
 
     #[test]
-    fn charging_is_a_bolt_with_no_segments() {
-        let bolt = Some(Mark {
-            segments: 0,
-            charging: true,
-        });
-        for shown in [None, level(3), bolt] {
-            assert_eq!(mark(shown, Some(97), FAST), bolt);
-        }
+    fn plugging_in_keeps_the_resting_level_through_charging() {
+        // Unplugged at 45 percent, then plugged in: the percent reads high while charging.
+        assert_eq!(
+            run(
+                None,
+                &[
+                    (Some(45), None),
+                    (Some(45), OFF),
+                    (Some(60), FAST),
+                    (Some(80), FAST),
+                    (Some(97), FAST),
+                    (Some(97), IDLE),
+                ]
+            ),
+            [level(2), level(2), bolt(2), bolt(2), bolt(2), bolt(2)]
+        );
     }
 
     #[test]
-    fn done_and_plugged_in_is_four_segments_and_no_bolt() {
-        assert_eq!(mark(None, Some(70), DONE), level(4));
-        assert_eq!(mark(level(1), Some(70), DONE), level(4));
+    fn done_is_four_segments_with_the_bolt_and_a_top_up_changes_nothing() {
+        assert_eq!(
+            run(
+                level(2),
+                &[
+                    (Some(90), FAST),
+                    (Some(100), DONE),
+                    (Some(98), FAST),
+                    (Some(100), DONE),
+                    (Some(99), IDLE),
+                ]
+            ),
+            [bolt(2), bolt(4), bolt(4), bolt(4), bolt(4)]
+        );
     }
 
     #[test]
-    fn not_charging_shows_the_level() {
-        assert_eq!(mark(None, Some(70), IDLE), level(3));
+    fn unplugging_maps_straight_from_the_voltage() {
+        // From a held 4 at the charger, the resting 66 percent is three segments, not a step.
+        assert_eq!(mark(bolt(4), Some(66), OFF), level(3));
+        assert_eq!(mark(bolt(2), Some(66), None), level(3));
+        // And from there it holds with the margins.
+        assert_eq!(
+            run(level(3), &[(Some(62), OFF), (Some(58), OFF)]),
+            [level(3); 2]
+        );
+        assert_eq!(mark(level(3), Some(57), OFF), level(2));
+    }
+
+    #[test]
+    fn plugged_in_at_boot_is_the_outline_with_the_bolt_until_done() {
+        assert_eq!(
+            run(
+                None,
+                &[(Some(70), FAST), (Some(95), FAST), (Some(100), DONE)]
+            ),
+            [bolt(0), bolt(0), bolt(4)]
+        );
+        // Plugged in and idle at boot is the same outline.
+        assert_eq!(mark(None, Some(70), IDLE), bolt(0));
+    }
+
+    #[test]
+    fn done_at_boot_is_four_segments_with_the_bolt() {
+        assert_eq!(mark(None, Some(70), DONE), bolt(4));
+        assert_eq!(mark(level(1), Some(70), DONE), bolt(4));
+    }
+
+    #[test]
+    fn an_unreadable_charger_is_the_percents_level_as_before() {
+        assert_eq!(mark(None, Some(70), None), level(3));
+        assert_eq!(mark(level(2), Some(63), None), level(2));
+        assert_eq!(mark(level(2), Some(64), None), level(3));
         // Done with nothing plugged in is a level too.
         let unplugged = Battery {
             percent: Some(70),
@@ -389,6 +477,37 @@ mod tests {
         assert_eq!(Mark::next(None, &unplugged), level(3));
         assert!(!unplugged.charger_decides());
         assert!(reading(Some(70), FAST).charger_decides());
+        assert!(reading(Some(70), IDLE).charger_decides());
+        assert!(!reading(None, FAST).charger_decides());
+    }
+
+    #[test]
+    fn the_mark_changes_only_when_the_plug_done_or_the_level_does() {
+        // While plugged in no wandering percent changes the mark, and a flicker of the charger
+        // between charging and idle does not either.
+        let mut last = level(2);
+        let mut changes = 0;
+        for (percent, charger) in [
+            (60, FAST),
+            (85, FAST),
+            (97, IDLE),
+            (92, FAST),
+            (99, IDLE),
+            (96, FAST),
+        ] {
+            let next = mark(last, Some(percent), charger);
+            changes += usize::from(next != last);
+            last = next;
+        }
+        // One change: the plug.
+        assert_eq!(changes, 1);
+        assert_eq!(last, bolt(2));
+        // Done is the next; the flicker after it is none.
+        for (percent, charger, changes) in [(100, DONE, 1), (97, FAST, 0), (100, DONE, 0)] {
+            let next = mark(last, Some(percent), charger);
+            assert_eq!(usize::from(next != last), changes);
+            last = next;
+        }
     }
 
     #[test]
@@ -417,19 +536,6 @@ mod tests {
         assert_eq!(mark(level(0), Some(100), None), level(4));
         assert_eq!(mark(level(0), Some(23), None), level(0));
         assert_eq!(mark(level(0), Some(24), None), level(1));
-    }
-
-    #[test]
-    fn the_percent_settling_after_unplugging_only_steps_down_past_the_margins() {
-        // On the charger, then off: the first mark maps directly, from a high reading.
-        let on = mark(level(2), Some(70), FAST);
-        assert_eq!(on.map(|m| m.charging), Some(true));
-        let off = mark(None, Some(66), None);
-        assert_eq!(off, level(3));
-        // Settling to 62 and then 58 stays; 57 steps down.
-        assert_eq!(mark(off, Some(62), None), level(3));
-        assert_eq!(mark(off, Some(58), None), level(3));
-        assert_eq!(mark(off, Some(57), None), level(2));
     }
 
     #[test]

@@ -125,9 +125,9 @@ fn start() -> anyhow::Result<()> {
     // spins on contention. It sets up while this task cycles the rails, and waits for `up`.
     let (up, rails_up) = sync_channel(1);
     let (io, worker) = io::pair();
-    let waker = io.waker();
+    let handle = io.handle();
     #[cfg(feature = "bench")]
-    let _ = &waker;
+    let _ = &handle;
     ThreadSpawnConfiguration {
         pin_to_core: Some(Core::Core1),
         ..Default::default()
@@ -172,14 +172,14 @@ fn start() -> anyhow::Result<()> {
             log::info!("settings: {}", settings::describe(&stored));
             #[cfg(not(feature = "bench"))]
             {
-                networked = start_net(stored, modem, waker.clone());
+                networked = start_net(stored, modem, handle.clone());
             }
         }
         Err(e) => log::error!("settings: {e:?}"),
     }
     // A run boot of the bench build has no watcher: the app was confirmed at the check-in before.
     #[cfg(not(feature = "bench"))]
-    ota::watch(networked, waker)?;
+    ota::watch(networked, handle)?;
     let board::I2cSide {
         mut i2c,
         touch_int,
@@ -198,13 +198,13 @@ fn start() -> anyhow::Result<()> {
 fn start_net(
     stored: link::Stored,
     modem: esp_idf_svc::hal::modem::Modem<'static>,
-    waker: io::Waker,
+    handle: io::Handle,
 ) -> bool {
     let (Some(wifi), Some(addon)) = (stored.wifi, stored.addon) else {
         log::info!("wifi not set up; staying offline");
         return false;
     };
-    if let Err(e) = net::start(modem, wifi, addon, waker, net::Mode::Normal) {
+    if let Err(e) = net::start(modem, wifi, addon, handle, net::Mode::Normal) {
         log::error!("wifi: {e:?}");
     }
     true
@@ -212,7 +212,7 @@ fn start_net(
 
 /// Looks for the touch controller, a few times: it may still be starting after the rail cycle.
 /// Gives back the last error when it finds none.
-fn find_touch(i2c: &mut I2cDriver<'static>) -> Result<gt911::Gt911, I2cError> {
+fn find_touch(i2c: &mut I2cDriver<'static>) -> Result<gt911::Gt911, gt911::Error<I2cError>> {
     let mut tries = 0;
     loop {
         match gt911::Gt911::find(i2c) {

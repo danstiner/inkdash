@@ -75,6 +75,14 @@ async fn a_devices_report_is_logged_at_info() {
             id: Id::new([0xaa; 16]),
         },
         using: Using::Pack,
+        battery: Some(battery::Battery {
+            percent: Some(70),
+            charger: Some(battery::Charger {
+                charging: false,
+                full: false,
+                power_good: false,
+            }),
+        }),
     };
     let device = report(&facts);
     // The client reads in real time on its own thread, as on the device.
@@ -103,7 +111,8 @@ async fn a_devices_report_is_logged_at_info() {
     });
 
     let want = "INFO device inkdash-a1b2c3: firmware 0.4.0, app 0102030405060708 on ota_0, \
-                pending; locale en format 1 aaaaaaaaaaaaaaaa, in use";
+                pending; locale en format 1 aaaaaaaaaaaaaaaa, in use, \
+                battery 70 %";
     let deadline = Instant::now() + Duration::from_secs(10);
     while !lines().iter().any(|l| l == want) {
         assert!(Instant::now() < deadline, "no report line in {:?}", lines());

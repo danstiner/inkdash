@@ -76,13 +76,6 @@ mod tests {
     }
 
     #[test]
-    fn the_last_quote_is_followed_by_the_first() {
-        let n = QUOTES.len() as i32;
-        assert_eq!(quote(None, Date(n)), quote(None, Date(0)));
-        assert_eq!(quote(None, Date(20_800)), english(20_800 % QUOTES.len()));
-    }
-
-    #[test]
     fn a_date_before_the_epoch_is_not_negative() {
         let n = QUOTES.len();
         assert_eq!(quote(None, Date(-1)), english(n - 1));

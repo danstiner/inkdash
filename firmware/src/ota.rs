@@ -27,7 +27,7 @@ use link::{Facts, Fault, Handoff, Parts, Routed, SlotTarget, Spare, Tray};
 use protocol::{Held, SlotState as Reported};
 
 use crate::heap;
-use crate::io::Waker;
+use crate::io::Handle;
 
 /// The wait before the first reboot, the longest wait, and the time a pending app has to be
 /// confirmed. The `short-backoff` feature, for
@@ -57,7 +57,8 @@ static CONTACT: AtomicBool = AtomicBool::new(false);
 /// A fact the report carries may have changed since the link last looked.
 static FACTS_CHANGED: AtomicBool = AtomicBool::new(false);
 
-/// Says a reported fact may have changed: the slot is confirmed, or the fonts are settled.
+/// Says a reported fact may have changed: the slot is confirmed, the fonts are settled, or the
+/// device was plugged in or unplugged.
 pub fn facts_changed() {
     FACTS_CHANGED.store(true, Ordering::Release);
 }
@@ -270,10 +271,10 @@ pub fn pending() -> Result<bool, EspError> {
 }
 
 /// Confirms a pending slot on proof, and resets when the add-on stays out of reach, as
-/// `link::confirm::decide` says. Tells the UI through `waker` when `link::confirm::offline`
+/// `link::confirm::decide` says. Tells the UI through `handle` when `link::confirm::offline`
 /// changes. `networked`: the device has the settings to reach the add-on. A device without them
 /// has no use for the thread once the slot is confirmed.
-pub fn watch(networked: bool, waker: Waker) -> std::io::Result<()> {
+pub fn watch(networked: bool, handle: Handle) -> std::io::Result<()> {
     let mut pending = pending().unwrap_or_else(|e| {
         log::error!("reading the slot state: {e:?}");
         false
@@ -299,7 +300,7 @@ pub fn watch(networked: bool, waker: Waker) -> std::io::Result<()> {
                 };
                 let now = uptime();
                 let step = step();
-                waker.set_offline(offline(seen, now, step, OFFLINE_AFTER));
+                handle.set_offline(offline(seen, now, step, OFFLINE_AFTER));
                 match decide(seen, now, step, FIRST, MAX, CONFIRM_WITHIN) {
                     Decision::Wait => std::thread::sleep(POLL),
                     Decision::Confirm => {
@@ -401,11 +402,13 @@ pub fn fail(why: &str) {
 /// until it is confirmed.
 pub struct Updates {
     tray: UpdateIcon,
+    /// For whether the device is plugged in.
+    handle: Handle,
     target: Routed<SlotTarget<EspSpare>, Handoff>,
 }
 
 impl Updates {
-    pub fn new(waker: Waker) -> Updates {
+    pub fn new(handle: Handle) -> Updates {
         let held = match crate::fonts::facts().0 {
             Held::Header { id, .. } => Some(id),
             _ => None,
@@ -420,7 +423,8 @@ impl Updates {
         // start: a loop of restarts is not an update.
         let barred = link::update_boot::barred(crate::rtc::barren(crate::rtc::reset()));
         Updates {
-            tray: UpdateIcon(waker),
+            tray: UpdateIcon(handle.clone()),
+            handle,
             target: Routed::new(
                 SlotTarget::new(
                     EspSpare { partition: None },
@@ -439,12 +443,20 @@ impl link::Updates for Updates {
         // A bench check-in after a cold reset takes no offer: holding back is what `pending` does.
         #[cfg(feature = "bench")]
         if crate::bench_boot::defers_offers() {
-            return Facts { pending: true };
+            return Facts {
+                pending: true,
+                plugged_in: true,
+            };
         }
         // A slot that cannot be read counts as pending: nothing is written without knowing
         // what a rollback would return to.
         let pending = running().map_or(true, |r| r.state() == Reported::Pending);
-        Facts { pending }
+        // An update starts only while the device is plugged in.
+        let plugged_in = self.handle.plugged_in();
+        Facts {
+            pending,
+            plugged_in,
+        }
     }
 
     fn parts(&mut self) -> Parts<'_, Self::Target> {
@@ -499,7 +511,7 @@ impl link::Updates for Updates {
 
 /// The tray shows the icon from the start of a download. After an image is written the icon
 /// stays until the restart's first draw.
-struct UpdateIcon(Waker);
+struct UpdateIcon(Handle);
 
 impl Tray for UpdateIcon {
     fn updating(&mut self, on: bool) {
