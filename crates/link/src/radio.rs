@@ -9,10 +9,9 @@ use std::time::{Duration, Instant};
 /// the network has dropped (`nudge`). The Wi-Fi thread blocks in it with no timeout, so a request
 /// wakes it at once and nothing wakes it otherwise.
 ///
-/// It also holds what the Wi-Fi thread is doing. The thread counts as running from the moment it
-/// leaves `start_when_wanted` until its guard is dropped, and as joined while the station has
-/// the network. The link thread waits for joined (`wait_until_joined`) instead of trying
-/// a connection that cannot work.
+/// It also tracks what the Wi-Fi thread is doing: running from `start_when_wanted` until the
+/// guard drops, and joined while the station has the network. The link thread waits for joined
+/// (`wait_until_joined`) instead of trying a connect that would fail.
 pub struct Radio {
     wanted: AtomicBool,
     running: AtomicBool,
@@ -62,7 +61,7 @@ impl Radio {
     }
 
     /// Whether the radio is off for good: not wanted, and the Wi-Fi thread neither running nor
-    /// starting. Once a caller has asked for it off, true means it stays off until asked on.
+    /// starting.
     pub fn is_off(&self) -> bool {
         !self.wanted() && !self.running.load(Ordering::Acquire)
     }
@@ -126,7 +125,7 @@ impl Radio {
     }
 
     /// Sleeps for `duration` unless the radio stops being wanted first, and says whether it is
-    /// still wanted at the end. A request off ends the sleep at once.
+    /// still wanted at the end.
     pub fn sleep_while_wanted(&self, duration: Duration) -> bool {
         let deadline = Instant::now() + duration;
         let mut guard = self.lock.lock().unwrap_or_else(PoisonError::into_inner);
@@ -146,10 +145,9 @@ impl Radio {
         }
     }
 
-    /// Blocks until the radio is wanted, then marks it running before it lets go of the lock, so
-    /// `is_off` is false from the moment the wait ends. It calls `off` each time it finds the
-    /// radio not wanted, before it sleeps and under the lock a request is made under, so no
-    /// request off is waited out without the call.
+    /// Blocks until the radio is wanted, then marks it running before releasing the lock, so
+    /// `is_off` is false from the moment the wait ends. It calls `off` under the lock each time
+    /// it finds the radio not wanted, so it never waits out a request off without the call.
     pub fn start_when_wanted(&self, off: impl Fn()) -> Running<'_> {
         let mut guard = self.lock.lock().unwrap_or_else(PoisonError::into_inner);
         while !self.wanted() {
