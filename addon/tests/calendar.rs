@@ -250,6 +250,54 @@ mod session {
     }
 
     #[test]
+    fn a_refresh_after_midnight_asks_for_the_window_last_asked() {
+        let (token, t0) = (Secret::new(TOKEN), Instant::now());
+        let (wall, entities) = (Wall::at(noon()), names(&[FAMILY, WORK]));
+        let clock = || wall.now();
+        let (mut s, config) = signed_in(&token, &entities, &clock, t0);
+        let first: Vec<Value> = config.send.iter().map(|t| json(t)).collect();
+        accept(&mut s, &first, t0);
+        // The clock steps over local midnight before the day's change has been made.
+        wall.0.store(noon() + 14 * 3600, Relaxed);
+        let step = s.refresh_calendars(t0 + secs(1));
+        let asked: Vec<Value> = step.send.iter().map(|t| json(t)).collect();
+        let subscribes: Vec<&Value> = asked
+            .iter()
+            .filter(|m| m["type"] == "calendar/event/subscribe")
+            .collect();
+        assert_eq!(subscribes.len(), 2);
+        for m in subscribes {
+            assert_eq!(m["start"], first[0]["start"]);
+            assert_eq!(m["end"], first[0]["end"]);
+        }
+        assert!(step.events.is_empty());
+    }
+
+    #[test]
+    fn a_refresh_leaves_a_subscription_that_is_still_unanswered() {
+        let (token, t0) = (Secret::new(TOKEN), Instant::now());
+        let (wall, entities) = (Wall::at(noon()), names(&[FAMILY, WORK]));
+        let clock = || wall.now();
+        let (mut s, config) = signed_in(&token, &entities, &clock, t0);
+        let first: Vec<Value> = config.send.iter().map(|t| json(t)).collect();
+        // Neither has answered: nothing is ended or asked again.
+        assert!(s.refresh_calendars(t0 + secs(1)).send.is_empty());
+        // The family calendar answers; only it is made again.
+        feed(
+            &mut s,
+            "subscribe_result",
+            first[0]["id"].as_u64().unwrap(),
+            t0,
+        )
+        .unwrap();
+        let step = s.refresh_calendars(t0 + secs(2));
+        let asked: Vec<Value> = step.send.iter().map(|t| json(t)).collect();
+        let types: Vec<&str> = asked.iter().map(|m| m["type"].as_str().unwrap()).collect();
+        assert_eq!(types, ["unsubscribe_events", "calendar/event/subscribe"]);
+        assert_eq!(asked[1]["entity_id"], first[0]["entity_id"]);
+    }
+
+    #[test]
     fn each_calendar_waits_on_its_own() {
         let (token, t0) = (Secret::new(TOKEN), Instant::now());
         let (wall, entities) = (Wall::at(noon()), names(&[FAMILY, WORK]));

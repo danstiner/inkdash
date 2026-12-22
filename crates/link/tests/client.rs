@@ -1,6 +1,7 @@
 use std::collections::VecDeque;
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -130,7 +131,6 @@ fn client_changing(
             &timing,
             report,
             &mut changed,
-            &mut || false,
             &mut link::Idle,
             &mut link::Feed::off(),
             &mut link,
@@ -341,7 +341,6 @@ fn a_closed_server_is_tried_again() {
             |s| plain(s, &quick()),
             || Some(report()),
             || None,
-            || false,
             link::Idle,
             link::Feed::off(),
             |_, _| {},
@@ -606,7 +605,6 @@ fn pulling(port: u16, rig: Rig) -> thread::JoinHandle<(End, Link, Vec<Change>)> 
             &timing,
             None,
             &mut || None,
-            &mut || false,
             &mut rig,
             &mut link::Feed::off(),
             &mut link,
@@ -1065,27 +1063,22 @@ fn a_failed_download_clears_the_icon_and_does_not_restart() {
 
 #[test]
 fn an_ask_to_refresh_is_sent_once_and_one_from_before_the_connection_is_dropped() {
+    static ASK: AtomicBool = AtomicBool::new(false);
     let (listener, port) = listener();
+    // An ask from before the connection.
+    ASK.store(true, Ordering::Release);
     let handle = thread::spawn(move || {
         let (settings, timing) = (settings(port), quick());
         let stream = plain(&settings, &timing).unwrap();
-        // The first call is the ask left over from before the connection; the third is one
-        // made while it is open.
-        let mut calls = 0;
-        let mut asks = || {
-            calls += 1;
-            calls == 1 || calls == 3
-        };
         session(
             stream,
             &settings,
             &timing,
             None,
             &mut || None,
-            &mut asks,
             &mut link::Idle,
             &mut link::Feed::off(),
-            &mut Link::new(4096),
+            &mut Link::new(4096).with_refresh(&ASK),
             &mut |_, _| {},
         )
     });
@@ -1093,6 +1086,10 @@ fn an_ask_to_refresh_is_sent_once_and_one_from_before_the_connection_is_dropped(
     ws.get_ref()
         .set_read_timeout(Some(Duration::from_millis(500)))
         .unwrap();
+    // Nothing for the old ask; a live one is sent once. The ask is made after a quiet read,
+    // when the session has passed its connect.
+    assert!(ws.read().is_err());
+    ASK.store(true, Ordering::Release);
     let Message::Binary(frame) = ws.read().unwrap() else {
         panic!("not binary");
     };
@@ -1100,7 +1097,6 @@ fn an_ask_to_refresh_is_sent_once_and_one_from_before_the_connection_is_dropped(
         decode::<FromDevice>(&frame),
         Ok(Decoded::Message(FromDevice::Refresh))
     ));
-    // No second one.
     assert!(ws.read().is_err());
     ws.close(None).ok();
     handle.join().unwrap();

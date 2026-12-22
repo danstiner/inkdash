@@ -195,7 +195,8 @@ where
     }
 
     /// A device asked for a refresh: passed on unless the same device had one less than
-    /// `REFRESH_EVERY` ago.
+    /// `REFRESH_EVERY` ago. Whether anything acts on it is not asked: an ask while Home
+    /// Assistant is away, or with a fixed source, still uses the minute.
     fn refresh_asked(&self, device: &str) {
         let Some(refresh) = &self.refresh else {
             return;
@@ -208,6 +209,7 @@ where
             log::debug!("server: {device} asked for a refresh again, skipped");
             return;
         }
+        refreshed.retain(|_, last| now.duration_since(*last) < REFRESH_EVERY);
         refreshed.insert(device.to_owned(), now);
         log::debug!("server: {device} asked for a refresh");
         refresh.notify_one();

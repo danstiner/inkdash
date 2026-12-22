@@ -756,3 +756,11 @@ fn an_older_reader_skips_the_refresh_request() {
     let bytes = encode(&FromDevice::Refresh);
     assert_eq!(decode::<Before>(&bytes).unwrap(), Read::Unknown);
 }
+
+#[test]
+fn a_refresh_whose_body_is_not_a_map_is_an_error() {
+    let bytes = envelope(CURRENT.major, 1, 5, |e| {
+        e.u8(0).unwrap();
+    });
+    assert!(decode::<FromDevice>(&bytes).is_err());
+}

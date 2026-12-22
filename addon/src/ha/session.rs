@@ -150,6 +150,8 @@ struct Calendars<'a> {
     zone: Option<(String, TimeZone)>,
     /// When the windows are out of date, and every subscription is made again.
     moves_at: Option<Instant>,
+    /// The window the subscriptions were last all asked for, whose label the answers carry.
+    asked: Option<Window>,
     /// Whether an unreadable zone has been warned of since a readable one last came.
     zone_warned: bool,
 }
@@ -162,6 +164,7 @@ impl Default for Calendars<'_> {
             retry_first: CALENDAR_RETRY_FIRST,
             zone: None,
             moves_at: None,
+            asked: None,
             zone_warned: false,
         }
     }
@@ -460,25 +463,33 @@ impl<'a> Session<'a> {
         self.calendars.moves_at = Some(now + wait + MIDNIGHT_MARGIN);
         step.events
             .push(Event::CalendarsAsked(window.start.clone()));
+        self.calendars.asked = Some(window.clone());
         for i in 0..self.calendars.lanes.len() {
             self.unsubscribe_calendar(i, now, step);
             self.send_calendar(i, &window, now, step);
         }
     }
 
-    /// Subscribes every calendar again, now, for the window it has: the answers held stay until
-    /// the new ones replace them. Nothing is sent before sign-in or before the zone is known.
+    /// Subscribes the calendars again, now, for the window last asked, so the answers keep
+    /// that window's label; the day's change is `moves_at`'s. The answers held stay until the
+    /// new ones replace them. A calendar whose subscription is still unanswered is left: its
+    /// answer is fresh. Nothing is sent before sign-in or before a window has been asked.
     pub fn refresh_calendars(&mut self, now: Instant) -> Step {
         let mut step = Step::default();
+        let Some(window) = self.calendars.asked.clone() else {
+            return step;
+        };
         if !matches!(self.stage, Stage::SignedIn) {
             return step;
         }
-        let Some(window) = self.calendars.window() else {
-            return step;
-        };
         for i in 0..self.calendars.lanes.len() {
-            self.unsubscribe_calendar(i, now, &mut step);
-            self.send_calendar(i, &window, now, &mut step);
+            let waiting = self.calendars.lanes[i]
+                .id
+                .is_some_and(|id| self.pending.contains_key(&id));
+            if !waiting {
+                self.unsubscribe_calendar(i, now, &mut step);
+                self.send_calendar(i, &window, now, &mut step);
+            }
         }
         step
     }

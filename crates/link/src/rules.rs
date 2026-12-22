@@ -1,3 +1,4 @@
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use crate::{NOTE_EVERY, Note, Streak, TimeBeacon};
@@ -101,6 +102,8 @@ pub struct Link {
     conflict: Option<Offer>,
     /// The add-on's last acknowledgement of log lines, until `take_logged`.
     logged: Option<Logged>,
+    /// Set by the UI to ask the add-on for a refresh; the session sends one per ask.
+    refresh: Option<&'static AtomicBool>,
 }
 
 impl Link {
@@ -121,7 +124,20 @@ impl Link {
             held: None,
             conflict: None,
             logged: None,
+            refresh: None,
         }
+    }
+
+    /// A refresh is asked by setting `ask`; each ask is taken by `take_refresh`.
+    pub fn with_refresh(mut self, ask: &'static AtomicBool) -> Link {
+        self.refresh = Some(ask);
+        self
+    }
+
+    /// Whether a refresh was asked since the last call.
+    pub fn take_refresh(&self) -> bool {
+        self.refresh
+            .is_some_and(|ask| ask.swap(false, Ordering::AcqRel))
     }
 
     /// A frame arrived. Unreadable bytes and unknown types change nothing, and neither

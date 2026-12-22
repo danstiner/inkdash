@@ -71,7 +71,6 @@ fn device(
                 &timing,
                 None,
                 &mut || None,
-                &mut || false,
                 &mut taking,
                 &mut feed,
                 &mut link,

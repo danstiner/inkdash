@@ -232,7 +232,15 @@ impl<'b> Message<'b> for FromDevice<'b> {
                 FromDevice::Log(log)
             }
             T_REFRESH => {
-                d.skip()?;
+                // The pairs are for later builds to read.
+                let Some(pairs) = d.map()? else {
+                    return Err(minicbor::decode::Error::message(
+                        "a refresh map has a length",
+                    ));
+                };
+                for _ in 0..pairs * 2 {
+                    d.skip()?;
+                }
                 FromDevice::Refresh
             }
             _ => return Ok(None),

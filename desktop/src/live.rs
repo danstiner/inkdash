@@ -493,12 +493,11 @@ fn hold(settings: &Settings, states: &Sender<Vec<u8>>, reach: &Reach) -> ! {
         connect,
         || Some(report()),
         || None,
-        || REFRESH.swap(false, Ordering::AcqRel),
         // An offer the device may not start on waits for ever.
         Idle,
         Feed::off(),
         sink,
-        Link::new(STATE_BYTES),
+        Link::new(STATE_BYTES).with_refresh(&REFRESH),
     )
 }
 

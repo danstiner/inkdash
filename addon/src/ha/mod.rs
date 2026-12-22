@@ -179,11 +179,14 @@ async fn converse(
     // The first entities event holds every entity that exists, so it settles which are missing.
     let mut counted = wanted.is_empty();
     loop {
-        let now = Instant::now().into_std();
+        // `now` is read once a wait has ended: a command stamped with the time before the wait
+        // would count the wait against its answer window.
         let step = tokio::select! {
             next = timeout_at(deadline(&session), rx.next()) => match next {
-                Err(_) => session.tick(now)?,
-                Ok(Some(Ok(Message::Text(text)))) => session.on_text(text.as_str(), now)?,
+                Err(_) => session.tick(Instant::now().into_std())?,
+                Ok(Some(Ok(Message::Text(text)))) => {
+                    session.on_text(text.as_str(), Instant::now().into_std())?
+                }
                 Ok(Some(Ok(Message::Close(_)))) | Ok(None) => {
                     return Err(Fail::Broken("closed by Home Assistant".into()));
                 }
@@ -192,7 +195,7 @@ async fn converse(
                     return Err(Fail::Broken(format!("socket error: {}", kind(&e))));
                 }
             },
-            () = refresh_asked(calendars) => session.refresh_calendars(now),
+            () = refresh_asked(calendars) => session.refresh_calendars(Instant::now().into_std()),
         };
         *read_config |= publish(step.events, out, &mut counted, said);
         for text in step.send {

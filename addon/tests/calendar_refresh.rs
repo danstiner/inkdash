@@ -36,6 +36,9 @@ const START: &str = "2026-12-17T10:30:00Z";
 const REAL_WAIT: Duration = Duration::from_secs(10);
 const QUIET: Duration = Duration::from_millis(300);
 
+/// Set to make the device ask for a refresh.
+static ASK: AtomicBool = AtomicBool::new(false);
+
 static LINES: Mutex<Vec<String>> = Mutex::new(Vec::new());
 
 struct Capture;
@@ -60,8 +63,6 @@ type Counts = [u16; 4];
 
 struct Rig {
     fake: Fake,
-    /// Set to make the device ask for a refresh.
-    refresh: Arc<AtomicBool>,
     states: Arc<Mutex<Receiver<Counts>>>,
 }
 
@@ -80,7 +81,7 @@ impl Rig {
 
     /// The device asks for the calendars to be read now, as it does on opening the page.
     fn ask(&self) {
-        self.refresh.store(true, Ordering::Release);
+        ASK.store(true, Ordering::Release);
     }
 
     /// How many calendar subscriptions the fake has seen.
@@ -123,8 +124,6 @@ async fn rig() -> Rig {
         offering: None,
     }));
     let (tx, rx) = channel();
-    let refresh = Arc::new(AtomicBool::new(false));
-    let asked = refresh.clone();
     std::thread::spawn(move || {
         let settings = link::Settings {
             host: addr.ip().to_string(),
@@ -156,16 +155,14 @@ async fn rig() -> Rig {
             &timing,
             None,
             &mut || None,
-            &mut || asked.swap(false, Ordering::AcqRel),
             &mut link::Idle,
             &mut link::Feed::off(),
-            &mut Link::new(8 * 1024),
+            &mut Link::new(8 * 1024).with_refresh(&ASK),
             &mut sink,
         );
     });
     Rig {
         fake,
-        refresh,
         states: Arc::new(Mutex::new(rx)),
     }
 }

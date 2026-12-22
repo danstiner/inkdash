@@ -714,7 +714,6 @@ fn session(rig: &Rig) -> Session {
             &timing,
             Some(held),
             &mut || None,
-            &mut || false,
             &mut updating,
             &mut link::Feed::off(),
             &mut link::Link::new(4096),
