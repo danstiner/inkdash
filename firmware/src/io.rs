@@ -199,7 +199,8 @@ impl Io {
         Mark::unpack(self.shared.mark.load(Ordering::Acquire))
     }
 
-    /// Asks for a reading now, which the thread takes at once unless the sensor has just failed.
+    /// Asks for a reading now, which the thread takes at once unless the sensor has just
+    /// failed: then the reading starts when its backoff ends.
     pub fn ask(&self) {
         self.shared.asked.store(true, Ordering::Relaxed);
         self.shared.wake.notify_lsb();
@@ -342,8 +343,8 @@ impl Worker {
     fn step<B: I2c>(&mut self, sht: Schedule, i2c: &mut B, epoch: Instant) -> (Schedule, bool) {
         let asked = self.shared.asked.swap(false, Ordering::Relaxed);
         let (next, did) = sht.step(i2c, epoch.elapsed(), asked);
-        let sensor_turn =
-            matches!(sht, Schedule::Idle(_)) && matches!(did, Step::Started | Step::Failed(_));
+        let sensor_turn = matches!(sht, Schedule::Idle(_) | Schedule::Backoff(_))
+            && matches!(did, Step::Started | Step::Failed(_));
         match did {
             Step::Waiting | Step::Started => {}
             Step::Reading(c) => {
