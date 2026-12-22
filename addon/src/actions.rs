@@ -247,7 +247,7 @@ impl<'a> Running<'a> {
     /// The next answer; waits for one, so call it only when not idle. What a handler queued is
     /// held until its action ends: kept if it ended `Done` and sent ahead of the answer, dropped
     /// otherwise, so the device never takes a cut-off read's partial data as current.
-    pub async fn next(&mut self) -> Acted {
+    pub async fn next(&mut self) -> (Acted, Kind) {
         let answered = {
             let answer = Self::answer(&mut self.tasks, &mut self.flights, self.device);
             tokio::pin!(answer);
@@ -278,7 +278,7 @@ impl<'a> Running<'a> {
             }
         }
         flight.end.sealed.store(true, SeqCst);
-        acted
+        (acted, flight.kind)
     }
 
     async fn answer(
@@ -343,7 +343,8 @@ impl Kind {
         })
     }
 
-    fn is_read(self) -> bool {
+    /// Whether it reads data for the device and changes nothing.
+    pub fn is_read(self) -> bool {
         matches!(self, Kind::Cookbook | Kind::Recipe | Kind::Photo)
     }
 

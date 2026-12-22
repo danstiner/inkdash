@@ -112,8 +112,12 @@ fn log_due(logged: &AtomicU64, period: u64) -> bool {
     logged.fetch_max(period, Relaxed) < period
 }
 
+/// The largest message a device takes, in bytes.
+const DEVICE_TAKES: usize = 256 * 1024;
+
 /// `message` encoded, or `None` for one the wire may not carry, such as a state with a timer
-/// ending over a day from its own time.
+/// ending over two days ([`protocol::TIMER_WIRE_MAX_S`]) from its own time. One too large for
+/// a device is encoded all the same, and logged as an error.
 pub fn try_encode(message: &ToDevice<'_>) -> Option<Vec<u8>> {
     let mut size = 4 * 1024;
     loop {
@@ -121,9 +125,12 @@ pub fn try_encode(message: &ToDevice<'_>) -> Option<Vec<u8>> {
         match protocol::encode_into(message, &mut buf) {
             Ok(n) => {
                 buf.truncate(n);
+                if n > DEVICE_TAKES {
+                    log::error!("server: a message of {n} bytes is more than a device takes");
+                }
                 return Some(buf);
             }
-            Err(protocol::EncodeError::TooSmall) if size < 1 << 20 => size *= 4,
+            Err(protocol::EncodeError::TooSmall) => size = size.saturating_mul(4),
             Err(_) => return None,
         }
     }
@@ -327,7 +334,7 @@ where
             .map(|o| Session::new(o, &hello.device));
         let mut running = Running::new(&self.actions, &hello.device);
         // Answers wait here until what they promise has gone out.
-        let mut owed: Vec<Acted> = Vec::new();
+        let mut owed: Vec<(Acted, bool)> = Vec::new();
         // The state to send cannot be encoded now; the answers wait for it.
         let mut unsendable = false;
         loop {
@@ -357,10 +364,15 @@ where
                     pending = Some(bytes);
                 }
             }
-            if !owed.is_empty() && !unsendable {
+            // While the state is held, the `Done` of a write waits with it: that is the answer
+            // that promises the state. Every other answer goes out.
+            let held = |(a, write): &(Acted, bool)| unsendable && *write && a.result.is_done();
+            if owed.iter().any(|o| !held(o)) {
                 // `Done` comes after the bulk messages and the state it promises.
                 let mut frames: Vec<Vec<u8>> = running.queued();
-                frames.extend(owed.drain(..).map(|a| encode(&ToDevice::Acted(a))));
+                let (waiting, going): (Vec<_>, Vec<_>) = owed.drain(..).partition(held);
+                owed = waiting;
+                frames.extend(going.into_iter().map(|(a, _)| encode(&ToDevice::Acted(a))));
                 for frame in frames {
                     if !send(
                         &mut ws,
@@ -396,7 +408,7 @@ where
                                     }
                                 }
                                 Ok(Read::Message(FromDevice::Act(act))) => {
-                                    owed.extend(running.start(act));
+                                    owed.extend(running.start(act).map(|a| (a, false)));
                                 }
                                 _ => log::debug!("server: {} sent a binary frame", hello.device),
                             }
@@ -428,7 +440,7 @@ where
                         return;
                     }
                 }
-                acted = running.next(), if !running.is_idle() => owed.push(acted),
+                (acted, kind) = running.next(), if !running.is_idle() => owed.push((acted, !kind.is_read())),
                 changed = state.changed(), if state_open => {
                     if changed.is_ok() {
                         pending = state.borrow_and_update().clone();
@@ -574,7 +586,7 @@ mod tests {
         assert!(stamped(&bytes, at(1_999_999_000_000)).is_some());
         assert!(
             stamped(&bytes, at(1_000_000_000_000)).is_none(),
-            "a day before its end, it cannot be encoded"
+            "over two days before its end, it cannot be encoded"
         );
     }
 

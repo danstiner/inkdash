@@ -9,7 +9,7 @@ use std::time::Duration;
 use addon::actions::Actions;
 use addon::kitchen::{KEPT_S, Timers};
 use addon::server::{Encoded, Server, Timing, token_matches};
-use futures_util::{SinkExt, StreamExt};
+use futures_util::{FutureExt, SinkExt, StreamExt};
 use protocol::{
     Act, ActResult, Action, CURRENT, Context, DashState, FromDevice, Hello, LayoutId, Read, Secret,
     Slots, TimeZone, Timer, TimerState, ToDevice, UtcMillis, UtcSeconds, decode, encode,
@@ -91,7 +91,7 @@ async fn launch_with(file: &Path, at: i64, first: Encoded) -> Rig {
         context as fn() -> Context,
         TIMING,
     )
-    .actions(timers.handle(Actions::new(false)));
+    .actions(timers.handle(Actions::canned(false)));
     let (near, far) = duplex(64 * 1024);
     tokio::spawn(async move { server.handle(far).await });
     let hello = Hello {
@@ -387,7 +387,15 @@ async fn a_timer_is_dropped_twelve_hours_after_its_end_and_not_before() {
     rig.pass(1);
     let gone = rig.rebuilt(4).await;
     assert!(gone.timers.is_empty());
-    let text = std::fs::read_to_string(&path).unwrap();
+    // The file is written by a task of its own, so wait for it.
+    let mut text = String::new();
+    for _ in 0..400 {
+        text = std::fs::read_to_string(&path).unwrap();
+        if text.contains("\"timers\":[]") {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
     assert!(text.contains("\"timers\":[]"), "the file follows: {text}");
     // Its place is free for a new one.
     assert_eq!(rig.start(2, 60).await.timers()[0].place, 0);
@@ -533,7 +541,7 @@ async fn a_timer_left_out_returns_when_the_clock_allows_without_any_other_change
 
 #[tokio::test(start_paused = true)]
 async fn a_file_drops_only_the_timer_whose_end_no_clock_could_explain() {
-    for (name, bad) in [("max", i64::MAX), ("far", T0 + 2 * DAY + 1)] {
+    for (name, bad) in [("max", i64::MAX), ("year", T0 + 367 * DAY)] {
         let path = file(name);
         let timer = |id: u16, place: u8, ends: i64| {
             format!(
@@ -601,4 +609,129 @@ async fn a_failed_stamp_holds_the_state_and_the_done_until_it_can_be_sent() {
         "no answer, and no state, for a state not sent"
     );
     assert_eq!(logged("not valid at the time of sending"), 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_boot_two_days_behind_keeps_the_timer_and_shows_it_once_the_clock_is_right() {
+    // The file's timer ends a minute after T0; the boot clock is two days and a minute behind.
+    let path = file_with("slow", &(T0 + 60).to_string());
+    let (clock, mut states) = shown(path.clone(), T0 - 2 * DAY - 60);
+    states.changed().await.unwrap();
+    assert_eq!(
+        count(&states.borrow()),
+        0,
+        "left out while the clock is behind"
+    );
+    clock.store(T0, SeqCst);
+    states.changed().await.unwrap();
+    assert_eq!(count(&states.borrow()), 1, "back once the clock is right");
+    // A change made while the clock was still behind keeps it in the file.
+    let mut rig = launch(&path, -2 * DAY - 60).await;
+    assert_eq!(rig.start(2, 60).await.result, ActResult::Done);
+    let text = std::fs::read_to_string(&path).unwrap();
+    assert!(
+        text.contains(r#""key":1"#) && text.contains(r#""key":2"#),
+        "{text}"
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_action_dropped_midway_leaves_the_file_with_the_next_change() {
+    let path = file("dropped");
+    let clock = Arc::new(AtomicI64::new(T0));
+    let now = clock.clone();
+    let timers = Timers::open(Some(path.clone()), move || UtcSeconds(now.load(SeqCst)));
+    let start = |key| Action::StartTimer {
+        key,
+        step: 0,
+        seconds: 60,
+    };
+    // Dropped as soon as it first waits, before the write is done.
+    assert!(timers.act(start(1)).now_or_never().is_none());
+    timers.act(start(2)).await;
+    let text = std::fs::read_to_string(&path).unwrap();
+    assert!(
+        text.contains(r#""key":2"#),
+        "the second change is the file's end: {text}"
+    );
+    assert!(!path.with_extension("json.tmp").exists());
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_action_that_changed_nothing_is_done_even_with_no_state() {
+    let mut rig = launch_with(&file("nochange"), 0, None).await;
+    assert_eq!(rig.start(1, 60).await.result, ActResult::Unconfirmed);
+    let id = 0;
+    assert_eq!(
+        rig.act(Action::Dismiss { id: id + 100 }).await.result,
+        ActResult::Done,
+        "nothing to dismiss, nothing changed"
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_base_that_is_not_a_state_answers_unconfirmed_at_once() {
+    let mut rig = launch_with(&file("junk"), 0, Some(vec![0xff, 0x00].into())).await;
+    let began = tokio::time::Instant::now();
+    assert_eq!(rig.start(1, 60).await.result, ActResult::Unconfirmed);
+    assert!(began.elapsed() < Duration::from_secs(1));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_new_base_is_forwarded_even_when_only_its_time_differs() {
+    let timers = Timers::open(None, || UtcSeconds(T0));
+    let at = |ms| {
+        let state = DashState {
+            context: Context {
+                now: UtcMillis(ms),
+                ..context()
+            },
+            layout: LayoutId(2),
+            slots: Slots::from(Vec::new()),
+            locale: None,
+            kitchen: None,
+        };
+        Some(Arc::<[u8]>::from(encode(&ToDevice::State(state))))
+    };
+    let (base_tx, shaped) = watch::channel(at(1));
+    let (out, mut states) = watch::channel(None);
+    tokio::spawn(async move { timers.show(shaped, out).await });
+    states.changed().await.unwrap();
+    base_tx.send_replace(at(2));
+    states.changed().await.unwrap();
+}
+
+#[tokio::test(start_paused = true)]
+async fn while_a_state_is_held_only_the_done_of_a_write_waits() {
+    capture();
+    let mut rig = launch(&file("holds"), 2 * DAY).await;
+    let write = encode(&FromDevice::Act(Act {
+        seq: 1,
+        action: Action::StartTimer {
+            key: 77,
+            step: 0,
+            seconds: 60,
+        },
+    }));
+    rig.ws.send(Message::Binary(write.into())).await.unwrap();
+    // A read is answered meanwhile, though the write's `Done` is held with its state.
+    let read = encode(&FromDevice::Act(Act {
+        seq: 2,
+        action: Action::Cookbook { held: None },
+    }));
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    rig.ws.send(Message::Binary(read.into())).await.unwrap();
+    let answered = tokio::time::timeout(Duration::from_secs(60), async {
+        loop {
+            let Message::Binary(bytes) = rig.ws.next().await.unwrap().unwrap() else {
+                continue;
+            };
+            if let Ok(Read::Message(ToDevice::Acted(acted))) = decode::<ToDevice>(&bytes) {
+                return acted;
+            }
+        }
+    })
+    .await
+    .expect("the read is answered");
+    assert_eq!((answered.seq, answered.result), (2, ActResult::Done));
 }

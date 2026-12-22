@@ -24,7 +24,7 @@ use protocol::{
 };
 use protocol::{Read, decode};
 use serde_json::{Value, json};
-use tokio::sync::{Mutex as AsyncMutex, watch};
+use tokio::sync::watch;
 
 use crate::actions::{Actions, Kind};
 use crate::server::{Encoded, try_encode};
@@ -35,6 +35,10 @@ pub const FILE: &str = "kitchen-timers.json";
 /// The longest [`Timers::show`] sleeps, so the wall clock is read again at least this often: a
 /// host that was suspended, or a clock that jumped forward, delays nothing for longer.
 const RECHECK_EVERY_S: i64 = 5 * 60;
+
+/// How far ahead of the boot clock a timer in the file may end: a year, past which the file is
+/// taken to be damaged.
+const IMPLAUSIBLE_S: i64 = 366 * 24 * 60 * 60;
 
 /// How long a timer that has ended is kept.
 pub const KEPT_S: i64 = 12 * 60 * 60;
@@ -48,9 +52,11 @@ struct Inner {
     /// Where the timers are written on each change; none keeps them in memory only.
     file: Option<PathBuf>,
     now: Box<dyn Fn() -> UtcSeconds + Send + Sync>,
-    /// The change count last written, so writes in flight cannot land out of order.
-    written: AsyncMutex<u64>,
-    /// Whether the shaping has a state yet, which the timers can be put in.
+    /// The latest text to write, with its change count, for the writer task.
+    to_write: watch::Sender<(u64, String)>,
+    /// The change count the writer last finished with, whether or not it could write.
+    written: watch::Sender<u64>,
+    /// Whether the last state built had the timers in, which an action can wait for.
     has_state: AtomicBool,
     /// The store's change count, so [`Timers::show`] builds again.
     stored: watch::Sender<u64>,
@@ -76,11 +82,19 @@ impl Timers {
             }
             _ => Store::default(),
         };
+        let (to_write, wanted) = watch::channel((0, String::new()));
+        let written = watch::channel(0).0;
+        if let Some(file) = file.clone() {
+            // A task of its own, so that an action dropped midway cannot cut a write short and
+            // writes always land in order.
+            tokio::spawn(write_task(file, wanted, written.clone()));
+        }
         Timers(Arc::new(Inner {
             store: Mutex::new(store),
             file,
             now: Box::new(now),
-            written: AsyncMutex::new(0),
+            to_write,
+            written,
             has_state: AtomicBool::new(false),
             stored: watch::channel(0).0,
             shown: watch::channel(0).0,
@@ -109,6 +123,8 @@ impl Timers {
     pub async fn show(&self, mut base: watch::Receiver<Encoded>, out: watch::Sender<Encoded>) {
         let mut stored = self.0.stored.subscribe();
         let mut published: Encoded = None;
+        // Whether this build comes from a change of `base`, which is always published.
+        let mut from_base = true;
         // The timers left out of the last state, so each is logged once when it goes and once
         // when it returns.
         let mut left_out: Vec<u16> = Vec::new();
@@ -116,8 +132,8 @@ impl Timers {
             // Marked first: a change after this builds again.
             let state = base.borrow_and_update().clone();
             stored.borrow_and_update();
-            self.0.has_state.store(state.is_some(), SeqCst);
-            let (timers, count, now, goes) = self.snapshot().await;
+            let forward = std::mem::replace(&mut from_base, false);
+            let (timers, count, now, goes) = self.snapshot();
             let late: Vec<Timer> = too_far(&timers, now).collect();
             for t in &late {
                 if !left_out.contains(&t.id) {
@@ -141,8 +157,9 @@ impl Timers {
                 .map(|bytes| with_timers(bytes, &timers, now));
             let put = built.as_ref().is_some_and(|(_, put)| *put);
             // The state carries the real time, so a build that differs only in it is not new.
+            self.0.has_state.store(put, SeqCst);
             let bytes = built.map(|(bytes, _)| bytes);
-            if !same_but_time(bytes.as_deref(), published.as_deref()) {
+            if forward || !same_but_time(bytes.as_deref(), published.as_deref()) {
                 published = bytes.clone();
                 out.send_replace(bytes);
             }
@@ -160,7 +177,12 @@ impl Timers {
                 Duration::from_secs(s.unsigned_abs())
             });
             tokio::select! {
-                changed = base.changed() => if changed.is_err() { return },
+                changed = base.changed() => {
+                    if changed.is_err() {
+                        return;
+                    }
+                    from_base = true;
+                }
                 _ = stored.changed() => {}
                 () = async {
                     match wait {
@@ -174,7 +196,7 @@ impl Timers {
 
     /// The timers now, after dropping those due to go, with the change count they are at, the
     /// time, and when the next running timer is due to go.
-    async fn snapshot(&self) -> (Vec<Timer>, u64, UtcSeconds, Option<UtcSeconds>) {
+    fn snapshot(&self) -> (Vec<Timer>, u64, UtcSeconds, Option<UtcSeconds>) {
         let now = (self.0.now)();
         let (timers, count, written, goes) = {
             let mut store = self.lock();
@@ -184,12 +206,12 @@ impl Timers {
             (store.timers.clone(), store.count, written, store.goes())
         };
         if let Some(json) = written {
-            self.write(json, count).await;
+            self.save(json, count);
         }
         (timers, count, now, goes)
     }
 
-    async fn act(&self, action: Action) -> ActResult {
+    pub async fn act(&self, action: Action) -> ActResult {
         let (result, count, written) = {
             let now = (self.0.now)();
             let mut store = self.lock();
@@ -206,11 +228,19 @@ impl Timers {
             self.0.stored.send_replace(store.count);
             (result, store.count, written)
         };
+        let changed = written.is_some();
         if let Some(json) = written {
-            self.write(json, count).await;
+            self.save(json, count);
+            // Saved before the answer, by a task that dropping this one does not stop.
+            if self.0.file.is_some() {
+                let _ = self.0.written.subscribe().wait_for(|w| *w >= count).await;
+            }
         }
         if result != ActResult::Done {
             return result;
+        }
+        if !changed {
+            return ActResult::Done;
         }
         if !self.0.has_state.load(SeqCst) {
             // Saved, but no device has a state to show it in yet.
@@ -223,26 +253,10 @@ impl Timers {
         }
     }
 
-    /// Writes the timers as of change `count`, off the runtime's thread, unless a later change
-    /// has been written already. A file that cannot be written is logged as an error and the
-    /// timers go on in memory.
-    async fn write(&self, json: String, count: u64) {
-        let Some(file) = self.0.file.clone() else {
-            return;
-        };
-        let mut written = self.0.written.lock().await;
-        if count <= *written {
-            return;
-        }
-        let done = tokio::task::spawn_blocking(move || write_file(&file, &json)).await;
-        match done {
-            Ok(Ok(())) => *written = count,
-            Ok(Err(e)) => {
-                log::error!(
-                    "kitchen: the timers file cannot be written ({e}); a restart loses them"
-                );
-            }
-            Err(e) => log::error!("kitchen: writing the timers file failed ({e})"),
+    /// Hands the timers as of change `count` to the writer.
+    fn save(&self, json: String, count: u64) {
+        if self.0.file.is_some() {
+            self.0.to_write.send_replace((count, json));
         }
     }
 
@@ -268,8 +282,34 @@ fn same_but_time(a: Option<&[u8]>, b: Option<&[u8]>) -> bool {
     }
 }
 
+/// Writes the latest timers handed over, one at a time and in order, until the timers are
+/// dropped. A file that cannot be written is logged as an error and the timers go on in memory;
+/// the change still counts as written, so an action does not wait for ever.
+async fn write_task(
+    file: PathBuf,
+    mut wanted: watch::Receiver<(u64, String)>,
+    written: watch::Sender<u64>,
+) {
+    while wanted.changed().await.is_ok() {
+        let (count, text) = wanted.borrow_and_update().clone();
+        let target = file.clone();
+        let done = tokio::task::spawn_blocking(move || write_file(&target, &text)).await;
+        match done {
+            Ok(Ok(())) => {}
+            Ok(Err(e)) => {
+                log::error!(
+                    "kitchen: the timers file cannot be written ({e}); a restart loses them"
+                );
+            }
+            Err(e) => log::error!("kitchen: writing the timers file failed ({e})"),
+        }
+        written.send_replace(count);
+    }
+}
+
 /// The file at `file` replaced by `text`, durably: the new file is flushed before it takes the
-/// old one's name, and the directory after.
+/// old one's name, and the directory after. A directory that cannot be flushed only warns: the
+/// file is written.
 fn write_file(file: &Path, text: &str) -> std::io::Result<()> {
     let temp = file.with_extension("json.tmp");
     let mut out = std::fs::File::create(&temp)?;
@@ -278,7 +318,11 @@ fn write_file(file: &Path, text: &str) -> std::io::Result<()> {
     drop(out);
     std::fs::rename(&temp, file)?;
     let dir = file.parent().filter(|d| !d.as_os_str().is_empty());
-    std::fs::File::open(dir.unwrap_or(Path::new(".")))?.sync_all()
+    let flushed = std::fs::File::open(dir.unwrap_or(Path::new("."))).and_then(|dir| dir.sync_all());
+    if let Err(e) = flushed {
+        log::warn!("kitchen: the timers file's directory cannot be flushed ({e})");
+    }
+    Ok(())
 }
 
 /// The running timers that end more than [`TIMER_WIRE_MAX_S`] after `now`, which a state made at
@@ -483,11 +527,11 @@ impl Store {
                 step: u8::try_from(number(t, "step")?).map_err(|_| "a step is too big")?,
                 state,
             };
-            // One that no timer could have, from a clock that was far wrong, is dropped alone.
-            if matches!(state, TimerState::Running { ends } if ends > now + i64::from(TIMER_WIRE_MAX_S))
-            {
+            // One a boot clock that is slow puts beyond the wire is kept, and left out of the
+            // state until the clock is right. One no clock could explain is dropped alone.
+            if matches!(state, TimerState::Running { ends } if ends > now + IMPLAUSIBLE_S) {
                 log::error!(
-                    "kitchen: timer {} in the file ends too far ahead, dropped",
+                    "kitchen: timer {} in the file ends over a year ahead, dropped",
                     timer.id
                 );
                 continue;
