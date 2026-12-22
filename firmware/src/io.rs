@@ -60,19 +60,26 @@ struct Shared {
     stats: Stats,
 }
 
+impl Shared {
+    fn latest_battery(&self) -> Option<Battery> {
+        *self.battery.lock().unwrap_or_else(|e| e.into_inner())
+    }
+}
+
 /// The UI thread's end of the report queue and the shared state: it takes reports and asks for
 /// readings.
 pub struct Io {
     shared: Arc<Shared>,
 }
 
-/// The link thread's end of the mailbox: a post wakes the UI loop, and so does a bare wake.
+/// A cloneable handle on the shared state, for the link and update threads: it wakes or posts to
+/// the UI loop, sets the offline and updating marks, and reads the battery.
 #[derive(Clone)]
-pub struct Waker {
+pub struct Handle {
     shared: Arc<Shared>,
 }
 
-impl Waker {
+impl Handle {
     /// Wakes the UI loop with nothing new to show: it runs, and takes what it finds.
     pub fn wake(&self) {
         self.shared.reports.wake();
@@ -86,7 +93,17 @@ impl Waker {
     }
 }
 
-impl Waker {
+impl Handle {
+    /// The latest battery reading, or `None` before the first. Within a reading, the percent is
+    /// `None` when the voltage could not be read, and the charger when it could not be read.
+    pub fn battery(&self) -> Option<Battery> {
+        self.shared.latest_battery()
+    }
+
+    pub fn plugged_in(&self) -> bool {
+        link::plugged_in(self.battery())
+    }
+
     /// Says whether the add-on is out of reach, and wakes the UI loop if that changed.
     pub fn set_offline(&self, offline: bool) {
         if self.shared.offline.swap(offline, Ordering::AcqRel) != offline {
@@ -142,9 +159,9 @@ pub fn pair() -> (Io, Worker) {
 }
 
 impl Io {
-    /// A handle for the link thread.
-    pub fn waker(&self) -> Waker {
-        Waker {
+    /// A handle for the link and update threads.
+    pub fn handle(&self) -> Handle {
+        Handle {
             shared: self.shared.clone(),
         }
     }
@@ -183,14 +200,11 @@ impl Io {
             .unwrap_or_else(|e| e.into_inner())
     }
 
-    /// The latest battery reading: none before the first, and unknown parts inside it.
+    /// The latest battery reading, or `None` before the first. Within a reading, the percent is
+    /// `None` when the voltage could not be read, and the charger when it could not be read.
     #[expect(dead_code, reason = "no screen reads the battery yet")]
     pub fn battery(&self) -> Option<Battery> {
-        *self
-            .shared
-            .battery
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
+        self.shared.latest_battery()
     }
 
     /// What the battery mark shows: none until the first reading, and while the percent is
@@ -252,6 +266,7 @@ impl Worker {
         // The battery is read now too, after a check that the charger is the part we expect.
         battery.check_charger(&mut i2c);
         let mut battery_due = Duration::ZERO;
+        let mut plug = link::PlugWatcher::default();
         // The mark last shown, which holds the level steady, and while plugged in is the level held.
         let mut level: Option<Mark> = None;
         loop {
@@ -289,6 +304,7 @@ impl Worker {
             if now >= battery_due {
                 let reading = battery.read(&mut i2c);
                 self.keep(reading);
+                self.watch_plug(&mut plug, &reading);
                 level = self.show_battery(level, &reading);
                 battery_due = now + gauge::EVERY;
             } else if sensor_turn {
@@ -301,6 +317,7 @@ impl Worker {
                 );
                 let reading = battery.check(&mut i2c, last);
                 self.keep(reading);
+                self.watch_plug(&mut plug, &reading);
                 level = self.show_battery(level, &reading);
             }
         }
@@ -313,6 +330,15 @@ impl Worker {
             .battery
             .lock()
             .unwrap_or_else(|e| e.into_inner()) = Some(reading);
+    }
+
+    /// Hands whether the device is plugged in on after a reading. A change makes the link report
+    /// again. Whether to start an offer it asks on every pass, from the latest reading.
+    fn watch_plug(&self, plug: &mut link::PlugWatcher, reading: &Battery) {
+        let changed = plug.changed(Some(*reading));
+        if changed {
+            crate::ota::facts_changed();
+        }
     }
 
     /// Hands the UI the mark of `reading`, and wakes its loop only when the mark changed: the
