@@ -47,6 +47,7 @@ fn state() -> DashState<'static> {
             widget: Widget::Clock(clock()),
         }]),
         locale: None,
+        kitchen: None,
     }
 }
 
@@ -182,7 +183,7 @@ fn an_unknown_field_is_ignored() {
         .unwrap()
         .u8(0)
         .unwrap();
-    e.array(5).unwrap(); // state
+    e.array(6).unwrap(); // state
     e.array(3).unwrap(); // context
     e.i64(1_765_272_900_000).unwrap();
     e.array(3).unwrap(); // time zone
@@ -201,6 +202,7 @@ fn an_unknown_field_is_ignored() {
     e.str("widget extra").unwrap();
     e.str("slot extra").unwrap();
     e.null().unwrap(); // locale
+    e.null().unwrap(); // kitchen
     e.str("state extra").unwrap();
     e.str("message extra").unwrap();
     let read = decode::<ToDevice>(&out).unwrap();
@@ -410,6 +412,7 @@ fn a_state_lists_its_slots_in_order() {
             },
         ]),
         locale: None,
+        kitchen: None,
     };
     let ids: Vec<_> = state.slots.iter().map(|s| s.id).collect();
     assert_eq!(ids, [overview::TOP_1, overview::MIDDLE_3]);

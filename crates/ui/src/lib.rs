@@ -12,8 +12,10 @@ pub mod fonts;
 pub mod gallery;
 pub mod icons;
 pub mod pages;
+pub mod recipe;
 pub mod slots;
 pub mod strings;
+pub mod timers;
 pub mod weather;
 pub mod weather_widget;
 

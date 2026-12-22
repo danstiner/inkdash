@@ -218,6 +218,7 @@ pub fn sample_state() -> DashState<'static> {
             },
             ..Locale::FALLBACK
         }),
+        kitchen: None,
     }
 }
 
@@ -526,6 +527,7 @@ mod tests {
             }]
             .into(),
             locale,
+            kitchen: None,
         }
     }
 
@@ -927,6 +929,7 @@ mod tests {
                 layout: LayoutId::OVERVIEW,
                 slots: slots.into(),
                 locale: None,
+                kitchen: None,
             },
             calendars: Calendars::with_rows(
                 crate::calendar_widget::Rows {
