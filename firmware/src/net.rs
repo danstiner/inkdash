@@ -52,16 +52,14 @@ pub fn quiet_idf() {
 }
 
 /// Whether the radio is wanted on, and what the Wi-Fi thread is doing about it. The
-/// empty-battery screen turns it off: the Wi-Fi thread then leaves the network and stops the
-/// radio, and all of it resumes when this is set again. The Wi-Fi thread blocks on it, so a
-/// request wakes it and nothing else does.
+/// empty-battery screen turns it off; the Wi-Fi thread then stops the radio, and resumes when
+/// this is set again.
 ///
-/// The link thread's connect waits here until the radio is wanted and Wi-Fi is joined, and
-/// counts no attempt while it waits. That holds at boot too: the first join is the Wi-Fi
-/// thread's, and it counts its own failed joins, starts and sessions (`ota::attempt_failed`), so
-/// the add-on being out of reach still restarts the clock and grows the backoff. While the radio
-/// is off the out-of-reach clock is held (`ota::not_trying`), so a connect that was under way
-/// when it went off counts nothing.
+/// The link thread's connect waits here until Wi-Fi is joined, and counts no attempt while it
+/// waits. At boot too: the first join is the Wi-Fi thread's, which counts its own failed joins,
+/// starts and sessions (`ota::attempt_failed`), so the out-of-reach clock still runs. While the
+/// radio is off the clock is held (`ota::not_trying`), so a connect under way when it went off
+/// counts nothing.
 static RADIO: Radio = Radio::new();
 
 /// Asks for the radio and the link to go off (`false`) or come back (`true`). It returns at
@@ -90,9 +88,7 @@ pub struct Net {
 
 /// Starts the radio as a station and joins, as often as it takes, or until the radio is not
 /// wanted: then it stops the radio again and returns `None`. Blocks, so not on the UI thread,
-/// and on core 0 so the radio's interrupt lands there. `running` is the radio's hold from
-/// `start_when_wanted`; it ends when this fails, returns `None` or the `Net` is dropped. `sysloop`
-/// is the system event loop, taken here the first time.
+/// and on core 0 so the radio's interrupt lands there.
 pub fn up(
     modem: Modem<'static>,
     wifi: &Wifi,
@@ -150,9 +146,8 @@ impl Net {
         self.wifi.wifi().sta_netif().get_mac()
     }
 
-    /// Joins and gets an address, retrying on the link's schedule, and says whether it did. It
-    /// gives up, and says no, once the radio is not wanted, as soon as the attempt in hand ends
-    /// or the wait between attempts is cut short. `since` starts the clock.
+    /// Joins and gets an address, retrying on the link's schedule, and says whether it did. Gives
+    /// up once the radio is not wanted. `since` starts the clock.
     fn join(&mut self, since: Instant) -> bool {
         let mut failures = 0;
         let mut failing = Streak::new(NOTE_EVERY);
@@ -303,10 +298,9 @@ pub fn start(
     Ok(())
 }
 
-/// The Wi-Fi thread: joins, tells the link thread, and rejoins after every drop. When the radio
-/// is not wanted it leaves the network and stops the radio, and starts it again when it is. A
-/// session that fails to start or ends in an error is started again after a backoff, for as long
-/// as the radio is wanted: this thread never ends.
+/// The Wi-Fi thread: joins, tells the link thread, and rejoins after every drop. Stops the
+/// radio when not wanted and starts it again when it is; backs off after a failed start or
+/// session. This thread never ends.
 fn serve(modem: Modem<'static>, wifi: &Wifi, ready: &Sender<Ready>) {
     let mut modem = Some(modem);
     // The system event loop, from the first session that takes it. Kept for good: dropping its
@@ -317,8 +311,6 @@ fn serve(modem: Modem<'static>, wifi: &Wifi, ready: &Sender<Ready>) {
     let mut failures = 0;
     let mut failing = Streak::new(NOTE_EVERY);
     loop {
-        // The link is not trying while the radio is off, so none of it counts against the
-        // add-on's being out of reach; `trying` ends this once the radio is wanted again.
         let running = RADIO.start_when_wanted(ota::not_trying);
         ota::trying();
         // SAFETY: this thread makes one session at a time, and the one before was dropped before
@@ -414,9 +406,6 @@ fn hold(settings: &Settings, handle: &Handle, updates: impl link::Updates) -> ! 
     let pending = RefCell::new(UiAction::Nothing);
     let mut failing = Streak::new(NOTE_EVERY);
     let connect = |s: &Settings| -> io::Result<_> {
-        // While the radio is off, or Wi-Fi is joining, the link waits here, so the time counts as
-        // no failure and the link's backoff does not grow; it tries at once when Wi-Fi is up. A
-        // join that fails counts through the Wi-Fi thread.
         RADIO.wait_until_joined();
         let began = Instant::now();
         match link::plain(s, &timing) {
