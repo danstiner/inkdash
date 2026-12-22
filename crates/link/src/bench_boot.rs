@@ -38,12 +38,14 @@
 //!   check-in after a run, never to the cases again. Only the restart for an offer clears it, by
 //!   writing both words, so the new build checks in plainly.
 //! - A check-in after a cold reset (a power-on, or the reset after a flash over USB) takes no
-//!   offers, see [`takes_offers`]: the device is new, and the run it was flashed for comes first.
-//!   Check-ins after a software restart, which a Wi-Fi update and a run both end in, take them.
+//!   offers, see [`takes_offers`] and [`facts`]: the device is new, and the run it was flashed
+//!   for comes first. Check-ins after a software restart, which a Wi-Fi update and a run both
+//!   end in, take them.
 
 use std::time::Duration;
 
 pub use crate::guard::Reset;
+use crate::start::Facts;
 
 /// What the run word holds while the next boot is to be a run boot.
 pub const RUN_FLAG: u32 = 0x6265_6E63;
@@ -102,6 +104,16 @@ pub fn entry_words(boot: Boot, sweeping: bool) -> (u32, u32) {
 /// device flashed over USB would take the add-on's app in its first check-in and never run.
 pub fn takes_offers(reset: Reset) -> bool {
     reset == Reset::Warm
+}
+
+/// What a check-in boot tells the update gate, given whether the running app is `pending`. The
+/// boot reads no battery, so it asks for no power: a device on a bench build has to be able to
+/// take the next build. A check-in that takes no offers holds them back as a pending app does.
+pub fn facts(reset: Reset, pending: bool) -> Facts {
+    Facts {
+        pending: pending || !takes_offers(reset),
+        plugged_in: true,
+    }
 }
 
 /// What a check-in boot has seen so far.
@@ -217,6 +229,7 @@ pub fn run(seen: Run) -> Decision {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::start::may_start;
     use Boot::{CheckIn as Plain, CheckInDone as Done, Run as Running};
     use Decision::{Restart, Wait};
     use Reset::{Cold, Warm};
@@ -320,6 +333,19 @@ mod tests {
     fn only_a_warm_check_in_takes_offers() {
         assert!(takes_offers(Warm));
         assert!(!takes_offers(Cold));
+    }
+
+    #[test]
+    fn a_check_in_starts_an_offer_when_warm_and_confirmed_with_no_battery_reading() {
+        let cases = [
+            ("warm, confirmed", Warm, false, true),
+            ("warm, pending", Warm, true, false),
+            ("cold, confirmed", Cold, false, false),
+            ("cold, pending", Cold, true, false),
+        ];
+        for (name, reset, pending, starts) in cases {
+            assert_eq!(may_start(facts(reset, pending)), starts, "{name}");
+        }
     }
 
     #[test]
