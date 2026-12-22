@@ -80,6 +80,7 @@ fn follow(fake: &Fake, entities: &[&str]) -> watch::Receiver<Answers> {
             Vec::new(),
             None,
             Some(calendars),
+            None,
         )
         .await
     });
