@@ -581,3 +581,37 @@ fn the_timers_view_and_their_wake_up_allocate_nothing() {
     assert_eq!(calls(), before);
     assert!(out.contains("12 min") && out.contains("Done") && out.contains("1 hr 32 min"));
 }
+
+#[test]
+fn switching_between_the_dashboard_and_the_picker_builds_no_tree() {
+    use render::{E1003, Surface};
+    use slint::ComponentHandle;
+    use slint::platform::WindowEvent;
+    use ui::View;
+
+    ui::fonts::install().unwrap();
+    let (_surface, app) = Surface::new(E1003, ui::app);
+    // An event makes Slint build what a view holds under its `if`s, so it is the way to tell a
+    // kept tree from a rebuilt one. Its own cost is the same with or without a switch.
+    let moved = |app: &ui::App| {
+        app.window().dispatch_event(WindowEvent::PointerMoved {
+            position: slint::LogicalPosition::new(-1.0, -1.0),
+        });
+    };
+    let round = |app: &ui::App| {
+        for view in [View::Picker, View::Dashboard] {
+            app.set_view(view);
+            moved(app);
+        }
+    };
+    round(&app);
+    let before = calls();
+    for view in [View::Picker, View::Dashboard, View::Picker, View::Dashboard] {
+        app.set_view(view);
+    }
+    assert_eq!(calls(), before, "a switch allocates");
+    // Slint spends a few allocations on the event after a switch; a rebuilt tree costs hundreds.
+    let before = calls();
+    round(&app);
+    assert!(calls() - before <= 16, "a switch builds a tree");
+}

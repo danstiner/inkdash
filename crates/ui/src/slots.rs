@@ -50,7 +50,9 @@ impl Layout {
             if kind == WidgetKind::None {
                 continue;
             }
-            if can_draw(slot, kind) {
+            // One Cook button: the first slot that can draw it has it, the rest stay empty.
+            let second_cook = kind == WidgetKind::Cook && layout.has_cook();
+            if can_draw(slot, kind) && !second_cook {
                 layout.widgets[slot] = kind;
             } else {
                 layout.refused[slot] = Some(kind);
@@ -239,7 +241,7 @@ mod tests {
     }
 
     #[test]
-    fn the_cook_button_is_drawn_in_a_bottom_slot_and_nowhere_else() {
+    fn one_cook_button_is_drawn_in_the_first_bottom_slot_that_holds_it() {
         use protocol::overview::{BOTTOM_1, BOTTOM_3};
         let layout = Layout::of(Some(&with(&[
             (BOTTOM_1, Widget::Cook),
@@ -250,8 +252,9 @@ mod tests {
         let drawn: Vec<_> = (0..SLOTS)
             .filter(|&s| layout.widgets[s] == WidgetKind::Cook)
             .collect();
-        assert_eq!(drawn, [5, 8]);
+        assert_eq!(drawn, [5]);
         assert!(layout.has_cook());
+        assert_eq!(layout.refused[8], Some(WidgetKind::Cook));
         assert_eq!(layout.refused[2], Some(WidgetKind::Cook));
         assert_eq!(layout.refused[1], Some(WidgetKind::Cook));
         assert!(!Layout::of(Some(&with(&[(BOTTOM_3, Widget::Unknown)]))).has_cook());
