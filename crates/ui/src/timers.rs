@@ -191,6 +191,17 @@ fn next_edge(ends: UtcSeconds, now: UtcSeconds) -> UtcSeconds {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_countdown_says_minutes_then_hours_and_minutes_then_hours() {
+        let say = |m| countdown(m, None).to_string();
+        assert_eq!(say(1), "1 min");
+        assert_eq!(say(90), "90 min");
+        assert_eq!(say(91), "1 hr 31 min");
+        assert_eq!(say(599), "9 hr 59 min");
+        assert_eq!(say(600), "10 hr");
+        assert_eq!(say(1440), "24 hr");
+    }
     use protocol::cooking::List;
 
     const NOW: UtcSeconds = UtcSeconds(1_000_000);
