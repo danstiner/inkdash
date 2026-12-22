@@ -16,23 +16,23 @@ pub struct Facts {
     /// included, on purpose: a pack update restarts the device, which must not get in the way
     /// of confirming the app, and an app update would erase the slot a rollback needs.
     pub pending: bool,
-    /// The latest battery reading has a charger that says input power is good; see
-    /// [`plugged_in`]. An unknown charger is not plugged in.
+    /// The latest battery reading says the device is plugged in: input power is good or the
+    /// charger is charging; see [`plugged_in`]. An unknown charger is not plugged in.
     pub plugged_in: bool,
 }
 
 /// Whether the device may start pulling the offer it holds. A pending app holds back both
 /// kinds of image: an app, and a language pack whose update restarts the device. So does a device
 /// that is not plugged in: an update restarts it and writes flash for a while, so it starts only
-/// when the latest reading has a charger that says input power is good. A charger that has not
-/// been read, or cannot be, waits too. Once a pull has started it runs to the end, even if
-/// unplugged.
+/// when the latest reading says it is plugged in. A charger that has not been read, or cannot
+/// be, waits too. Once a pull has started it runs to the end, even if unplugged.
 pub fn may_start(facts: Facts) -> bool {
     !facts.pending && facts.plugged_in
 }
 
 /// Watches whether the device is plugged in and says when that changes, which is when the device
-/// asks [`may_start`] again and reports again.
+/// reports again. The link needs no telling to ask [`may_start`] again: it asks on every pass
+/// over the offer it holds, with the latest reading.
 ///
 /// Plugged in is the battery's own rule (`Battery::plugged_in`), the one the battery mark uses:
 /// input power is good or the charger is charging, whatever the charge state. Before the first

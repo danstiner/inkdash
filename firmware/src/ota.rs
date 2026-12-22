@@ -431,7 +431,7 @@ impl link::Updates for Updates {
         // A slot that cannot be read counts as pending: nothing is written without knowing
         // what a rollback would return to.
         let pending = running().map_or(true, |r| r.state() == Reported::Pending);
-        // An update starts only while a charger says input power is good.
+        // An update starts only while the device is plugged in.
         let plugged_in = self.handle.plugged_in();
         Facts {
             pending,

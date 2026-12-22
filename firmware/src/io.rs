@@ -331,8 +331,8 @@ impl Worker {
             .unwrap_or_else(|e| e.into_inner()) = Some(reading);
     }
 
-    /// Hands whether the device is plugged in on after a reading. A change makes the link ask
-    /// again whether to start an offer, and report.
+    /// Hands whether the device is plugged in on after a reading. A change makes the link report
+    /// again. Whether to start an offer it asks on every pass, from the latest reading.
     fn watch_plug(&self, plug: &mut link::PlugWatcher, reading: &Battery) {
         let changed = plug.changed(Some(*reading));
         if changed {
