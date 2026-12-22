@@ -1,14 +1,13 @@
 //! The durations a recipe step's English text names, for its timer chips.
 
-// These three copy `protocol::cooking`'s bounds (`DURATIONS_MAX`, `DURATION_MIN_S`) and the timer's day
-// ceiling. Replace them with that module's constants once #311 lands.
+use protocol::cooking;
 
-/// The most a step offers; later ones are dropped. The wire's `DURATIONS_MAX`.
-pub const MAX: usize = 3;
-/// The shortest offered, in seconds: the countdown shows minutes. The wire's `DURATION_MIN_S`.
-pub const MIN_S: u32 = 60;
+/// The most a step offers; later ones are dropped.
+pub const MAX: usize = cooking::DURATIONS_MAX;
+/// The shortest offered, in seconds: the countdown shows minutes.
+pub const MIN_S: u32 = cooking::DURATION_MIN_S;
 /// The longest offered, in seconds: a day, the longest a timer runs.
-pub const MAX_S: u32 = 24 * 3600;
+pub const MAX_S: u32 = cooking::DURATION_MAX_S;
 
 /// The durations `text` names, in order of appearance, in seconds.
 ///
