@@ -38,6 +38,11 @@ device.page.dashboard.cold_us 1521242
 device.page.dashboard.warm_us 446460
 device.page.dashboard.turn_ms 2101
 
+# TODO: placeholder lines, the cooking page's numbers; replace them from a device bench of the picker page.
+device.page.picker.cold_us 478160
+device.page.picker.warm_us 200733
+device.page.picker.turn_ms 1469
+
 device.page.type.cold_us 1978886
 device.page.type.warm_us 545634
 device.page.type.turn_ms 1893
