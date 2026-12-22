@@ -175,12 +175,6 @@ impl Rig {
 }
 
 #[tokio::test]
-async fn the_homes_date_reaches_a_device() {
-    let rig = start("America/New_York").await;
-    assert_eq!(rig.next(REAL_WAIT).await.as_deref(), Some("8 December"));
-}
-
-#[tokio::test]
 async fn midnight_sends_the_next_day_once() {
     let rig = start("America/New_York").await;
     assert_eq!(rig.next(REAL_WAIT).await.as_deref(), Some("8 December"));
