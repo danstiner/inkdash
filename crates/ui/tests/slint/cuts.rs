@@ -5,23 +5,17 @@ use ui::View;
 use crate::{eq, show};
 
 /// View::Cuts: one cut at (110.5, 220.25) of 100.5 x 50.5, inside an offset parent, and with
-/// `probe-second-cut` a second of 64 x 32 at (300, 400).
-pub fn a_cut_reports_its_box_in_screen_pixels() -> Result<(), String> {
+/// `probe-second-cut` a second of 64 x 32 at (300, 400). Left and top round down, right and
+/// bottom up; the list is sorted by top, and a cut under a false `if` is not in it.
+pub fn a_cut_reports_its_box_in_screen_pixels_and_only_while_shown() -> Result<(), String> {
     let (_surface, app) = show(View::Cuts);
+    eq(ui::cuts(&app), vec![Rect::new(110, 220, 101, 51)])?;
     app.set_probe_second_cut(true);
-    // Left and top round down, right and bottom up; sorted by top.
     eq(
         ui::cuts(&app),
         vec![Rect::new(110, 220, 101, 51), Rect::new(300, 400, 64, 32)],
     )?;
     // Asking again answers again.
-    eq(ui::cuts(&app).len(), 2)
-}
-
-pub fn a_cut_under_a_false_if_is_not_listed() -> Result<(), String> {
-    let (_surface, app) = show(View::Cuts);
-    eq(ui::cuts(&app), vec![Rect::new(110, 220, 101, 51)])?;
-    app.set_probe_second_cut(true);
     eq(ui::cuts(&app).len(), 2)?;
     app.set_probe_second_cut(false);
     eq(ui::cuts(&app), vec![Rect::new(110, 220, 101, 51)])?;

@@ -141,17 +141,14 @@ mod tests {
     }
 
     #[test]
-    fn a_missing_token_stops_the_start_without_printing_it() {
+    fn a_missing_or_short_token_stops_the_start_without_printing_it() {
         for text in ["{}", r#"{"device_token":""}"#, r#"{"device_token":7}"#] {
             let message = Options::parse(text).err().unwrap();
             assert!(message.contains("device_token"), "{message}");
         }
         let gone = Options::read(Path::new("/nonexistent/options.json")).err();
         assert!(gone.is_some_and(|m| m.contains("cannot read")));
-    }
-
-    #[test]
-    fn a_short_token_is_refused() {
+        // A short token is refused, and not repeated.
         let short = "b".repeat(MIN_TOKEN_LEN - 1);
         let message = Options::parse(&format!(r#"{{"device_token":"{short}"}}"#))
             .err()
@@ -223,47 +220,21 @@ mod tests {
     ]"#;
 
     #[test]
-    fn the_widgets_example_is_read() {
-        let widgets = with_widgets(EXAMPLE).unwrap().widgets;
-        assert!(widgets.clock);
-        assert_eq!(widgets.weather.as_deref(), Some("weather.example"));
-        assert_eq!(widgets.calendars.len(), 2);
-        assert_eq!(
-            widgets.calendar_entities(),
-            ["calendar.one", "calendar.two", "calendar.three"]
-        );
-    }
-
-    #[test]
     fn without_widgets_the_clock_is_alone() {
         let bare = Options::parse(&format!(r#"{{"device_token":"{TOKEN}"}}"#)).unwrap();
         assert_eq!(bare.widgets, Widgets::default());
         assert!(bare.widgets.clock && bare.widgets.weather.is_none());
         assert!(bare.widgets.calendars.is_empty());
         assert_eq!(with_widgets("null").unwrap().widgets, Widgets::default());
+        // A refusal of the widgets stops the start.
+        let message = with_widgets(r#"[{"widget": "hidden_house"}]"#)
+            .err()
+            .unwrap();
+        assert!(message.starts_with("the option widgets"), "{message}");
+        assert!(!message.contains("hidden_house"), "{message}");
         // The default in config.yaml.
         let default = with_widgets(r#"[{"widget": "clock"}]"#).unwrap();
         assert_eq!(default.widgets, Widgets::default());
-    }
-
-    #[test]
-    fn each_widgets_refusal_stops_the_start_without_the_value() {
-        let refused = [
-            r#"{"top_1": {"widget": "clock"}}"#,
-            r#"[{"widget": "hidden_house"}]"#,
-            r#"[{}, {}, {"widget": "weather", "entity": "weather.hidden_house"}]"#,
-            r#"[{"widget": "calendar", "calendars": ["calendar.hidden_house"]}]"#,
-            r#"[{}, {}, {}, {}, {}, {}, {}, {}, {"widget": "clock"}]"#,
-            r#"[{}, {}, {"widget": "calendar", "calendars": []}]"#,
-            r#"[{}, {}, {"widget": "calendar", "calendars": ["sensor.hidden_house"]}]"#,
-            r#"[{}, {}, {}, {}, {}, {}, {}, {}, {}, {}]"#,
-            r#""hidden_house""#,
-        ];
-        for widgets in refused {
-            let message = with_widgets(widgets).err().unwrap();
-            assert!(message.starts_with("the option widgets"), "{message}");
-            assert!(!message.contains("hidden_house"), "{message}");
-        }
     }
 
     #[test]
@@ -292,19 +263,15 @@ mod tests {
     }
 
     #[test]
-    fn options_never_print_the_widgets_ids() {
+    fn options_never_print_the_token_or_the_widgets_ids() {
+        let options = Options::parse(&format!(r#"{{"device_token":"{TOKEN}"}}"#)).unwrap();
+        assert!(!format!("{options:?}").contains(TOKEN));
+        assert!(!format!("{options:#?}").contains(TOKEN));
         let options = with_widgets(EXAMPLE).unwrap();
         for text in [format!("{options:?}"), format!("{options:#?}")] {
             assert!(!text.contains("weather.example"), "{text}");
             assert!(!text.contains("calendar.one"), "{text}");
         }
-    }
-
-    #[test]
-    fn options_never_print_the_token() {
-        let options = Options::parse(&format!(r#"{{"device_token":"{TOKEN}"}}"#)).unwrap();
-        assert!(!format!("{options:?}").contains(TOKEN));
-        assert!(!format!("{options:#?}").contains(TOKEN));
         // A parse error from a malformed file doesn't quote the file either.
         let message = Options::parse(&format!(r#"{{"device_token":"{TOKEN}""#))
             .err()

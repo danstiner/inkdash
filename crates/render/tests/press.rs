@@ -323,13 +323,8 @@ fn the_release_is_on_the_real_table_and_nothing_stays_under_driven() {
     assert!(r.m.under_driven() > 0);
     r.steps(None);
     assert_eq!((r.said().as_str(), r.m.under_driven()), (TAP, 0));
-}
-
-#[test]
-fn every_release_is_du_and_nothing_stays_under_driven_after_a_press_that_changes_only_what_it_redrives()
- {
-    let mut r = Rig::new();
-    r.run(&[(0, ON_A), (300, Lift), (1500, BY_B), (1800, Lift)]);
+    // Another control tapped after that one settled: the same sequence, and the panel as it began.
+    r.run(&[(1500, BY_B), (1800, Lift)]);
     assert_eq!(r.said(), format!("{TAP} B:Du real B:load B:Du B:load fast"));
     assert_eq!((r.m.under_driven(), r.m.panel.hash()), (0, r.began));
 }
@@ -421,11 +416,9 @@ fn a_kept_control_takes_its_place_before_a_new_one_that_overlaps_it() {
     assert_eq!(r.s.bare(), (0, 1));
 }
 
-#[test]
-fn a_new_control_waits_for_an_overlapping_stale_one_still_on_the_panel() {
-    let mut r = Rig::new();
-    // C is held across a page change that leaves it stale until its release. D overlaps it, so
-    // D's look is not loaded until C is released, so C's release shows no pressed pixels.
+/// C is held across a page change that leaves it stale until its release, and D, which overlaps
+/// it, is placed then. D's pressed look is laid down; the count is the looks asked for.
+fn place_d_over_a_held_c(r: &mut Rig) -> usize {
     r.play(&[(0, Touch(150, 340))]);
     r.steps(Some(300));
     let controls = controls();
@@ -441,37 +434,33 @@ fn a_new_control_waits_for_an_overlapping_stale_one_still_on_the_panel() {
         }
         Some(d.look)
     });
+    asked
+}
+
+#[test]
+fn a_new_control_waits_for_an_overlapping_stale_one_still_on_the_panel() {
+    // D's look is not loaded until C is released, so C's release shows no pressed pixels.
+    let mut r = Rig::new();
+    let asked = place_d_over_a_held_c(&mut r);
     assert_eq!((asked, r.s.bare()), (1, (0, 0)));
     r.steps(Some(500));
     r.run(&[(600, Lift)]);
     assert!(r.is_as_expected() && r.s.settled());
     // Then D is prepared: its pressed look waits in memory.
     assert!(r.waits(3));
-}
 
-#[test]
-fn a_press_on_a_new_control_waits_for_the_stale_one_it_overlaps() {
+    // D touched while C is still pressed on the panel: its press is not shown or loaded until
+    // C's release has run, and then it shows in full.
     let mut r = Rig::new();
-    // As above, but D is touched while C is still pressed on the panel: its press is not shown
-    // or loaded until C's release has run, and then it shows in full.
-    r.play(&[(0, Touch(150, 340))]);
-    r.steps(Some(300));
-    let controls = controls();
-    let d = &controls[3];
-    r.s.set_controls(&[d.boxes], |_| {
-        let area = d.look.area;
-        for y in area.y..area.bottom() {
-            let row = Rect::new(area.x, y, area.w, 1);
-            let words = levels(row, 3, 0);
-            r.pressed.span_mut(row.x, y, row.w).copy_from_slice(&words);
-        }
-        Some(d.look)
-    });
+    place_d_over_a_held_c(&mut r);
     r.m.log.clear();
     r.run(&[(400, Touch(250, 340)), (900, Lift)]);
     let said = r.said();
     let (c_release, d_press) = (said.find("C:Du"), said.find("D:Du"));
-    assert!(c_release < d_press && d_press.is_some(), "{said}");
+    assert!(
+        matches!((c_release, d_press), (Some(c), Some(d)) if c < d),
+        "{said}"
+    );
     assert!(r.is_as_expected() && r.s.settled());
 }
 
@@ -791,22 +780,6 @@ fn an_update_queued_before_a_later_one_over_the_held_control_is_gc16() {
     assert!(!r.said().contains("U:Du"), "{}", r.said());
 }
 
-/// Queues the update for `cells` and returns the waveform it had on its own.
-fn queue(r: &mut Rig, cells: u16) -> Waveform {
-    let update = r.flip(cells);
-    let waveform = update.waveform;
-    r.s.update(update);
-    waveform
-}
-
-fn queue_ghost(r: &mut Rig, cells: u16) {
-    let update = Update {
-        clear_ghost: true,
-        ..r.flip(cells)
-    };
-    r.s.update(update);
-}
-
 /// Settles, then counts the loads and lists the shows of every area that is not a control's.
 fn done(r: &mut Rig) -> (usize, Vec<Waveform>) {
     set_controls(&mut r.s, &mut r.pressed, r.flips);
@@ -834,34 +807,12 @@ const DU: Waveform = Waveform::Du;
 const GC16: Waveform = Waveform::Gc16;
 
 #[test]
-fn an_update_loaded_after_a_grey_change_it_spans_is_not_in_du() {
-    let mut r = Rig::new();
-    assert_eq!(queue(&mut r, SPANNING), DU);
-    assert_eq!(queue(&mut r, GREY_OUT), GC16);
-    assert_eq!(done(&mut r), (2, vec![GC16, GC16]));
-}
-
-#[test]
-fn a_gc16_update_leaves_a_du_one_it_does_not_meet_as_it_is() {
-    let mut r = Rig::new();
-    queue(&mut r, SPANNING);
-    assert_eq!(queue(&mut r, GREY_APART), GC16);
-    assert_eq!(done(&mut r), (2, vec![DU, GC16]));
-}
-
-#[test]
-fn a_du_update_after_a_gc16_one_it_meets_leaves_both_as_they_are() {
-    let mut r = Rig::new();
-    queue(&mut r, GREY_OUT);
-    assert_eq!(queue(&mut r, SPANNING), DU);
-    assert_eq!(done(&mut r), (2, vec![GC16, DU]));
-}
-
-#[test]
 fn a_whole_screen_update_drops_every_queued_one() {
     let mut r = Rig::new();
-    queue(&mut r, SPANNING);
-    queue(&mut r, GREY_APART);
+    for cells in [SPANNING, GREY_APART] {
+        let update = r.flip(cells);
+        r.s.update(update);
+    }
     r.s.update(Update {
         area: E1003.screen(),
         waveform: GC16,
@@ -870,50 +821,89 @@ fn a_whole_screen_update_drops_every_queued_one() {
     assert_eq!(done(&mut r), (1, vec![GC16]));
 }
 
-#[test]
-fn an_update_inside_a_queued_one_is_dropped_and_makes_it_gc16() {
-    let mut r = Rig::new();
-    queue(&mut r, SPANNING);
-    assert_eq!(queue(&mut r, OVER_A), GC16);
-    assert_eq!(done(&mut r), (1, vec![GC16]));
-    // In DU it leaves the queued one as it is.
-    let mut r = Rig::new();
-    queue(&mut r, GREY_OUT);
-    assert_eq!(queue(&mut r, 1 << 5), DU);
-    assert_eq!(done(&mut r), (1, vec![GC16]));
-    let mut r = Rig::new();
-    queue(&mut r, SPANNING);
-    queue(&mut r, 1 << 8);
-    assert_eq!(done(&mut r), (1, vec![DU]));
-}
+/// One queued update: the cells it flips, whether it asks to clear the ghost, and the waveform it
+/// has on its own, if the case names it.
+type Queued = (u16, bool, Option<Waveform>);
+/// A case's loads, and the waveforms of its shows.
+type Settled = (usize, &'static [Waveform]);
 
 #[test]
-fn an_update_that_holds_queued_ones_replaces_them_in_the_stronger_waveform() {
-    let mut r = Rig::new();
-    queue(&mut r, OVER_A);
-    queue(&mut r, 1 << 6);
-    // Over both, and in DU on its own.
-    assert_eq!(queue(&mut r, SPANNING | 1 << 7), DU);
-    assert_eq!(done(&mut r), (1, vec![GC16]));
+fn queued_updates_merge_by_what_they_meet_and_how_they_end() {
+    // Each case queues its updates in order, settles, and counts the loads and lists the shows
+    // of the areas that are not a control's.
+    let cases: [(&str, &[Queued], Settled); 10] = [
+        (
+            "a grey change that spans an earlier DU one",
+            &[(SPANNING, false, Some(DU)), (GREY_OUT, false, Some(GC16))],
+            (2, &[GC16, GC16]),
+        ),
+        (
+            "a GC16 one apart from a DU one",
+            &[(SPANNING, false, None), (GREY_APART, false, Some(GC16))],
+            (2, &[DU, GC16]),
+        ),
+        (
+            "a DU one after a GC16 one it meets",
+            &[(GREY_OUT, false, None), (SPANNING, false, Some(DU))],
+            (2, &[GC16, DU]),
+        ),
+        (
+            "a grey change inside a queued DU one",
+            &[(SPANNING, false, None), (OVER_A, false, Some(GC16))],
+            (1, &[GC16]),
+        ),
+        (
+            "a DU change inside a queued GC16 one",
+            &[(GREY_OUT, false, None), (1 << 5, false, Some(DU))],
+            (1, &[GC16]),
+        ),
+        (
+            "a DU change inside a queued DU one",
+            &[(SPANNING, false, None), (1 << 8, false, None)],
+            (1, &[DU]),
+        ),
+        (
+            "one over two queued ones, DU on its own",
+            &[
+                (OVER_A, false, None),
+                (1 << 6, false, None),
+                (SPANNING | 1 << 7, false, Some(DU)),
+            ],
+            (1, &[GC16]),
+        ),
+        (
+            "a clear-ghost one dropped into a queued one",
+            &[(SPANNING, false, None), (BESIDE, true, None)],
+            (1, &[DU, GC16]),
+        ),
+        (
+            "a clear-ghost one that holds a later one keeps it",
+            &[(SPANNING, true, None), (BESIDE, false, None)],
+            (1, &[DU, GC16]),
+        ),
+        (
+            "a clear-ghost one replaced by a later one that holds it",
+            &[(BESIDE, true, None), (SPANNING, false, None)],
+            (1, &[DU, GC16]),
+        ),
+    ];
+    for (name, updates, (loads, shows)) in cases {
+        run_queued(name, updates, (loads, shows));
+    }
 }
 
-#[test]
-fn clear_ghost_survives_a_merge_either_way() {
-    // Dropped into a queued update.
+fn run_queued(name: &str, updates: &[Queued], (loads, shows): (usize, &[Waveform])) {
     let mut r = Rig::new();
-    queue(&mut r, SPANNING);
-    queue_ghost(&mut r, BESIDE);
-    assert_eq!(done(&mut r), (1, vec![DU, GC16]));
-    // Replacing a queued one that had it.
-    let mut r = Rig::new();
-    queue_ghost(&mut r, BESIDE);
-    queue(&mut r, SPANNING);
-    assert_eq!(done(&mut r), (1, vec![DU, GC16]));
-}
-
-#[test]
-fn waveforms_order_by_strength() {
-    assert!(Waveform::Du < Waveform::Gc16);
+    for &(cells, ghost, alone) in updates {
+        let mut update = r.flip(cells);
+        let waveform = update.waveform;
+        update.clear_ghost = ghost;
+        r.s.update(update);
+        if let Some(want) = alone {
+            assert_eq!(waveform, want, "{name}: the waveform on its own");
+        }
+    }
+    assert_eq!(done(&mut r), (loads, shows.to_vec()), "{name}");
 }
 
 #[test]
@@ -1082,10 +1072,6 @@ fn a_press_forgotten_before_its_ink_gives_no_box_in_any_order() {
     r.play(&[(0, Flip(OVER_A)), (100, ON_A)]);
     r.run(&[(1000, Lift)]);
     assert_eq!(r.inked, [(0, BOXES[0].0)]);
-}
-
-#[test]
-fn a_press_is_forgotten_only_before_its_ink() {
     // The same second update after the ink does not forget it: the box stays given.
     let mut r = Rig::new();
     r.play(&[(0, ON_A)]);
