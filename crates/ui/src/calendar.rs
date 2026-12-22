@@ -148,7 +148,7 @@ pub enum Lead {
 /// is written as it is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct More<'a> {
-    pattern: &'a str,
+    pub(crate) pattern: &'a str,
     /// The day's count of events less the rows drawn for that day, at least 1. It counts the
     /// events of the day that gave up their rows and those the add-on did not send.
     pub count: usize,

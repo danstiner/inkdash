@@ -12,27 +12,40 @@ pub fn views() -> &'static [(&'static str, View)] {
         ("controls", View::Controls),
         ("type", View::Type),
         ("dashboard", View::Dashboard),
+        ("cooking", View::Cooking),
+        ("picker", View::Picker),
     ]
 }
 
 /// Shows `view` on `app`. The dashboard shows the sample home, as its golden does, so the
 /// bench and the hashes draw its widgets too. The sample is built for this call, and only for
-/// the dashboard.
+/// the dashboard; the picker's sample is kept for the thread.
 pub fn show(app: &App, view: View) {
     if view == View::Dashboard {
         show_with(app, view, &mut Sample::new(app));
     } else {
-        app.set_view(view);
+        set_view(app, view);
     }
 }
 
 /// Shows `view` on `app` like `show`, with the dashboard's sample given: one built for `app`
 /// by the caller, which measures and allocates nothing more on each turn.
 pub fn show_with(app: &App, view: View, sample: &mut Sample) {
-    app.set_view(view);
+    set_view(app, view);
     if view == View::Dashboard {
         sample.show(app, SAMPLE_MINUTE);
     }
+}
+
+/// Sets the view, and the sample words of the cooking frame and the picker.
+fn set_view(app: &App, view: View) {
+    if matches!(view, View::Cooking | View::Picker) {
+        crate::cooking_frame::show_sample(app);
+    }
+    if view == View::Picker {
+        crate::picker_page::show_sample(app);
+    }
+    app.set_view(view);
 }
 
 impl App {

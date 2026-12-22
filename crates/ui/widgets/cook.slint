@@ -1,0 +1,75 @@
+// The Cook button for a bottom slot, and the failure row it shares with the cooking pages'
+// frame. `ui::cooking_frame` sets `Cooking`; the page or the firmware answers `tapped`.
+import { Palette, Reach, Size, Space, Type } from "../design/tokens.slint";
+import { CircleButton } from "../design/controls.slint";
+import { Icon } from "../design/icons.slint";
+import { Body, BodySecondary } from "../design/type.slint";
+import { Strings } from "strings.slint";
+
+export global Cooking {
+    // The newest failure's words; empty when none shows.
+    in property <string> failure;
+    // The Cook button's switch is waiting for its data: the button shows pressed, and takes no press.
+    in property <bool> pending;
+    // The frame's time: the hours, the separator and the minutes, in ASCII digits, as the clock
+    // has them; the widest hours and minutes, which the time's block is as wide as; and the
+    // weekday and date. A device with no clock widget has no weekday and no date.
+    in property <string> hours;
+    in property <string> separator;
+    in property <string> minutes;
+    in property <string> widest-hours;
+    in property <string> widest-minutes;
+    in property <string> weekday;
+    in property <string> date;
+    callback tapped();
+}
+
+// The failure icon, then its words in Body Secondary, in the box it is given and as tall as a
+// list row. The icon's middle is on the middle of the words' capitals.
+export component FailureRow inherits Rectangle {
+    in property <string> text;
+    height: Size.row;
+    icon := Icon {
+        x: 0;
+        y: Size.nearest(Type.body-secondary.baseline - label.font-metrics.cap-height / 2 - self.height / 2);
+        name: "cloud-off";
+        size: Size.mark;
+    }
+    label := BodySecondary {
+        elide: true;
+        x: icon.width + Space.xs;
+        y: 0;
+        width: root.width - self.x;
+        text: root.text;
+    }
+}
+
+// A circle with a chef's hat and its word under it; the failure row takes the slot's last row.
+// The tap area is the circle with its word and the slot's width, so the word presses too.
+export component Cook inherits Rectangle {
+    in property <Reach> reach;
+    property <length> word-height: Type.body.box-height;
+    button := CircleButton {
+        x: (parent.width - self.width) / 2;
+        y: 0;
+        width: Size.control;
+        height: Size.control;
+        icon: "chef-hat";
+        on: Cooking.pending;
+        pending: Cooking.pending;
+        reach: { left: self.x, top: root.reach.top, right: self.x, bottom: root.word-height };
+        tapped => { Cooking.tapped(); }
+    }
+    Body {
+        x: 0;
+        y: Size.control;
+        width: parent.width;
+        text: Strings.cook;
+        horizontal-alignment: center;
+    }
+    if Cooking.failure != "": FailureRow {
+        y: parent.height - self.height;
+        width: parent.width;
+        text: Cooking.failure;
+    }
+}
