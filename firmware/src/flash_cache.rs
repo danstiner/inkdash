@@ -2,10 +2,10 @@
 //! at a time by the UI thread while the panel is idle (an erase stops both cores, so a press
 //! must never arrive in the middle of one that could have waited).
 //!
-//! [`Store::poll`] takes the link's last bulk message and starts writing it when the cache
-//! lacks its `rev`; [`Store::step`] then does one sector of the open write, from the taken
-//! message's own bytes. While a write is open the mailbox is not read, so only the latest
-//! message that arrives meanwhile waits (an earlier one is lost, and the mailbox logs it).
+//! [`Store::offer`] is handed a bulk message the page has already taken and shown, and starts
+//! writing it when the cache lacks its `rev`; [`Store::step`] then does one sector of the open
+//! write, from the offered bytes it keeps. A message offered during a write is not cached (the
+//! next tap fetches it again).
 
 use cache::{Cache, Flash, Kind, Step, Write};
 use esp_idf_svc::partition::EspPartition;
@@ -14,7 +14,6 @@ use protocol::cooking::RecipeId;
 use protocol::{Read, ToDevice, decode};
 
 use crate::flash_check;
-use crate::io::Io;
 use crate::live::Bulk;
 
 const LABEL: &str = "cache";
@@ -72,14 +71,10 @@ impl Store {
         self.write.is_some()
     }
 
-    /// Takes the link's last bulk message, if there is one and no write is open, and begins
-    /// writing it unless the cache holds its `rev`. `on_screen` is the message being shown.
-    /// A message that arrives during a write waits in the mailbox.
-    pub fn poll(&mut self, io: &Io, on_screen: Option<(Kind, u64)>) {
-        if self.write.is_some() || !io.take_bulk(&mut self.taken) {
-            return;
-        }
-        let Ok(Read::Message(message)) = decode::<ToDevice>(&self.taken.bytes) else {
+    /// Begins writing the bulk message `frame` unless a write is open or the cache holds its
+    /// `rev`. `on_screen` is the message being shown, which the write must not give up.
+    pub fn offer(&mut self, frame: &[u8], on_screen: Option<(Kind, u64)>) {
+        let Ok(Read::Message(message)) = decode::<ToDevice>(frame) else {
             return;
         };
         let (kind, key, rev) = match message {
@@ -90,6 +85,12 @@ impl Store {
         if self.cache.find(kind, key).is_some_and(|m| m.rev == rev) {
             return;
         }
+        if self.write.is_some() {
+            log::debug!("cache: {kind:?} not written: a write is open");
+            return;
+        }
+        self.taken.bytes.clear();
+        self.taken.bytes.extend_from_slice(frame);
         self.begin_with(kind, key, rev, on_screen);
     }
 
@@ -137,10 +138,6 @@ impl Store {
     }
 
     /// Copies the cookbook into `out`; its length, or `None` when there is none.
-    #[allow(
-        dead_code,
-        reason = "the cooking pages open from the cache in a later change"
-    )]
     pub fn read_cookbook(&mut self, out: &mut [u8]) -> Option<usize> {
         self.read(Kind::Cookbook, 0, out)
     }
