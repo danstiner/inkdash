@@ -439,22 +439,17 @@ impl link::Updates for Updates {
     type Target = Routed<SlotTarget<EspSpare>, Handoff>;
 
     fn facts(&mut self) -> Facts {
-        // A bench check-in after a cold reset takes no offer: holding back is what `pending` does.
-        #[cfg(feature = "bench")]
-        if crate::bench_boot::defers_offers() {
-            return Facts {
-                pending: true,
-                plugged_in: true,
-            };
-        }
         // A slot that cannot be read counts as pending: nothing is written without knowing
         // what a rollback would return to.
         let pending = running().map_or(true, |r| r.state() == Reported::Pending);
+        // Only a check-in boot of a bench build asks, and it has its own rule.
+        #[cfg(feature = "bench")]
+        return crate::bench_boot::facts(pending);
         // An update starts only while the device is plugged in.
-        let plugged_in = self.handle.plugged_in();
+        #[cfg(not(feature = "bench"))]
         Facts {
             pending,
-            plugged_in,
+            plugged_in: self.handle.plugged_in(),
         }
     }
 

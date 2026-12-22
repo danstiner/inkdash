@@ -5,7 +5,7 @@
 //! wiring. A check-in boot starts Wi-Fi and the link as the product does, so the report goes out,
 //! contact confirms a pending app, the kept log reaches the add-on and an offer is taken. A run
 //! boot never starts the radio; [`watch_run`] restarts it when the cases end or take too long. A
-//! check-in after a cold reset leaves the add-on's offers standing, see [`defers_offers`].
+//! check-in after a cold reset leaves the add-on's offers standing, see [`facts`].
 
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::time::Duration;
@@ -80,11 +80,11 @@ pub fn check_in(boot: Boot) -> anyhow::Result<()> {
     }
 }
 
-/// Whether this check-in leaves the add-on's offers standing: after a cold reset it does, so a
-/// device flashed over USB runs first. A restart by software, as after a Wi-Fi update or a run,
-/// takes them.
-pub fn defers_offers() -> bool {
-    !rules::takes_offers(rtc::reset())
+/// What this check-in tells the update gate, given whether the running app is `pending`. After a
+/// cold reset it leaves the add-on's offers standing, so a device flashed over USB runs first. A
+/// restart by software, as after a Wi-Fi update or a run, takes them, with no battery reading.
+pub fn facts(pending: bool) -> link::Facts {
+    rules::facts(rtc::reset(), pending)
 }
 
 /// Sets the words the next boot reads, logs why, and restarts. The restart is deliberate, so the
