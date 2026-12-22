@@ -424,3 +424,164 @@ fn a_recipe_with_no_uuid_for_an_id_is_refused() {
     r.id = "42".into();
     assert_eq!(Recipe::shape(&r).unwrap_err(), Refused::NotUuid);
 }
+
+#[test]
+fn meta_shows_a_yield_quantity_with_its_text_and_calls_only_servings_servings() {
+    let meta = |servings, quantity, text: Option<&str>| {
+        let mut r = recipe(vec![], vec![]);
+        r.servings = servings;
+        r.yield_quantity = quantity;
+        r.yield_text = text.map(Into::into);
+        with_recipe(&Recipe::shape(&r).unwrap(), |r| r.meta.to_string())
+    };
+    assert_eq!(meta(Some(4.0), Some(24.0), Some("cookies")), "24 cookies");
+    assert_eq!(meta(None, Some(2.5), None), "2½");
+    assert_eq!(meta(Some(6.0), None, None), "6 servings");
+}
+
+#[test]
+fn an_ingredient_with_no_food_shows_mealies_line_and_one_with_a_food_shows_its_parts() {
+    let unparsed = Ingredient {
+        quantity: Some(2.0),
+        unit: Some("cups".into()),
+        note: "2 cups flour".into(),
+        display: Some("2 cups flour".into()),
+        ..ingredient()
+    };
+    // Mealie hides a default quantity of 1 on an unparsed line.
+    let hidden = Ingredient {
+        quantity: Some(1.0),
+        note: "Salt".into(),
+        display: Some("Salt".into()),
+        ..ingredient()
+    };
+    let parsed = Ingredient {
+        quantity: Some(1.0),
+        unit: Some("tsp".into()),
+        food: Some("salt".into()),
+        display: Some("1 tsp salt".into()),
+        ..ingredient()
+    };
+    let shaped = Recipe::shape(&recipe(vec![unparsed, hidden, parsed], vec![])).unwrap();
+    with_recipe(&shaped, |r| {
+        let rows: Vec<_> = r.ingredients.iter().map(|i| (i.quantity, i.text)).collect();
+        assert_eq!(
+            rows,
+            [("", "2 cups flour"), ("", "Salt"), ("1 tsp", "salt")]
+        );
+    });
+}
+
+#[test]
+fn clips_and_cuts_keep_whole_characters_at_the_edge() {
+    let flag = "\u{1f1f8}\u{1f1ea}";
+    let mut r = recipe(vec![], vec![]);
+    // 58 + 8 bytes of flag: the cut at 61 would split it.
+    r.name = format!("{}{flag}", "a".repeat(58));
+    with_recipe(&Recipe::shape(&r).unwrap(), |r| {
+        assert_eq!(r.name, format!("{}…", "a".repeat(58)));
+    });
+    r.name = format!("{}\u{1f44d}\u{fe0f}\u{1f3fd}!!!!", "a".repeat(55));
+    with_recipe(&Recipe::shape(&r).unwrap(), |r| {
+        assert_eq!(r.name, format!("{}…", "a".repeat(55)));
+    });
+    // The last-resort cut of a step.
+    let solid = format!("{}{flag}{}", "z".repeat(296), "z".repeat(10));
+    with_recipe(
+        &Recipe::shape(&recipe(vec![], vec![step(&solid)])).unwrap(),
+        |r| {
+            let parts: Vec<&str> = r.steps.iter().map(|s| s.text).collect();
+            assert_eq!(
+                parts,
+                ["z".repeat(296), format!("{flag}{}", "z".repeat(10))]
+            );
+        },
+    );
+}
+
+#[test]
+fn a_no_break_space_is_never_cut_at() {
+    let text = format!("{}\u{a0}{}", "a".repeat(290), "b".repeat(20));
+    with_recipe(
+        &Recipe::shape(&recipe(vec![], vec![step(&text)])).unwrap(),
+        |r| {
+            let parts: Vec<_> = r.steps.iter().map(|s| s.text.len()).collect();
+            assert_eq!(parts, [300, 12]);
+        },
+    );
+}
+
+#[test]
+fn a_step_of_no_text_with_a_timer_is_still_sent() {
+    let mut timer = step("");
+    timer.duration_seconds = Some(900);
+    let nothing = step("");
+    with_recipe(
+        &Recipe::shape(&recipe(vec![], vec![timer, nothing])).unwrap(),
+        |r| {
+            let rows: Vec<_> = r
+                .steps
+                .iter()
+                .map(|s| (s.text, s.durations.as_slice().to_vec()))
+                .collect();
+            assert_eq!(rows, [("", vec![900])]);
+        },
+    );
+}
+
+#[test]
+fn a_cap_never_ends_on_a_heading_and_counts_whole_steps_and_ingredients() {
+    // 47 plain steps, then a headed step: its heading is row 48, its text the 49th.
+    let mut steps: Vec<Step> = (0..47).map(|n| step(&format!("Step {n}."))).collect();
+    let mut headed = step("Last.");
+    headed.title = Some("Finish".into());
+    steps.push(headed);
+    // A step of three parts past the cap counts once.
+    steps.push(step(&["word"; 200].join(" ")));
+    steps.push(step("Extra."));
+    let rows = (0..63)
+        .map(|n| Ingredient {
+            food: Some(format!("f{n}")),
+            ..ingredient()
+        })
+        .chain([
+            Ingredient {
+                title: Some("Sauce".into()),
+                food: Some("a".into()),
+                ..ingredient()
+            },
+            Ingredient {
+                food: Some("b".into()),
+                ..ingredient()
+            },
+        ])
+        .collect();
+    with_recipe(&Recipe::shape(&recipe(rows, steps)).unwrap(), |r| {
+        // 63 + heading = 64 rows: the heading ends the cut, so it goes, and "a" and "b" count.
+        assert_eq!(r.ingredients.len(), 63);
+        assert_eq!(r.steps.len(), 47);
+        // Ingredients left out: a, b. Steps left out: the headed one, the long one, "Extra.".
+        assert_eq!(r.more, 2 + 3);
+    });
+}
+
+#[test]
+fn a_rounded_quantity_is_marked_and_thirds_and_sixths_are_not() {
+    let show = |q: f64| {
+        let i = Ingredient {
+            quantity: Some(q),
+            food: Some("x".into()),
+            ..ingredient()
+        };
+        with_recipe(&Recipe::shape(&recipe(vec![i], vec![])).unwrap(), |r| {
+            r.ingredients.iter().next().unwrap().quantity.to_string()
+        })
+    };
+    assert_eq!(show(0.0004), "<0.01");
+    assert_eq!(show(0.3333), "⅓");
+    assert_eq!(show(1.8333), "1⅚");
+    assert_eq!(show(0.126), "~0.13");
+    assert_eq!(show(2.0004), "~2");
+    assert_eq!(show(0.125), "⅛");
+    assert_eq!(show(0.25), "¼");
+}
