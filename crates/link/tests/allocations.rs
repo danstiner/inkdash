@@ -83,6 +83,7 @@ fn state(at: i64, tomorrow: i64) -> Vec<u8> {
             }),
         }]),
         locale: None,
+        kitchen: None,
     }))
 }
 

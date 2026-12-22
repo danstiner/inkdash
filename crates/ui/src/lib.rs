@@ -1,6 +1,9 @@
+pub mod actions;
 pub mod calendar;
 pub mod calendar_widget;
 pub mod clock;
+pub mod cooking;
+pub mod cooking_frame;
 pub mod dashboard;
 pub mod days;
 pub mod empty_day;
@@ -9,8 +12,12 @@ pub mod fonts;
 pub mod gallery;
 pub mod icons;
 pub mod pages;
+pub mod picker;
+pub mod picker_page;
+pub mod recipe;
 pub mod slots;
 pub mod strings;
+pub mod timers;
 pub mod weather;
 pub mod weather_widget;
 
