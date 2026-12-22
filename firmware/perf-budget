@@ -61,3 +61,6 @@ device.looks.controls_us 694783
 device.internal_ram.lowest_free_bytes 100000
 
 device.psram.lowest_free_bytes 3885122
+# TODO(bench): fill from a device bench run of scripts/bench.sh, then replace these comments with
+# `device.loop.cache/press_ink.median_us <ceiling>` and `device.loop.cache/sector_step.median_us
+# <ceiling>`: a press that arrives while a photo-sized write is under way, and one sector's step.
