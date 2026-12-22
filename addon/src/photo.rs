@@ -6,23 +6,29 @@
 //! unknown. A picture that cannot be had or made is no photo: the answer says why.
 
 use std::io::Cursor;
-use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+use std::sync::{Arc, LazyLock};
 
 use protocol::cooking::{PHOTO_MESSAGE_MAX, Photo, RecipeId};
 use protocol::{ActResult, Action, ToDevice};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
+use tokio::sync::Semaphore;
 
 use crate::actions::{Actions, Kind};
 use crate::cooking::{fnv1a, hyphenated};
 
 /// The picture zone of a recipe page, in pixels.
 pub const ZONE: (u16, u16) = (404, 304);
+/// The most pictures decoded at once, add-on wide.
+pub const DECODES_MAX: usize = 2;
+/// The decodes that may start.
+static DECODES: LazyLock<Arc<Semaphore>> = LazyLock::new(|| Arc::new(Semaphore::new(DECODES_MAX)));
 /// The most bytes of a picture taken from Mealie.
 const FETCHED_MAX: usize = 16 * 1024 * 1024;
 /// The most pixels a picture may have before it is decoded: 4 bytes each are held while it is.
 const SOURCE_PIXELS_MAX: u64 = 16_000_000;
-/// The most the answer's head, status and headers, may take.
+/// The most the answer's head, status and headers, may take, give or take a read.
 const HEAD_MAX: usize = 16 * 1024;
 
 /// Adds the photo read to `actions`, from the Mealie at `url`.
@@ -36,6 +42,10 @@ pub fn reads(actions: Actions, url: MealieUrl) -> Actions {
             };
             let prepared = match photo(&url, id, ZONE).await {
                 Ok(prepared) => prepared,
+                Err(Refused::NotFound) => {
+                    log::debug!("photo: the recipe has no picture");
+                    return ActResult::Changed;
+                }
                 Err(e) => {
                     log::warn!("photo: no photo for a recipe: {e}");
                     return e.answer();
@@ -79,26 +89,54 @@ impl MealieUrl {
             .strip_prefix("http://")
             .ok_or_else(|| bad("must start with http://: pictures are fetched over plain HTTP"))?;
         let (authority, path) = rest.split_at(rest.find('/').unwrap_or(rest.len()));
-        if authority.contains('@')
+        if !text.is_ascii()
+            || authority.contains('@')
             || path.contains(['?', '#'])
             || text.contains(char::is_whitespace)
         {
-            return Err(bad("must be an address with no login, query or spaces"));
+            return Err(bad(
+                "must be an ASCII address with no login, query or spaces",
+            ));
         }
-        let (host, port) = match authority.rsplit_once(':') {
-            Some((host, port)) if !port.ends_with(']') => {
-                let port = port
-                    .parse()
-                    .map_err(|_| bad("has a port that is no number"))?;
-                (host, port)
+        // An IPv6 host is bracketed whole; no other host holds a colon or a bracket.
+        let (host, port) = match authority.strip_prefix('[') {
+            Some(rest) => {
+                let (inner, after) = rest
+                    .split_once(']')
+                    .ok_or_else(|| bad("has a bracket that is not closed"))?;
+                if !inner.contains(':') || inner.contains('[') {
+                    return Err(bad("has brackets round something that is no IPv6 address"));
+                }
+                match after {
+                    "" => (inner, None),
+                    port => (
+                        inner,
+                        Some(
+                            port.strip_prefix(':')
+                                .ok_or_else(|| bad("has text after its brackets"))?,
+                        ),
+                    ),
+                }
             }
-            _ => (authority, 80),
+            None => match authority.split_once(':') {
+                Some((host, port)) => (host, Some(port)),
+                None => (authority, None),
+            },
         };
-        if host.is_empty() || host == "[]" {
+        if host.is_empty() {
             return Err(bad("has no host"));
         }
+        if !authority.starts_with('[') && authority.contains(['[', ']']) {
+            return Err(bad("has a bracket outside an IPv6 address"));
+        }
+        let port = match port {
+            None => 80,
+            Some(port) => port
+                .parse()
+                .map_err(|_| bad("has a port that is no number"))?,
+        };
         Ok(MealieUrl {
-            host: host.trim_matches(['[', ']']).to_string(),
+            host: host.to_string(),
             port,
             base: path.trim_end_matches('/').to_string(),
         })
@@ -145,11 +183,14 @@ pub enum Refused {
     TooLarge {
         bytes: usize,
     },
+    /// The read ended before the picture was made.
+    Cancelled,
     Io(std::io::Error),
 }
 
 impl Refused {
-    /// What the device is told: a failed read is the home's.
+    /// What the device is told: a recipe with no picture is `Changed`, any other failure the
+    /// home's.
     fn answer(&self) -> ActResult {
         match self {
             Refused::Io(e) if e.kind() == std::io::ErrorKind::TimedOut => ActResult::TimedOut,
@@ -175,6 +216,7 @@ impl std::fmt::Display for Refused {
                 f,
                 "the prepared photo is over the device's slot of {PHOTO_MESSAGE_MAX} bytes ({bytes})"
             ),
+            Refused::Cancelled => f.write_str("the read ended first"),
             Refused::Io(e) => write!(f, "cannot reach Mealie: {e}"),
         }
     }
@@ -184,15 +226,40 @@ impl std::fmt::Display for Refused {
 async fn photo(url: &MealieUrl, id: RecipeId, zone: (u16, u16)) -> Result<Prepared, Refused> {
     let body = fetch(url, &url.path(id)).await?;
     let fetched = body.len();
-    let prepared = tokio::task::spawn_blocking(move || prepare(&body, zone))
+    let permit = DECODES
+        .clone()
+        .acquire_owned()
         .await
-        .map_err(|_| Refused::Unreadable("the picture's preparation stopped"))??;
+        .map_err(|_| Refused::Unreadable("no decode may start"))?;
+    // A blocking task cannot be aborted: dropping this future tells it to stop between steps.
+    let live = Arc::new(AtomicBool::new(true));
+    let _stop = Stop(live.clone());
+    let prepared = tokio::task::spawn_blocking(move || {
+        let _permit = permit;
+        prepare_while(&body, zone, &live)
+    })
+    .await
+    .map_err(|_| Refused::Unreadable("the picture's preparation stopped"))??;
     log::debug!(
         "photo: {fetched} bytes fetched, {} packed, {} compressed",
         prepared.packed,
         prepared.pixels.len()
     );
     Ok(prepared)
+}
+
+/// Clears the flag when dropped.
+struct Stop(Arc<AtomicBool>);
+
+impl Drop for Stop {
+    fn drop(&mut self) {
+        self.0.store(false, Relaxed);
+    }
+}
+
+/// How many decodes may start now.
+pub fn decodes_free() -> usize {
+    DECODES.available_permits()
 }
 
 /// A plain `GET`: the body of a 200 answer. Anything the answer says that this does not read
@@ -210,14 +277,17 @@ async fn fetch(url: &MealieUrl, path: &str) -> Result<Vec<u8>, Refused> {
         .write_all(request.as_bytes())
         .await
         .map_err(Refused::Io)?;
+    // The head first, then exactly the body it declares: a server may keep the connection open.
     let mut answer = Vec::new();
-    let cap = (HEAD_MAX + FETCHED_MAX + 1) as u64;
-    (&mut stream)
-        .take(cap)
-        .read_to_end(&mut answer)
-        .await
-        .map_err(Refused::Io)?;
-    let (status, headers, body) = split(&answer)?;
+    let (status, headers, at) = loop {
+        if let Some(head) = split(&answer)? {
+            break head;
+        }
+        let read = stream.read_buf(&mut answer).await.map_err(Refused::Io)?;
+        if read == 0 {
+            return Err(Refused::Unreadable("no head"));
+        }
+    };
     match status {
         200 => {}
         404 => return Err(Refused::NotFound),
@@ -235,22 +305,51 @@ async fn fetch(url: &MealieUrl, path: &str) -> Result<Vec<u8>, Refused> {
     if header("content-encoding").is_some_and(|e| !e.eq_ignore_ascii_case("identity")) {
         return Err(Refused::Unreadable("a compressed body"));
     }
-    if body.len() > FETCHED_MAX {
+    let declared = match header("content-length") {
+        None => None,
+        Some(n) => Some(
+            n.parse::<usize>()
+                .map_err(|_| Refused::Unreadable("a length that is no number"))?,
+        ),
+    };
+    if declared.is_some_and(|n| n > FETCHED_MAX) {
         return Err(Refused::TooBig(format!("over {FETCHED_MAX} bytes")));
     }
-    if header("content-length").is_some_and(|n| n.parse() != Ok(body.len())) {
-        return Err(Refused::Unreadable("a body cut short"));
+    let mut body = answer.split_off(at);
+    match declared {
+        Some(n) => {
+            while body.len() < n {
+                if stream.read_buf(&mut body).await.map_err(Refused::Io)? == 0 {
+                    return Err(Refused::Unreadable("a body cut short"));
+                }
+            }
+            body.truncate(n);
+        }
+        // No length: the body ends when the server closes.
+        None => {
+            let room = (FETCHED_MAX + 1 - body.len().min(FETCHED_MAX)) as u64;
+            (&mut stream)
+                .take(room)
+                .read_to_end(&mut body)
+                .await
+                .map_err(Refused::Io)?;
+            if body.len() > FETCHED_MAX {
+                return Err(Refused::TooBig(format!("over {FETCHED_MAX} bytes")));
+            }
+        }
     }
-    Ok(body.to_vec())
+    Ok(body)
 }
 
-/// The status, the header lines and the body of an HTTP/1.1 answer.
-fn split(answer: &[u8]) -> Result<(u16, &str, &[u8]), Refused> {
-    let end = answer
-        .windows(4)
-        .position(|w| w == b"\r\n\r\n")
-        .filter(|end| *end <= HEAD_MAX)
-        .ok_or(Refused::Unreadable("no head"))?;
+/// The status, the header lines and where the body starts, once the head has arrived.
+fn split(answer: &[u8]) -> Result<Option<(u16, String, usize)>, Refused> {
+    let Some(end) = answer.windows(4).position(|w| w == b"\r\n\r\n") else {
+        return if answer.len() > HEAD_MAX {
+            Err(Refused::Unreadable("a head too long"))
+        } else {
+            Ok(None)
+        };
+    };
     let head = std::str::from_utf8(&answer[..end])
         .map_err(|_| Refused::Unreadable("a head that is not text"))?;
     let (status_line, headers) = head.split_once("\r\n").unwrap_or((head, ""));
@@ -259,7 +358,7 @@ fn split(answer: &[u8]) -> Result<(u16, &str, &[u8]), Refused> {
         .and_then(|rest| rest.split(' ').nth(1))
         .and_then(|code| code.parse().ok())
         .ok_or(Refused::Unreadable("no status"))?;
-    Ok((status, headers, &answer[end + 4..]))
+    Ok(Some((status, headers.to_string(), end + 4)))
 }
 
 /// A photo made ready: the zone's rows as 4-bit levels, compressed.
@@ -300,12 +399,27 @@ impl Prepared {
 
 /// Decodes a WebP picture, crops it to the aspect of the zone, scales it to the zone, dithers it
 /// to 16 greys and packs and compresses it.
-pub fn prepare(webp: &[u8], (width, height): (u16, u16)) -> Result<Prepared, Refused> {
+pub fn prepare(webp: &[u8], zone: (u16, u16)) -> Result<Prepared, Refused> {
+    prepare_while(webp, zone, &AtomicBool::new(true))
+}
+
+/// [`prepare`], stopping between its steps with [`Refused::Cancelled`] once `live` is false.
+pub fn prepare_while(
+    webp: &[u8],
+    (width, height): (u16, u16),
+    live: &AtomicBool,
+) -> Result<Prepared, Refused> {
+    let check = || live.load(Relaxed).then_some(()).ok_or(Refused::Cancelled);
+    check()?;
     let (grey, w, h) = decode(webp)?;
+    check()?;
     let zone = scale(&grey, w, h, usize::from(width), usize::from(height));
+    check()?;
     let packed = pack(&zone, usize::from(width));
+    check()?;
     Ok(Prepared {
-        rev: fnv1a(&packed),
+        // 0 is the device's "holds none".
+        rev: fnv1a(&packed).max(1),
         width,
         height,
         packed: packed.len(),

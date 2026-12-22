@@ -73,6 +73,15 @@ struct Fake {
 }
 
 async fn mealie(base: &str, reply: Vec<u8>) -> Fake {
+    serve(base, reply, false).await
+}
+
+/// As [`mealie`], but the connection stays open after the reply, as a keep-alive server's does.
+async fn mealie_keeping_open(reply: Vec<u8>) -> Fake {
+    serve("", reply, true).await
+}
+
+async fn serve(base: &str, reply: Vec<u8>, keep_open: bool) -> Fake {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let port = listener.local_addr().unwrap().port();
     let seen = Arc::new(Mutex::new(Vec::new()));
@@ -93,6 +102,10 @@ async fn mealie(base: &str, reply: Vec<u8>) -> Fake {
                 }
                 kept.lock().unwrap().push(String::from_utf8(head).unwrap());
                 socket.write_all(&reply).await.unwrap();
+                if keep_open {
+                    // Until the client goes.
+                    while socket.read(&mut buf).await.is_ok_and(|n| n > 0) {}
+                }
             });
         }
     });
@@ -222,9 +235,9 @@ async fn a_held_rev_that_matches_answers_done_with_no_bulk_and_another_one_sends
 }
 
 #[tokio::test]
-async fn a_404_gives_no_photo_and_answers_home() {
+async fn a_404_gives_no_photo_and_answers_changed() {
     let fake = mealie("", http("404 Not Found", "", b"{\"detail\":\"Not Found\"}")).await;
-    assert_eq!(ask(&fake.url, 0).await, (ActResult::Home, vec![]));
+    assert_eq!(ask(&fake.url, 0).await, (ActResult::Changed, vec![]));
 }
 
 #[tokio::test]
@@ -265,4 +278,60 @@ async fn a_mealie_that_is_not_there_gives_no_photo() {
         .unwrap()
     };
     assert_eq!(ask(&url, 0).await, (ActResult::Home, vec![]));
+}
+
+#[tokio::test]
+async fn a_body_is_read_to_its_length_and_not_to_the_end_of_the_connection() {
+    let fake = mealie_keeping_open(http("200 OK", "", &picture())).await;
+    let asked = tokio::time::timeout(std::time::Duration::from_secs(10), ask(&fake.url, 0)).await;
+    let (result, sent) = asked.expect("the read waited for the connection to close");
+    assert_eq!((result, sent.len()), (ActResult::Done, 1));
+}
+
+#[tokio::test]
+async fn a_body_shorter_than_its_length_gives_no_photo() {
+    let mut reply = http("200 OK", "", &picture());
+    reply.truncate(reply.len() - 10);
+    let fake = mealie("", reply).await;
+    assert_eq!(ask(&fake.url, 0).await, (ActResult::Home, vec![]));
+}
+
+#[test]
+fn no_photo_has_rev_0() {
+    assert_ne!(photo::prepare(&picture(), ZONE).unwrap().rev, 0);
+}
+
+#[test]
+fn a_cancelled_preparation_stops_before_its_first_step() {
+    let live = std::sync::atomic::AtomicBool::new(false);
+    assert!(matches!(
+        photo::prepare_while(&picture(), ZONE, &live),
+        Err(Refused::Cancelled)
+    ));
+}
+
+#[tokio::test]
+async fn a_dropped_read_gives_its_decode_back() {
+    // Large enough to be decoding for a while.
+    let big = noise(2500, 2000);
+    let fake = mealie("", http("200 OK", "", &big)).await;
+    assert_eq!(photo::decodes_free(), photo::DECODES_MAX);
+    let actions = photo::reads(Actions::new(false), fake.url.clone());
+    let mut running = Running::new(&actions, "inkdash-a1b2c3");
+    let action = Action::Photo {
+        id: SOUP_ID,
+        rev: 0,
+    };
+    assert!(running.start(Act { seq: 1, action }).is_none());
+    while photo::decodes_free() == photo::DECODES_MAX {
+        tokio::time::sleep(std::time::Duration::from_millis(1)).await;
+    }
+    drop(running);
+    for _ in 0..2000 {
+        if photo::decodes_free() == photo::DECODES_MAX {
+            return;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    }
+    panic!("the decode still holds its place");
 }

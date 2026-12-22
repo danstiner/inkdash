@@ -340,6 +340,15 @@ mod tests {
             "\"http://user:hidden_house@mealie.lan\"",
             "\"http://mealie.lan/?token=hidden_house\"",
             "\"http://mealie.lan/a b\"",
+            "\"http://fd00::5\"",
+            "\"http://fd00::5:9000\"",
+            "\"http://[fd00::5\"",
+            "\"http://fd00::5]\"",
+            "\"http://mealie.lan]\"",
+            "\"http://[mealie.lan]\"",
+            "\"http://[fd00::5]x\"",
+            "\"http://mealie.lan/caf\u{e9}\"",
+            "\"http://caf\u{e9}.lan\"",
             "5",
         ] {
             let message = with(refused).err().unwrap();

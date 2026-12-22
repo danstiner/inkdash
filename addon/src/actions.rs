@@ -76,7 +76,7 @@ impl Actions {
     }
 
     /// Handlers with fixed answers, for tests and the bench: a cookbook read sends an empty
-    /// cookbook and works, a recipe read fails, and a photo never answers.
+    /// cookbook and works, and a recipe read and a photo read fail.
     pub fn canned(tls: bool) -> Self {
         Actions::new(tls)
             .on(Kind::Cookbook, false, |_, bulk| {
@@ -98,7 +98,9 @@ impl Actions {
             .on(Kind::Recipe, false, |_, _| {
                 Box::pin(async { ActResult::Home })
             })
-            .on(Kind::Photo, false, |_, _| Box::pin(std::future::pending()))
+            .on(Kind::Photo, false, |_, _| {
+                Box::pin(async { ActResult::Home })
+            })
     }
 
     fn handler(&self, kind: Kind) -> Option<&Arc<Handler>> {

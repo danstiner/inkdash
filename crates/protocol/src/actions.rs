@@ -47,7 +47,9 @@ pub enum Action {
         id: RecipeId,
         held: Option<u32>,
     },
-    /// A recipe's photo, unless the device already holds this `rev`.
+    /// A recipe's photo, unless the device already holds this `rev`; 0 says it holds none, and
+    /// no photo's rev is 0. The answer `Changed` means the recipe has no picture, so the zone
+    /// stays empty; it is not a failure.
     Photo {
         id: RecipeId,
         rev: u32,
