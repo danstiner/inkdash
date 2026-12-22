@@ -190,7 +190,8 @@ impl Actions {
     }
 }
 
-fn wait(action: &Action) -> Duration {
+/// How long `action` may wait for its answer.
+pub fn wait(action: &Action) -> Duration {
     match action {
         Action::Cookbook { .. } | Action::Recipe { .. } | Action::Photo { .. } => READ_WAIT,
         _ => WRITE_WAIT,

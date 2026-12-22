@@ -581,3 +581,59 @@ fn the_timers_view_and_their_wake_up_allocate_nothing() {
     assert_eq!(calls(), before);
     assert!(out.contains("12 min") && out.contains("Done") && out.contains("1 hr 32 min"));
 }
+
+#[test]
+fn a_cook_tap_its_answer_a_look_and_a_turn_allocate_nothing() {
+    use protocol::cooking::{Category, Cookbook};
+    use protocol::{ActResult, Acted};
+    use std::time::{Duration, Instant};
+    use ui::cook::Cook;
+    use ui::cooking::{Held, Time};
+
+    let book = Cookbook {
+        date: Date(20_454),
+        rev: 1,
+        partial: false,
+        planned: [].as_slice().into(),
+        categories: [Category("Soups")].as_slice().into(),
+        more_categories: 0,
+        recipes: [].as_slice().into(),
+        more: 0,
+    };
+    let zone = TimeZone {
+        offset_s: 0,
+        next: None,
+    };
+    let noon = UtcSeconds(20_454 * 86_400 + 43_200);
+    let base = Instant::now();
+    let at = |s| Time {
+        steady: base + Duration::from_secs(s),
+        up: Duration::from_secs(s),
+    };
+    let mut cook = Cook::new(0);
+    let before = calls();
+    for round in 0..20u64 {
+        cook.tap(
+            if round % 2 == 0 {
+                Held::Nothing
+            } else {
+                Held::Fresh(1)
+            },
+            at(round),
+        );
+        let (act, _) = cook.outgoing(at(round).steady).unwrap();
+        cook.cookbook(1, at(round).up);
+        cook.acted(
+            Acted {
+                seq: act.seq,
+                result: ActResult::Done,
+            },
+            at(round),
+        );
+        let look = cook.look(Some(&book), &zone, noon, None).unwrap();
+        cook.turn(&look, true);
+        cook.waits(None, at(round), false).soonest();
+        cook.close();
+    }
+    assert_eq!(calls(), before);
+}
