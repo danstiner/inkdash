@@ -19,6 +19,8 @@ pub struct Widgets {
     pub weather: Option<EntityId>,
     /// The calendar widgets, in the order of their slots.
     pub calendars: Vec<CalendarWidget>,
+    /// The slot of the Cook button, which opens the cookbook.
+    pub cook: Option<SlotId>,
 }
 
 /// A calendar widget: the slot it fills and the calendars it shows.
@@ -36,6 +38,7 @@ impl Default for Widgets {
             clock: true,
             weather: None,
             calendars: Vec::new(),
+            cook: None,
         }
     }
 }
@@ -60,12 +63,21 @@ impl Widgets {
             clock: false,
             weather: None,
             calendars: Vec::new(),
+            cook: None,
         };
         for (position, (entry, slot)) in entries.iter().zip(&SLOTS).enumerate() {
             match Widget::read(position, slot, entry)? {
                 None => {}
                 Some(Widget::Clock) => widgets.clock = true,
                 Some(Widget::Weather(entity)) => widgets.weather = Some(entity),
+                Some(Widget::Cook) if widgets.cook.is_some() => {
+                    return Err(refused(&format!(
+                        "position {} ({}) names cook again: the screen has one Cook button",
+                        position + 1,
+                        slot.place
+                    )));
+                }
+                Some(Widget::Cook) => widgets.cook = Some(slot.id),
                 Some(Widget::Calendar(calendars)) => widgets.calendars.push(CalendarWidget {
                     slot: slot.id,
                     calendars,
@@ -95,12 +107,13 @@ impl std::fmt::Debug for Widgets {
             .field("weather_set", &self.weather.is_some())
             .field("calendar_widgets", &self.calendars.len())
             .field("calendars", &self.calendar_entities().len())
+            .field("cook", &self.cook.is_some())
             .finish()
     }
 }
 
 /// The widgets the option names, as `config.yaml`'s schema lists them.
-pub const WIDGET_NAMES: [&str; 3] = ["clock", "weather", "calendar"];
+pub const WIDGET_NAMES: [&str; 4] = ["clock", "weather", "calendar", "cook"];
 
 /// How many slots the screen has: the most entries the option takes.
 pub const SLOT_COUNT: usize = SLOTS.len();
@@ -162,6 +175,8 @@ enum Widget {
     Clock,
     Weather(EntityId),
     Calendar(Vec<EntityId>),
+    /// The Cook button, which takes no settings.
+    Cook,
 }
 
 impl Widget {
@@ -187,7 +202,7 @@ impl Widget {
             None | Some(Value::Null) => None,
             Some(Value::String(w)) if w.is_empty() => None,
             Some(Value::String(w)) => Some(w.as_str()),
-            Some(_) => return Err(at("must name a widget: clock, weather or calendar")),
+            Some(_) => return Err(at("must name a widget: clock, weather, calendar or cook")),
         };
         let (entity, calendars) = (setting(entry, "entity"), setting(entry, "calendars"));
         let Some(widget) = widget else {
@@ -235,12 +250,19 @@ impl Widget {
                 }
                 Ok(Some(Widget::Calendar(ids)))
             }
+            ("cook", Takes::Calendar) if slot.id.0 >= overview::BOTTOM_1.0 => {
+                if entity.is_some() || calendars.is_some() {
+                    return Err(at("the Cook button takes no settings"));
+                }
+                Ok(Some(Widget::Cook))
+            }
+            ("cook", _) => Err(at("takes a Cook button only in a bottom slot")),
             ("clock" | "weather" | "calendar", _) => Err(at(match slot.takes {
                 Takes::Clock => "takes only the clock",
                 Takes::Weather => "takes only the weather",
                 Takes::Calendar => "takes only a calendar",
             })),
-            _ => Err(at("must name a widget: clock, weather or calendar")),
+            _ => Err(at("must name a widget: clock, weather, calendar or cook")),
         }
     }
 }
@@ -387,6 +409,33 @@ mod tests {
         let mut entries = vec![json!({}); position];
         entries.push(entry);
         Value::Array(entries)
+    }
+
+    #[test]
+    fn the_cook_button_is_read_in_a_bottom_slot_only_once_and_with_no_settings() {
+        let cook = json!({"widget": "cook"});
+        assert_eq!(
+            read(at(5, cook.clone())).unwrap().cook,
+            Some(overview::BOTTOM_1)
+        );
+        assert_eq!(
+            read(at(8, cook.clone())).unwrap().cook,
+            Some(overview::BOTTOM_4)
+        );
+        // No entry names it: no button.
+        assert_eq!(read(example()).unwrap().cook, None);
+        assert_eq!(Widgets::default().cook, None);
+        for position in [0, 1, 2, 4] {
+            let message = read(at(position, cook.clone())).err().unwrap();
+            assert!(message.contains("bottom slot"), "{message}");
+        }
+        let settings = at(
+            5,
+            json!({"widget": "cook", "entity": "weather.hidden_house"}),
+        );
+        assert!(read(settings).err().unwrap().contains("no settings"));
+        let twice = json!([{}, {}, {}, {}, {}, cook, cook]);
+        assert!(read(twice).err().unwrap().contains("one Cook button"));
     }
 
     #[test]

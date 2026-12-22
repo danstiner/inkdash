@@ -599,3 +599,15 @@ fn a_step_that_does_not_fit_whole_is_left_out_whole_and_counted_once() {
         assert_eq!(r.more, 1);
     });
 }
+
+#[test]
+fn an_id_is_written_as_mealie_writes_it() {
+    let id = wire::RecipeId([
+        0x0a, 0x1b, 0x2c, 0x3d, 0x4e, 0x5f, 0x4a, 0x6b, 0x8c, 0x7d, 0x9e, 0x0f, 0x1a, 0x2b, 0x3c,
+        0x4d,
+    ]);
+    assert_eq!(
+        addon::cooking::hyphenated(id),
+        "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d"
+    );
+}

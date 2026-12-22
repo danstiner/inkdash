@@ -421,11 +421,16 @@ pub struct Bulk {
 impl Bulk {
     /// Queues `message` for the device; false when its action is over.
     pub async fn send(&self, message: &ToDevice<'_>) -> bool {
+        self.send_frame(encode(message)).await
+    }
+
+    /// Queues a `frame` that is already encoded; false when its action is over.
+    pub async fn send_frame(&self, frame: Vec<u8>) -> bool {
         if self.end.closed() {
             log::debug!("actions: a message was dropped, its action is over");
             return false;
         }
-        let sent = self.tx.send((self.end.clone(), encode(message))).await;
+        let sent = self.tx.send((self.end.clone(), frame)).await;
         // The action may have ended while this waited; the connection drops the message then.
         sent.is_ok() && !self.end.over.load(SeqCst)
     }

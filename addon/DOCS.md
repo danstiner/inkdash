@@ -38,10 +38,11 @@ The positions, drawn as the screen's three rows:
  6 calendar   7 calendar   8 calendar   9 calendar
 ```
 
-- Position 1 takes the clock, position 2 the weather and positions 3 to 9 a calendar. The top row has two slots, the middle row three and the bottom row four. Slots past the end of the list are empty, and a list of more than nine entries stops the add-on at start.
+- Position 1 takes the clock, position 2 the weather, positions 3 to 9 a calendar and positions 6 to 9 also the Cook button. The top row has two slots, the middle row three and the bottom row four. Slots past the end of the list are empty, and a list of more than nine entries stops the add-on at start.
 - `clock` takes no settings.
 - `weather` takes an `entity`: a weather entity with a twice-daily forecast, such as `weather.home`.
 - `calendar` takes `calendars`: a list of one or more calendar entities, such as `calendar.family`. Two slots may name the same calendar.
+- `cook` takes no settings and may appear once. It puts the Cook button in its slot, which opens the cookbook and recipes from Home Assistant's Mealie integration. Leave it out and the screen has no cookbook.
 
 Your list replaces the default whole, so a list without a `clock` in its first entry has no clock. Leave the option alone for the clock alone.
 
@@ -76,6 +77,10 @@ Every state waits until every calendar has answered or been refused for the days
 While Home Assistant is connected, a calendar that has not answered 30 seconds after its days were asked counts as failed, so the others still reach the screen. While Home Assistant is away, or before it has answered, the add-on sends no new state and the screen keeps the one it has.
 
 If the home's clocks change twice within the four days, the days from the second change are not sent, and the add-on logs it.
+
+### Cookbook
+
+With a `cook` widget, the add-on answers the screen's requests for the cookbook (the recipes to browse and the meal plan for today and tomorrow) and for one recipe. It reads them from the Mealie integration's loaded entry in Home Assistant, and sends them only when the screen asks. A screen that already holds the current copy is told so and sent nothing. A read that takes over 30 seconds, or finds no loaded Mealie entry, fails on the screen.
 
 ### Development
 

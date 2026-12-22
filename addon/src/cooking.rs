@@ -564,6 +564,19 @@ fn breakable(c: char) -> bool {
 }
 
 /// The 16 bytes of a UUID in its 36-character form.
+/// A recipe id as Mealie writes it: lower-case hex in groups of 8-4-4-4-12.
+pub fn hyphenated(id: RecipeId) -> String {
+    let hex: String = id.0.iter().map(|b| format!("{b:02x}")).collect();
+    format!(
+        "{}-{}-{}-{}-{}",
+        &hex[..8],
+        &hex[8..12],
+        &hex[12..16],
+        &hex[16..20],
+        &hex[20..]
+    )
+}
+
 fn uuid(text: &str) -> Option<RecipeId> {
     let hex: String = text.chars().filter(|c| *c != '-').collect();
     let dashes = [8, 13, 18, 23];
