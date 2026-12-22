@@ -16,6 +16,7 @@ mod board;
 mod calibrate;
 mod clock;
 mod device;
+mod flash_cache;
 mod flash_check;
 mod fonts;
 mod gauge;
@@ -410,6 +411,7 @@ fn serve(board: &mut board::Board, io: &io::Io, declared: u16) -> anyhow::Result
     runner.controller().settle();
     ota::first_frame();
     let mut live = pages::Live::new(&mut runner);
+    let mut cache = flash_cache::Store::open();
     // Both are made here and never grow: `inks` is trimmed to `RECENT`, and the runner gives at
     // most `KEPT_TIMINGS` presses at a drain.
     let mut inks = VecDeque::with_capacity(RECENT);
@@ -493,6 +495,15 @@ fn serve(board: &mut board::Board, io: &io::Io, declared: u16) -> anyhow::Result
         }
         if step.sent || step.event.is_some() {
             continue;
+        }
+        // A sector a step, only once nothing is in flight and no finger is down (a press is
+        // not settled until it lifts): an erase stops both cores.
+        if let Some(cache) = cache.as_mut().filter(|_| runner.settled()) {
+            cache.poll(io, None);
+            if cache.writing() {
+                cache.step();
+                continue;
+            }
         }
         let timeout = if runner.settled() {
             live.wait()

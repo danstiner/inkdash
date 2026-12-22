@@ -754,6 +754,85 @@ fn drive(runner: &mut Runner<ui::App, Device>, span: Duration) -> anyhow::Result
     Ok(sent)
 }
 
+/// Photo-sized writes to the cache, each with a press that arrives as a sector goes in.
+const CACHE_RUNS: u64 = 3;
+
+/// Writes a full photo-sized message to the flash cache, a sector a step while the runner is
+/// settled as the product loop does, and presses at `tap` as one of the first sectors goes in.
+/// Logs how long the press took to ink, and the longest sector step.
+fn cache_press(runner: &mut Runner<ui::App, Device>, tap: (u16, u16)) -> anyhow::Result<()> {
+    use cache::Kind;
+
+    let Some(mut store) = crate::flash_cache::Store::open() else {
+        log::warn!("bench [cache]: no cache opened; not measured");
+        return Ok(());
+    };
+    let body: Vec<u8> = (0..Kind::Photo.capacity())
+        .map(|i| (i % 251) as u8)
+        .collect();
+    let (mut inks, mut sectors) = (Vec::new(), Vec::new());
+    for run in 0..CACHE_RUNS {
+        store.begin(Kind::Photo, 1, run as u32 + 1, &body);
+        anyhow::ensure!(store.writing(), "the photo write did not begin");
+        drive_writing(runner, &mut store, Duration::from_millis(300), &mut sectors)?;
+        anyhow::ensure!(store.writing(), "the write ended before the press");
+        // The press arrives as a sector goes in: it is stamped before the step.
+        let at = runner.controller().now();
+        let t = Instant::now();
+        store.step();
+        sectors.push(t.elapsed().as_micros() as u64);
+        runner.report(1, Some(raw_for(tap)), at);
+        drive_writing(runner, &mut store, PRESSED, &mut sectors)?;
+        let now = runner.controller().now();
+        runner.report(0, None, now);
+        while store.writing() || !runner.settled() {
+            drive_writing(runner, &mut store, Duration::from_millis(50), &mut sectors)?;
+        }
+        let timings = runner.timings();
+        let press = timings.first().context("the press left no timing")?;
+        inks.push(press.ink.saturating_sub(press.touch).as_micros() as u64);
+        let mut back = vec![0u8; Kind::Photo.capacity()];
+        anyhow::ensure!(
+            store.read(Kind::Photo, 1, &mut back) == Some(body.len()) && back == body,
+            "the photo did not read back"
+        );
+    }
+    for (name, mut us) in [("press_ink", inks), ("sector_step", sectors)] {
+        us.sort_unstable();
+        log::info!(
+            "bench [cache/{name}]: {} us best, {} us median of {} (slowest {} us)",
+            us[0],
+            us[us.len() / 2],
+            us.len(),
+            us[us.len() - 1]
+        );
+    }
+    Ok(())
+}
+
+/// Like `drive`, with the product loop's cache rule: a sector of the open write each time the
+/// runner is settled, timed into `sectors`.
+fn drive_writing(
+    runner: &mut Runner<ui::App, Device>,
+    store: &mut crate::flash_cache::Store,
+    span: Duration,
+    sectors: &mut Vec<u64>,
+) -> anyhow::Result<()> {
+    let start = Instant::now();
+    while start.elapsed() < span {
+        let step = runner.step()?;
+        if runner.settled() && store.writing() {
+            let t = Instant::now();
+            store.step();
+            sectors.push(t.elapsed().as_micros() as u64);
+        } else if !step.sent {
+            runner.controller().wait()?;
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
+    Ok(())
+}
+
 /// The raw touch report that lands on screen pixel `(x, y)`: the inverse of `to_screen`.
 fn raw_for((x, y): (u16, u16)) -> (u16, u16) {
     let map = E1003.touch;
@@ -822,6 +901,7 @@ fn runner_phases(board: &mut Board, io: &Io, declared: u16) -> anyhow::Result<()
         "the release left no press timing"
     );
     alloc::mark("release and tap");
+    cache_press(&mut runner, at)?;
 
     // A small change: one touch-sizes target flips, and Slint redraws that target alone.
     runner.change(|app| app.show_touch_sizes());
