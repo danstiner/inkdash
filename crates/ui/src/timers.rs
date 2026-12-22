@@ -78,14 +78,7 @@ impl fmt::Display for Numbers<'_> {
 /// state's own clock allowed that, the device's may be far behind, and no number is made up
 /// for it.
 fn place<'a>(timer: &Timer, now: UtcSeconds, pack: Option<Strings<'a>>) -> Option<Place<'a>> {
-    let of = |key, given: &[u32]| {
-        let mut numbers = [0; 2];
-        numbers[..given.len()].copy_from_slice(given);
-        Numbers {
-            pattern: pattern(pack, key, given.len()),
-            numbers,
-        }
-    };
+    let of = |key, given: &[u32]| numbers(pack, key, given);
     let (phase, left_s) = if timer.finished(now) {
         (Phase::Finished, 0)
     } else {
@@ -105,15 +98,8 @@ fn place<'a>(timer: &Timer, now: UtcSeconds, pack: Option<Strings<'a>>) -> Optio
     let minutes = up(left_s, 60);
     let left = if phase == Phase::Finished {
         of(Key::PackTimerDone, &[])
-    } else if minutes <= MINUTES_ONLY_MAX {
-        of(Key::PackTimerMin, &[minutes as u32])
-    } else if minutes < HOURS_ONLY_MIN {
-        of(
-            Key::PackTimerHrMin,
-            &[(minutes / 60) as u32, (minutes % 60) as u32],
-        )
     } else {
-        of(Key::PackTimerHr, &[up(minutes, 60) as u32])
+        countdown(minutes, pack)
     };
     Some(Place {
         id: timer.id,
@@ -121,6 +107,29 @@ fn place<'a>(timer: &Timer, now: UtcSeconds, pack: Option<Strings<'a>>) -> Optio
         label: of(Key::PackTimerStep, &[u32::from(timer.step) + 1]),
         left,
     })
+}
+
+/// A countdown's words for `minutes` whole minutes: "12 min", "1 hr 31 min", or hours alone from
+/// ten. A duration chip says its time the same way.
+pub fn countdown<'a>(minutes: i64, pack: Option<Strings<'a>>) -> Numbers<'a> {
+    if minutes <= MINUTES_ONLY_MAX {
+        numbers(pack, Key::PackTimerMin, &[minutes as u32])
+    } else if minutes < HOURS_ONLY_MIN {
+        let given = [(minutes / 60) as u32, (minutes % 60) as u32];
+        numbers(pack, Key::PackTimerHrMin, &given)
+    } else {
+        numbers(pack, Key::PackTimerHr, &[up(minutes, 60) as u32])
+    }
+}
+
+/// `key`'s pattern with `given` for its `{}` places.
+fn numbers<'a>(pack: Option<Strings<'a>>, key: Key, given: &[u32]) -> Numbers<'a> {
+    let mut numbers = [0; 2];
+    numbers[..given.len()].copy_from_slice(given);
+    Numbers {
+        pattern: pattern(pack, key, given.len()),
+        numbers,
+    }
 }
 
 /// The text of `key` if it has `numbers` places for numbers, else the built-in English.
@@ -182,6 +191,17 @@ fn next_edge(ends: UtcSeconds, now: UtcSeconds) -> UtcSeconds {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_countdown_says_minutes_then_hours_and_minutes_then_hours() {
+        let say = |m| countdown(m, None).to_string();
+        assert_eq!(say(1), "1 min");
+        assert_eq!(say(90), "90 min");
+        assert_eq!(say(91), "1 hr 31 min");
+        assert_eq!(say(599), "9 hr 59 min");
+        assert_eq!(say(600), "10 hr");
+        assert_eq!(say(1440), "24 hr");
+    }
     use protocol::cooking::List;
 
     const NOW: UtcSeconds = UtcSeconds(1_000_000);

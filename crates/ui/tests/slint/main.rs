@@ -11,6 +11,7 @@ mod four_bits;
 mod glyphs;
 mod icons;
 mod looks;
+mod measure;
 mod navigation;
 mod offline;
 mod picker;
@@ -1130,6 +1131,14 @@ fn main() {
             Case::new(
                 "the_picker_s_room_is_the_page_s_tokens",
                 picker::the_picker_s_room_is_the_page_s_tokens,
+            ),
+            Case::new(
+                "texts_wrap_in_each_columns_width_and_a_heading_in_the_one_it_is_given",
+                measure::texts_wrap_in_each_columns_width_and_a_heading_in_the_one_it_is_given,
+            ),
+            Case::new(
+                "a_chip_s_text_width_grows_with_its_words",
+                measure::a_chip_s_text_width_grows_with_its_words,
             ),
         ],
     )
