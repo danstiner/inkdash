@@ -15,7 +15,7 @@ pub fn the_tokens_are_for_this_panel() -> Result<(), String> {
     )
 }
 
-pub fn the_grid_divides_the_screen_evenly() -> Result<(), String> {
+pub fn the_grid_divides_the_screen_evenly_and_is_what_the_tests_assume() -> Result<(), String> {
     let (_surface, app) = show(View::Type);
     let (g, s) = (app.global::<ui::Grid>(), app.global::<ui::Screen>());
     let n = g.get_columns() as f32;
@@ -23,12 +23,7 @@ pub fn the_grid_divides_the_screen_evenly() -> Result<(), String> {
     eq(
         2.0 * g.get_margin() + n * g.get_column() + (n - 1.0) * g.get_gutter(),
         s.get_width(),
-    )
-}
-
-pub fn the_grid_is_what_the_tests_assume() -> Result<(), String> {
-    let (_surface, app) = show(View::Type);
-    let g = app.global::<ui::Grid>();
+    )?;
     eq(
         (
             g.get_margin(),

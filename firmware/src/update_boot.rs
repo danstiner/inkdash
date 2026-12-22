@@ -52,7 +52,7 @@ pub fn run() -> anyhow::Result<()> {
     let _i2c = i2c;
     // The link thread posts to the UI's mailbox whatever the boot; nothing reads it here.
     let (io, _worker) = io::pair();
-    let waker = io.waker();
+    let handle = io.handle();
     let (up, rails_up) = sync_channel(1);
     ThreadSpawnConfiguration {
         pin_to_core: Some(Core::Core1),
@@ -83,7 +83,7 @@ pub fn run() -> anyhow::Result<()> {
     let began = Instant::now();
     let stored = settings::load()?;
     match (stored.wifi, stored.addon) {
-        (Some(wifi), Some(addon)) => net::start(modem, wifi, addon, waker, net::Mode::Update)?,
+        (Some(wifi), Some(addon)) => net::start(modem, wifi, addon, handle, net::Mode::Update)?,
         _ => {
             log::error!("update boot without the settings to reach the add-on; restarting");
             crate::net::restart()
@@ -171,7 +171,11 @@ impl link::Updates for Updates {
     fn facts(&mut self) -> Facts {
         // As in a normal boot: a slot that cannot be read counts as pending.
         let pending = ota::running().map_or(true, |r| r.state() == SlotState::Pending);
-        Facts { pending }
+        // The boot has no battery reading: the update was offered, and accepted, in a normal boot.
+        Facts {
+            pending,
+            plugged_in: true,
+        }
     }
 
     /// Nothing shows a download: the boot's one icon is already up.

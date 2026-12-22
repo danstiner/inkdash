@@ -44,7 +44,7 @@ pub fn check_in(boot: Boot) -> anyhow::Result<()> {
     let (_rails, _panel, _i2c, modem) = board::split(Peripherals::take()?)?;
     // The link thread posts to the UI's mailbox whatever the boot; nothing reads it here.
     let (io, _worker) = io::pair();
-    let waker = io.waker();
+    let handle = io.handle();
     // The report says which pack the partition holds, so the check runs here, on the main task.
     // The check arms the pack's crash guard and a first frame clears it; this boot draws none, so
     // the frame is declared here, which also lets contact confirm the app.
@@ -53,14 +53,14 @@ pub fn check_in(boot: Boot) -> anyhow::Result<()> {
     let provisioned = match settings::load() {
         Ok(stored) => {
             log::info!("settings: {}", settings::describe(&stored));
-            crate::start_net(stored, modem, waker.clone())
+            crate::start_net(stored, modem, handle.clone())
         }
         Err(e) => {
             log::error!("settings: {e:?}");
             false
         }
     };
-    ota::watch(provisioned, waker)?;
+    ota::watch(provisioned, handle)?;
     loop {
         let seen = CheckIn {
             boot,

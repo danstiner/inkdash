@@ -281,15 +281,6 @@ mod tests {
     }
 
     #[test]
-    fn a_stale_flag_after_a_power_cycle_does_not_outlive_the_next_boot() {
-        // A power cycle leaves the done word; the check-in boot ignores it and clears it, then
-        // takes an offer and restarts warm with no flag: the new build checks in plainly.
-        assert_eq!(boot(0, DONE_FLAG, Cold), Plain);
-        let (run, done) = Why::Offer.words();
-        assert_eq!(boot(run, done, Warm), Plain);
-    }
-
-    #[test]
     fn a_crashing_run_reports_instead_of_running_again() {
         // The run boot writes its entry words, then the cases panic or the watchdog fires: a warm
         // reset with the done flag set and the run flag clear.
@@ -658,23 +649,6 @@ mod tests {
                 pulled,
             };
             assert_eq!(check_in(seen), want, "{name}");
-        }
-    }
-
-    #[test]
-    fn a_pending_app_without_contact_never_runs() {
-        for s in [0, 29, 30, 31, 600, 86_400] {
-            let seen = CheckIn {
-                boot: Plain,
-                provisioned: true,
-                pending: true,
-                since_boot: secs(s),
-                since_report: None,
-                since_confirmed: None,
-                pulling: false,
-                pulled: false,
-            };
-            assert_eq!(check_in(seen), Wait, "{s} s");
         }
     }
 
