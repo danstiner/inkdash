@@ -3,6 +3,7 @@ use minicbor::encode::{self, Encoder, Write};
 use minicbor::{Decode, Encode};
 
 use crate::calendar::Calendar;
+use crate::kitchen::Kitchen;
 use crate::locale::Locale;
 use crate::time::{TimeZone, UtcMillis, UtcSeconds};
 use crate::weather::Forecast;
@@ -38,12 +39,16 @@ pub enum Widget<'a> {
     Clock(Clock<'a>),
     Weather(Forecast),
     Calendar(Calendar<'a>),
+    /// The Cook button. It has no data: the timers ride in the state's [`Kitchen`].
+    Cook,
     Unknown,
 }
 
 const KIND_CLOCK: u64 = 0;
 const KIND_WEATHER: u64 = 1;
 const KIND_CALENDAR: u64 = 2;
+// 3 is left for the todo list.
+const KIND_COOK: u64 = 4;
 /// What `Unknown` is written as. No reader knows it, so it reads back as `Unknown`.
 const KIND_UNKNOWN: u64 = u16::MAX as u64;
 
@@ -104,6 +109,10 @@ impl<'b, C> Decode<'b, C> for Widget<'b> {
             Widget::Weather(d.decode()?)
         } else if kind == i128::from(KIND_CALENDAR) {
             Widget::Calendar(d.decode()?)
+        } else if kind == i128::from(KIND_COOK) {
+            // The body is null for now; anything else is a fault, as for the known kinds.
+            d.null()?;
+            Widget::Cook
         } else {
             d.skip()?;
             Widget::Unknown
@@ -125,6 +134,7 @@ impl<C> Encode<C> for Widget<'_> {
             Widget::Clock(clock) => e.u64(KIND_CLOCK)?.encode(clock)?,
             Widget::Weather(forecast) => e.u64(KIND_WEATHER)?.encode(forecast)?,
             Widget::Calendar(calendar) => e.u64(KIND_CALENDAR)?.encode(calendar)?,
+            Widget::Cook => e.u64(KIND_COOK)?.null()?,
             Widget::Unknown => e.u64(KIND_UNKNOWN)?.null()?,
         };
         Ok(())
@@ -360,4 +370,31 @@ pub struct DashState<'a> {
     #[b(3)]
     #[cbor(skip_if = "Option::is_none")]
     pub locale: Option<Locale<'a>>,
+    /// The kitchen timers. Left out when there are none, so a state without timers is the
+    /// bytes it always was; a reader that does not know the field skips it.
+    #[b(4)]
+    #[cbor(skip_if = "no_timers")]
+    pub kitchen: Option<Kitchen<'a>>,
+}
+
+impl DashState<'_> {
+    /// What the layout of the bytes cannot check: a running timer ends no later than
+    /// [`TIMER_WIRE_MAX_S`](crate::TIMER_WIRE_MAX_S) after the state's own `now`.
+    pub(crate) fn check(&self) -> Result<(), &'static str> {
+        let Some(kitchen) = &self.kitchen else {
+            return Ok(());
+        };
+        let now = self.context.now.0.div_euclid(1000);
+        let latest = now.saturating_add(i64::from(crate::TIMER_WIRE_MAX_S));
+        for timer in kitchen.timers.iter() {
+            if matches!(timer.state, crate::TimerState::Running { ends } if ends.0 > latest) {
+                return Err("timer ends over two days from now");
+            }
+        }
+        Ok(())
+    }
+}
+
+fn no_timers(kitchen: &Option<Kitchen<'_>>) -> bool {
+    kitchen.is_none_or(|k| k.timers.is_empty())
 }
