@@ -381,7 +381,8 @@ fn ingredient(i: &mealie::Ingredient) -> (String, String) {
 }
 
 /// The steps with their headings, long ones split, and how many steps the cap left out: a
-/// split step counts once, a heading not at all. The cut never ends on a heading.
+/// split step counts once, a heading not at all. A step that does not fit whole is left out
+/// whole, and the cut never ends on a heading.
 fn steps(all: &[mealie::Step]) -> (Vec<Step>, u16) {
     let mut out: Vec<(usize, Step)> = Vec::new();
     for (source, step) in all.iter().enumerate() {
@@ -426,17 +427,23 @@ fn steps(all: &[mealie::Step]) -> (Vec<Step>, u16) {
             ));
         }
     }
-    let mut left_out: Vec<usize> = out
+    // A step that does not fit whole is left out whole, with its heading.
+    let mut kept = out.len().min(wire::STEPS_MAX);
+    if let Some((source, _)) = out.get(kept) {
+        while kept > 0 && out[kept - 1].0 == *source {
+            kept -= 1;
+        }
+    }
+    while kept > 0 && out[kept - 1].1.heading {
+        kept -= 1;
+    }
+    let mut left_out: Vec<usize> = out[kept..]
         .iter()
-        .skip(wire::STEPS_MAX)
         .filter(|(_, s)| !s.heading)
         .map(|(source, _)| *source)
         .collect();
     left_out.dedup();
-    out.truncate(wire::STEPS_MAX);
-    while out.last().is_some_and(|(_, s)| s.heading) {
-        out.pop();
-    }
+    out.truncate(kept);
     (
         out.into_iter().map(|(_, s)| s).collect(),
         saturate(left_out.len()),

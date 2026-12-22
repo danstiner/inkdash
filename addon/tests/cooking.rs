@@ -585,3 +585,17 @@ fn a_rounded_quantity_is_marked_and_thirds_and_sixths_are_not() {
     assert_eq!(show(0.125), "⅛");
     assert_eq!(show(0.25), "¼");
 }
+
+#[test]
+fn a_step_that_does_not_fit_whole_is_left_out_whole_and_counted_once() {
+    // 47 steps, then one of two parts: its first part would be row 48, its second the 49th.
+    let mut steps: Vec<Step> = (0..47).map(|n| step(&format!("Step {n}."))).collect();
+    let mut long = step(&format!("{}. {}", "a".repeat(250), "b".repeat(100)));
+    long.title = Some("Long".into());
+    steps.push(long);
+    with_recipe(&Recipe::shape(&recipe(vec![], steps)).unwrap(), |r| {
+        assert_eq!(r.steps.len(), 47);
+        assert!(r.steps.iter().all(|s| !s.heading && !s.continues));
+        assert_eq!(r.more, 1);
+    });
+}
