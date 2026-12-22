@@ -178,7 +178,12 @@ impl Link {
                 return changes;
             }
             // These answer a request this link does not make yet.
-            Ok(Read::Message(ToDevice::Cookbook(_) | ToDevice::Recipe(_) | ToDevice::Acted(_))) => {
+            Ok(Read::Message(
+                ToDevice::Cookbook(_)
+                | ToDevice::Recipe(_)
+                | ToDevice::Photo(_)
+                | ToDevice::Acted(_),
+            )) => {
                 log::debug!("dropped an answer no request wants");
                 return changes;
             }

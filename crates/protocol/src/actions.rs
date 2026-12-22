@@ -47,7 +47,7 @@ pub enum Action {
         id: RecipeId,
         held: Option<u32>,
     },
-    /// A recipe's photo, of this `rev`.
+    /// A recipe's photo, unless the device already holds this `rev`.
     Photo {
         id: RecipeId,
         rev: u32,
