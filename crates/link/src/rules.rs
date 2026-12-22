@@ -142,12 +142,13 @@ impl Link {
                     return changes;
                 }
                 self.oversize_logged = false;
-                // Only the layout, slots, locale and zone count as a change: every state
-                // carries a fresh `now`.
+                // Only the layout, slots, locale, zone and timers count as a change: every
+                // state carries a fresh `now`.
                 let changed = self.state().is_none_or(|old| {
                     old.layout != state.layout
                         || old.slots != state.slots
                         || old.locale != state.locale
+                        || old.kitchen != state.kitchen
                         || old.context.tz != state.context.tz
                 });
                 self.state.clear();
@@ -174,6 +175,11 @@ impl Link {
             // takes it.
             Ok(Read::Message(ToDevice::Logged(logged))) => {
                 self.logged = Some(logged);
+                return changes;
+            }
+            // These answer a request this link does not make yet.
+            Ok(Read::Message(ToDevice::Cookbook(_) | ToDevice::Recipe(_) | ToDevice::Acted(_))) => {
+                log::debug!("dropped an answer no request wants");
                 return changes;
             }
             // An offer changes nothing the dashboard shows; the session acts on it.
@@ -422,6 +428,7 @@ mod tests {
                 }),
             }]),
             locale: None,
+            kitchen: None,
         }))
     }
 
@@ -492,6 +499,7 @@ mod tests {
                 }),
             }]),
             locale: None,
+            kitchen: None,
         }));
         assert!(link.heard(&other, t).contains(Change::State));
     }
@@ -517,6 +525,48 @@ mod tests {
         }));
         assert!(link.heard(&other, t).contains(Change::State));
         assert!(link.state().unwrap().locale.is_some());
+    }
+
+    #[test]
+    fn a_timer_started_paused_or_dismissed_is_a_change_and_a_newer_now_alone_is_not() {
+        use protocol::{Kitchen, Timer, TimerState};
+        let timer = |state| Timer {
+            id: 1,
+            place: 0,
+            key: 7,
+            step: 2,
+            state,
+        };
+        let running = [timer(TimerState::Running {
+            ends: UtcSeconds(900),
+        })];
+        let paused = [timer(TimerState::Paused { left_s: 120 })];
+        let with = |at, timers: &[Timer]| {
+            let base = state(at);
+            encode(&ToDevice::State(DashState {
+                kitchen: Some(Kitchen {
+                    timers: timers.into(),
+                }),
+                ..decode_state(&base)
+            }))
+        };
+        let (mut link, t) = (link(), Instant::now());
+        link.heard(&state(1), t);
+        // Started.
+        assert!(link.heard(&with(2, &running), t).contains(Change::State));
+        // The same timers under a newer clock: time only.
+        assert!(
+            link.heard(&with(3, &running), t + s(1))
+                .iter()
+                .all(|c| c != Change::State)
+        );
+        // Paused, then dismissed.
+        assert!(
+            link.heard(&with(4, &paused), t + s(2))
+                .contains(Change::State)
+        );
+        assert!(link.heard(&state(5), t + s(3)).contains(Change::State));
+        assert!(link.state().unwrap().kitchen.is_none());
     }
 
     #[test]

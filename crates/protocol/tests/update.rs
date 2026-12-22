@@ -1,8 +1,8 @@
 use minicbor::Encoder;
 use protocol::{
-    AppSlot, CHUNK, CURRENT, Chunk, EncodeError, FromDevice, Held, Id, Invalid, Kind, Logged,
-    Offer, Outcome, Read, Reason, Report, SlotState, Tag, ToDevice, Using, Verdict, Want, Why,
-    decode, encode, encode_into, is_chunk,
+    ActResult, Acted, AppSlot, CHUNK, CURRENT, Chunk, EncodeError, FromDevice, Held, Id, Invalid,
+    Kind, Offer, Outcome, Read, Reason, Report, SlotState, Tag, ToDevice, Using, Verdict, Want,
+    Why, decode, encode, encode_into, is_chunk,
 };
 
 /// An id of 16 bytes that all are `n`.
@@ -719,10 +719,13 @@ fn a_report_reads_as_one_plain_line() {
 
 #[test]
 fn a_family_does_not_read_the_others_types() {
-    // Type 4 is an acknowledgement of log lines to the device and nothing from it; type 0 is
-    // a state to it and a report from it.
-    let logged = encode(&ToDevice::Logged(Logged { store: 1, next: 2 }));
-    assert_eq!(from_device(&logged).unwrap(), Read::Unknown);
+    // Type 5 is the answer to an action to the device and nothing from it; type 0 is a state
+    // to it and a report from it.
+    let acted = encode(&ToDevice::Acted(Acted {
+        seq: 1,
+        result: ActResult::Done,
+    }));
+    assert_eq!(from_device(&acted).unwrap(), Read::Unknown);
     let report = encode(&FromDevice::Report(report()));
     assert!(to_device(&report).is_err());
 }
