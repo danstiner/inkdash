@@ -1,5 +1,6 @@
 use minicbor::{Decode, Encoder};
-use protocol::cooking::{DURATION_MAX_S, RecipeId, STEPS_MAX};
+use protocol::TIMER_WIRE_MAX_S;
+use protocol::cooking::{RecipeId, STEPS_MAX};
 use protocol::{
     Context, DashState, FRAME_TARGET, Kitchen, LayoutId, Locale, Read, Slot, SlotId, Slots,
     TIMERS_MAX, TimeZone, Timer, TimerState, ToDevice, UtcMillis, UtcSeconds, Widget, decode,
@@ -151,7 +152,7 @@ fn the_largest_kitchen_stays_within_80_bytes() {
             key: u32::MAX,
             step: STEPS_MAX as u8 - 1,
             state: TimerState::Paused {
-                left_s: DURATION_MAX_S,
+                left_s: TIMER_WIRE_MAX_S,
             },
         })
         .collect();
@@ -186,9 +187,9 @@ fn a_paused_timer_with_no_time_left_is_refused_both_ways() {
 }
 
 #[test]
-fn time_left_over_a_day_is_refused_both_ways() {
-    assert!(minicbor::to_vec(paused(1, 0, DURATION_MAX_S + 1)).is_err());
-    assert!(minicbor::to_vec(paused(1, 0, DURATION_MAX_S)).is_ok());
+fn time_left_over_two_days_is_refused_both_ways() {
+    assert!(minicbor::to_vec(paused(1, 0, TIMER_WIRE_MAX_S + 1)).is_err());
+    assert!(minicbor::to_vec(paused(1, 0, TIMER_WIRE_MAX_S)).is_ok());
 }
 
 #[test]
@@ -423,9 +424,9 @@ fn a_step_past_the_recipes_steps_is_refused_both_ways() {
 }
 
 #[test]
-fn a_running_timer_ending_over_a_day_from_now_is_refused_both_ways() {
+fn a_running_timer_ending_over_two_days_from_now_is_refused_both_ways() {
     let now = 1_765_272_900;
-    let latest = now + i64::from(DURATION_MAX_S);
+    let latest = now + i64::from(TIMER_WIRE_MAX_S);
     let written = |ends| {
         let timers = [running(1, 0, ends)];
         encode_into(&ToDevice::State(state(&timers)), &mut [0; 256]).is_ok()
