@@ -7,7 +7,7 @@
 use std::fmt;
 
 use localepack::Strings;
-use protocol::cooking::DURATION_MAX_S;
+use protocol::TIMER_WIRE_MAX_S;
 use protocol::{Kitchen, TIMERS_MAX, Timer, TimerState, UtcSeconds};
 
 use crate::strings::{ENGLISH, Key, NAMES, text};
@@ -74,8 +74,9 @@ impl fmt::Display for Numbers<'_> {
     }
 }
 
-/// The place of `timer`, or `None` when its time left is more than a day: the state's own
-/// clock allowed that, the device's may be far behind, and no number is made up for it.
+/// The place of `timer`, or `None` when its time left is more than the wire's two days: the
+/// state's own clock allowed that, the device's may be far behind, and no number is made up
+/// for it.
 fn place<'a>(timer: &Timer, now: UtcSeconds, pack: Option<Strings<'a>>) -> Option<Place<'a>> {
     let of = |key, given: &[u32]| {
         let mut numbers = [0; 2];
@@ -93,11 +94,14 @@ fn place<'a>(timer: &Timer, now: UtcSeconds, pack: Option<Strings<'a>>) -> Optio
             TimerState::Paused { left_s } => (Phase::Paused, i64::from(left_s)),
         }
     };
-    if left_s > i64::from(DURATION_MAX_S) {
-        log::warn!("timer {} has more than a day left by this clock", timer.id);
+    if left_s > i64::from(TIMER_WIRE_MAX_S) {
+        log::warn!(
+            "timer {} has more than two days left by this clock",
+            timer.id
+        );
         return None;
     }
-    // At most a day, so every number below fits.
+    // At most two days, so every number below fits.
     let minutes = up(left_s, 60);
     let left = if phase == Phase::Finished {
         of(Key::PackTimerDone, &[])
@@ -146,10 +150,10 @@ pub fn changes_at(
         .timers
         .iter()
         .filter_map(|timer| match timer.state {
-            // One with more than a day left by this clock is not shown, so it is not due.
+            // One with more than two days left by this clock is not shown, so it is not due.
             TimerState::Running { ends }
                 if !timer.finished(now)
-                    && ends.0.saturating_sub(now.0) <= i64::from(DURATION_MAX_S) =>
+                    && ends.0.saturating_sub(now.0) <= i64::from(TIMER_WIRE_MAX_S) =>
             {
                 Some(if open { next_edge(ends, now) } else { ends })
             }
@@ -344,7 +348,7 @@ mod tests {
     }
 
     #[test]
-    fn a_time_left_beyond_a_day_by_the_devices_clock_leaves_the_place_empty() {
+    fn a_time_left_beyond_two_days_by_the_devices_clock_leaves_the_place_empty() {
         let year = 365 * 86_400;
         let far = Timer {
             state: TimerState::Running {
@@ -352,7 +356,7 @@ mod tests {
             },
             ..running(1, 0, 0)
         };
-        let timers = [far, running(2, 1, 100), running(3, 2, 24 * 3600 + 1)];
+        let timers = [far, running(2, 1, 100), running(3, 2, 2 * 24 * 3600 + 1)];
         let k = kitchen(&timers);
         for now in [NOW, UtcSeconds(NOW.0 - year), UtcSeconds(i64::MIN)] {
             let places = view(Some(&k), now, None);
@@ -362,6 +366,17 @@ mod tests {
             assert_eq!(due.is_some(), now == NOW);
         }
         assert_eq!(changes_at(Some(&k), NOW, true), Some(NOW + 40));
+    }
+
+    #[test]
+    fn a_time_left_past_a_day_but_within_the_wires_slack_still_shows_in_hours() {
+        let timers = [running(1, 0, 25 * 3600)];
+        let k = kitchen(&timers);
+        let places = view(Some(&k), NOW, None);
+        assert_eq!(
+            places[0].as_ref().map(|p| p.left.to_string()).as_deref(),
+            Some("25 hr")
+        );
     }
 
     #[test]
