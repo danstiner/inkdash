@@ -88,6 +88,12 @@ mod tests {
         );
         // Letters and a colon inside quotes stay text.
         assert_eq!(parse("'at' H"), [literal("at "), field('H', 1)]);
+        assert_eq!(
+            parse("H:mm 'ч.'"),
+            [field('H', 1), literal(":"), field('m', 2), literal(" ч.")]
+        );
+        // The quote with no end runs to the end.
+        assert_eq!(parse("H 'x"), [field('H', 1), literal(" x")]);
     }
 
     #[test]
@@ -106,7 +112,7 @@ mod tests {
     }
 
     #[test]
-    fn a_day_period_before_and_after() {
+    fn day_periods_and_weekdays_are_fields_beside_the_time() {
         assert_eq!(
             parse("a h:mm"),
             [
@@ -127,23 +133,6 @@ mod tests {
                 field('a', 1)
             ]
         );
-    }
-
-    #[test]
-    fn trailing_text() {
-        assert_eq!(
-            parse("H:mm 'ч.'"),
-            [field('H', 1), literal(":"), field('m', 2), literal(" ч.")]
-        );
-    }
-
-    #[test]
-    fn an_unclosed_quote_runs_to_the_end() {
-        assert_eq!(parse("H 'x"), [field('H', 1), literal(" x")]);
-    }
-
-    #[test]
-    fn a_weekday_before_the_time() {
         assert_eq!(
             parse("EEE, HH:mm"),
             [
