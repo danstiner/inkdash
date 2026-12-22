@@ -424,10 +424,10 @@ fn serve(board: &mut board::Board, io: &io::Io, declared: u16) -> anyhow::Result
             Err(e) => {
                 // Back off on every failure, longer as they repeat, and send the whole
                 // screen only for the first few. A controller powered up again is no failure
-                // of the panel: it is neither counted nor held to that limit, and the screen
-                // is always sent whole, as its memory is empty.
-                let powered_up = e.is::<PoweredUp>();
-                if powered_up {
+                // of the panel: the count starts over, so the screen is sent whole, as the
+                // controller's memory is empty, and again if that fails.
+                if e.is::<PoweredUp>() {
+                    failures = 0;
                     log::debug!("panel step: {e}");
                 } else {
                     failures += 1;
@@ -438,7 +438,7 @@ fn serve(board: &mut board::Board, io: &io::Io, declared: u16) -> anyhow::Result
                     }
                 }
                 let before = runner.looks();
-                if powered_up || failures <= REFRESHES {
+                if failures <= REFRESHES {
                     match refresh(&mut runner) {
                         Err(e) => log::error!("panel refresh: {e:?}"),
                         Ok(()) if looks.waiting.is_none() => looks.page(before, "refresh"),
