@@ -17,7 +17,8 @@ pub struct Facts {
     /// of confirming the app, and an app update would erase the slot a rollback needs.
     pub pending: bool,
     /// The latest battery reading says the device is plugged in: input power is good or the
-    /// charger is charging; see [`plugged_in`]. An unknown charger is not plugged in.
+    /// charger is charging; see [`plugged_in`]. An unknown charger is not plugged in. A boot
+    /// that reads no battery and needs none says true: the update boot, a bench check-in.
     pub plugged_in: bool,
 }
 
