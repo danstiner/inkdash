@@ -197,19 +197,17 @@ pub const EMPTY_AT_PERCENT: u8 = 5;
 pub const EMPTY_UNTIL_PERCENT: u8 = 10;
 
 /// Whether the empty-battery screen shows, given whether it `was` showing and the latest
-/// `reading`. It is entered at `EMPTY_AT_PERCENT` or less with input power known to be not good,
-/// and left when input power is good or the level reaches `EMPTY_UNTIL_PERCENT`. An unknown
-/// percent never enters it and leaves it unchanged; an unreadable charger never enters it, as it
-/// cannot say the device is unplugged.
+/// `reading`. It is never shown while plugged in, whatever the percent. Unplugged, it is entered at
+/// `EMPTY_AT_PERCENT` or less and left at `EMPTY_UNTIL_PERCENT`. An unknown percent leaves it as it
+/// was, and an unreadable charger never enters it, as it cannot say the device is unplugged.
 pub fn empty(was: bool, reading: &Battery) -> bool {
-    let Some(level) = reading.percent else {
-        return was;
-    };
-    let plugged = reading.charger.map(|c| c.power_good);
-    if was {
-        plugged != Some(true) && level < EMPTY_UNTIL_PERCENT
-    } else {
-        plugged == Some(false) && level <= EMPTY_AT_PERCENT
+    if reading.plugged_in() {
+        return false;
+    }
+    match reading.percent {
+        None => was,
+        Some(level) if was => level < EMPTY_UNTIL_PERCENT,
+        Some(level) => reading.charger.is_some() && level <= EMPTY_AT_PERCENT,
     }
 }
 
@@ -786,6 +784,26 @@ mod tests {
         assert!(empty(true, &unplugged(6)));
         assert!(!empty(true, &unplugged(10)));
         assert!(!empty(true, &unplugged(50)));
+    }
+
+    #[test]
+    fn plugging_in_ends_the_empty_screen_whatever_the_last_voltage_read() {
+        // The voltage could not be read, and the charger is all there is to go by.
+        let unread = Battery {
+            percent: None,
+            ..plugged(3)
+        };
+        assert!(!empty(true, &unread));
+        // A charger that charges has a supply, whatever its other flag says: the mark's rule.
+        let charging = reading(
+            Some(3),
+            supplied(true, false).map(|c| Charger {
+                power_good: false,
+                ..c
+            }),
+        );
+        assert!(!empty(true, &charging));
+        assert!(!empty(false, &charging));
     }
 
     #[test]
