@@ -129,17 +129,23 @@ const TAPS: u8 = 3;
 /// When the last action was put, as a [`Stamp`].
 static TAPPED: Stamp = Stamp::new(0);
 
-/// An action was put in the outbox.
+/// An action is about to be put in the outbox.
 pub fn tapped() {
     let now = ota::uptime().as_millis().min(u128::from(u32::MAX - 1)) as u32;
     TAPPED.store(now + 1, Ordering::Release);
 }
 
+/// The put was refused: no tap to time.
+pub fn untapped() {
+    TAPPED.store(0, Ordering::Release);
+}
+
 /// The link wrote to the socket: the first write after a tap is its action. (A log batch or a
 /// pong in the same 200 ms would take the stamp early and show a shorter time.)
 pub fn written() {
-    let Some(waited) = since(&TAPPED) else { return };
-    if TAPPED.swap(0, Ordering::AcqRel) != 0 {
+    let at = TAPPED.swap(0, Ordering::AcqRel);
+    if at != 0 {
+        let waited = ota::uptime().saturating_sub(Duration::from_millis(u64::from(at - 1)));
         log::info!("act: tap to wire {} ms", waited.as_millis());
     }
 }

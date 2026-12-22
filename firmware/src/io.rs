@@ -56,7 +56,8 @@ struct Shared {
     reports: Queue<Stamped>,
     /// What the link thread last posted, for the UI loop.
     mail: Mailbox<Update>,
-    /// The add-on's answers, oldest first.
+    /// The add-on's answers, oldest first. Nothing reads this or `bulk` until the cooking pages
+    /// land, so both fill and drop their oldest meanwhile.
     acted: Queue<Acted>,
     /// What the link thread last posted as a bulk message, for the UI loop.
     bulk: Mailbox<Bulk>,
@@ -162,9 +163,13 @@ pub struct Actions {
 impl Actions {
     /// Puts `act` in the outbox and wakes the link; it is never written after `expires`.
     pub fn put(&self, act: Act, expires: Instant) -> Result<(), Refused> {
-        self.outbox.put(act, expires)?;
+        // Stamped first: the link may write the `Act` before `put` returns.
         #[cfg(feature = "bench")]
         crate::bench_boot::tapped();
+        self.outbox.put(act, expires).inspect_err(|_| {
+            #[cfg(feature = "bench")]
+            crate::bench_boot::untapped();
+        })?;
         if let Some(event) = &self.event {
             event.signal();
         }

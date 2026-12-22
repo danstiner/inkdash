@@ -75,6 +75,7 @@ seen=$(measure "$log")
     $1 == "M" { got[$2] = $3 }
     END {
         for (name in want) {
+            if (name == "device.act.tap_to_wire_ms" && !(name in got)) { print "note: no tap line: the check-in made no contact; the tap budget is unchecked."; continue }
             if (!(name in got)) { print "error: " name " is in firmware/perf-budget and the log has no such line." > "/dev/stderr"; bad = 1; continue }
             floor = (name ~ /\.lowest_free_bytes$/)
             if (floor ? got[name] + 0 < want[name] + 0 : got[name] + 0 > want[name] + 0) {

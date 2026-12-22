@@ -43,10 +43,12 @@ impl Event {
         }
     }
 
-    fn clear(&self) {
+    /// Whether the signal was cleared.
+    fn clear(&self) -> bool {
         let mut count = [0u8; 8];
         // SAFETY: `fd` is open; `count` is eight writable bytes.
-        unsafe { sys::read(self.fd, count.as_mut_ptr().cast(), count.len()) };
+        let n = unsafe { sys::read(self.fd, count.as_mut_ptr().cast(), count.len()) };
+        n == count.len() as isize
     }
 }
 
@@ -116,8 +118,11 @@ impl Read for Waking {
         match self.wait()? {
             Ready::Socket => self.tcp.read(buf),
             Ready::Event => {
-                if let Some(event) = &self.event {
-                    event.clear();
+                // A signal that cannot be cleared would end every read at once: leave the
+                // event, and read the socket alone for this connection.
+                if self.event.as_ref().is_some_and(|event| !event.clear()) {
+                    log::warn!("link wake: the event cannot be cleared; reading without it");
+                    self.event = None;
                 }
                 Err(io::ErrorKind::WouldBlock.into())
             }
