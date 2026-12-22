@@ -160,7 +160,10 @@ impl<'b> Message<'b> for ToDevice<'b> {
 
     fn encode_body<W: Write>(&self, e: &mut Encoder<W>) -> Result<(), encode::Error<W::Error>> {
         match self {
-            ToDevice::State(state) => e.encode(state)?,
+            ToDevice::State(state) => {
+                state.check().map_err(encode::Error::message)?;
+                e.encode(state)?
+            }
             ToDevice::Heartbeat(context) => e.encode(context)?,
             ToDevice::Offer(offer) => {
                 offer.check().map_err(encode::Error::message)?;
@@ -183,7 +186,11 @@ impl<'b> Message<'b> for ToDevice<'b> {
         d: &mut Decoder<'b>,
     ) -> Result<Option<Self>, minicbor::decode::Error> {
         Ok(Some(match type_id {
-            T_STATE => ToDevice::State(d.decode()?),
+            T_STATE => {
+                let state: DashState = d.decode()?;
+                state.check().map_err(minicbor::decode::Error::message)?;
+                ToDevice::State(state)
+            }
             T_HEARTBEAT => ToDevice::Heartbeat(d.decode()?),
             T_OFFER => {
                 let offer: Offer = d.decode()?;

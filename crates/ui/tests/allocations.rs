@@ -220,6 +220,7 @@ fn state_of<'a>(
         ]
         .into(),
         locale: sample.locale,
+        kitchen: None,
     }
 }
 
