@@ -68,12 +68,17 @@ fn file(name: &str) -> PathBuf {
 
 /// Starts the add-on with the timers in `file` and the clock at `T0` plus `at`.
 async fn launch(file: &Path, at: i64) -> Rig {
+    launch_with(file, at, base(2)).await
+}
+
+/// [`launch`], with the shaping's first state `first`.
+async fn launch_with(file: &Path, at: i64, first: Encoded) -> Rig {
     let clock = Arc::new(AtomicI64::new(T0 + at));
     let now = clock.clone();
     let timers = Timers::open(Some(file.to_path_buf()), move || {
         UtcSeconds(now.load(SeqCst))
     });
-    let (shaping, shaped) = watch::channel(base(2));
+    let (shaping, shaped) = watch::channel(first);
     let (out, states) = watch::channel(None);
     let publishing = timers.clone();
     tokio::spawn(async move { publishing.show(shaped, out).await });
@@ -428,30 +433,42 @@ fn capture() {
     });
 }
 
-#[tokio::test(start_paused = true)]
-async fn a_clock_stepped_back_leaves_a_day_long_timer_out_until_it_is_valid_again() {
-    capture();
-    let mut rig = launch(&file("stepped"), 0).await;
-    assert_eq!(rig.start(1, 24 * 60 * 60).await.result, ActResult::Done);
-    rig.clock.fetch_sub(60, SeqCst);
-    let left_out = rig.rebuilt(3).await;
-    assert!(
-        left_out.timers.is_empty(),
-        "it ends over a day from the earlier time"
-    );
-    assert!(
-        LINES
-            .lock()
-            .unwrap()
-            .iter()
-            .any(|l| l.contains("over a day from now, left out")),
-        "the log says so"
-    );
-    rig.clock.fetch_add(60, SeqCst);
-    assert_eq!(rig.rebuilt(4).await.timers.len(), 1, "it is back");
+const DAY: i64 = 24 * 60 * 60;
+
+/// How many lines logged so far hold `text`.
+fn logged(text: &str) -> usize {
+    LINES
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|l| l.contains(text))
+        .count()
 }
 
-/// A file with one running timer that ends at `T0 + ends`.
+#[tokio::test(start_paused = true)]
+async fn a_clock_a_day_back_still_shows_the_timer_and_one_two_days_back_leaves_it_out_once() {
+    capture();
+    let mut rig = launch(&file("stepped"), 0).await;
+    assert_eq!(rig.start(4242, 60).await.result, ActResult::Done);
+    rig.clock.fetch_sub(DAY, SeqCst);
+    assert_eq!(rig.rebuilt(3).await.timers.len(), 1, "a day of slack");
+    assert_eq!(logged("key 4242) ends over"), 0);
+    // Two days and a minute back: its end is past what the wire holds.
+    rig.clock.fetch_sub(DAY + 60, SeqCst);
+    assert!(rig.rebuilt(4).await.timers.is_empty());
+    assert!(rig.rebuilt(5).await.timers.is_empty());
+    assert_eq!(
+        logged("key 4242) ends over"),
+        1,
+        "logged once, not at each build"
+    );
+    rig.clock.fetch_add(DAY + 60, SeqCst);
+    assert_eq!(rig.rebuilt(6).await.timers.len(), 1, "it is back");
+    rig.rebuilt(7).await;
+    assert_eq!(logged("key 4242) is back"), 1, "logged once");
+}
+
+/// A file with one running timer that ends at `ends`.
 fn file_with(name: &str, ends: &str) -> PathBuf {
     let path = file(name);
     let timer = format!(r#"{{"id":0,"place":0,"key":1,"step":0,"ends":{ends},"left_s":null}}"#);
@@ -459,29 +476,129 @@ fn file_with(name: &str, ends: &str) -> PathBuf {
     path
 }
 
-#[tokio::test(start_paused = true)]
-async fn a_finished_timer_goes_at_its_time_without_any_other_change() {
-    let path = file_with("wake", &(T0 + 60).to_string());
-    let clock = Arc::new(AtomicI64::new(T0));
+/// The timers in `show`'s output at `clock`, a handle to move the clock, and the output.
+fn shown(path: PathBuf, at: i64) -> (Arc<AtomicI64>, watch::Receiver<Encoded>) {
+    let clock = Arc::new(AtomicI64::new(at));
     let now = clock.clone();
     let timers = Timers::open(Some(path), move || UtcSeconds(now.load(SeqCst)));
-    let (_base, shaped) = watch::channel(base(2));
-    let (out, mut states) = watch::channel(None);
-    tokio::spawn(async move { timers.show(shaped, out).await });
-    let timers_in = |s: &Encoded| seen(s.as_deref().unwrap()).unwrap().timers.len();
-    states.changed().await.unwrap();
-    assert_eq!(timers_in(&states.borrow()), 1);
-    clock.store(T0 + 60 + KEPT_S, SeqCst);
-    states.changed().await.unwrap();
-    assert_eq!(timers_in(&states.borrow()), 0, "gone, with no other change");
+    let (base, shaped) = watch::channel(base(2));
+    let (out, states) = watch::channel(None);
+    tokio::spawn(async move {
+        let _base = base;
+        timers.show(shaped, out).await
+    });
+    (clock, states)
+}
+
+fn count(state: &Encoded) -> usize {
+    seen(state.as_deref().unwrap()).unwrap().timers.len()
 }
 
 #[tokio::test(start_paused = true)]
-async fn a_file_with_an_end_no_timer_could_have_is_not_used() {
-    for (name, ends) in [("max", i64::MAX), ("far", T0 + 24 * 60 * 60 + 1)] {
-        let path = file_with(name, &ends.to_string());
+async fn a_finished_timer_goes_at_its_time_without_any_other_change() {
+    let (clock, mut states) = shown(file_with("wake", &(T0 + 60).to_string()), T0);
+    states.changed().await.unwrap();
+    assert_eq!(count(&states.borrow()), 1);
+    clock.store(T0 + 60 + KEPT_S, SeqCst);
+    states.changed().await.unwrap();
+    assert_eq!(count(&states.borrow()), 0, "gone, with no other change");
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_wall_clock_is_read_again_within_five_minutes_so_a_jump_delays_nothing() {
+    let (clock, mut states) = shown(file_with("jump", &(T0 + 60).to_string()), T0);
+    states.changed().await.unwrap();
+    // The clock jumps past the drop, as after a suspend; the planned wake is 12 hours off.
+    clock.store(T0 + 60 + KEPT_S, SeqCst);
+    let began = tokio::time::Instant::now();
+    states.changed().await.unwrap();
+    assert!(began.elapsed() <= Duration::from_secs(5 * 60));
+    assert_eq!(count(&states.borrow()), 0);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_timer_left_out_returns_when_the_clock_allows_without_any_other_change() {
+    // Ends two days less a minute after the clock now, then the clock steps two minutes back.
+    let ends = T0 + 2 * DAY + 60;
+    let (clock, mut states) = shown(file_with("returns", &ends.to_string()), T0 + 120);
+    states.changed().await.unwrap();
+    assert_eq!(count(&states.borrow()), 1);
+    clock.store(T0, SeqCst);
+    states.changed().await.unwrap();
+    assert_eq!(count(&states.borrow()), 0, "left out");
+    clock.store(T0 + 61, SeqCst);
+    states.changed().await.unwrap();
+    assert_eq!(count(&states.borrow()), 1, "back, with no other change");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_file_drops_only_the_timer_whose_end_no_clock_could_explain() {
+    for (name, bad) in [("max", i64::MAX), ("far", T0 + 2 * DAY + 1)] {
+        let path = file(name);
+        let timer = |id: u16, place: u8, ends: i64| {
+            format!(
+                r#"{{"id":{id},"place":{place},"key":{id},"step":0,"ends":{ends},"left_s":null}}"#
+            )
+        };
+        let text = format!(
+            r#"{{"next_id":3,"timers":[{},{},{}]}}"#,
+            timer(0, 0, T0 + 60),
+            timer(1, 1, bad),
+            timer(2, 2, T0 + 2 * DAY)
+        );
+        std::fs::write(&path, text).unwrap();
         let mut rig = launch(&path, 0).await;
-        assert!(rig.state().await.timers.is_empty(), "{name}");
-        assert_eq!(rig.start(1, 60).await.result, ActResult::Done);
+        let ids: Vec<_> = rig.state().await.timers.iter().map(|t| t.id).collect();
+        assert_eq!(ids, [0, 2], "{name}");
     }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_pause_is_exact_past_a_day_and_changed_past_the_wire() {
+    let mut rig = launch(&file("long"), 0).await;
+    let id = rig.start(1, DAY as u32).await.timers()[0].id;
+    // A day and an hour left: over what a start allows, and held exactly.
+    rig.clock.fetch_sub(3600, SeqCst);
+    let paused = rig.act(Action::Pause { id }).await;
+    assert_eq!(paused.result, ActResult::Done);
+    assert_eq!(
+        paused.timers()[0].state,
+        TimerState::Paused { left_s: 25 * 3600 }
+    );
+    let other = rig.start(2, DAY as u32).await.timers()[1].id;
+    rig.clock.fetch_sub(DAY + 1, SeqCst);
+    // Two days and an hour and a second left: beyond the wire.
+    let beyond = rig.act(Action::Pause { id: other }).await;
+    assert_eq!(beyond.result, ActResult::Changed);
+}
+
+#[tokio::test(start_paused = true)]
+async fn with_no_state_to_show_yet_a_timer_is_saved_and_answered_unconfirmed_at_once() {
+    let path = file("nostate");
+    let mut rig = launch_with(&path, 0, None).await;
+    let began = tokio::time::Instant::now();
+    let heard = rig.start(1, 60).await;
+    assert_eq!(heard.result, ActResult::Unconfirmed);
+    assert!(
+        began.elapsed() < Duration::from_secs(1),
+        "not after the 10 s"
+    );
+    assert!(
+        std::fs::read_to_string(&path)
+            .unwrap()
+            .contains("\"key\":1")
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_failed_stamp_holds_the_state_and_the_done_until_it_can_be_sent() {
+    capture();
+    // The server stamps T0, and this timer's end is over two days past it.
+    let mut rig = launch(&file("stamp"), 2 * DAY).await;
+    let held = tokio::time::timeout(Duration::from_secs(120), rig.start(9, 60)).await;
+    assert!(
+        held.is_err(),
+        "no answer, and no state, for a state not sent"
+    );
+    assert_eq!(logged("not valid at the time of sending"), 1);
 }

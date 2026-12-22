@@ -13,12 +13,14 @@
 
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use protocol::cooking::{DURATION_MAX_S, DURATION_MIN_S, List, STEPS_MAX};
 use protocol::{
-    ActResult, Action, Kitchen, TIMERS_MAX, Timer, TimerState, ToDevice, UtcMillis, UtcSeconds,
+    ActResult, Action, Kitchen, TIMER_WIRE_MAX_S, TIMERS_MAX, Timer, TimerState, ToDevice,
+    UtcMillis, UtcSeconds,
 };
 use protocol::{Read, decode};
 use serde_json::{Value, json};
@@ -29,6 +31,10 @@ use crate::server::{Encoded, try_encode};
 
 /// The timers' file, in the add-on's data directory.
 pub const FILE: &str = "kitchen-timers.json";
+
+/// The longest [`Timers::show`] sleeps, so the wall clock is read again at least this often: a
+/// host that was suspended, or a clock that jumped forward, delays nothing for longer.
+const RECHECK_EVERY_S: i64 = 5 * 60;
 
 /// How long a timer that has ended is kept.
 pub const KEPT_S: i64 = 12 * 60 * 60;
@@ -44,6 +50,8 @@ struct Inner {
     now: Box<dyn Fn() -> UtcSeconds + Send + Sync>,
     /// The change count last written, so writes in flight cannot land out of order.
     written: AsyncMutex<u64>,
+    /// Whether the shaping has a state yet, which the timers can be put in.
+    has_state: AtomicBool,
     /// The store's change count, so [`Timers::show`] builds again.
     stored: watch::Sender<u64>,
     /// The change count of the last state published with the timers in it.
@@ -73,6 +81,7 @@ impl Timers {
             file,
             now: Box::new(now),
             written: AsyncMutex::new(0),
+            has_state: AtomicBool::new(false),
             stored: watch::channel(0).0,
             shown: watch::channel(0).0,
         }))
@@ -95,15 +104,38 @@ impl Timers {
 
     /// Publishes `base` to `out` with the timers in its state, for as long as `base` lasts.
     /// Nothing is published while `base` has no state. It builds again when `base` or the
-    /// timers change, and when a timer is due to go.
+    /// timers change, when a timer is due to go, and when one that was left out for ending too
+    /// far ahead of the clock can be sent.
     pub async fn show(&self, mut base: watch::Receiver<Encoded>, out: watch::Sender<Encoded>) {
         let mut stored = self.0.stored.subscribe();
         let mut published: Encoded = None;
+        // The timers left out of the last state, so each is logged once when it goes and once
+        // when it returns.
+        let mut left_out: Vec<u16> = Vec::new();
         loop {
             // Marked first: a change after this builds again.
             let state = base.borrow_and_update().clone();
             stored.borrow_and_update();
+            self.0.has_state.store(state.is_some(), SeqCst);
             let (timers, count, now, goes) = self.snapshot().await;
+            let late: Vec<Timer> = too_far(&timers, now).collect();
+            for t in &late {
+                if !left_out.contains(&t.id) {
+                    log::error!(
+                        "kitchen: timer {} (key {}) ends over two days from now, left out",
+                        t.id,
+                        t.key
+                    );
+                }
+            }
+            for id in &left_out {
+                if let Some(t) = timers.iter().find(|t| t.id == *id)
+                    && !late.iter().any(|l| l.id == *id)
+                {
+                    log::info!("kitchen: timer {} (key {}) is back", t.id, t.key);
+                }
+            }
+            left_out = late.iter().map(|t| t.id).collect();
             let built = state
                 .as_deref()
                 .map(|bytes| with_timers(bytes, &timers, now));
@@ -117,9 +149,14 @@ impl Timers {
             if put {
                 self.0.shown.send_replace(count);
             }
-            // A clock stepped back makes this wake early, which only builds again.
-            let wait = goes.map(|at| {
-                let s = (at.0 - now.0).clamp(1, 2 * i64::from(DURATION_MAX_S));
+            // The next moment the clock changes what is shown. A clock stepped back makes the
+            // wake early, which only builds again.
+            let returns = late.iter().filter_map(|t| match t.state {
+                TimerState::Running { ends } => Some(ends - i64::from(TIMER_WIRE_MAX_S)),
+                TimerState::Paused { .. } => None,
+            });
+            let wait = goes.into_iter().chain(returns).min().map(|at| {
+                let s = (at.0.saturating_sub(now.0)).clamp(1, RECHECK_EVERY_S);
                 Duration::from_secs(s.unsigned_abs())
             });
             tokio::select! {
@@ -174,6 +211,10 @@ impl Timers {
         }
         if result != ActResult::Done {
             return result;
+        }
+        if !self.0.has_state.load(SeqCst) {
+            // Saved, but no device has a state to show it in yet.
+            return ActResult::Unconfirmed;
         }
         let mut shown = self.0.shown.subscribe();
         match shown.wait_for(|shown| *shown >= count).await {
@@ -240,29 +281,29 @@ fn write_file(file: &Path, text: &str) -> std::io::Result<()> {
     std::fs::File::open(dir.unwrap_or(Path::new(".")))?.sync_all()
 }
 
+/// The running timers that end more than [`TIMER_WIRE_MAX_S`] after `now`, which a state made at
+/// `now` cannot carry. That takes a clock stepped back a day or more.
+fn too_far(timers: &[Timer], now: UtcSeconds) -> impl Iterator<Item = Timer> + '_ {
+    let latest = now + i64::from(TIMER_WIRE_MAX_S);
+    timers
+        .iter()
+        .copied()
+        .filter(move |t| matches!(t.state, TimerState::Running { ends } if ends > latest))
+}
+
 /// `state` with `timers` in it, made at `now`, and whether it is a state with the timers in.
-/// Bytes that are not a state go out as they are, with a warning.
-///
-/// A running timer may end a day from the state's time at most, and the state has the real
-/// time. One that ends later, which a clock stepped back can bring about, is left out of this
-/// state and logged, and shows again when the clock allows. The connection stamps the time of
-/// sending over this one.
+/// Bytes that are not a state go out as they are, with a warning. A timer that [`too_far`] is
+/// left out of this state. The connection stamps the time of sending over this one.
 fn with_timers(state: &[u8], timers: &[Timer], now: UtcSeconds) -> (Arc<[u8]>, bool) {
     let Ok(Read::Message(ToDevice::State(mut s))) = decode::<ToDevice>(state) else {
         log::warn!("kitchen: not a state, sent without timers");
         return (state.into(), false);
     };
-    let latest = now + i64::from(DURATION_MAX_S);
+    let late: Vec<u16> = too_far(timers, now).map(|t| t.id).collect();
     let held: Vec<Timer> = timers
         .iter()
         .copied()
-        .filter(|t| {
-            let late = matches!(t.state, TimerState::Running { ends } if ends > latest);
-            if late {
-                log::error!("kitchen: timer {} ends over a day from now, left out", t.id);
-            }
-            !late
-        })
+        .filter(|t| !late.contains(&t.id))
         .collect();
     s.context.now = UtcMillis(now.0.saturating_mul(1000));
     s.kitchen = (!held.is_empty()).then_some(Kitchen {
@@ -334,8 +375,15 @@ impl Store {
             TimerState::Paused { .. } => ActResult::Done,
             TimerState::Running { ends } if ends <= now => ActResult::Changed,
             TimerState::Running { ends } => {
-                let left_s = u32::try_from(ends.0.saturating_sub(now.0))
-                    .map_or(DURATION_MAX_S, |s| s.min(DURATION_MAX_S));
+                // A timer beyond what the wire holds, after a clock stepped back, cannot be
+                // paused as it is: what the device saw has changed.
+                let left = ends.0.saturating_sub(now.0);
+                let Ok(left_s) = u32::try_from(left).map(|l| l.min(TIMER_WIRE_MAX_S + 1)) else {
+                    return ActResult::Changed;
+                };
+                if left_s > TIMER_WIRE_MAX_S {
+                    return ActResult::Changed;
+                }
                 timer.state = TimerState::Paused { left_s };
                 self.count += 1;
                 ActResult::Done
@@ -435,9 +483,14 @@ impl Store {
                 step: u8::try_from(number(t, "step")?).map_err(|_| "a step is too big")?,
                 state,
             };
-            if matches!(state, TimerState::Running { ends } if ends > now + i64::from(DURATION_MAX_S))
+            // One that no timer could have, from a clock that was far wrong, is dropped alone.
+            if matches!(state, TimerState::Running { ends } if ends > now + i64::from(TIMER_WIRE_MAX_S))
             {
-                return Err("a timer ends over a day from now".into());
+                log::error!(
+                    "kitchen: timer {} in the file ends too far ahead, dropped",
+                    timer.id
+                );
+                continue;
             }
             store.timers.push(timer);
         }

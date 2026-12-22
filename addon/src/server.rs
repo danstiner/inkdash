@@ -132,16 +132,12 @@ pub fn try_encode(message: &ToDevice<'_>) -> Option<Vec<u8>> {
 /// `state` with `context` in place of its own. Bytes that are not a state go out as they are,
 /// with a warning: the device then shows the context they were built with. `None` when the
 /// state cannot be encoded with `context`, as when a clock has stepped back so that a timer ends
-/// over a day from it: nothing is sent then.
+/// too far from it: nothing is sent then.
 fn stamped(state: &[u8], context: Context) -> Option<Vec<u8>> {
     match decode::<ToDevice>(state) {
         Ok(Read::Message(ToDevice::State(mut s))) => {
             s.context = context;
-            let bytes = try_encode(&ToDevice::State(s));
-            if bytes.is_none() {
-                log::error!("server: a state is not valid at the time of sending, not sent");
-            }
-            bytes
+            try_encode(&ToDevice::State(s))
         }
         Ok(_) => {
             log::warn!("server: not a state, sent unstamped");
@@ -332,21 +328,36 @@ where
         let mut running = Running::new(&self.actions, &hello.device);
         // Answers wait here until what they promise has gone out.
         let mut owed: Vec<Acted> = Vec::new();
+        // The state to send cannot be encoded now; the answers wait for it.
+        let mut unsendable = false;
         loop {
             if state.has_changed().unwrap_or(false) {
                 pending = state.borrow_and_update().clone();
             }
-            if let Some(bytes) = pending.take()
-                && last_sent.as_deref() != Some(&*bytes)
-                && let Some(stamped) = stamped(&bytes, (self.context)())
-            {
-                let frame = Message::Binary(stamped.into());
-                if !send(&mut ws, frame, last_heard + quiet_limit).await {
-                    return;
+            if let Some(bytes) = pending.take() {
+                if last_sent.as_deref() == Some(&*bytes) {
+                    unsendable = false;
+                } else if let Some(stamped) = stamped(&bytes, (self.context)()) {
+                    let frame = Message::Binary(stamped.into());
+                    if !send(&mut ws, frame, last_heard + quiet_limit).await {
+                        return;
+                    }
+                    last_sent = Some(bytes);
+                    if std::mem::take(&mut unsendable) {
+                        log::info!("server: {} has its state again", hello.device);
+                    }
+                } else {
+                    // Kept to try again; and no answer goes out for a state that did not.
+                    if !std::mem::replace(&mut unsendable, true) {
+                        log::error!(
+                            "server: the state is not valid at the time of sending, held for {}",
+                            hello.device
+                        );
+                    }
+                    pending = Some(bytes);
                 }
-                last_sent = Some(bytes);
             }
-            if !owed.is_empty() {
+            if !owed.is_empty() && !unsendable {
                 // `Done` comes after the bulk messages and the state it promises.
                 let mut frames: Vec<Vec<u8>> = running.queued();
                 frames.extend(owed.drain(..).map(|a| encode(&ToDevice::Acted(a))));
