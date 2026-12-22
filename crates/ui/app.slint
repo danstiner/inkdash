@@ -3,11 +3,12 @@ import { WidgetKind } from "common.slint";
 import { Probes } from "probes.slint";
 import { Dashboard } from "screens/dashboard.slint";
 import { PickerPage } from "screens/picker.slint";
+import { RecipePage } from "screens/recipe.slint";
 
 export * from "common.slint";
 
 // The production build's views. app-gallery.slint has the same `App` with the gallery's pages too.
-export enum View { dashboard, picker }
+export enum View { dashboard, picker, recipe }
 
 export component App inherits Window {
     in property <View> view;
@@ -27,11 +28,19 @@ export component App inherits Window {
     // The Body Secondary style's width of `body-secondary-probe-text`, for `App::body_secondary_width`.
     in property <string> body-secondary-probe-text;
     out property <length> body-secondary-text-width: probes.body-secondary-width;
+    // The recipe page's measures of `lines-probe-text`: its wrapped height in each column's style,
+    // and its width as a chip's text; `App::quantity_lines` and the like read them.
+    in property <string> lines-probe-text;
+    out property <length> quantity-probe-height: probes.quantity-height;
+    out property <length> ingredient-probe-height: probes.ingredient-height;
+    out property <length> heading-probe-height: probes.heading-height;
+    out property <length> step-probe-height: probes.step-height;
+    out property <length> chip-probe-width: probes.chip-width;
     width: Screen.width;
     height: Screen.height;
     background: white;
     default-font-family: Type.sans;
-    probes := Probes { display-text: root.display-probe-text; body-text: root.body-probe-text; body-secondary-text: root.body-secondary-probe-text; }
+    probes := Probes { display-text: root.display-probe-text; body-text: root.body-probe-text; body-secondary-text: root.body-secondary-probe-text; lines-text: root.lines-probe-text; }
     // Both pages are kept, so that a switch builds nothing: the one not shown is off the screen,
     // where nothing of it is drawn or touched and none of its controls is listed.
     Dashboard {
@@ -41,5 +50,8 @@ export component App inherits Window {
     }
     PickerPage {
         x: root.view == View.picker ? 0 : -Screen.width;
+    }
+    RecipePage {
+        x: root.view == View.recipe ? 0 : -Screen.width;
     }
 }

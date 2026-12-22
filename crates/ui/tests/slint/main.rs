@@ -15,6 +15,7 @@ mod navigation;
 mod offline;
 mod picker;
 mod reach;
+mod recipe;
 mod runner;
 mod text;
 mod tokens;
@@ -1130,6 +1131,30 @@ fn main() {
             Case::new(
                 "the_picker_s_room_is_the_page_s_tokens",
                 picker::the_picker_s_room_is_the_page_s_tokens,
+            ),
+            Case::new(
+                "a_tick_is_one_du_update_in_its_box_and_a_second_look_sends_nothing",
+                recipe::a_tick_is_one_du_update_in_its_box_and_a_second_look_sends_nothing,
+            ),
+            Case::new(
+                "a_page_turn_changes_one_column_and_sends_gc16_over_it_alone",
+                recipe::a_page_turn_changes_one_column_and_sends_gc16_over_it_alone,
+            ),
+            Case::new(
+                "a_48_part_recipe_pages_with_every_part_on_exactly_one_page_in_order",
+                recipe::a_48_part_recipe_pages_with_every_part_on_exactly_one_page_in_order,
+            ),
+            Case::new(
+                "a_quantity_too_wide_for_its_column_wraps_and_the_row_grows",
+                recipe::a_quantity_too_wide_for_its_column_wraps_and_the_row_grows,
+            ),
+            Case::new(
+                "the_taps_say_which_row_and_which_pager_and_a_chip_takes_none",
+                recipe::the_taps_say_which_row_and_which_pager_and_a_chip_takes_none,
+            ),
+            Case::new(
+                "the_gallery_shows_a_recipe_with_both_columns_paged",
+                recipe::the_gallery_shows_a_recipe_with_both_columns_paged,
             ),
         ],
     )

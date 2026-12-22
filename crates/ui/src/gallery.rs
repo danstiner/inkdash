@@ -14,6 +14,7 @@ pub fn views() -> &'static [(&'static str, View)] {
         ("dashboard", View::Dashboard),
         ("cooking", View::Cooking),
         ("picker", View::Picker),
+        ("recipe", View::Recipe),
     ]
 }
 
@@ -39,11 +40,14 @@ pub fn show_with(app: &App, view: View, sample: &mut Sample) {
 
 /// Sets the view, and the sample words of the cooking frame and the picker.
 fn set_view(app: &App, view: View) {
-    if matches!(view, View::Cooking | View::Picker) {
+    if matches!(view, View::Cooking | View::Picker | View::Recipe) {
         crate::cooking_frame::show_sample(app);
     }
     if view == View::Picker {
         crate::picker_page::show_sample(app);
+    }
+    if view == View::Recipe {
+        crate::recipe_page::show_sample(app);
     }
     app.set_view(view);
 }

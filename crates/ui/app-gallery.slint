@@ -15,12 +15,13 @@ import { Samples } from "gallery/samples.slint";
 import { Reaching } from "gallery/reach.slint";
 import { TouchSizes } from "gallery/touch.slint";
 import { PickerPage } from "screens/picker.slint";
+import { RecipePage } from "screens/recipe.slint";
 import { CookingPage } from "gallery/cooking.slint";
 import { SizedNavigation, SizedPage } from "gallery/navigation.slint";
 
 export * from "common.slint";
 
-export enum View { type, controls, fit, sized-buttons, sized-checkbox, sized-icon, sized-navigation, sized-page, reach, dashboard, sized-widgets, reach-widget, touch-sizes, cuts, samples, cooking, picker }
+export enum View { type, controls, fit, sized-buttons, sized-checkbox, sized-icon, sized-navigation, sized-page, reach, dashboard, sized-widgets, reach-widget, touch-sizes, cuts, samples, cooking, picker, recipe }
 
 // The production build's `App` (app.slint) with the gallery's pages beside the dashboard.
 export component App inherits Window {
@@ -45,11 +46,19 @@ export component App inherits Window {
     // only this entry has it.
     in property <string> headline-probe-text;
     out property <length> headline-text-width: headline-probe.preferred-width;
+    // The recipe page's measures of `lines-probe-text`: its wrapped height in each column's style,
+    // and its width as a chip's text; `App::quantity_lines` and the like read them.
+    in property <string> lines-probe-text;
+    out property <length> quantity-probe-height: probes.quantity-height;
+    out property <length> ingredient-probe-height: probes.ingredient-height;
+    out property <length> heading-probe-height: probes.heading-height;
+    out property <length> step-probe-height: probes.step-height;
+    out property <length> chip-probe-width: probes.chip-width;
     width: Screen.width;
     height: Screen.height;
     background: white;
     default-font-family: Type.sans;
-    probes := Probes { display-text: root.display-probe-text; body-text: root.body-probe-text; body-secondary-text: root.body-secondary-probe-text; }
+    probes := Probes { display-text: root.display-probe-text; body-text: root.body-probe-text; body-secondary-text: root.body-secondary-probe-text; lines-text: root.lines-probe-text; }
     headline-probe := Headline { visible: false; text: root.headline-probe-text; }
     // The widget View.sized-widgets shows; none is the stand-in.
     in property <WidgetKind> probe-widget;
@@ -119,6 +128,7 @@ export component App inherits Window {
     }
     if view == View.cooking: CookingPage { title: root.probe-title; back: root.probe-back != ""; tapped(n) => { root.tapped(n); } }
     if view == View.picker: PickerPage { tapped(n) => { root.tapped(n); } }
+    if view == View.recipe: RecipePage { tapped(n) => { root.tapped(n); } }
     if view == View.sized-page: SizedPage {
         w: root.probe-width;
         h: root.probe-height;

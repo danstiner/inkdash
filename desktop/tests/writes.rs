@@ -29,7 +29,7 @@ fn names(dir: &Path) -> Vec<String> {
 }
 
 /// The views whose tests assert on renders and keep no golden.
-const NO_GOLDEN: &[&str] = &["cooking.png", "picker.png"];
+const NO_GOLDEN: &[&str] = &["cooking.png", "picker.png", "recipe.png"];
 
 #[test]
 fn all_writes_every_view_as_its_golden_shows_it() {

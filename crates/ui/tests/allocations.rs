@@ -683,3 +683,58 @@ fn switching_between_the_dashboard_and_the_picker_builds_no_tree() {
         "a switch builds a tree: {switched} allocations against {events} for the events alone"
     );
 }
+
+#[test]
+fn the_recipe_page_allocates_nothing_on_a_second_look_a_tick_or_a_turn_to_the_same_words() {
+    use protocol::cooking::{Durations, Ingredient, List, Recipe, RecipeId, Step};
+    use render::{E1003, Surface};
+    use ui::recipe_page::{Column, Page};
+
+    ui::fonts::install().unwrap();
+    let (_surface, app) = Surface::new(E1003, ui::app);
+    // Every row says the same, so a turn changes only which rows they are.
+    let ingredients = [Ingredient {
+        heading: false,
+        quantity: "1 cup",
+        text: "flour",
+    }; 40];
+    let steps = [Step {
+        heading: false,
+        continues: false,
+        text: "Stir the pot until it is smooth and then taste it, and stir it again.",
+        durations: Durations::new(&[300]).unwrap(),
+    }; 48];
+    let recipe = Recipe {
+        id: RecipeId([4; 16]),
+        rev: 1,
+        name: "Soup",
+        meta: "Serves 2",
+        photo: None,
+        ingredients: List::from(&ingredients[..]),
+        steps: List::from(&steps[..]),
+        more: 0,
+    };
+    let mut page = Page::new();
+    page.open(&app, &recipe, None);
+    // The first look sets Slint's texts; the next ones set nothing.
+    page.apply(&app, Some(&recipe), None);
+
+    let before = calls();
+    let mut marks = [0usize; 5];
+    page.apply(&app, Some(&recipe), None);
+    marks[0] = calls() - before;
+    assert!(page.tick(&recipe, 3));
+    page.apply(&app, Some(&recipe), None);
+    marks[1] = calls() - before;
+    assert!(page.tick(&recipe, 3));
+    page.apply(&app, Some(&recipe), None);
+    marks[2] = calls() - before;
+    assert!(page.turn(Column::Ingredients, true));
+    page.apply(&app, Some(&recipe), None);
+    marks[3] = calls() - before;
+    assert!(page.turn(Column::Ingredients, false));
+    page.apply(&app, Some(&recipe), None);
+    marks[4] = calls() - before;
+    assert_eq!(marks[..5], [0; 5]);
+    // A turn of the method changes each step's number, which is a text Slint makes.
+}

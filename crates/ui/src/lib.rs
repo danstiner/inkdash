@@ -16,6 +16,7 @@ pub mod pages;
 pub mod picker;
 pub mod picker_page;
 pub mod recipe;
+pub mod recipe_page;
 pub mod slots;
 pub mod strings;
 pub mod timers;
@@ -74,6 +75,36 @@ impl App {
         self.get_body_secondary_text_width()
     }
 
+    /// The lines `text` wraps to as an ingredient's quantity.
+    pub fn quantity_lines(&self, text: &str) -> u32 {
+        self.set_lines_probe_text(text.into());
+        lines(self.get_quantity_probe_height(), 48.0)
+    }
+
+    /// The lines `text` wraps to as an ingredient's text.
+    pub fn ingredient_lines(&self, text: &str) -> u32 {
+        self.set_lines_probe_text(text.into());
+        lines(self.get_ingredient_probe_height(), 48.0)
+    }
+
+    /// The lines `text` wraps to as a heading, in capitals.
+    pub fn heading_lines(&self, text: &str) -> u32 {
+        self.set_lines_probe_text(text.into());
+        lines(self.get_heading_probe_height(), 40.0)
+    }
+
+    /// The lines `text` wraps to as a step's text.
+    pub fn step_lines(&self, text: &str) -> u32 {
+        self.set_lines_probe_text(text.into());
+        lines(self.get_step_probe_height(), 64.0)
+    }
+
+    /// The width, in px, `text` has as a chip's text.
+    pub fn chip_text_width(&self, text: &str) -> f32 {
+        self.set_lines_probe_text(text.into());
+        self.get_chip_probe_width()
+    }
+
     /// What each ASCII digit advances in the Display style, measured once.
     pub fn measure_clock_digits(&self) -> clock::Advances {
         let mut advances = [0.0; 10];
@@ -82,6 +113,11 @@ impl App {
         }
         clock::Advances(advances)
     }
+}
+
+/// The lines a text `height` px tall holds, at `pitch` px a line.
+fn lines(height: f32, pitch: f32) -> u32 {
+    (height / pitch).round() as u32
 }
 
 /// Makes the app. Panics unless `fonts::install()` ran on this thread before Slint started:

@@ -1,4 +1,5 @@
-import { Body, BodySecondary, Display } from "design/type.slint";
+import { RecipePlace, Type } from "design/tokens.slint";
+import { Body, BodyEmphasized, BodyLarge, BodyRegular, BodySecondary, Display, Label } from "design/type.slint";
 
 // Hidden texts the app measures. Both entries (app.slint, app-gallery.slint) have these and
 // declare their `App` properties, as Slint's Rust API has no inherited ones; only the gallery's
@@ -7,6 +8,14 @@ export component Probes {
     in property <string> display-text;
     in property <string> body-text;
     in property <string> body-secondary-text;
+    // The recipe page's measures of `lines-text`: the height it wraps to in each column's style
+    // and width, and its width as a chip's text.
+    in property <string> lines-text;
+    out property <length> quantity-height: quantity-probe.preferred-height;
+    out property <length> ingredient-height: ingredient-probe.preferred-height;
+    out property <length> heading-height: heading-probe.preferred-height;
+    out property <length> step-height: step-probe.preferred-height;
+    out property <length> chip-width: chip-probe.preferred-width;
     out property <length> lead-width: lead-probe.preferred-width;
     out property <length> pager-width: pager-probe.preferred-width;
     out property <length> display-width: display-probe.preferred-width;
@@ -17,4 +26,9 @@ export component Probes {
     body-probe := Body { visible: false; text: root.body-text; }
     body-secondary-probe := BodySecondary { visible: false; text: root.body-secondary-text; }
     pager-probe := Body { visible: false; text: "12 / 12"; }
+    quantity-probe := BodyEmphasized { visible: false; wrap: word-wrap; width: RecipePlace.quantity-width; text: root.lines-text; }
+    ingredient-probe := BodyRegular { visible: false; wrap: word-wrap; width: RecipePlace.text-width; text: root.lines-text; }
+    heading-probe := Label { visible: false; wrap: word-wrap; width: RecipePlace.ingredients-width; text: Type.label.caps ? root.lines-text.to-uppercase() : root.lines-text; }
+    step-probe := BodyLarge { visible: false; wrap: word-wrap; width: RecipePlace.step-width; text: root.lines-text; }
+    chip-probe := BodyEmphasized { visible: false; text: root.lines-text; }
 }

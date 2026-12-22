@@ -46,6 +46,9 @@
     ("pack_cook_browse", "Browse"),
     ("pack_cook_all", "All recipes"),
     ("pack_cook_more", "+{} more"),
+    // The recipe page's two column labels.
+    ("pack_cook_ingredients", "Ingredients"),
+    ("pack_cook_method", "Method"),
     // The Cook button's word, then the cooking pages' failure row, one for each kind of failure:
     // the cookbook, a recipe, a timer, and an action this build has no words for.
     ("cook", "Cook"),
