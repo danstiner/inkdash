@@ -658,3 +658,96 @@ fn a_row_opens_a_list_a_recipe_or_nothing() {
         );
     });
 }
+
+#[test]
+fn a_waiting_recipe_tap_leaves_the_pickers_cookbook_alone() {
+    let mut cook = in_picker();
+    cook.touched(at(1).up);
+    cook.tap_recipe(SOUP, Held::Nothing, at(2));
+    assert!(cook.waiting() && cook.picker_open());
+    // A newer cookbook for the touched picker waits (the caller sends it to the cache).
+    let reaction = cook.cookbook(2, at(3).up);
+    assert_eq!(reaction, Reaction::Nothing);
+    assert_eq!(fate(reaction, cook.picker_open(), false), Fate::Wait);
+    // The recipe's arrival still opens the page.
+    assert_eq!(cook.recipe(SOUP, 1, at(4).up), Reaction::Open);
+}
+
+#[test]
+fn a_recipe_of_another_id_is_for_the_cache_and_never_blocks_intake() {
+    let mut cook = in_picker();
+    cook.tap_recipe(SOUP, Held::Fresh(4), at(1));
+    let other = cook.recipe(RecipeId([9; 16]), 1, at(2).up);
+    assert_eq!(other, Reaction::Nothing);
+    assert_eq!(fate(other, cook.recipe_open(), false), Fate::Wait);
+    // The next message is taken at once: a cookbook is not held up by it.
+    let book = cook.cookbook(2, at(3).up);
+    assert_eq!(fate(book, cook.picker_open(), false), Fate::Keep);
+}
+
+#[test]
+fn a_cookbook_that_came_while_a_recipe_was_open_shows_its_plan_on_going_back() {
+    let mut cook = Cook::new(0);
+    // Opened from a stale copy with no plan.
+    cook.tap(Held::Stale(1), at(0));
+    let (act, _) = cook.outgoing().unwrap();
+    cook.acted(
+        Acted {
+            seq: act.seq,
+            result: ActResult::Home,
+        },
+        at(1),
+    );
+    assert!(cook.picker_open());
+    cook.tap_recipe(SOUP, Held::Fresh(4), at(2));
+    cook.cookbook(2, at(3).up);
+    cook.back_to_picker(Some(2), at(4).up);
+    with_book(2, |b| {
+        let look = cook
+            .look(Some(b), &ZONE, noon(0), None)
+            .expect("a cookbook shows");
+        assert!(look.plan.is_some());
+    });
+}
+
+#[test]
+fn the_cache_is_read_back_only_when_nothing_is_open_for_it_or_waiting_to_be_written() {
+    use ui::cook::{Newer, Reload};
+    let other = RecipeId([9; 16]);
+    let mut newer = Newer {
+        book: true,
+        recipe: Some(other),
+        want: Some(SOUP),
+    };
+    assert!(newer.due(false, true));
+    // A write open, a message waiting, or memory newer than the cache's: nothing is read.
+    assert_eq!(newer.next(false, false, None, true), None);
+    // The picker shows the cookbook, the recipe page shows a recipe: neither is replaced.
+    assert_eq!(newer.next(true, true, Some(SOUP), false), None);
+    // The wanted one was consumed above (the page open): a fresh set shows the order.
+    let mut newer = Newer {
+        book: true,
+        recipe: Some(other),
+        want: Some(SOUP),
+    };
+    assert_eq!(
+        newer.next(false, false, None, false),
+        Some(Reload::Cookbook)
+    );
+    assert_eq!(
+        newer.next(false, false, None, false),
+        Some(Reload::Recipe(other))
+    );
+    assert_eq!(
+        newer.next(false, false, None, false),
+        Some(Reload::Recipe(SOUP))
+    );
+    assert_eq!(newer.next(false, false, None, false), None);
+    assert!(!newer.due(false, false));
+    // A wanted recipe memory already holds is not read.
+    let mut newer = Newer {
+        want: Some(SOUP),
+        ..Newer::default()
+    };
+    assert_eq!(newer.next(false, false, Some(SOUP), false), None);
+}

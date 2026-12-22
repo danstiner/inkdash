@@ -1,9 +1,10 @@
 //! The Cook button's flow: a tap opens the picker from the cookbook held at once, or waits for the
-//! add-on's cookbook; an answer or a silence settles the wait; the page's own lists turn;
-//! and the loop knows when it next has something to do.
+//! add-on's cookbook, and a tap on a recipe does the same for the recipe page; an answer or a
+//! silence settles the wait; the picker's own lists turn; and the loop knows when it next has
+//! something to do.
 //!
 //! The rules are `cooking`'s, the pending asks are `actions`'s; this joins them with the
-//! picker's place (its list and page) and the failure row. It draws nothing and decides only:
+//! picker's place (its list and page), the recipe open and the failure row. It draws nothing and decides only:
 //! each call says by a [`Reaction`] what the panel must do. Made at start; nothing allocates.
 
 use std::time::{Duration, Instant};
@@ -24,9 +25,10 @@ pub enum Reaction {
     Nothing,
     /// What is on screen may differ: the pressed Cook button, the failure row, the list.
     Update,
-    /// The picker opens: the whole screen is drawn.
+    /// A cooking page opens (the picker, or the recipe from the picker or back): the whole
+    /// screen is drawn.
     Open,
-    /// The picker closes: the dashboard is drawn whole.
+    /// The open page closes: the dashboard is drawn whole.
     Closed,
 }
 
@@ -106,7 +108,6 @@ impl Cook {
     /// opens the picker at once and asks quietly for a fresh one; otherwise the button waits.
     pub fn tap(&mut self, held: Held, at: Time) -> Reaction {
         let cleared = self.frame.clear();
-        // The picker is the one page there is to open; the recipe a closed page kept comes later.
         let tap = self
             .view
             .tap(Target::Picker, held, &mut self.actions, &mut self.pages, at);
@@ -176,7 +177,12 @@ impl Cook {
                 self.plan = true;
                 Reaction::Update
             }
-            Arrival::Stored => Reaction::Nothing,
+            Arrival::Stored => {
+                // Held back for a page that is not the picker, it shows with its plan when the
+                // picker comes back.
+                self.plan |= !self.picker_open();
+                Reaction::Nothing
+            }
         }
     }
 
@@ -319,8 +325,7 @@ impl Cook {
         self.moved(true)
     }
 
-    /// A tap on a row that opens no list (a recipe's page comes with the recipe): only the
-    /// failure row goes.
+    /// A tap on a row that opens nothing (a "+N more" note): only the failure row goes.
     pub fn no_list(&mut self) -> Reaction {
         self.moved(false)
     }
@@ -446,6 +451,59 @@ pub fn held(book: Option<&Cookbook<'_>>, zone: Option<&TimeZone>, now: Option<Ut
     match zone.zip(now) {
         Some((zone, now)) if picker::covers_today(book, zone, now) => Held::Fresh(book.rev),
         _ => Held::Stale(book.rev),
+    }
+}
+
+/// What the cache holds that memory lacks: a message a page could not show now went straight
+/// to the cache, and a tap may wait for the cache's copy. Memory reads it back only when
+/// nothing disturbs the page and the cache has nothing else to do.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Newer {
+    /// A cookbook newer than memory's.
+    pub book: bool,
+    /// A recipe newer than memory's, or another one.
+    pub recipe: Option<RecipeId>,
+    /// A recipe a tap waits for.
+    pub want: Option<RecipeId>,
+}
+
+/// A copy to read back from the cache into memory.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Reload {
+    Cookbook,
+    Recipe(RecipeId),
+}
+
+impl Newer {
+    /// The next copy to read, with its flag taken. Nothing while `busy` (a write open, a
+    /// message waiting for the cache, or memory newer than the cache's: it goes first, so
+    /// that nothing in memory is lost), and nothing for a page that is open and showing the
+    /// kind. `held` is the recipe in memory: a wanted one it already is is not read.
+    pub fn next(
+        &mut self,
+        picker_open: bool,
+        recipe_open: bool,
+        held: Option<RecipeId>,
+        busy: bool,
+    ) -> Option<Reload> {
+        if busy {
+            return None;
+        }
+        if self.book && !picker_open {
+            self.book = false;
+            return Some(Reload::Cookbook);
+        }
+        if let Some(id) = self.recipe.filter(|_| !recipe_open) {
+            self.recipe = None;
+            return Some(Reload::Recipe(id));
+        }
+        let id = self.want.take()?;
+        (!recipe_open && held != Some(id)).then_some(Reload::Recipe(id))
+    }
+
+    /// Whether `next` has something to give once the cache is not busy.
+    pub fn due(&self, picker_open: bool, recipe_open: bool) -> bool {
+        self.book && !picker_open || self.recipe.is_some() && !recipe_open || self.want.is_some()
     }
 }
 

@@ -14,23 +14,25 @@
 //! the dashboard again, whole.
 //!
 //! A tap on a recipe row or a planned meal opens the recipe the same way: at once on the recipe
-//! in memory (or in the cache, read at the tap), else when the add-on's arrives. One recipe is
-//! kept in memory, the one the page shows; each that arrives replaces it and is written to the
-//! cache when the panel is idle, after the cookbook. A touched page keeps its copy, and a newer
-//! one waits in `incoming` until it closes. Back goes to the picker, Close to the dashboard.
+//! in memory, else when the add-on's arrives or the cache's copy has been read, which happens
+//! at the next idle step (a failed check erases). One recipe is kept in memory; each that
+//! arrives replaces it and is written to the cache when the panel is idle, after the cookbook.
+//! `incoming` only takes the arrival: a message that cannot be shown now (a newer copy for a
+//! touched page, a recipe other than the one shown) goes straight to the cache, and memory is
+//! reloaded from the cache once its page has closed. Back goes to the picker, Close to the
+//! dashboard.
 
 use std::cell::Cell;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use cache::Kind;
 use protocol::cooking::{Cookbook, Recipe, RecipeId};
 use protocol::{Date, Read, TimeZone, ToDevice, UtcMillis, UtcSeconds, decode};
 use render::{Cleanup, Event, Runner};
 use slint::ComponentHandle;
 use ui::calendar_widget::Shown as Calendars;
 use ui::clock::Widest;
-use ui::cook::{Cook, Fate, Opens, Reaction};
+use ui::cook::{Cook, Fate, Newer, Opens, Reaction, Reload};
 use ui::cooking::{Held, Time};
 use ui::dashboard::{self, ClockText, Seen};
 use ui::pages::PageKind;
@@ -43,7 +45,7 @@ use ui::{Cooking, Picker, Recipe as Say, View};
 
 use crate::clock;
 use crate::device::Device;
-use crate::flash_cache::{Store, recipe_key};
+use crate::flash_cache::Store;
 use crate::fonts;
 use crate::io::Io;
 use crate::live::{BULK_BYTES, Bulk, Update};
@@ -141,10 +143,12 @@ pub struct Live {
     book_len: usize,
     /// `book` is newer than the cache's cookbook and waits to be written.
     book_dirty: bool,
-    /// A cookbook that came while the picker was open and touched waits in `incoming`, which
-    /// is then left alone (no bulk message is taken, nothing is read into it) until the page
-    /// closes: rows never shift under a finger.
-    pending: bool,
+    /// `incoming` holds a message for the cache that waits for its write to end.
+    offering: bool,
+    /// What the cache holds that memory lacks, to be read back at an idle step.
+    newer: Newer,
+    /// The cache's copy of the recipe tapped has been read into `recipe`: the page opens on it.
+    cached: Option<(RecipeId, u32)>,
     /// The recipe the recipe page shows, as its frame's bytes, in a buffer made at start.
     recipe: Vec<u8>,
     recipe_len: usize,
@@ -203,7 +207,9 @@ impl Live {
             book,
             book_len,
             book_dirty: false,
-            pending: false,
+            offering: false,
+            newer: Newer::default(),
+            cached: None,
             recipe: vec![0; RECIPE_BYTES],
             recipe_len: 0,
             recipe_dirty: false,
@@ -224,35 +230,92 @@ impl Live {
         self.cook.touched(self.started.elapsed());
     }
 
-    /// Does one sector of the cache's write, if one is open, and begins the write of the
-    /// cookbook in memory first if it is newer than the cache's; says whether it did a sector.
-    /// A cookbook that arrives during a write only marks `book` dirty again, so it is next.
+    /// One step of the cache's work, which the loop does only while the panel is settled and
+    /// no finger is down: a message waiting for the cache is offered, then the cookbook and
+    /// the recipe in memory if newer than the cache's, and one sector of the open write; with
+    /// no write open, a copy is read back (memory is replaced only after what it holds that
+    /// is newer has been taken by the cache). Says whether it did something.
     pub fn write_step(&mut self) -> bool {
         let Some(store) = self.store.as_mut() else {
             return false;
         };
+        if self.offering && !store.writing() && store.offer(&self.incoming.bytes, None) {
+            self.offering = false;
+            note_cached(&mut self.newer, &self.incoming.bytes);
+        }
         if self.book_dirty && !store.writing() && store.offer(&self.book[..self.book_len], None) {
             self.book_dirty = false;
         }
-        // After the cookbook; the recipe on screen is the one slot the write must not give up.
-        if self.recipe_dirty && !self.book_dirty && !store.writing() {
-            let shown = match (
-                self.cook.recipe_open(),
-                recipe(&self.recipe[..self.recipe_len]),
-            ) {
-                (true, Some(r)) => Some((Kind::Recipe, recipe_key(&r.id.0))),
-                _ => None,
-            };
-            if store.offer(&self.recipe[..self.recipe_len], shown) {
-                self.recipe_dirty = false;
-            }
+        // After the cookbook. The slot of the recipe shown is not special: memory is the truth,
+        // and a newer copy of it uses the same slot.
+        if self.recipe_dirty
+            && !self.book_dirty
+            && !store.writing()
+            && store.offer(&self.recipe[..self.recipe_len], None)
+        {
+            self.recipe_dirty = false;
         }
         if store.writing() {
             store.step();
-            true
-        } else {
-            false
+            return true;
         }
+        !self.offering && !self.book_dirty && !self.recipe_dirty && self.read_back()
+    }
+
+    /// Reads one copy back from the cache into memory, through `incoming` as scratch: the
+    /// cookbook after the picker closed, a recipe after its page did, or the recipe a tap
+    /// waits for. A copy is checked before it replaces anything.
+    fn read_back(&mut self) -> bool {
+        let held = recipe(&self.recipe[..self.recipe_len]).map(|r| r.id);
+        let busy = self.offering || self.book_dirty || self.recipe_dirty;
+        let next = self
+            .newer
+            .next(self.cook.picker_open(), self.cook.recipe_open(), held, busy);
+        let id = match next {
+            Some(Reload::Cookbook) => {
+                let Some(store) = self.store.as_mut() else {
+                    return false;
+                };
+                self.incoming.bytes.resize(BULK_BYTES, 0);
+                let len = store
+                    .read_cookbook(&mut self.incoming.bytes)
+                    .filter(|&len| cookbook(&self.incoming.bytes[..len]).is_some());
+                if let Some(len) = len {
+                    self.book[..len].copy_from_slice(&self.incoming.bytes[..len]);
+                    self.book_len = len;
+                }
+                self.incoming.bytes.clear();
+                return true;
+            }
+            Some(Reload::Recipe(id)) => id,
+            None => return false,
+        };
+        let Some(store) = self.store.as_mut() else {
+            return false;
+        };
+        self.incoming.bytes.resize(RECIPE_BYTES, 0);
+        let len = store.read_recipe(&id, &mut self.incoming.bytes);
+        let rev = len.and_then(|len| recipe(&self.incoming.bytes[..len]).map(|r| (len, r.rev)));
+        if let Some((len, rev)) = rev {
+            self.recipe[..len].copy_from_slice(&self.incoming.bytes[..len]);
+            self.recipe_len = len;
+            self.recipe_new = true;
+            self.cached = Some((id, rev));
+        }
+        self.incoming.bytes.clear();
+        true
+    }
+
+    /// Whether `write_step` has something to do now: the loop must not wait.
+    fn cache_work(&self) -> bool {
+        self.store.is_some()
+            && (self.offering
+                || self.book_dirty
+                || self.recipe_dirty
+                || self.store.as_ref().is_some_and(Store::writing)
+                || self
+                    .newer
+                    .due(self.cook.picker_open(), self.cook.recipe_open()))
     }
 
     /// Draws what a post or the time has changed since the last call. The clock is read once,
@@ -272,7 +335,7 @@ impl Live {
             return;
         }
         match reaction {
-            // Back to the dashboard only if the picker was on the panel.
+            // Back to the dashboard only if a page was on the panel.
             Reaction::Closed => self.back = self.on_panel.take().is_some(),
             Reaction::Update => self.draw_frame(runner),
             _ => {}
@@ -415,14 +478,19 @@ impl Live {
             && let Some(state) = self.held.state()
             && !Layout::of(Some(&state)).has_cook()
         {
+            if self.cook.recipe_open() {
+                self.recipe_page.forget();
+            }
             reaction = reaction.max(self.cook.button_lost());
         }
         if let Some(ask) = self.asked.take() {
             reaction = reaction.max(self.ask(ask, now, time));
         }
         reaction = reaction.max(self.cook.idle(time.up));
-        self.take_pending();
         reaction = reaction.max(self.take_bulk(io, time));
+        if let Some((id, rev)) = self.cached.take() {
+            reaction = reaction.max(self.cook.recipe(id, rev, time.up));
+        }
         let actions = io.actions();
         while let Some((act, expires)) = self.cook.outgoing() {
             if let Err(why) = actions.put(act, expires) {
@@ -432,27 +500,13 @@ impl Live {
         reaction
     }
 
-    /// Once the page it would disturb is closed, the message that waited in `incoming`
-    /// replaces the one in memory and waits to be cached.
-    fn take_pending(&mut self) {
-        let shown = match decode::<ToDevice>(&self.incoming.bytes) {
-            Ok(Read::Message(ToDevice::Cookbook(_))) => self.cook.picker_open(),
-            Ok(Read::Message(ToDevice::Recipe(_))) => self.cook.recipe_open(),
-            _ => false,
-        };
-        if self.pending && !shown {
-            self.pending = false;
-            self.keep_incoming();
-        }
-    }
-
     /// Takes the link's bulk message, if there is one and none waits. A cookbook or a recipe
     /// replaces the one in memory (it arrived later, so it is newer) and waits to be cached,
-    /// unless the page showing it is touched: that page keeps its copy, and the new one waits
-    /// in `incoming`.
+    /// unless the page showing it is touched or shows another recipe: that page keeps its
+    /// copy, and the new one goes to the cache alone (`divert`).
     fn take_bulk(&mut self, io: &Io, time: Time) -> Reaction {
         // Later messages wait in the mailbox, where a newer one replaces them.
-        if self.pending || !io.take_bulk(&mut self.incoming) {
+        if self.offering || !io.take_bulk(&mut self.incoming) {
             return Reaction::Nothing;
         }
         let (reaction, open, same_rev) = match decode::<ToDevice>(&self.incoming.bytes) {
@@ -484,10 +538,24 @@ impl Live {
         };
         match ui::cook::fate(reaction, open, same_rev) {
             Fate::Drop => {}
-            Fate::Wait => self.pending = true,
+            Fate::Wait => self.divert(),
             Fate::Keep => self.keep_incoming(),
         }
         reaction
+    }
+
+    /// Sends the message in `incoming` to the cache without showing it. If the cache is busy
+    /// writing, it stays in `incoming` until the write ends (`write_step`). Without a cache it
+    /// is dropped.
+    fn divert(&mut self) {
+        let Some(store) = self.store.as_mut() else {
+            return;
+        };
+        if store.offer(&self.incoming.bytes, None) {
+            note_cached(&mut self.newer, &self.incoming.bytes);
+        } else {
+            self.offering = true;
+        }
     }
 
     /// Copies the cookbook or recipe in `incoming` into its place in memory, to be cached.
@@ -498,8 +566,12 @@ impl Live {
                 self.book[..len].copy_from_slice(&self.incoming.bytes);
                 self.book_len = len;
                 self.book_dirty = self.store.is_some();
+                self.newer.book = false;
             }
-            Ok(Read::Message(ToDevice::Recipe(_))) if len <= RECIPE_BYTES => {
+            Ok(Read::Message(ToDevice::Recipe(r))) if len <= RECIPE_BYTES => {
+                if self.newer.recipe == Some(r.id) {
+                    self.newer.recipe = None;
+                }
                 self.recipe[..len].copy_from_slice(&self.incoming.bytes);
                 self.recipe_len = len;
                 self.recipe_dirty = self.store.is_some();
@@ -509,40 +581,16 @@ impl Live {
         }
     }
 
-    /// What memory holds of recipe `id`, or else the cache: a copy read from the cache is
-    /// checked for the whole id and replaces the one in memory only if it is valid.
-    fn held_recipe(&mut self, id: &RecipeId) -> Held {
-        if let Some(r) = recipe(&self.recipe[..self.recipe_len]).filter(|r| r.id == *id) {
-            return Held::Fresh(r.rev);
-        }
-        // `incoming` is free: a message that waited there was kept before the tap.
-        let Some(store) = self.store.as_mut() else {
-            return Held::Nothing;
-        };
-        self.incoming.bytes.resize(RECIPE_BYTES, 0);
-        let len = store.read_recipe(id, &mut self.incoming.bytes);
-        let rev = len.and_then(|len| recipe(&self.incoming.bytes[..len]).map(|r| (len, r.rev)));
-        let held = match rev {
-            Some((len, rev)) => {
-                self.recipe[..len].copy_from_slice(&self.incoming.bytes[..len]);
-                self.recipe_len = len;
-                self.recipe_dirty = false;
-                self.recipe_new = true;
-                Held::Fresh(rev)
-            }
-            None => Held::Nothing,
-        };
-        self.incoming.bytes.clear();
-        held
-    }
-
-    /// A tap on a recipe: opens it from memory or the cache at once, else waits for it.
+    /// A tap on a recipe: opens it at once from memory. Else it waits for the add-on's copy,
+    /// and for the cache's, which `write_step` reads at the next idle step.
     fn open_recipe(&mut self, id: RecipeId, time: Time) -> Reaction {
-        // The picker is left behind, and the wait for the recipe must be able to take it.
-        if std::mem::take(&mut self.pending) {
-            self.keep_incoming();
-        }
-        let held = self.held_recipe(&id);
+        let held = match recipe(&self.recipe[..self.recipe_len]).filter(|r| r.id == id) {
+            Some(r) => Held::Fresh(r.rev),
+            None => {
+                self.newer.want = self.store.is_some().then_some(id);
+                Held::Nothing
+            }
+        };
         self.cook.tap_recipe(id, held, time)
     }
 
@@ -778,8 +826,7 @@ impl Live {
             (Some(due), Some(now)) if open => Some(dashboard::wait_until(due, now)),
             _ => None,
         };
-        let writing =
-            self.book_dirty || self.recipe_dirty || self.store.as_ref().is_some_and(Store::writing);
+        let writing = self.cache_work();
         let waits = self.cook.waits(change, self.time(), writing);
         let cook = waits.soonest().map_or(IDLE, |(_, wait)| wait);
         dashboard.min(cook).min(IDLE)
@@ -809,6 +856,15 @@ fn load_cookbook(store: Option<&mut Store>, scratch: &mut Bulk, book: &mut [u8])
     }
     scratch.bytes.clear();
     len.unwrap_or(0)
+}
+
+/// Records that the cache now holds the message `frame`, newer than memory's.
+fn note_cached(newer: &mut Newer, frame: &[u8]) {
+    match decode::<ToDevice>(frame) {
+        Ok(Read::Message(ToDevice::Cookbook(_))) => newer.book = true,
+        Ok(Read::Message(ToDevice::Recipe(r))) => newer.recipe = Some(r.id),
+        _ => {}
+    }
 }
 
 /// The recipe in `frame`, read in place; none when it holds no recipe.
