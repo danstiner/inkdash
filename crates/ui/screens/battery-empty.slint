@@ -1,0 +1,60 @@
+// The screen for an empty, unplugged battery: a notice in a pop-up's frame, still and centred on
+// blank paper. It replaces every other view: a page left behind it would go stale.
+// `ui::battery_empty::show` sets `EmptyBattery`.
+import { Palette, Screen, Size, Space } from "../design/tokens.slint";
+import { BodyLarge, BodySecondary, Headline } from "../design/type.slint";
+import { Icon } from "../design/icons.slint";
+import { Popup } from "../design/popup.slint";
+
+export global EmptyBattery {
+    // The device's own words, from the pack in use or else English.
+    in property <string> heading;
+    in property <string> instruction;
+    // When it began, written for the house; empty until the house's zone is known.
+    in property <string> since;
+}
+
+export component BatteryEmpty inherits Rectangle {
+    width: Screen.width;
+    height: Screen.height;
+    // The block: the mark, the heading, the instruction and the time, with a place kept for the
+    // time so that nothing moves when it appears.
+    property <length> heading-y: Size.empty-battery-tall + Space.xl;
+    property <length> instruction-y: self.heading-y + heading.height + Space.xs;
+    property <length> since-y: self.instruction-y + instruction.height + Space.m;
+    property <length> block: self.since-y + since.height;
+    property <length> pad: 2 * Space.xl;
+    Popup {
+        x: (Screen.width - self.width) / 2;
+        y: Size.nearest((Screen.height - root.block) / 2) - root.pad;
+        width: Size.notice;
+        height: root.block + 2 * root.pad;
+        Icon {
+            x: Size.nearest((parent.width - self.width) / 2);
+            y: root.pad;
+            name: "battery-0";
+            size: Size.empty-battery-body;
+            tall: Size.empty-battery-tall;
+            stroke: Size.empty-battery-line;
+            ink: Palette.battery;
+        }
+        heading := Headline {
+            y: root.pad + root.heading-y;
+            width: parent.width;
+            horizontal-alignment: center;
+            text: EmptyBattery.heading;
+        }
+        instruction := BodyLarge {
+            y: root.pad + root.instruction-y;
+            width: parent.width;
+            horizontal-alignment: center;
+            text: EmptyBattery.instruction;
+        }
+        since := BodySecondary {
+            y: root.pad + root.since-y;
+            width: parent.width;
+            horizontal-alignment: center;
+            text: EmptyBattery.since;
+        }
+    }
+}
