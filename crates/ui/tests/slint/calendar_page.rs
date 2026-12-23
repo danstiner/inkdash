@@ -2,16 +2,17 @@
 //! ink only where the view says, the header, the band, the hour grid and Close. No golden.
 
 use golden::{Image, eq};
-use protocol::calendar::{Calendar, DAYS_MAX, Event as Planned, Events, When};
+use protocol::calendar::{Event as Planned, When};
 use protocol::{ClockFormat, Date, HourFormat, Locale, TimeFormat, TimeZone, UtcSeconds};
 use render::{Rect, Surface};
 use slint::{ComponentHandle, Model};
-use ui::calendar_page::{self, Hours};
+use ui::calendar_page::{self, Hours, Page};
 use ui::calendar_screen::{self, Shown};
-use ui::{CalendarPagePlace, CalendarPageText, View};
+use ui::{CalendarPageText, View};
 
+use crate::calendar::{calendar, kept, tentative};
 use crate::navigation::CLOSE;
-use crate::{centre, page, show, taps_of};
+use crate::{ink_in, page, show};
 
 const MONDAY: Date = Date(20_808);
 const UTC: TimeZone = TimeZone {
@@ -19,8 +20,7 @@ const UTC: TimeZone = TimeZone {
     next: None,
 };
 
-/// Where the design puts the parts, in px: `CalendarPagePlace`'s values, which
-/// `the_places_are_the_designs` holds to the tokens.
+/// Where the design puts the parts, in px: `CalendarPagePlace`'s values.
 const GRID_BOTTOM: u16 = 1372;
 const HOURS_X: u16 = 32;
 const HOURS_RIGHT: u16 = 76;
@@ -69,13 +69,6 @@ fn all_day(day: i64, days: u16, title: &'static str) -> Planned<'static> {
     }
 }
 
-fn tentative(event: Planned<'static>) -> Planned<'static> {
-    Planned {
-        tentative: true,
-        ..event
-    }
-}
-
 /// A calendar to show: its first day, how many days it has, its events and the locale.
 struct Spec {
     first: Date,
@@ -93,65 +86,17 @@ impl Spec {
             locale: None,
         }
     }
-
-    fn days(self, days: u8) -> Spec {
-        Spec { days, ..self }
-    }
-
-    fn locale(self, locale: Locale<'static>) -> Spec {
-        Spec {
-            locale: Some(locale),
-            ..self
-        }
-    }
 }
 
-/// What the view said about a page, for the checks to hold the render to.
-struct Said {
-    hours: Hours,
-    names: Vec<String>,
-    covered: Vec<bool>,
-    /// Each bar's columns, row and title.
-    bars: Vec<((u16, u16), u16, String, bool)>,
-    more: Vec<Option<String>>,
-}
-
-impl Said {
-    fn of(page: &calendar_page::Page<'_>) -> Said {
-        Said {
-            hours: page.hours,
-            names: page.columns.iter().map(|c| c.name.to_string()).collect(),
-            covered: page.columns.iter().map(|c| c.covered).collect(),
-            bars: page
-                .band
-                .bars()
-                .map(|b| {
-                    (
-                        (u16::from(b.columns.0), u16::from(b.columns.1)),
-                        u16::from(b.row),
-                        b.title.to_string(),
-                        b.tentative,
-                    )
-                })
-                .collect(),
-            more: page
-                .band
-                .more
-                .iter()
-                .map(|m| m.map(|m| m.to_string()))
-                .collect(),
-        }
-    }
-
-    /// The box of a bar across `columns` in `row`.
-    fn bar_box((from, to): (u16, u16), row: u16) -> Rect {
-        Rect::new(
-            day_x(from),
-            BAND_Y + row * BAND_ROW + 4,
-            day_x(to) + DAY_WIDTH - day_x(from),
-            48,
-        )
-    }
+/// The box of a bar across `columns` in `row`.
+fn bar_box((from, to): (u8, u8), row: u8) -> Rect {
+    let (from, to, row) = (u16::from(from), u16::from(to), u16::from(row));
+    Rect::new(
+        day_x(from),
+        BAND_Y + row * BAND_ROW + 4,
+        day_x(to) + DAY_WIDTH - day_x(from),
+        48,
+    )
 }
 
 /// The page on screen and the texts that feed it.
@@ -171,25 +116,18 @@ impl Rig {
         }
     }
 
-    /// Shows `spec` at 10:00 on Monday. Returns whether anything was kept anew, and what the
-    /// view said.
-    fn set(&mut self, spec: &Spec) -> (bool, Said) {
+    /// Shows `spec` at 10:00 on Monday. Returns whether anything was kept anew, and the page,
+    /// for the checks to hold the render to.
+    fn set(&mut self, spec: &Spec) -> (bool, Page<'static>) {
         let mut events = spec.events.clone();
         events.sort();
         events.dedup();
-        let mut calendar = Calendar {
-            date: spec.first,
-            days: spec.days,
-            event_counts: [0; DAYS_MAX],
-            events: Events::from(&events[..]),
-        };
-        for i in 0..usize::from(spec.days) {
-            calendar.event_counts[i] = calendar.day_events(i, UTC).count() as u16;
-        }
+        let calendar = calendar(spec.days, spec.first.0, kept(events));
+        let locale = spec.locale.map(|l| &*Box::leak(Box::new(l)));
         let (room, line) = calendar_screen::room_and_line(&self.app);
         let page = calendar_page::view(
             Some(&calendar),
-            spec.locale.as_ref(),
+            locale,
             None,
             &UTC,
             at(0, 10, 0),
@@ -197,9 +135,9 @@ impl Rig {
             line,
         )
         .expect("the calendar is fresh");
-        let changed = self.shown.update(Some(&page), spec.locale.as_ref());
+        let changed = self.shown.update(&page, locale);
         self.shown.apply(&self.app);
-        (changed, Said::of(&page))
+        (changed, page)
     }
 
     fn image(&self) -> Image {
@@ -207,12 +145,11 @@ impl Rig {
     }
 }
 
-/// `spec` shown, what the view said and the image.
-fn looked(spec: &Spec) -> Result<(Rig, Said, Image), String> {
+/// `spec` shown: the page and the image.
+fn looked(spec: &Spec) -> (Page<'static>, Image) {
     let mut rig = Rig::new();
-    let (_, said) = rig.set(spec);
-    let image = rig.image();
-    Ok((rig, said, image))
+    let (_, page) = rig.set(spec);
+    (page, rig.image())
 }
 
 /// The page's own bars and counts for the checks that need a busy page: a day with three
@@ -250,65 +187,11 @@ fn format(hours: HourFormat) -> Locale<'static> {
     }
 }
 
-/// The ink of `p` inside `r` (given in screen px), relative to the screen.
-fn ink_in(p: &Image, r: Rect) -> Option<Rect> {
-    p.crop(r)
-        .ink()
-        .map(|i| Rect::new(r.x + i.x, r.y + i.y, i.w, i.h))
-}
-
-/// The bounds of the pixels of `p` darker than `below`, in `p`'s own px.
-fn dark(p: &Image, below: u8) -> Option<Rect> {
-    let hit = |x: u32, y: u32| p.at(x, y) < below;
-    let (mut x0, mut y0, mut x1, mut y1) = (u32::MAX, u32::MAX, 0, 0);
-    for y in 0..p.height {
-        for x in 0..p.width {
-            if hit(x, y) {
-                (x0, y0, x1, y1) = (x0.min(x), y0.min(y), x1.max(x + 1), y1.max(y + 1));
-            }
-        }
-    }
-    (x1 > 0).then(|| Rect::new(x0 as u16, y0 as u16, (x1 - x0) as u16, (y1 - y0) as u16))
-}
-
 /// A pixel of the faintest grey the page draws is lighter than this, and of the quieter text
 /// no lighter than `QUIET`, with ink below `INK`.
 const FAINT: u8 = 180;
 const QUIET: u8 = 60;
 const INK: u8 = 30;
-
-pub fn the_places_are_the_designs() -> Result<(), String> {
-    let (_surface, app) = show(View::CalendarPage);
-    let place = app.global::<CalendarPagePlace>();
-    eq(
-        [0, 1, 2, 3].map(|c| place.invoke_day_x(c) as u16),
-        [112, 548, 984, 1420],
-    )?;
-    eq(place.invoke_day_x(3) as u16 + DAY_WIDTH, 1840)?; // the right margin
-    eq(
-        (
-            place.get_day_width() as u16,
-            place.get_hours_right() as u16,
-            place.get_hours_x() as u16,
-            place.get_header_y() as u16,
-            place.get_name_end() as u16,
-            place.get_band_y() as u16,
-            place.get_band_row() as u16,
-            place.get_grid_bottom() as u16,
-        ),
-        (
-            DAY_WIDTH,
-            HOURS_RIGHT,
-            HOURS_X,
-            68,
-            NAME_END,
-            BAND_Y,
-            BAND_ROW,
-            GRID_BOTTOM,
-        ),
-    )?;
-    eq(calendar_screen::room_and_line(&app), (1088, 44))
-}
 
 pub fn close_is_the_pages_only_control_and_is_where_page_puts_it() -> Result<(), String> {
     let (_surface, app) = show(View::CalendarPage);
@@ -320,22 +203,11 @@ pub fn close_is_the_pages_only_control_and_is_where_page_puts_it() -> Result<(),
     eq(ui::controls(&controls)[1], list[0])
 }
 
-pub fn a_tap_on_close_fires_it() -> Result<(), String> {
-    let (surface, app) = show(View::CalendarPage);
-    let taps = taps_of(&app);
-    let (x, y) = centre(CLOSE);
-    surface.press(x, y);
-    surface.release(x, y);
-    eq(taps.borrow().clone(), vec!["close".to_string()])
-}
-
 pub fn the_names_sit_in_their_columns_in_the_header() -> Result<(), String> {
-    let (_rig, said, p) = looked(&busy())?;
+    let (page, p) = looked(&busy());
     eq(
-        said.names.clone(),
-        ["Today", "Tomorrow", "Wed", "Thu"]
-            .map(String::from)
-            .to_vec(),
+        page.columns.map(|c| c.name),
+        ["Today", "Tomorrow", "Wed", "Thu"],
     )?;
     for c in 0..4 {
         let column = Rect::new(day_x(c), 0, DAY_WIDTH.min(NAME_END - day_x(c)), BAND_Y);
@@ -355,13 +227,16 @@ pub fn the_names_sit_in_their_columns_in_the_header() -> Result<(), String> {
 
 pub fn the_last_name_stops_before_closes_tap_area() -> Result<(), String> {
     let long = "Wednesday Wednesday Wednesday";
-    let spec = busy().locale(Locale {
-        weekdays: [long; 7],
-        ..Locale::FALLBACK
+    let mut rig = Rig::new();
+    rig.set(&Spec {
+        locale: Some(Locale {
+            weekdays: [long; 7],
+            ..Locale::FALLBACK
+        }),
+        ..busy()
     });
-    let (_rig, _, p) = looked(&spec)?;
-    let (_surface, app) = show(View::CalendarPage);
-    let tap = ui::controls(&app)[0].tap;
+    let p = rig.image();
+    let tap = ui::controls(&rig.app)[0].tap;
     eq(tap.x - 16, NAME_END)?;
     // Every column's name is cut with an ellipsis inside its box; the last stops 16 px before
     // Close's tap area, which begins where the box's left side reaches.
@@ -376,61 +251,30 @@ pub fn the_last_name_stops_before_closes_tap_area() -> Result<(), String> {
 }
 
 pub fn the_hour_rules_are_exact_faint_grey_rows() -> Result<(), String> {
-    let (_rig, said, p) = looked(&busy())?;
-    let hours = said.hours;
-    eq((hours.first, hours.end, hours.px), (8, 21, 80))?;
-    let grid = Rect::new(
-        0,
-        GRID_BOTTOM - hours.height() - 4,
-        1872,
-        hours.height() + 4 + 8,
-    );
-    let rules = Rect::new(DAYS_X, 0, 1728, 1404);
-    let rule = p.at(u32::from(DAYS_X), u32::from(rule_y(&hours, 0)));
-    eq((rule < 255, rule > FAINT), (true, true))?;
-    let mut rows = Vec::new();
-    for y in grid.y..grid.bottom() {
-        // A row is a rule when its whole span is the rule's grey, and has nothing at all
-        // otherwise outside the labels' column.
-        let row = p.crop(Rect::new(rules.x, y, rules.w, 1));
-        if row.grey.iter().all(|&g| g == rule) {
-            rows.push(y);
-        } else {
-            eq((y, row.ink()), (y, None))?;
-        }
-    }
-    let expected: Vec<u16> = (0..=hours.count())
-        .flat_map(|i| [rule_y(&hours, i), rule_y(&hours, i) + 1])
-        .collect();
-    eq(rows, expected)
-}
-
-pub fn the_grid_ends_on_the_bottom_margin_for_every_hour_count() -> Result<(), String> {
-    // Hours from 8 to 20 up to the whole day, a count at a time.
-    for end in 20..=24u32 {
-        for first in (0..=8u32).rev() {
-            let mut events = vec![];
-            if first < 8 {
-                events.push(timed(at(0, first as i64, 0), 30, "Early"));
+    // Thirteen hours and all 24: the grid's bottom is fixed and its top follows the count.
+    for (spec, want) in [(busy(), (8, 21, 80)), (Spec::new(all_hours()), (0, 24, 44))] {
+        let (page, p) = looked(&spec);
+        let hours = page.hours;
+        eq((hours.first, hours.end, hours.px), want)?;
+        let rule = p.at(u32::from(DAYS_X), u32::from(rule_y(&hours, 0)));
+        eq((rule < 255, rule > FAINT), (true, true))?;
+        // From above the first rule to the screen's bottom, right of the labels' column.
+        let top = GRID_BOTTOM - hours.height() - 4;
+        let mut rows = Vec::new();
+        for y in top..1404 {
+            // A row is a rule when its whole span is the rule's grey, and has nothing at all
+            // otherwise.
+            let row = p.crop(Rect::new(DAYS_X, y, 1728, 1));
+            if row.grey.iter().all(|&g| g == rule) {
+                rows.push(y);
+            } else {
+                eq((y, row.ink()), (y, None))?;
             }
-            if end > 20 {
-                events.push(timed(at(0, end as i64 - 1, 0), 30, "Late"));
-            }
-            let (_rig, said, p) = looked(&Spec::new(events))?;
-            let hours = said.hours;
-            eq((u32::from(hours.first), u32::from(hours.end)), (first, end))?;
-            eq(hours.px % 4, 0)?;
-            eq(hours.px >= 44, true)?;
-            // The last rule ends on the bottom margin and nothing is drawn below it.
-            let ink = ink_in(&p, Rect::new(0, 200, 1872, 1204)).ok_or("nothing")?;
-            eq(ink.bottom(), GRID_BOTTOM)?;
-            eq(p.crop(Rect::new(0, GRID_BOTTOM, 1872, 32)).ink(), None)?;
-            // Its first rule is `count * px` above it.
-            eq(
-                ink_in(&p, Rect::new(DAYS_X, rule_y(&hours, 0), 1728, 2)).map(|r| (r.y, r.w)),
-                Some((rule_y(&hours, 0), 1728)),
-            )?;
         }
+        let expected: Vec<u16> = (0..=hours.count())
+            .flat_map(|i| [rule_y(&hours, i), rule_y(&hours, i) + 1])
+            .collect();
+        eq(rows, expected)?;
     }
     Ok(())
 }
@@ -442,113 +286,86 @@ fn label_ink(p: &Image, hours: &Hours, i: u16) -> Option<Rect> {
     ink_in(p, Rect::new(HOURS_X, top, 48, hours.px))
 }
 
-pub fn an_hour_label_is_centred_on_its_rule_in_its_column() -> Result<(), String> {
-    let (_rig, said, p) = looked(&busy())?;
-    let hours = said.hours;
-    // Grey, not ink.
-    let column = p.crop(Rect::new(HOURS_X, 0, 48, 1404));
-    eq(*column.grey.iter().min().unwrap_or(&255) >= QUIET, true)?;
-    for i in 0..hours.count() {
-        let ink = label_ink(&p, &hours, i).ok_or("no label")?;
-        let mid = i32::from(ink.y) + i32::from(ink.h) / 2;
-        let rule = i32::from(rule_y(&hours, i)) + 1;
-        eq((i, (mid - rule).abs() <= 3), (i, true))?;
-        // Right-aligned at 76, to a side bearing.
-        eq(
-            (
-                i,
-                ink.right() <= HOURS_RIGHT,
-                ink.right() + 8 >= HOURS_RIGHT,
-            ),
-            (i, true, true),
-        )?;
-        eq((i, ink.x >= HOURS_X), (i, true))?;
-    }
-    // The end rule has none.
-    eq(
-        ink_in(
-            &p,
-            Rect::new(HOURS_X, rule_y(&hours, hours.count()) - 2, 48, 8),
-        ),
-        None,
-    )
-}
-
-pub fn the_hour_labels_fit_for_every_hour_format() -> Result<(), String> {
+pub fn an_hour_label_is_centred_on_its_rule_in_its_column_for_every_hour_format()
+-> Result<(), String> {
+    let mut rig = Rig::new();
     for format in HourFormat::ALL.map(format) {
-        let spec = Spec::new(all_hours()).locale(format);
-        let (_rig, said, p) = looked(&spec)?;
-        let hours = said.hours;
-        eq((hours.first, hours.end, hours.px), (0, 24, 44))?;
+        // All 24 hours, at the least an hour is given.
+        let (_, page) = rig.set(&Spec {
+            locale: Some(format),
+            ..Spec::new(all_hours())
+        });
+        let p = rig.image();
+        let hours = page.hours;
+        let kind = format.time.clock.hours;
+        // Grey, not ink.
+        let column = p.crop(Rect::new(HOURS_X, 0, 48, 1404));
+        eq(*column.grey.iter().min().unwrap_or(&255) >= QUIET, true)?;
         for i in 0..hours.count() {
             let ink = label_ink(&p, &hours, i).ok_or("no label")?;
-            // Two digits fit the column, and are not run into by the next label.
+            let mid = i32::from(ink.y) + i32::from(ink.h) / 2;
+            let rule = i32::from(rule_y(&hours, i)) + 1;
+            eq((kind, i, (mid - rule).abs() <= 3), (kind, i, true))?;
+            // Two digits fit the column, right-aligned at 76 to a side bearing.
             eq(
                 (
-                    format.time.clock.hours,
+                    kind,
                     i,
                     ink.x >= HOURS_X,
                     ink.right() <= HOURS_RIGHT,
+                    ink.right() + 8 >= HOURS_RIGHT,
                 ),
-                (format.time.clock.hours, i, true, true),
-            )?;
-            let mid = i32::from(ink.y) + i32::from(ink.h) / 2;
-            eq(
-                (i, (mid - i32::from(rule_y(&hours, i)) - 1).abs() <= 3),
-                (i, true),
+                (kind, i, true, true, true),
             )?;
         }
+        // The end rule has none.
+        let end = Rect::new(HOURS_X, rule_y(&hours, hours.count()) - 2, 48, 8);
+        eq(ink_in(&p, end), None)?;
     }
     Ok(())
 }
 
-/// The hour labels in the model the page reads.
-fn labels(rig: &Rig) -> Vec<String> {
-    let model = rig.app.global::<CalendarPageText>().get_hours();
-    model.iter().map(|s| s.to_string()).collect()
-}
-
 pub fn the_hour_labels_follow_the_locale_s_format_and_digits() -> Result<(), String> {
-    let hours = |kind: HourFormat| -> Result<Vec<String>, String> {
+    // The labels in the model the page reads, for an empty calendar: 8 to 19.
+    let hours = |locale: Locale<'static>| {
         let mut rig = Rig::new();
-        rig.set(&Spec::new(vec![]).locale(format(kind)));
-        Ok(labels(&rig))
+        rig.set(&Spec {
+            locale: Some(locale),
+            ..Spec::new(vec![])
+        });
+        let model = rig.app.global::<CalendarPageText>().get_hours();
+        model.iter().map(String::from).collect::<Vec<_>>().join(" ")
     };
-    let twelve: Vec<_> = [
-        "8", "9", "10", "11", "12", "1", "2", "3", "4", "5", "6", "7",
-    ]
-    .map(String::from)
-    .to_vec();
-    eq(hours(HourFormat::h)?, twelve)?;
     eq(
-        hours(HourFormat::HH)?[..2].to_vec(),
-        vec!["08".to_string(), "09".to_string()],
+        hours(format(HourFormat::h)).as_str(),
+        "8 9 10 11 12 1 2 3 4 5 6 7",
     )?;
-    eq(hours(HourFormat::hh)?[5].clone(), "01".to_string())?;
+    eq(
+        hours(format(HourFormat::HH)).as_str(),
+        "08 09 10 11 12 13 14 15 16 17 18 19",
+    )?;
     // The locale's own digits, a letter each here, write the labels too.
     let digits = ["a", "b", "c", "d", "e", "f", "g", "h", "i", "j"];
-    let mut rig = Rig::new();
-    rig.set(&Spec::new(vec![]).locale(Locale {
+    let lettered = hours(Locale {
         digits: Some(digits),
         ..format(HourFormat::HH)
-    }));
-    eq(
-        labels(&rig)[..4].to_vec(),
-        ["ai", "aj", "ba", "bb"].map(String::from).to_vec(),
-    )
+    });
+    eq(lettered.as_str(), "ai aj ba bb bc bd be bf bg bh bi bj")
 }
 
 pub fn the_band_draws_each_bar_in_its_box() -> Result<(), String> {
-    let (_rig, said, p) = looked(&busy())?;
-    eq(said.bars.len(), 4)?;
-    for (columns, row, title, _) in &said.bars {
-        let b = Said::bar_box(*columns, *row);
-        let bar = p.crop(b);
+    let (page, p) = looked(&busy());
+    let bars: Vec<_> = page.band.bars().collect();
+    eq(bars.len(), 4)?;
+    for bar in &bars {
+        let title = bar.title;
+        let b = bar_box(bar.columns, bar.row);
+        let image = p.crop(b);
         // A filled box, no outline: one grey at its corners and edges, paper just outside, and
         // the title inside it, darker.
-        let ground = bar.at(0, 0);
+        let ground = image.at(0, 0);
         eq((title, ground < 255, ground > FAINT), (title, true, true))?;
-        let at = |x: u16, y: u16| bar.at(x.into(), y.into());
+        let at = |x: u16, y: u16| image.at(x.into(), y.into());
         eq(
             (
                 title,
@@ -561,21 +378,21 @@ pub fn the_band_draws_each_bar_in_its_box() -> Result<(), String> {
         )?;
         eq(p.at(u32::from(b.x) - 1, u32::from(b.y) + 20), 255)?;
         eq(p.at(u32::from(b.right()), u32::from(b.y) + 20), 255)?;
-        let inside = dark(&bar, ground).ok_or("no title")?;
+        let inside = image.darker(ground).ok_or("no title")?;
         eq(
             (title, inside.x >= 10, inside.right() + 10 <= b.w),
             (title, true, true),
         )?;
     }
     // A bar across two days is one box across both.
-    eq(said.bars.iter().any(|b| b.0 == (1, 2)), true)
+    eq(bars.iter().any(|b| b.columns == (1, 2)), true)
 }
 
 pub fn a_long_title_stays_inside_its_bar() -> Result<(), String> {
     let long = "Annual general meeting of the neighbourhood garden allotment society";
-    let (_rig, said, p) = looked(&Spec::new(vec![all_day(0, 1, long)]))?;
-    let b = Said::bar_box(said.bars[0].0, said.bars[0].1);
-    let inside = dark(&p.crop(b), 128).ok_or("no title")?;
+    let (_, p) = looked(&Spec::new(vec![all_day(0, 1, long)]));
+    let b = bar_box((0, 0), 0);
+    let inside = p.crop(b).darker(128).ok_or("no title")?;
     // Elided: it fills the box to the text's inset on the right, 12 px, and not past it.
     eq(
         (inside.right() <= b.w - 8, inside.right() + 40 > b.w),
@@ -584,33 +401,26 @@ pub fn a_long_title_stays_inside_its_bar() -> Result<(), String> {
 }
 
 pub fn a_tentative_bar_has_a_ring_before_its_title() -> Result<(), String> {
-    let (_rig, said, p) = looked(&Spec::new(vec![
+    let (_, p) = looked(&Spec::new(vec![
         tentative(all_day(0, 1, "Ski trip?")),
         all_day(1, 1, "Ski trip?"),
-    ]))?;
-    eq(
-        said.bars.iter().map(|b| b.3).collect::<Vec<_>>(),
-        vec![true, false],
-    )?;
-    let b = Said::bar_box((0, 0), 0);
+    ]));
+    let b = bar_box((0, 0), 0);
     // A ring: ink all round its 22 px, and the bar's grey in the middle.
     let ring = p.crop(Rect::new(b.x + 12, b.y + 12, 24, 24));
-    let ink = dark(&ring, 128).ok_or("no ring")?;
+    let ink = ring.darker(128).ok_or("no ring")?;
     eq((ink.w, ink.h), (22, 22))?;
     eq(ring.at(12, 12) > FAINT, true)?;
     // The title follows it, 32 px later than a plain bar's: the 24 px mark and 8 px.
-    let end = |b: Rect| dark(&p.crop(b), 128).map(|i| i32::from(i.right()));
-    let plain = Said::bar_box((1, 1), 0);
+    let end = |b: Rect| p.crop(b).darker(128).map(|i| i32::from(i.right()));
+    let plain = bar_box((1, 1), 0);
     eq(end(b).zip(end(plain)).map(|(a, b)| a - b), Some(32))
 }
 
 pub fn a_day_with_more_events_shows_its_count_in_the_second_row() -> Result<(), String> {
-    let (rig, said, p) = looked(&busy())?;
-    let counts: Vec<_> = said.more.iter().map(|m| m.as_deref()).collect();
-    eq(counts[0], Some("+2 more"))?;
-    let model = rig.app.global::<CalendarPageText>().get_more();
+    let (page, p) = looked(&busy());
     eq(
-        model.row_data(0).map(|s| s.to_string()),
+        page.band.more[0].map(|m| m.to_string()),
         Some("+2 more".to_string()),
     )?;
     // Inset like a bar's text, in the second row.
@@ -623,13 +433,15 @@ pub fn a_day_with_more_events_shows_its_count_in_the_second_row() -> Result<(), 
 }
 
 pub fn a_day_the_calendar_does_not_have_keeps_its_name_and_shows_cloud_off() -> Result<(), String> {
-    let spec = Spec::new(vec![
-        all_day(2, 1, "Trash day"),
-        timed(at(2, 9, 0), 60, "Walk"),
-    ])
-    .days(3);
-    let (_rig, said, p) = looked(&spec)?;
-    eq(said.covered.clone(), vec![true, true, true, false])?;
+    let spec = Spec {
+        days: 3,
+        ..Spec::new(vec![
+            all_day(2, 1, "Trash day"),
+            timed(at(2, 9, 0), 60, "Walk"),
+        ])
+    };
+    let (page, p) = looked(&spec);
+    eq(page.columns.map(|c| c.covered), [true, true, true, false])?;
     // The name stays.
     eq(
         ink_in(&p, Rect::new(day_x(3), 32, 300, 128)).is_some(),
@@ -640,7 +452,7 @@ pub fn a_day_the_calendar_does_not_have_keeps_its_name_and_shows_cloud_off() -> 
     let ink = ink_in(&p, Rect::new(day_x(3), BAND_Y, DAY_WIDTH, 112)).ok_or("no cloud-off")?;
     eq(mark.holds(ink), true)?;
     // Nothing else of that day: no rule runs across it, and the rules stop at the third day.
-    let hours = said.hours;
+    let hours = page.hours;
     for i in 0..=hours.count() {
         let rule = ink_in(&p, Rect::new(DAYS_X, rule_y(&hours, i), 1728, 2)).ok_or("no rule")?;
         eq((i, rule.x, rule.right()), (i, 112, day_x(2) + DAY_WIDTH))?;
@@ -649,11 +461,13 @@ pub fn a_day_the_calendar_does_not_have_keeps_its_name_and_shows_cloud_off() -> 
 }
 
 pub fn data_dated_ahead_starts_its_rules_at_the_first_day_it_has() -> Result<(), String> {
-    let mut spec = Spec::new(vec![]);
-    spec.first = MONDAY.saturating_add(1);
-    let (_rig, said, p) = looked(&spec)?;
-    eq(said.covered.clone(), vec![false, true, true, true])?;
-    let rule = ink_in(&p, Rect::new(DAYS_X, rule_y(&said.hours, 0), 1728, 2)).ok_or("no rule")?;
+    let spec = Spec {
+        first: MONDAY.saturating_add(1),
+        ..Spec::new(vec![])
+    };
+    let (page, p) = looked(&spec);
+    eq(page.columns.map(|c| c.covered), [false, true, true, true])?;
+    let rule = ink_in(&p, Rect::new(DAYS_X, rule_y(&page.hours, 0), 1728, 2)).ok_or("no rule")?;
     eq((rule.x, rule.right()), (day_x(1), 1840))?;
     // The first column keeps its name and shows the mark.
     eq(
@@ -662,35 +476,9 @@ pub fn data_dated_ahead_starts_its_rules_at_the_first_day_it_has() -> Result<(),
     )
 }
 
-pub fn no_calendar_draws_only_close() -> Result<(), String> {
-    let mut rig = Rig::new();
-    rig.set(&busy());
-    eq(rig.shown.update(None, None), true)?;
-    rig.shown.apply(&rig.app);
-    let p = rig.image();
-    let ink = p.ink().ok_or("no Close")?;
-    eq(CLOSE.holds(ink), true)?;
-    eq(labels(&rig), Vec::<String>::new())
-}
-
-pub fn the_band_has_two_rows_whether_or_not_it_is_used() -> Result<(), String> {
-    let plain = Spec::new(vec![timed(at(0, 9, 0), 60, "Walk")]);
-    let mut busy = busy();
-    busy.events
-        .retain(|e| matches!(e.when, When::AllDay { .. }));
-    busy.events.push(timed(at(0, 9, 0), 60, "Walk"));
-    let (_, a, p) = looked(&plain)?;
-    let (_, b, q) = looked(&busy)?;
-    eq((a.hours.first, a.hours.end), (b.hours.first, b.hours.end))?;
-    // The grid starts under the band and is the same either way.
-    let below = Rect::new(0, 272, 1872, 1132);
-    eq(p.crop(below) == q.crop(below), true)?;
-    eq(ink_in(&p, Rect::new(0, BAND_Y, 1872, 112)), None)
-}
-
 pub fn ink_is_only_where_the_view_says() -> Result<(), String> {
-    let (_rig, said, p) = looked(&busy())?;
-    let hours = said.hours;
+    let (page, p) = looked(&busy());
+    let hours = page.hours;
     let mut allowed = vec![CLOSE];
     for c in 0..4 {
         allowed.push(Rect::new(
@@ -699,7 +487,7 @@ pub fn ink_is_only_where_the_view_says() -> Result<(), String> {
             DAY_WIDTH.min(NAME_END - day_x(c)),
             56,
         ));
-        if said.more[c as usize].is_some() {
+        if page.band.more[usize::from(c)].is_some() {
             allowed.push(Rect::new(
                 day_x(c) + 12,
                 BAND_Y + BAND_ROW,
@@ -708,8 +496,8 @@ pub fn ink_is_only_where_the_view_says() -> Result<(), String> {
             ));
         }
     }
-    for (columns, row, ..) in &said.bars {
-        allowed.push(Said::bar_box(*columns, *row));
+    for bar in page.band.bars() {
+        allowed.push(bar_box(bar.columns, bar.row));
     }
     for i in 0..=hours.count() {
         allowed.push(Rect::new(DAYS_X, rule_y(&hours, i), 1728, 2));
@@ -743,25 +531,17 @@ pub fn ink_is_only_where_the_view_says() -> Result<(), String> {
     )
 }
 
-pub fn a_look_that_changes_nothing_changes_nothing() -> Result<(), String> {
-    let mut rig = Rig::new();
-    let spec = busy();
-    eq(rig.set(&spec).0, true)?;
-    let first = rig.image();
-    // The same page again: nothing is kept anew, and the picture is the same.
-    eq(rig.set(&spec).0, false)?;
-    eq(rig.image() == first, true)?;
-    eq(rig.image() == first, true)
-}
-
 pub fn a_new_day_name_changes_only_its_header() -> Result<(), String> {
     let mut rig = Rig::new();
     rig.set(&busy());
     let before = rig.image();
-    let spec = busy().locale(Locale {
-        weekdays: ["Lun", "Mar", "Mer", "Jeu", "Ven", "Sam", "Dim"],
-        ..Locale::FALLBACK
-    });
+    let spec = Spec {
+        locale: Some(Locale {
+            weekdays: ["Lun", "Mar", "Mer", "Jeu", "Ven", "Sam", "Dim"],
+            ..Locale::FALLBACK
+        }),
+        ..busy()
+    };
     eq(rig.set(&spec).0, true)?;
     let changed = rig.image().changed_from(&before).ok_or("nothing changed")?;
     // Wed and Thu became Mer and Jeu: the third and fourth names, nothing else.

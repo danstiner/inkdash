@@ -376,7 +376,7 @@ fn digits_in_literals_and_labels_are_not_substituted() {
 
 fn clock_hours(format: HourFormat, hour: u16) -> String {
     let mut out = String::new();
-    format.write(&mut out, hour).unwrap();
+    format.write(&mut out, hour, None).unwrap();
     out
 }
 

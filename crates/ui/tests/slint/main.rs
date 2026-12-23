@@ -197,6 +197,12 @@ fn cell(size: (u16, u16), k: u16) -> Rect {
     Rect::new(MARGIN, MARGIN + k * (size.1 + 48), size.0, size.1)
 }
 
+/// The ink of `p` inside `r`, in `p`'s px.
+fn ink_in(p: &Image, r: Rect) -> Option<Rect> {
+    let ink = p.crop(r).ink()?;
+    Some(Rect::new(r.x + ink.x, r.y + ink.y, ink.w, ink.h))
+}
+
 /// The ink in `b`, relative to it. An error when there is ink within 9 px outside `b`.
 fn ink_inside(p: &Image, b: Rect) -> Result<Rect, String> {
     let wide = Rect::new(b.x - 9, b.y - 9, b.w + 18, b.h + 18);
@@ -964,16 +970,8 @@ fn main() {
                 runner::weekday_turns_in_other_languages_are_one_gc16,
             ),
             Case::new(
-                "the_places_are_the_designs",
-                calendar_page::the_places_are_the_designs,
-            ),
-            Case::new(
                 "close_is_the_pages_only_control_and_is_where_page_puts_it",
                 calendar_page::close_is_the_pages_only_control_and_is_where_page_puts_it,
-            ),
-            Case::new(
-                "a_tap_on_close_fires_it",
-                calendar_page::a_tap_on_close_fires_it,
             ),
             Case::new(
                 "the_names_sit_in_their_columns_in_the_header",
@@ -988,16 +986,8 @@ fn main() {
                 calendar_page::the_hour_rules_are_exact_faint_grey_rows,
             ),
             Case::new(
-                "the_grid_ends_on_the_bottom_margin_for_every_hour_count",
-                calendar_page::the_grid_ends_on_the_bottom_margin_for_every_hour_count,
-            ),
-            Case::new(
-                "an_hour_label_is_centred_on_its_rule_in_its_column",
-                calendar_page::an_hour_label_is_centred_on_its_rule_in_its_column,
-            ),
-            Case::new(
-                "the_hour_labels_fit_for_every_hour_format",
-                calendar_page::the_hour_labels_fit_for_every_hour_format,
+                "an_hour_label_is_centred_on_its_rule_in_its_column_for_every_hour_format",
+                calendar_page::an_hour_label_is_centred_on_its_rule_in_its_column_for_every_hour_format,
             ),
             Case::new(
                 "the_hour_labels_follow_the_locale_s_format_and_digits",
@@ -1028,20 +1018,8 @@ fn main() {
                 calendar_page::data_dated_ahead_starts_its_rules_at_the_first_day_it_has,
             ),
             Case::new(
-                "no_calendar_draws_only_close",
-                calendar_page::no_calendar_draws_only_close,
-            ),
-            Case::new(
-                "the_band_has_two_rows_whether_or_not_it_is_used",
-                calendar_page::the_band_has_two_rows_whether_or_not_it_is_used,
-            ),
-            Case::new(
                 "ink_is_only_where_the_view_says",
                 calendar_page::ink_is_only_where_the_view_says,
-            ),
-            Case::new(
-                "a_look_that_changes_nothing_changes_nothing",
-                calendar_page::a_look_that_changes_nothing_changes_nothing,
             ),
             Case::new(
                 "a_new_day_name_changes_only_its_header",

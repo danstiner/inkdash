@@ -150,9 +150,11 @@ export global PageFrame {
     out property <length> middle: Grid.margin + Size.header / 2;
     // The children's area starts here, below the header and its gap.
     out property <length> content-y: Grid.margin + Size.header + Space.m;
-    // How far Close's tap area reaches left of its box, and where it then starts on a screen.
+    // The left of Close's box on a page `width` wide, and how far its tap area reaches left of it.
+    pure public function close-x(width: length) -> length {
+        return width - Grid.margin + self.close-overhang - Size.control;
+    }
     out property <length> close-reach-left: Space.s / 2;
-    out property <length> close-tap-left: Screen.width - Grid.margin + self.close-overhang - Size.control - self.close-reach-left;
     // Header controls reach the screen edge outward, half the gap to a neighbour elsewhere.
     out property <length> below: (self.content-y - Grid.margin - Size.header / 2 - Size.control / 2) / 2;
 }
@@ -166,7 +168,7 @@ export global CalendarPagePlace {
     out property <length> hours-width: 48px;
     out property <length> strip-width: 32px;
     // A label's right edge, inside the column.
-    out property <length> hours-right: 76px;
+    out property <length> hours-right: self.hours-x + self.hours-width - 4px;
     // The day columns: four of `day-width`, `day-gap` apart, from `days-x` to the right margin.
     out property <length> days-x: self.hours-x + self.hours-width + self.strip-width;
     out property <length> day-width: 420px;
@@ -175,9 +177,9 @@ export global CalendarPagePlace {
         return self.days-x + column * (self.day-width + self.day-gap);
     }
     // Where the day names are: a Body box in the header, centred on Close's middle.
-    out property <length> header-y: Grid.margin + (Size.header - Type.body.box-height) / 2;
+    out property <length> header-y: PageFrame.middle - Type.body.box-height / 2;
     // The last name stops this far before Close's tap area.
-    out property <length> name-end: PageFrame.close-tap-left - Space.s;
+    out property <length> name-end: PageFrame.close-x(Screen.width) - PageFrame.close-reach-left - Space.s;
     // The all-day band's two rows, a bar a little shorter than its row.
     out property <length> band-y: Grid.margin + Size.header;
     out property <length> band-row: Size.row;

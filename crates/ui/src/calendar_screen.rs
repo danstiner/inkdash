@@ -10,7 +10,7 @@ use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
 
 use crate::App;
 use crate::calendar_page::{BARS_MAX, COLUMNS, Page};
-use crate::{CalendarPageBar, CalendarPageColumn, CalendarPagePlace, CalendarPageText};
+use crate::{CalendarPageBar, CalendarPagePlace, CalendarPageText};
 
 /// The bytes made at start for a name, a title, a count and an hour. A longer text grows its
 /// buffer once.
@@ -26,141 +26,73 @@ pub fn room_and_line(app: &App) -> (u16, u16) {
     (place.get_grid_room() as u16, place.get_line() as u16)
 }
 
-/// What the calendar page shows now.
+/// What the calendar page shows now, for one app.
 pub struct Shown {
-    columns: [Column; COLUMNS],
-    hours: Vec<Kept>,
-    /// How many of `hours` the grid has.
-    hours_len: usize,
+    names: Rows<(), SharedString>,
+    hours: Rows<(), SharedString>,
     hour_px: u16,
-    bars: Vec<Bar>,
-    bars_len: usize,
-    more: [Kept; COLUMNS],
+    /// A bar's rest is whether it is tentative, its first and last column, and its row.
+    bars: Rows<(bool, (u8, u8), u8), CalendarPageBar>,
+    more: Rows<(), SharedString>,
     /// The first and last column that has its day, or -1 for none.
-    rules: (i32, i32),
-    models: Models,
-    /// Where an hour's digits are written before they are mapped, and where a count is.
-    ascii: String,
+    days: (i32, i32),
+    /// Where a row's text is written before it is compared with the one kept.
     scratch: String,
     /// What was kept has not reached the app yet.
     dirty: bool,
-}
-
-/// The models the app holds, made at start with room for everything the page can show.
-struct Models {
-    columns: Rc<VecModel<CalendarPageColumn>>,
-    hours: Rc<VecModel<SharedString>>,
-    bars: Rc<VecModel<CalendarPageBar>>,
-    more: Rc<VecModel<SharedString>>,
+    /// The models are in the app.
+    installed: bool,
 }
 
 impl Shown {
     /// The page's texts, made at their cap.
     pub fn new() -> Self {
         Shown {
-            columns: std::array::from_fn(|_| Column::new()),
-            hours: (0..HOURS_MAX).map(|_| Kept::new()).collect(),
-            hours_len: 0,
+            names: Rows::new(COLUMNS),
+            hours: Rows::new(HOURS_MAX),
             hour_px: 0,
-            bars: (0..BARS_MAX).map(|_| Bar::new()).collect(),
-            bars_len: 0,
-            more: std::array::from_fn(|_| Kept::new()),
-            rules: (-1, -1),
-            models: Models {
-                columns: Rc::new(VecModel::from(vec![CalendarPageColumn::default(); COLUMNS])),
-                hours: Rc::new(VecModel::from(Vec::with_capacity(HOURS_MAX))),
-                bars: Rc::new(VecModel::from(Vec::with_capacity(BARS_MAX))),
-                more: Rc::new(VecModel::from(vec![SharedString::default(); COLUMNS])),
-            },
-            ascii: String::with_capacity(ROOM),
+            bars: Rows::new(BARS_MAX),
+            more: Rows::new(COLUMNS),
+            days: (-1, -1),
             scratch: String::with_capacity(ROOM),
             dirty: false,
+            installed: false,
         }
     }
 
-    /// Keeps what `page` shows, none for a page with nothing to show, which draws nothing but
-    /// Close (no day is marked not known); the hours are written as
-    /// `locale` writes the clock's. Returns whether anything changed. Nothing is allocated
-    /// when the texts fit the room made at start, the first look included.
-    pub fn update(&mut self, page: Option<&Page<'_>>, locale: Option<&Locale<'_>>) -> bool {
-        let mut changed = false;
-        for (c, column) in self.columns.iter_mut().enumerate() {
-            let (name, covered) =
-                page.map_or(("", true), |p| (p.columns[c].name, p.columns[c].covered));
-            changed |= column.keep(name, covered);
-        }
-        changed |= self.keep_hours(page, locale);
-        changed |= self.keep_bars(page);
-        for (c, more) in self.more.iter_mut().enumerate() {
-            self.scratch.clear();
-            if let Some(m) = page.and_then(|p| p.band.more[c]) {
+    /// Keeps what `page` shows, the hours written as `locale` writes the clock's. Returns
+    /// whether anything changed. Nothing is allocated when the texts fit the room made at
+    /// start, the first look included.
+    pub fn update(&mut self, page: &Page<'_>, locale: Option<&Locale<'_>>) -> bool {
+        let scratch = &mut self.scratch;
+        let format = locale.map_or(ClockFormat::FALLBACK, |l| l.time.clock).hours;
+        let digits = locale.and_then(|l| l.digits.as_ref());
+        let mut changed = self
+            .names
+            .keep(&page.columns, scratch, |text, c| text.push_str(c.name));
+        changed |= self
+            .hours
+            .keep(page.hours.first..page.hours.end, scratch, |text, hour| {
                 // Writing to a String cannot fail.
-                let _ = write!(self.scratch, "{m}");
+                let _ = format.write(text, hour.into(), digits);
+            });
+        changed |= self.bars.keep(page.band.bars(), scratch, |text, bar| {
+            text.push_str(bar.title);
+            (bar.tentative, bar.columns, bar.row)
+        });
+        changed |= self.more.keep(page.band.more, scratch, |text, more| {
+            if let Some(more) = more {
+                let _ = write!(text, "{more}");
             }
-            changed |= more.keep(&self.scratch);
-        }
-        let covered = |c: &usize| page.is_some_and(|p| p.columns[*c].covered);
-        let rules = (
+        });
+        let covered = |c: &usize| page.columns[*c].covered;
+        let days = (
             (0..COLUMNS).find(covered).map_or(-1, |c| c as i32),
             (0..COLUMNS).rev().find(covered).map_or(-1, |c| c as i32),
         );
-        if rules != self.rules {
-            self.rules = rules;
-            changed = true;
-        }
+        changed |= (self.hour_px, self.days) != (page.hours.px, days);
+        (self.hour_px, self.days) = (page.hours.px, days);
         self.dirty |= changed;
-        changed
-    }
-
-    /// Keeps the hours of `page`, each written in the clock's format.
-    fn keep_hours(&mut self, page: Option<&Page<'_>>, locale: Option<&Locale<'_>>) -> bool {
-        let format = locale.map_or(ClockFormat::FALLBACK, |l| l.time.clock).hours;
-        let digits = locale.and_then(|l| l.digits.as_ref());
-        let (first, count, px) = page.map_or((0, 0, 0), |p| {
-            (
-                usize::from(p.hours.first),
-                usize::from(p.hours.count()),
-                p.hours.px,
-            )
-        });
-        let mut changed = false;
-        for (i, kept) in self.hours.iter_mut().enumerate().take(count) {
-            self.ascii.clear();
-            self.scratch.clear();
-            // Writing to a String cannot fail.
-            let _ = format.write(&mut self.ascii, (first + i) as u16);
-            for c in self.ascii.chars() {
-                match (c.to_digit(10), digits) {
-                    (Some(d), Some(set)) => self.scratch.push_str(set[d as usize]),
-                    _ => self.scratch.push(c),
-                }
-            }
-            changed |= kept.keep(&self.scratch);
-        }
-        if self.hours_len != count || self.hour_px != px {
-            self.hours_len = count;
-            self.hour_px = px;
-            changed = true;
-        }
-        changed
-    }
-
-    /// Keeps the bars of `page`'s band.
-    fn keep_bars(&mut self, page: Option<&Page<'_>>) -> bool {
-        let mut len = 0;
-        let mut changed = false;
-        for bar in page.into_iter().flat_map(|p| p.band.bars()) {
-            if let Some(kept) = self.bars.get_mut(len) {
-                changed |= kept.keep(bar.title, bar.tentative, bar.columns, bar.row);
-                len += 1;
-            } else {
-                debug_assert!(false, "the band has more bars than it can hold");
-            }
-        }
-        if self.bars_len != len {
-            self.bars_len = len;
-            changed = true;
-        }
         changed
     }
 
@@ -168,40 +100,31 @@ impl Shown {
     /// changed.
     pub fn apply(&mut self, app: &App) {
         let text = app.global::<CalendarPageText>();
-        // An app that has not been given the models has none of the four rows.
-        if text.get_columns().row_count() == 0 {
-            text.set_columns(ModelRc::from(self.models.columns.clone()));
-            text.set_hours(ModelRc::from(self.models.hours.clone()));
-            text.set_bars(ModelRc::from(self.models.bars.clone()));
-            text.set_more(ModelRc::from(self.models.more.clone()));
-            self.dirty = true;
+        if !self.installed {
+            text.set_names(ModelRc::from(self.names.model.clone()));
+            text.set_hours(ModelRc::from(self.hours.model.clone()));
+            text.set_bars(ModelRc::from(self.bars.model.clone()));
+            text.set_more(ModelRc::from(self.more.model.clone()));
+            self.installed = true;
         }
         if !self.dirty {
             return;
         }
-        for (c, column) in self.columns.iter_mut().enumerate() {
-            if column.stale {
-                self.models.columns.set_row_data(c, column.slint());
-                column.stale = false;
-            }
-        }
-        for (c, more) in self.more.iter_mut().enumerate() {
-            if more.stale {
-                self.models.more.set_row_data(c, more.text.as_str().into());
-                more.stale = false;
-            }
-        }
-        sync(&self.models.hours, &mut self.hours[..self.hours_len], |h| {
-            h.text.as_str().into()
-        });
-        sync(
-            &self.models.bars,
-            &mut self.bars[..self.bars_len],
-            Bar::slint,
-        );
+        let shared = |text: &str, ()| SharedString::from(text);
+        self.names.apply(shared);
+        self.hours.apply(shared);
+        self.more.apply(shared);
+        self.bars
+            .apply(|title, (tentative, (from, to), row)| CalendarPageBar {
+                title: title.into(),
+                tentative,
+                from: from.into(),
+                to: to.into(),
+                row: row.into(),
+            });
         text.set_hour_px(f32::from(self.hour_px));
-        text.set_rules_from(self.rules.0);
-        text.set_rules_to(self.rules.1);
+        text.set_days_from(self.days.0);
+        text.set_days_to(self.days.1);
         self.dirty = false;
     }
 }
@@ -212,158 +135,81 @@ impl Default for Shown {
     }
 }
 
-/// Makes `model` hold `rows`: each row that is stale is set where it stays and pushed where it
-/// is new, and the rows past the end are removed.
-fn sync<T, R: Row>(model: &VecModel<T>, rows: &mut [R], slint: impl Fn(&R) -> T)
-where
-    T: Clone + 'static,
-{
-    let given = model.row_count();
-    for (at, row) in rows.iter_mut().enumerate() {
-        if at >= given {
-            model.push(slint(row));
-        } else if row.stale() {
-            model.set_row_data(at, slint(row));
-        }
-        row.clear();
-    }
-    for at in (rows.len()..given).rev() {
-        model.remove(at);
-    }
-}
-
-/// A kept row of a model: it is stale until the model has been given it.
-trait Row {
-    fn stale(&self) -> bool;
-    fn clear(&mut self);
-}
-
-/// Writes `new` into `kept`, in the room it has.
-fn set(kept: &mut String, new: &str) {
-    kept.clear();
-    kept.push_str(new);
-}
-
-/// A text kept in the room made at start.
-struct Kept {
+/// A row kept: its text, the rest of what it shows, and whether the model has yet to be given
+/// it.
+struct Row<T> {
     text: String,
-    /// The model has not been given this text yet.
+    rest: T,
     stale: bool,
 }
 
-impl Kept {
-    fn new() -> Self {
-        Kept {
+/// The rows of one model, kept in the room made at start: the first `len` are shown.
+struct Rows<T, M> {
+    rows: Vec<Row<T>>,
+    len: usize,
+    model: Rc<VecModel<M>>,
+}
+
+impl<T: Copy + PartialEq + Default, M: Clone + 'static> Rows<T, M> {
+    /// Room for `cap` rows, none shown.
+    fn new(cap: usize) -> Self {
+        let row = || Row {
             text: String::with_capacity(ROOM),
+            rest: T::default(),
             stale: false,
+        };
+        Rows {
+            rows: (0..cap).map(|_| row()).collect(),
+            len: 0,
+            model: Rc::new(VecModel::from(Vec::with_capacity(cap))),
         }
     }
 
-    /// Keeps `new` if it differs from the text kept. Returns whether it did.
-    fn keep(&mut self, new: &str) -> bool {
-        let changed = self.text != new;
-        if changed {
-            set(&mut self.text, new);
-            self.stale = true;
+    /// Keeps a row for each of `items`: `write` writes the row's text into `scratch` and
+    /// returns its rest. Returns whether the rows differ from the ones kept.
+    fn keep<I>(
+        &mut self,
+        items: impl IntoIterator<Item = I>,
+        scratch: &mut String,
+        mut write: impl FnMut(&mut String, I) -> T,
+    ) -> bool {
+        let mut len = 0;
+        let mut changed = false;
+        for item in items {
+            let Some(row) = self.rows.get_mut(len) else {
+                debug_assert!(false, "more rows than the page can hold");
+                break;
+            };
+            scratch.clear();
+            let rest = write(scratch, item);
+            if row.text != *scratch || row.rest != rest {
+                row.text.clear();
+                row.text.push_str(scratch);
+                row.rest = rest;
+                row.stale = true;
+                changed = true;
+            }
+            len += 1;
         }
-        changed
-    }
-}
-
-impl Row for Kept {
-    fn stale(&self) -> bool {
-        self.stale
-    }
-
-    fn clear(&mut self) {
-        self.stale = false;
-    }
-}
-
-/// A day's header kept.
-struct Column {
-    name: String,
-    covered: bool,
-    stale: bool,
-}
-
-impl Column {
-    fn new() -> Self {
-        Column {
-            name: String::with_capacity(ROOM),
-            covered: false,
-            stale: false,
-        }
-    }
-
-    fn keep(&mut self, name: &str, covered: bool) -> bool {
-        let changed = self.name != name || self.covered != covered;
-        if changed {
-            set(&mut self.name, name);
-            self.covered = covered;
-            self.stale = true;
-        }
+        changed |= self.len != len;
+        self.len = len;
         changed
     }
 
-    fn slint(&self) -> CalendarPageColumn {
-        CalendarPageColumn {
-            name: self.name.as_str().into(),
-            covered: self.covered,
+    /// Makes the model hold the rows kept: a stale row is set where it stays, a new one is
+    /// pushed, and the model's rows past the end are removed.
+    fn apply(&mut self, slint: impl Fn(&str, T) -> M) {
+        let given = self.model.row_count();
+        for (at, row) in self.rows[..self.len].iter_mut().enumerate() {
+            if at >= given {
+                self.model.push(slint(&row.text, row.rest));
+            } else if row.stale {
+                self.model.set_row_data(at, slint(&row.text, row.rest));
+            }
+            row.stale = false;
         }
-    }
-}
-
-/// A bar of the band kept.
-struct Bar {
-    title: String,
-    tentative: bool,
-    columns: (u8, u8),
-    row: u8,
-    stale: bool,
-}
-
-impl Bar {
-    fn new() -> Self {
-        Bar {
-            title: String::with_capacity(ROOM),
-            tentative: false,
-            columns: (0, 0),
-            row: 0,
-            stale: false,
+        for at in (self.len..given).rev() {
+            self.model.remove(at);
         }
-    }
-
-    fn keep(&mut self, title: &str, tentative: bool, columns: (u8, u8), row: u8) -> bool {
-        let changed = self.title != title
-            || self.tentative != tentative
-            || self.columns != columns
-            || self.row != row;
-        if changed {
-            set(&mut self.title, title);
-            (self.tentative, self.columns, self.row) = (tentative, columns, row);
-            self.stale = true;
-        }
-        changed
-    }
-
-    fn slint(&self) -> CalendarPageBar {
-        CalendarPageBar {
-            title: self.title.as_str().into(),
-            tentative: self.tentative,
-            from: i32::from(self.columns.0),
-            to: i32::from(self.columns.1),
-            row: i32::from(self.row),
-        }
-    }
-}
-
-impl Row for Bar {
-    fn stale(&self) -> bool {
-        self.stale
-    }
-
-    fn clear(&mut self) {
-        self.stale = false;
     }
 }
