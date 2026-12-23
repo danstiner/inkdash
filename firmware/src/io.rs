@@ -44,6 +44,8 @@ struct Shared {
     /// What the battery mark shows of the latest reading (`Mark::pack`). The I/O thread wakes the
     /// UI loop only when this changes, not at each reading.
     mark: AtomicU8,
+    /// Whether the battery is low (`battery::low`), so the empty-battery screen shows.
+    low_battery: AtomicBool,
     asked: AtomicBool,
     /// Wakes the thread when the UI asks, so it sleeps until the touch interrupt (when there is
     /// one) or its next deadline.
@@ -138,6 +140,7 @@ pub fn pair() -> (Io, Worker) {
         celsius: Mutex::new(None),
         battery: Mutex::new(None),
         mark: AtomicU8::new(Mark::pack(None)),
+        low_battery: AtomicBool::new(false),
         asked: AtomicBool::new(false),
         wake: Notification::new(),
         reports: Queue::new(QUEUE),
@@ -211,6 +214,11 @@ impl Io {
     /// unknown.
     pub fn mark(&self) -> Option<Mark> {
         Mark::unpack(self.shared.mark.load(Ordering::Acquire))
+    }
+
+    /// Whether the battery is low and unplugged, so that the empty-battery screen shows.
+    pub fn low_battery(&self) -> bool {
+        self.shared.low_battery.load(Ordering::Acquire)
     }
 
     /// Asks for a reading now, which the thread takes at once unless the sensor has just
@@ -351,12 +359,16 @@ impl Worker {
         }
     }
 
-    /// Hands the UI the mark of `reading`, and wakes its loop only when the mark changed: the
-    /// segments or the bolt, not each reading of the percent. `marks` is what the mark rules
-    /// keep between readings: the level held through charging, apart from the mark shown.
+    /// Hands the UI the mark of `reading` and whether the battery is low, waking the loop only
+    /// when either changed, not at each reading. `marks` is what the mark rules keep between
+    /// readings: the level held through charging, apart from the mark shown.
     fn show_battery(&self, marks: &mut MarkState, reading: &Battery) {
         let packed = Mark::pack(marks.next(reading));
-        if self.shared.mark.swap(packed, Ordering::AcqRel) != packed {
+        let marked = self.shared.mark.swap(packed, Ordering::AcqRel) != packed;
+        let was = self.shared.low_battery.load(Ordering::Acquire);
+        let low = battery::low(was, reading);
+        self.shared.low_battery.store(low, Ordering::Release);
+        if marked || low != was {
             self.shared.reports.wake();
         }
     }
