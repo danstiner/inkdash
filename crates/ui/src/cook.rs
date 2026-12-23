@@ -148,15 +148,7 @@ impl Cook {
 
     /// Close: back to the dashboard.
     pub fn close(&mut self) -> Reaction {
-        let was = self.open();
-        let waiting = self.waiting();
-        self.view.close(&mut self.pages);
-        let cleared = self.frame.clear() || waiting;
-        if was {
-            Reaction::Closed
-        } else {
-            Reaction::of(cleared)
-        }
+        self.leave(View::close)
     }
 
     /// Closes the page that has been idle for its hour.
@@ -171,15 +163,7 @@ impl Cook {
 
     /// A state with no Cook button: the page closes, and a wait for data ends.
     pub fn button_lost(&mut self) -> Reaction {
-        let was = self.open();
-        let waiting = self.waiting();
-        self.view.widget_lost(&mut self.pages);
-        let cleared = self.frame.clear();
-        if was {
-            Reaction::Closed
-        } else {
-            Reaction::of(waiting || cleared)
-        }
+        self.leave(View::widget_lost)
     }
 
     /// What the picker says now, for the cookbook held (if any) at `now`. Without the plan when
@@ -203,26 +187,12 @@ impl Cook {
                 }
             }
         });
-        let look = picker::view(
-            book.as_ref(),
-            zone,
-            now,
-            pack,
-            self.scope,
-            self.page,
-            Room::E1003,
-        );
+        let view =
+            |scope, page| picker::view(book.as_ref(), zone, now, pack, scope, page, Room::E1003);
+        let look = view(self.scope, self.page);
         if look.is_none() && self.scope != Scope::Home {
             self.start(self.plan);
-            return picker::view(
-                book.as_ref(),
-                zone,
-                now,
-                pack,
-                self.scope,
-                self.page,
-                Room::E1003,
-            );
+            return view(self.scope, self.page);
         }
         look
     }
@@ -283,6 +253,18 @@ impl Cook {
         }
     }
 
+    fn leave(&mut self, end: fn(&mut View, &mut Pages)) -> Reaction {
+        let was = self.open();
+        let waiting = self.waiting();
+        end(&mut self.view, &mut self.pages);
+        let cleared = self.frame.clear();
+        if was {
+            Reaction::Closed
+        } else {
+            Reaction::of(waiting || cleared)
+        }
+    }
+
     fn start(&mut self, plan: bool) {
         self.scope = Scope::Home;
         self.page = 0;
@@ -299,9 +281,8 @@ impl Cook {
         // or the first ask's during a new one, raises nothing.
         let failure = match settled {
             Settled::LetGo => Some(Failure::of(&ended.action)),
-            Settled::Opened { .. } => Failure::raised(&ended, false),
-            Settled::Nothing if open => Failure::raised(&ended, false),
-            Settled::Nothing => None,
+            Settled::Nothing if !open => None,
+            Settled::Opened { .. } | Settled::Nothing => Failure::raised(&ended, false),
         };
         let raised = failure.is_some_and(|f| self.frame.raise(f));
         match settled {
