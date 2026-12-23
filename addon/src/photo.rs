@@ -189,8 +189,7 @@ pub enum Refused {
 }
 
 impl Refused {
-    /// What the device is told: a recipe with no picture is `Changed`, any other failure the
-    /// home's.
+    /// What the device is told of any failure but [`Refused::NotFound`].
     fn answer(&self) -> ActResult {
         match self {
             Refused::Io(e) if e.kind() == std::io::ErrorKind::TimedOut => ActResult::TimedOut,
@@ -305,13 +304,10 @@ async fn fetch(url: &MealieUrl, path: &str) -> Result<Vec<u8>, Refused> {
     if header("content-encoding").is_some_and(|e| !e.eq_ignore_ascii_case("identity")) {
         return Err(Refused::Unreadable("a compressed body"));
     }
-    let declared = match header("content-length") {
-        None => None,
-        Some(n) => Some(
-            n.parse::<usize>()
-                .map_err(|_| Refused::Unreadable("a length that is no number"))?,
-        ),
-    };
+    let declared = header("content-length")
+        .map(str::parse::<usize>)
+        .transpose()
+        .map_err(|_| Refused::Unreadable("a length that is no number"))?;
     if declared.is_some_and(|n| n > FETCHED_MAX) {
         return Err(Refused::TooBig(format!("over {FETCHED_MAX} bytes")));
     }

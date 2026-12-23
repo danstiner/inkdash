@@ -151,22 +151,16 @@ fn the_picture_is_cropped_to_the_zone_and_each_grey_lands_on_its_level() {
     // The white strip across the top is paper, in every column.
     assert!(rows[5].iter().all(|l| *l == 15), "{:?}", rows[5]);
     // Below it the ramp climbs from the left edge of the crop to the right.
-    let mean = |from: usize, to: usize| {
-        let row = &rows[250][from..to];
-        row.iter().map(|l| usize::from(*l)).sum::<usize>() as f32 / row.len() as f32
-    };
-    assert!(mean(0, 40) < mean(180, 220) && mean(180, 220) < mean(360, 404));
-    // The crop is the middle 79 columns of 120: a red patch shows its right half at the left
-    // edge, a blue one its left half at the right edge, each as the grey of its colour.
-    let patch = |rows: &[Vec<u8>], x0: usize, x1: usize| {
-        let all: Vec<u8> = rows[110..190]
-            .iter()
-            .flat_map(|r| r[x0..x1].to_vec())
-            .collect();
+    let mean = |rows: &[Vec<u8>], x0: usize, x1: usize| {
+        let all: Vec<u8> = rows.iter().flat_map(|r| r[x0..x1].to_vec()).collect();
         all.iter().map(|l| usize::from(*l)).sum::<usize>() as f32 / all.len() as f32
     };
-    let red = patch(&rows, 0, 40);
-    let blue = patch(&rows, 365, 400);
+    let ramp = |x0, x1| mean(&rows[250..251], x0, x1);
+    assert!(ramp(0, 40) < ramp(180, 220) && ramp(180, 220) < ramp(360, 404));
+    // The crop is the middle 79 columns of 120: a red patch shows its right half at the left
+    // edge, a blue one its left half at the right edge, each as the grey of its colour.
+    let red = mean(&rows[110..190], 0, 40);
+    let blue = mean(&rows[110..190], 365, 400);
     assert!((4.0..5.5).contains(&red), "red patch {red}");
     assert!((1.0..2.5).contains(&blue), "blue patch {blue}");
 }
