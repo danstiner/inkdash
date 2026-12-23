@@ -212,6 +212,7 @@ impl Widget {
                 Err(at("has settings but no widget"))
             };
         };
+        let bottom = slot.id.0 >= overview::BOTTOM_1.0;
         match (widget, slot.takes) {
             ("clock", Takes::Clock) => {
                 if entity.is_some() || calendars.is_some() {
@@ -250,7 +251,7 @@ impl Widget {
                 }
                 Ok(Some(Widget::Calendar(ids)))
             }
-            ("cook", Takes::Calendar) if slot.id.0 >= overview::BOTTOM_1.0 => {
+            ("cook", Takes::Calendar) if bottom => {
                 if entity.is_some() || calendars.is_some() {
                     return Err(at("the Cook button takes no settings"));
                 }
@@ -260,9 +261,7 @@ impl Widget {
             ("clock" | "weather" | "calendar", _) => Err(at(match slot.takes {
                 Takes::Clock => "takes only the clock",
                 Takes::Weather => "takes only the weather",
-                Takes::Calendar if slot.id.0 >= overview::BOTTOM_1.0 => {
-                    "takes only a calendar or the Cook button"
-                }
+                Takes::Calendar if bottom => "takes only a calendar or the Cook button",
                 Takes::Calendar => "takes only a calendar",
             })),
             _ => Err(at("must name a widget: clock, weather, calendar or cook")),

@@ -28,7 +28,7 @@ pub struct Mealie {
     within: Duration,
 }
 
-/// Who is cooking what: one entry of the meal plan.
+/// One entry of the meal plan.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Planned {
     /// The house's calendar date, as Mealie holds it.
@@ -124,7 +124,7 @@ impl Mealie {
             "start_date": start.to_string(),
             "end_date": end.to_string(),
         });
-        let answer = self.call("get_mealplan", data).await?;
+        let answer = self.call("get_mealplan", data, self.within).await?;
         let entries = answer["mealplan"].as_array().ok_or(CallError::Odd)?;
         entries.iter().map(parse_planned).collect()
     }
@@ -135,12 +135,11 @@ impl Mealie {
     /// added between pages shifts the rest.
     pub async fn recipes(&self) -> Result<Recipes, CallError> {
         let due = Instant::now() + self.within;
-        let mut total: Option<u64>;
         let mut items = Vec::new();
         let mut seen = HashSet::new();
         let mut page = 1;
         let mut pages = None;
-        loop {
+        let total = loop {
             let mut data = json!({
                 "config_entry_id": self.entry_id,
                 "result_limit": RECIPE_LIMIT,
@@ -152,9 +151,8 @@ impl Mealie {
             if left.is_zero() {
                 return Err(CallError::TimedOut);
             }
-            let answer = self.call_within("get_recipes", data, left).await?;
+            let answer = self.call("get_recipes", data, left).await?;
             let recipes = &answer["recipes"];
-            total = recipes["total"].as_u64();
             let found = recipes["items"].as_array().ok_or(CallError::Odd)?;
             if page == 1 {
                 pages = recipes["total_pages"].as_u64();
@@ -167,10 +165,10 @@ impl Mealie {
                 }
             }
             match pages {
-                Some(total) if page < total.min(MAX_PAGES) => page += 1,
-                _ => break,
+                Some(pages) if page < pages.min(MAX_PAGES) => page += 1,
+                _ => break recipes["total"].as_u64(),
             }
-        }
+        };
         let cut = match pages {
             Some(pages) => pages > MAX_PAGES,
             None => items.len() == RECIPE_LIMIT,
@@ -182,20 +180,11 @@ impl Mealie {
 
     pub async fn recipe(&self, id: &str) -> Result<Recipe, CallError> {
         let data = json!({"config_entry_id": self.entry_id, "recipe_id": id});
-        let answer = self.call("get_recipe", data).await?;
+        let answer = self.call("get_recipe", data, self.within).await?;
         parse_recipe(&answer["recipe"])
     }
 
-    async fn call(&self, service: &str, data: Value) -> Result<Value, CallError> {
-        self.call_within(service, data, self.within).await
-    }
-
-    async fn call_within(
-        &self,
-        service: &str,
-        data: Value,
-        within: Duration,
-    ) -> Result<Value, CallError> {
+    async fn call(&self, service: &str, data: Value, within: Duration) -> Result<Value, CallError> {
         self.client
             .call_service(DOMAIN, service, data, within)
             .await

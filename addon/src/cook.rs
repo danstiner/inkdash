@@ -20,7 +20,8 @@ use crate::ha::mealie::Mealie;
 /// The integration the reads go to.
 const DOMAIN: &str = "mealie";
 
-/// Adds the cookbook and recipe reads to `actions`. `today` is the house's date, or none until its zone is known.
+/// Adds the cookbook and recipe reads to `actions`. `today` is the house's date, or none until its
+/// zone is known.
 pub fn reads(
     actions: Actions,
     client: Client,

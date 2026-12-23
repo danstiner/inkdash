@@ -259,7 +259,7 @@ fn the_rev_is_the_fnv_1a_of_the_bytes_with_no_rev_so_it_stays_pinned() {
 fn a_301_byte_step_is_split_at_a_sentence_end_then_a_space_then_a_character() {
     let first = format!("{}.", "a".repeat(199));
     let second = "b".repeat(100);
-    let text = format!("{first} {second}"); // 301 bytes
+    let text = format!("{first} {second}");
     assert_eq!(text.len(), 301);
     let spaced = ["word"; 80].join(" "); // no sentence end
     let solid = "z".repeat(650);
@@ -370,36 +370,34 @@ fn ingredients_show_quantities_as_text_headings_and_a_linked_recipe_by_its_name(
             ]
         );
     });
-    // A quantity that cannot be written exactly is marked.
-    let odd = Ingredient {
-        quantity: Some(1.2345),
-        food: Some("x".into()),
-        ..ingredient()
-    };
-    with_recipe(&Recipe::shape(&recipe(vec![odd], vec![])).unwrap(), |r| {
-        assert_eq!(r.ingredients.iter().next().unwrap().quantity, "~1.23");
-    });
+}
+
+fn meta(
+    servings: Option<f64>,
+    yield_quantity: Option<f64>,
+    yield_text: Option<&str>,
+    secs: Option<u64>,
+) -> String {
+    let mut r = recipe(vec![], vec![]);
+    r.servings = servings;
+    r.yield_quantity = yield_quantity;
+    r.yield_text = yield_text.map(Into::into);
+    r.total_time_seconds = secs;
+    with_recipe(&Recipe::shape(&r).unwrap(), |r| r.meta.to_string())
 }
 
 #[test]
 fn meta_names_servings_or_yield_then_the_total_time() {
-    let meta = |servings, yield_text: Option<&str>, secs| {
-        let mut r = recipe(vec![], vec![]);
-        r.servings = servings;
-        r.yield_text = yield_text.map(Into::into);
-        r.total_time_seconds = secs;
-        with_recipe(&Recipe::shape(&r).unwrap(), |r| r.meta.to_string())
-    };
     assert_eq!(
-        meta(Some(4.0), None, Some(4800)),
+        meta(Some(4.0), None, None, Some(4800)),
         "4 servings \u{b7} 1 h 20 min"
     );
     assert_eq!(
-        meta(Some(4.0), Some("12 cookies"), Some(2700)),
+        meta(Some(4.0), None, Some("12 cookies"), Some(2700)),
         "12 cookies \u{b7} 45 min"
     );
-    assert_eq!(meta(None, None, Some(7200)), "2 h");
-    assert_eq!(meta(None, None, None), "");
+    assert_eq!(meta(None, None, None, Some(7200)), "2 h");
+    assert_eq!(meta(None, None, None, None), "");
 }
 
 #[test]
@@ -427,16 +425,12 @@ fn a_recipe_with_no_uuid_for_an_id_is_refused() {
 
 #[test]
 fn meta_shows_a_yield_quantity_with_its_text_and_calls_only_servings_servings() {
-    let meta = |servings, quantity, text: Option<&str>| {
-        let mut r = recipe(vec![], vec![]);
-        r.servings = servings;
-        r.yield_quantity = quantity;
-        r.yield_text = text.map(Into::into);
-        with_recipe(&Recipe::shape(&r).unwrap(), |r| r.meta.to_string())
-    };
-    assert_eq!(meta(Some(4.0), Some(24.0), Some("cookies")), "24 cookies");
-    assert_eq!(meta(None, Some(2.5), None), "2½");
-    assert_eq!(meta(Some(6.0), None, None), "6 servings");
+    assert_eq!(
+        meta(Some(4.0), Some(24.0), Some("cookies"), None),
+        "24 cookies"
+    );
+    assert_eq!(meta(None, Some(2.5), None, None), "2½");
+    assert_eq!(meta(Some(6.0), None, None, None), "6 servings");
 }
 
 #[test]
@@ -581,6 +575,7 @@ fn a_rounded_quantity_is_marked_and_thirds_and_sixths_are_not() {
     assert_eq!(show(0.3333), "⅓");
     assert_eq!(show(1.8333), "1⅚");
     assert_eq!(show(0.126), "~0.13");
+    assert_eq!(show(1.2345), "~1.23");
     assert_eq!(show(2.0004), "~2");
     assert_eq!(show(0.125), "⅛");
     assert_eq!(show(0.25), "¼");

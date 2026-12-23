@@ -613,7 +613,6 @@ fn a_request_past_its_limit_times_out_on_its_own_time_and_its_late_answer_is_dro
             outcome: Err(CallError::TimedOut)
         }]
     );
-    // Longer than the 30 s a command may take: a request does not end the connection.
     let late = serde_json::json!({"id": id, "type": "result", "success": true, "result": 1});
     assert!(
         s.on_text(&late.to_string(), t0 + secs(6))

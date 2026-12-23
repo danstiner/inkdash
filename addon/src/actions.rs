@@ -7,13 +7,13 @@
 //!
 //! Every handler is bounded. At its deadline (10 s for a write, 30 s for a read) its future is
 //! dropped and the action is answered: a read `TimedOut`; a write `Unconfirmed`, since its
-//! request may already have reached the home, or `TimedOut` if it never started. `Unconfirmed` says the home *may* have taken the
-//! request, not that it did. So a call to
-//! the home must take the deadline, as the service call's `within` does. Handlers run in the
-//! connection's own tasks and end with it: nothing outlives the connection. The order per target
-//! and the cap are per connection; the server does not end a device's older connection when it
-//! connects again, so after a reconnect an old and a new action may overlap, which the keyed,
-//! idempotent write handlers make harmless.
+//! request may already have reached the home, or `TimedOut` if it never started. `Unconfirmed`
+//! says the home *may* have taken the request, not that it did. So a call to the home must take
+//! the deadline, as the service call's `within` does. Handlers run in the connection's own tasks
+//! and end with it: nothing outlives the connection. The order per target and the cap are per
+//! connection; the server does not end a device's older connection when it connects again, so
+//! after a reconnect an old and a new action may overlap, which the keyed, idempotent write
+//! handlers make harmless.
 //!
 //! The device never sends an `Act` again, but a user's second tap is a new one. A write handler
 //! must therefore be idempotent by what it names: a `StartTimer` whose chip key already has a
@@ -24,7 +24,6 @@
 //! that changes the house must itself wait until its change shows in the published state before
 //! it returns `Done`.
 
-use std::collections::VecDeque;
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
@@ -141,7 +140,7 @@ pub struct Running<'a> {
     /// Queued messages of actions still running.
     held: Vec<Queued>,
     /// Messages of ended actions, to go out before the answer.
-    ready: VecDeque<Vec<u8>>,
+    ready: Vec<Vec<u8>>,
 }
 
 impl<'a> Running<'a> {
@@ -155,7 +154,7 @@ impl<'a> Running<'a> {
             bulk,
             bulks,
             held: Vec::new(),
-            ready: VecDeque::new(),
+            ready: Vec::new(),
         }
     }
 
@@ -256,27 +255,21 @@ impl<'a> Running<'a> {
             loop {
                 tokio::select! {
                     answered = &mut answer => break answered,
-                    Some((end, frame)) = self.bulks.recv() => {
-                        if !end.sealed.load(SeqCst) {
-                            self.held.push((end, frame));
-                        }
-                    }
+                    Some(queued) = self.bulks.recv() => self.held.push(queued),
                 }
             }
         };
         let (acted, flight) = answered;
-        while let Ok((end, frame)) = self.bulks.try_recv() {
-            if !end.sealed.load(SeqCst) {
-                self.held.push((end, frame));
-            }
+        while let Ok(queued) = self.bulks.try_recv() {
+            self.held.push(queued);
         }
-        // An ended action's frames go ahead of its answer if it was `Done`, else are dropped;
-        // a running action's stay held.
+        // An ended action's frames go ahead of its answer if it was `Done`, else are dropped,
+        // as are any that come after its answer; a running action's stay held.
         for (end, frame) in std::mem::take(&mut self.held) {
             if !end.over.load(SeqCst) {
                 self.held.push((end, frame));
-            } else if end.done.load(SeqCst) {
-                self.ready.push_back(frame);
+            } else if end.done.load(SeqCst) && !end.sealed.load(SeqCst) {
+                self.ready.push(frame);
             }
         }
         flight.end.sealed.store(true, SeqCst);
@@ -314,7 +307,7 @@ impl<'a> Running<'a> {
 
     /// The messages to send before the answers just taken.
     pub fn queued(&mut self) -> Vec<Vec<u8>> {
-        self.ready.drain(..).collect()
+        std::mem::take(&mut self.ready)
     }
 }
 
