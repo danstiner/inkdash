@@ -539,15 +539,15 @@ impl<'b, C> Decode<'b, C> for Durations {
 }
 
 /// Where a decoder is in an array whose items it must find.
-struct Fields {
-    start: usize,
+pub(crate) struct Fields {
+    pub(crate) start: usize,
     len: Option<u64>,
     read: u64,
     short: &'static str,
 }
 
 impl Fields {
-    fn open(d: &mut Decoder<'_>, short: &'static str) -> Result<Self, decode::Error> {
+    pub(crate) fn open(d: &mut Decoder<'_>, short: &'static str) -> Result<Self, decode::Error> {
         let start = d.position();
         let len = d.array()?;
         Ok(Fields {
@@ -559,7 +559,7 @@ impl Fields {
     }
 
     /// Before reading the next item: an error when the array has none.
-    fn next(&mut self, d: &mut Decoder<'_>) -> Result<(), decode::Error> {
+    pub(crate) fn next(&mut self, d: &mut Decoder<'_>) -> Result<(), decode::Error> {
         if !has_item(d, self.len, self.read)? {
             return Err(decode::Error::message(self.short).at(self.start));
         }
@@ -568,7 +568,7 @@ impl Fields {
     }
 
     /// After the last known item: skips those a later minor added.
-    fn close(self, d: &mut Decoder<'_>) -> Result<(), decode::Error> {
+    pub(crate) fn close(self, d: &mut Decoder<'_>) -> Result<(), decode::Error> {
         skip_rest(d, self.len, self.read)
     }
 }

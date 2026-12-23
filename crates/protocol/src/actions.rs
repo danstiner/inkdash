@@ -10,8 +10,7 @@ use minicbor::decode::{self, Decoder};
 use minicbor::encode::{self, Encoder, Write};
 use minicbor::{Decode, Encode};
 
-use crate::cooking::{DURATION_MAX_S, DURATION_MIN_S, RecipeId};
-use crate::state::{has_item, skip_rest};
+use crate::cooking::{DURATION_MAX_S, DURATION_MIN_S, Fields, RecipeId};
 
 // Kind 0 is kept for the todo list's tick.
 const K_COOKBOOK: u64 = 1;
@@ -142,19 +141,21 @@ impl<C> Encode<C> for Act {
 
 impl<'b, C> Decode<'b, C> for Act {
     fn decode(d: &mut Decoder<'b>, _: &mut C) -> Result<Self, decode::Error> {
-        let mut f = Fields::open(d)?;
+        let mut f = Fields::open(d, SHORT)?;
         f.next(d)?;
         let seq = d.u16()?;
         f.next(d)?;
         let kind = d.u64()?;
         let action = match kind {
-            K_COOKBOOK => Action::Cookbook { held: f.held(d)? },
+            K_COOKBOOK => Action::Cookbook {
+                held: held(&mut f, d)?,
+            },
             K_RECIPE => {
                 f.next(d)?;
                 let id = d.decode()?;
                 Action::Recipe {
                     id,
-                    held: f.held(d)?,
+                    held: held(&mut f, d)?,
                 }
             }
             K_PHOTO => {
@@ -272,7 +273,7 @@ impl<C> Encode<C> for Acted {
 
 impl<'b, C> Decode<'b, C> for Acted {
     fn decode(d: &mut Decoder<'b>, _: &mut C) -> Result<Self, decode::Error> {
-        let mut f = Fields::open(d)?;
+        let mut f = Fields::open(d, SHORT)?;
         f.next(d)?;
         let seq = d.u16()?;
         f.next(d)?;
@@ -282,43 +283,13 @@ impl<'b, C> Decode<'b, C> for Acted {
     }
 }
 
-/// Where a decoder is in an array whose items it must find.
-struct Fields {
-    start: usize,
-    len: Option<u64>,
-    read: u64,
-}
+/// The text of the error for an array short of a field.
+const SHORT: &str = "action is missing a field";
 
-impl Fields {
-    fn open(d: &mut Decoder<'_>) -> Result<Self, decode::Error> {
-        let start = d.position();
-        let len = d.array()?;
-        Ok(Fields {
-            start,
-            len,
-            read: 0,
-        })
-    }
-
-    /// Before reading the next item: an error when the array has none.
-    fn next(&mut self, d: &mut Decoder<'_>) -> Result<(), decode::Error> {
-        if !has_item(d, self.len, self.read)? {
-            return Err(decode::Error::message("action is missing a field").at(self.start));
-        }
-        self.read += 1;
-        Ok(())
-    }
-
-    /// A revision held, or null for none.
-    fn held(&mut self, d: &mut Decoder<'_>) -> Result<Option<u32>, decode::Error> {
-        self.next(d)?;
-        d.decode()
-    }
-
-    /// After the last known item: skips those a later minor added.
-    fn close(self, d: &mut Decoder<'_>) -> Result<(), decode::Error> {
-        skip_rest(d, self.len, self.read)
-    }
+/// A revision held, or null for none.
+fn held(f: &mut Fields, d: &mut Decoder<'_>) -> Result<Option<u32>, decode::Error> {
+    f.next(d)?;
+    d.decode()
 }
 
 #[cfg(test)]
