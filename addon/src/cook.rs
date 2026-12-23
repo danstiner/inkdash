@@ -4,7 +4,7 @@
 //! Each read gives the config-entry lookup and the Mealie calls one read deadline between them,
 //! counted from when the handler starts; the table's own cut-off bounds the action from its
 //! arrival. A device that already holds the current `rev` is answered `Done` with no
-//! message. A recipe photo has no handler yet: its action is answered `Unknown`.
+//! message.
 
 use std::sync::Arc;
 
