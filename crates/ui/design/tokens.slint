@@ -137,6 +137,23 @@ export global CalendarPlace {
     }
 }
 
+// Where a page's header and children are, whatever its width.
+export global PageFrame {
+    // Close's box reaches this far past the margin, so that its icon ends on it.
+    out property <length> close-overhang: (Size.control - Size.icon) / 2;
+    // The header's middle.
+    out property <length> middle: Grid.margin + Size.header / 2;
+    // The children's area starts here, below the header and its gap.
+    out property <length> content-y: Grid.margin + Size.header + Space.m;
+    // The left of Close's box on a page `width` wide, and how far its tap area reaches left of it.
+    pure public function close-x(width: length) -> length {
+        return width - Grid.margin + self.close-overhang - Size.control;
+    }
+    out property <length> close-reach-left: Space.s / 2;
+    // Header controls reach the screen edge outward, half the gap to a neighbour elsewhere.
+    out property <length> below: (self.content-y - Grid.margin - Size.header / 2 - Size.control / 2) / 2;
+}
+
 // Where the weather widget puts its parts in its slot, in px from the slot's left. The slot is
 // four grid columns wide, 560 px. The columns are fixed: each is as wide as the widest text
 // tests/slint/weather.rs checks, and a wider text overlaps its neighbour or runs past the slot.
