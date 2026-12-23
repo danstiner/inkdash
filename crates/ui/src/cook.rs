@@ -164,8 +164,8 @@ impl Cook {
         reaction
     }
 
-    /// A cookbook of this `rev` arrived. The page draws it only as this says, and the caller
-    /// keeps it in memory either way.
+    /// A cookbook of this `rev` arrived. The page draws it only as this says, and [`fate`] says
+    /// what the caller does with it.
     pub fn cookbook(&mut self, rev: u32, up: Duration) -> Reaction {
         match self.view.arrived(Target::Picker, rev, &mut self.pages, up) {
             Arrival::Opened(_) => {
@@ -187,8 +187,8 @@ impl Cook {
         }
     }
 
-    /// A recipe of this `id` and `rev` arrived. The page draws it only as this says, and the
-    /// caller keeps it in memory either way.
+    /// A recipe of this `id` and `rev` arrived. The page draws it only as this says, and
+    /// [`fate`] says what the caller does with it.
     pub fn recipe(&mut self, id: RecipeId, rev: u32, up: Duration) -> Reaction {
         match self
             .view
@@ -421,9 +421,9 @@ pub fn opens(row: &Row<'_>) -> Option<Opens> {
     }
 }
 
-/// What becomes of a cookbook that arrived, given what `Cook::cookbook` said and whether the
-/// picker is `open`. A touched page keeps its copy, so a newer cookbook waits for it to close;
-/// a resend of the copy held is dropped, and holds nothing up.
+/// What becomes of a cookbook or a recipe that arrived, given what `Cook::cookbook` or
+/// `Cook::recipe` said and whether its page is `open`. A touched page keeps its copy, so a
+/// newer one waits for it to close; a resend of the copy held is dropped, and holds nothing up.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Fate {
     /// Nothing changes: the copy held has this `rev`, and nothing draws it again.
@@ -434,7 +434,7 @@ pub enum Fate {
     Keep,
 }
 
-/// See [`Fate`]. `same_rev`: the copy held has the arrived cookbook's `rev`.
+/// See [`Fate`]. `same_rev`: the copy held is the one that arrived, at its `rev`.
 pub fn fate(reaction: Reaction, open: bool, same_rev: bool) -> Fate {
     match (reaction, open, same_rev) {
         (Reaction::Nothing, _, true) => Fate::Drop,
