@@ -11,10 +11,8 @@
 
 use std::time::{Duration, Instant};
 
-use protocol::Action;
 use protocol::cooking::RecipeId;
-
-use protocol::ActResult;
+use protocol::{ActResult, Action};
 
 use crate::actions::{Actions, End, Ended, Refused};
 use crate::pages::{PageKind, Pages};
@@ -132,18 +130,17 @@ impl View {
             self.switch = None;
             return Settled::Nothing;
         }
-        if switch.reask {
-            // The pending ask this one waited on has ended: ask with what is held now.
-            if actions
+        // The pending ask this one waited on has ended: ask with what is held now.
+        if switch.reask
+            && actions
                 .tap(switch.target.ask(switch.stale), None, at.steady)
                 .is_ok()
-            {
-                self.switch = Some(Switch {
-                    reask: false,
-                    ..switch
-                });
-                return Settled::Nothing;
-            }
+        {
+            self.switch = Some(Switch {
+                reask: false,
+                ..switch
+            });
+            return Settled::Nothing;
         }
         self.switch = None;
         let Some(held) = switch.stale else {

@@ -1,10 +1,10 @@
 //! The kitchen timers: what the add-on's timers are doing, in the state.
 //!
-//! Timers ride in [`DashState`](crate::DashState), so the device holds one truth and an older
-//! reader skips the field. A timer ends at a UTC instant; a paused one keeps its time left.
-//! Reading checks every bound, so a received kitchen is always within them, and building one
-//! that is not is refused when it is encoded. Arrays may have no set length, and a reader
-//! skips items after the last it knows, which a later minor may add.
+//! Timers ride in [`DashState`](crate::DashState), so the device holds one truth. A timer ends
+//! at a UTC instant; a paused one keeps its time left. Reading checks every bound, so a
+//! received kitchen is always within them, and building one that is not is refused when it is
+//! encoded. Arrays may have no set length, and a reader skips items after the last it knows,
+//! which a later minor may add.
 
 use minicbor::decode::{self, Decoder};
 use minicbor::encode::{self, Encoder, Write};
@@ -157,24 +157,19 @@ impl<C> Encode<C> for Timer {
         _: &mut C,
     ) -> Result<(), encode::Error<W::Error>> {
         self.check().map_err(encode::Error::message)?;
+        let len = match self.state {
+            TimerState::Running { .. } => 5,
+            TimerState::Paused { .. } => 6,
+        };
+        e.array(len)?
+            .u16(self.id)?
+            .u8(self.place)?
+            .u32(self.key)?
+            .u8(self.step)?;
         match self.state {
-            TimerState::Running { ends } => {
-                e.array(5)?;
-                e.u16(self.id)?
-                    .u8(self.place)?
-                    .u32(self.key)?
-                    .u8(self.step)?;
-                e.encode(ends)?;
-            }
-            TimerState::Paused { left_s } => {
-                e.array(6)?;
-                e.u16(self.id)?
-                    .u8(self.place)?
-                    .u32(self.key)?
-                    .u8(self.step)?;
-                e.null()?.u32(left_s)?;
-            }
-        }
+            TimerState::Running { ends } => e.encode(ends)?,
+            TimerState::Paused { left_s } => e.null()?.u32(left_s)?,
+        };
         Ok(())
     }
 }
@@ -183,42 +178,31 @@ impl<'b, C> Decode<'b, C> for Timer {
     fn decode(d: &mut Decoder<'b>, _: &mut C) -> Result<Self, decode::Error> {
         let start = d.position();
         let len = d.array()?;
-        let short = || decode::Error::message("timer is short").at(start);
         let mut fields = 0;
-        let mut next = |d: &mut Decoder<'b>| {
-            let more = has_item(d, len, fields)?;
-            fields += 1;
-            Ok::<_, decode::Error>(more)
-        };
-        if !next(d)? {
-            return Err(short());
-        }
-        let id = d.u16()?;
-        if !next(d)? {
-            return Err(short());
-        }
-        let place = d.u8()?;
-        if !next(d)? {
-            return Err(short());
-        }
-        let key = d.u32()?;
-        if !next(d)? {
-            return Err(short());
-        }
-        let step = d.u8()?;
-        if !next(d)? {
-            return Err(short());
-        }
-        let (state, read) = if d.datatype()? == minicbor::data::Type::Null {
-            d.null()?;
-            if !next(d)? {
-                return Err(short());
+        let mut next = |d: &mut Decoder<'b>| -> Result<(), decode::Error> {
+            if !has_item(d, len, fields)? {
+                return Err(decode::Error::message("timer is short").at(start));
             }
-            (TimerState::Paused { left_s: d.u32()? }, 6)
-        } else {
-            (TimerState::Running { ends: d.decode()? }, 5)
+            fields += 1;
+            Ok(())
         };
-        skip_rest(d, len, read)?;
+        next(d)?;
+        let id = d.u16()?;
+        next(d)?;
+        let place = d.u8()?;
+        next(d)?;
+        let key = d.u32()?;
+        next(d)?;
+        let step = d.u8()?;
+        next(d)?;
+        let state = if d.datatype()? == minicbor::data::Type::Null {
+            d.null()?;
+            next(d)?;
+            TimerState::Paused { left_s: d.u32()? }
+        } else {
+            TimerState::Running { ends: d.decode()? }
+        };
+        skip_rest(d, len, fields)?;
         let timer = Timer {
             id,
             place,
