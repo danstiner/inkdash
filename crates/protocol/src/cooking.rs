@@ -297,10 +297,7 @@ impl<'b, T: Item<'b>, const N: usize, C> Decode<'b, C> for List<'b, T, N> {
             d.decode::<T>()?;
             read += 1;
         }
-        // The break that ends an array of no set length.
-        if len.is_none() {
-            d.skip()?;
-        }
+        skip_rest(d, len, read)?;
         Ok(List(Repr::Wire(
             &d.input()[start..d.position()],
             read as usize,
@@ -530,9 +527,7 @@ impl<'b, C> Decode<'b, C> for Durations {
             secs[n] = d.u32()?;
             n += 1;
         }
-        if len.is_none() {
-            d.skip()?;
-        }
+        skip_rest(d, len, n as u64)?;
         Durations::new(&secs[..n])
             .ok_or_else(|| decode::Error::message("timer outside a minute to a day").at(start))
     }
