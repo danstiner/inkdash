@@ -25,6 +25,8 @@ use crate::device::Device;
 use crate::fonts;
 use crate::io::Io;
 use crate::live::Update;
+use crate::ota;
+use crate::sleep;
 
 /// The only page.
 #[derive(Clone, Copy, PartialEq)]
@@ -163,7 +165,16 @@ impl Live {
                 log::info!("battery empty: screen off");
                 Some(back)
             }
-            Turn::Same if self.hold.showing() => return,
+            Turn::Restart => sleep::leave(),
+            Turn::Same if self.hold.showing() => {
+                // A pending app keeps the radio and controller on until confirmed: without
+                // contact the watcher rolls it back.
+                let confirmed = !ota::awaits_confirmation();
+                if self.hold.settled(confirmed && runner.settled()) {
+                    sleep::enter(runner);
+                }
+                return;
+            }
             Turn::Same => None,
         };
         let marked =
@@ -269,11 +280,20 @@ impl Live {
         }
     }
 
+    /// Whether a page turn may be drawn. The dashboard has no other page.
+    pub fn draws(&self) -> bool {
+        true
+    }
+
     /// How long the loop may wait with nothing to do: until the dashboard next changes by
     /// itself, by the clock as it is now, and while the empty-battery screen shows, until a
     /// wake. A change that is due waits no time, and with none due the wait ends only with a
     /// wake. It is never longer than `IDLE`.
     pub fn wait(&self) -> Duration {
+        // The screen's refresh is waited for, so that the controller goes off once it is done.
+        if self.hold.settling() {
+            return SETTLE_LOOK;
+        }
         if self.hold.showing() {
             return IDLE;
         }
@@ -283,6 +303,9 @@ impl Live {
         }
     }
 }
+
+/// How often the loop looks for the empty-battery screen's refresh to have finished.
+const SETTLE_LOOK: Duration = Duration::from_millis(100);
 
 /// A wait that ends only with a wake. An hour, for `pthread_cond_timedwait` counts the wait
 /// in milliseconds of a 32-bit `long` (24 days at most) and a larger one wraps and returns at once.

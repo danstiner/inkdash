@@ -89,7 +89,6 @@ fn wait_if_restarting() {
 
 /// Asks for the radio and the link to go off (`false`) or come back (`true`). It returns at
 /// once; the Wi-Fi thread acts as soon as it runs, or in the time a join takes.
-#[expect(dead_code, reason = "nothing asks for the radio off yet")]
 pub fn want_radio(wanted: bool) {
     RADIO.set(wanted);
 }
@@ -97,7 +96,6 @@ pub fn want_radio(wanted: bool) {
 /// Whether the radio is off, which is when the empty-battery screen has asked for it and the
 /// Wi-Fi thread has stopped the driver. An open link session ends when Wi-Fi goes down, on its
 /// own I/O error.
-#[expect(dead_code, reason = "nothing asks for the radio off yet")]
 pub fn radio_is_off() -> bool {
     RADIO.is_off()
 }

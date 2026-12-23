@@ -27,6 +27,8 @@ struct Shown {
     /// When it began, written for the house. Fixed once made, and none until the house's zone is
     /// known.
     since: Option<String>,
+    /// The panel controller and the radio are off (`Hold::settled`).
+    down: bool,
 }
 
 /// What a look at the screen's state asks the caller to draw.
@@ -40,6 +42,9 @@ pub enum Turn {
     Since,
     /// The whole screen, now showing the view that the screen replaced.
     Leave { back: View },
+    /// Nothing: the screen is to be left with the controller and the radio off, and a restart
+    /// brings them back. The hold stays as it is.
+    Restart,
 }
 
 impl Hold {
@@ -51,13 +56,32 @@ impl Hold {
         self.shown.is_some()
     }
 
+    /// Whether the screen shows and the controller and the radio are not yet off, so that the
+    /// refresh is being waited for.
+    pub fn settling(&self) -> bool {
+        self.shown.as_ref().is_some_and(|s| !s.down)
+    }
+
+    /// Tells the hold whether the panel has finished what it was sent. Says true once, when the
+    /// screen shows and that has finished: the controller and the radio are now to go off.
+    pub fn settled(&mut self, finished: bool) -> bool {
+        match &mut self.shown {
+            Some(shown) if finished && !shown.down => {
+                shown.down = true;
+                true
+            }
+            _ => false,
+        }
+    }
+
     /// When the battery ran out, written for the house, once it can be.
     pub fn since(&self) -> Option<&str> {
         self.shown.as_ref()?.since.as_deref()
     }
 
-    /// Does not enter while `seen.updating`: an update runs to its end. The since time is the
-    /// entry's, even if the clock or zone arrives later, and is fixed once written.
+    /// Does not enter while `seen.updating`: an update runs to its end, and the screen turns the
+    /// radio off. The since time is the entry's, even if the clock or zone arrives later, and is
+    /// fixed once written.
     pub fn look(
         &mut self,
         low: bool,
@@ -75,17 +99,22 @@ impl Hold {
                 entered: at,
                 began: seen.now,
                 since: None,
+                down: false,
             };
             shown.write_since(seen, pack);
             self.shown = Some(shown);
             return Turn::Enter;
         };
         if !low {
+            if shown.down {
+                return Turn::Restart;
+            }
             let back = shown.back;
             self.shown = None;
             return Turn::Leave { back };
         }
-        if shown.since.is_some() {
+        // With the controller off nothing can be drawn: the time stays as it was.
+        if shown.since.is_some() || shown.down {
             return Turn::Same;
         }
         // A clock set after the entry gives the entry's time by how long ago it was.
@@ -354,5 +383,40 @@ mod tests {
             );
         }
         assert_eq!(hold.since(), Some("Since 11:15 pm Thu 1 January"));
+    }
+
+    #[test]
+    fn the_controller_and_the_radio_go_off_once_the_refresh_is_done() {
+        let (mut hold, t) = (Hold::new(), Instant::now());
+        let home = dashboard::sample_state();
+        let seen = at_seen(&home, NIGHT.0);
+        assert!(!hold.settled(true));
+        hold.look(true, View::Dashboard, &seen, None, t);
+        assert!(hold.settling());
+        assert!(!hold.settled(false));
+        assert!(hold.settled(true));
+        assert!(!hold.settled(true));
+        assert!(!hold.settling());
+        assert!(hold.showing());
+        // Leaving then takes a restart, asked for at each look.
+        for s in [600, 601] {
+            let turn = hold.look(false, View::BatteryEmpty, &seen, None, after(t, s));
+            assert_eq!(turn, Turn::Restart);
+        }
+    }
+
+    #[test]
+    fn nothing_is_drawn_once_the_controller_is_off() {
+        let (mut hold, t) = (Hold::new(), Instant::now());
+        let home = dashboard::sample_state();
+        // No zone at the entry; the controller goes off before it is known.
+        hold.look(true, View::Dashboard, &seen(None, Some(NIGHT)), None, t);
+        assert!(hold.settled(true));
+        let known = at_seen(&home, NIGHT.0 + 90_000);
+        assert_eq!(
+            hold.look(true, View::BatteryEmpty, &known, None, after(t, 90)),
+            Turn::Same
+        );
+        assert_eq!(hold.since(), None);
     }
 }
