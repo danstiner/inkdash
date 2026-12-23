@@ -26,6 +26,10 @@ ci.screen_update.model_ms 1024
 # One block a group: `page.<p>` (cold and warm draw, device page turn), `pure`, `load`, `change`,
 # `looks`, and the memory floors. `reduce_us` and `diff_us` are the slowest of their cases; `reduce_cut_us` is the clock's cut path alone.
 # A case whose name ends in `+` is logged, not budgeted.
+device.page.battery-empty.cold_us 383198
+device.page.battery-empty.warm_us 183409
+device.page.battery-empty.turn_ms 1411
+
 device.page.controls.cold_us 1234917
 device.page.controls.warm_us 345964
 device.page.controls.turn_ms 1745

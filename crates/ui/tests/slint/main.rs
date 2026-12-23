@@ -1,4 +1,5 @@
 mod battery;
+mod battery_empty;
 mod buttons;
 mod calendar;
 mod calendar_page;
@@ -297,12 +298,8 @@ fn main() {
                 tokens::the_tokens_are_for_this_panel,
             ),
             Case::new(
-                "the_grid_divides_the_screen_evenly",
-                tokens::the_grid_divides_the_screen_evenly,
-            ),
-            Case::new(
-                "the_grid_is_what_the_tests_assume",
-                tokens::the_grid_is_what_the_tests_assume,
+                "the_grid_divides_the_screen_evenly_and_is_what_the_tests_assume",
+                tokens::the_grid_divides_the_screen_evenly_and_is_what_the_tests_assume,
             ),
             Case::new(
                 "every_text_style_names_a_registered_font",
@@ -355,8 +352,7 @@ fn main() {
             ),
             Case::new("pressed_icon", buttons::pressed_icon),
             Case::new("pressed_text", buttons::pressed_text),
-            Case::new("pressed_circle", buttons::pressed_circle),
-            Case::new("pressed_circle_on", buttons::pressed_circle_on),
+            Case::new("pressed_circles", buttons::pressed_circles),
             Case::new(
                 "disabled_and_pending_buttons_ignore_presses",
                 buttons::disabled_and_pending_buttons_ignore_presses,
@@ -424,28 +420,19 @@ fn main() {
                 navigation::a_pager_hides_the_way_it_cannot_go,
             ),
             Case::new(
-                "close_back_and_the_chevrons_fire",
-                navigation::close_back_and_the_chevrons_fire,
-            ),
-            Case::new(
                 "a_pager_at_its_end_does_not_fire",
                 navigation::a_pager_at_its_end_does_not_fire,
             ),
             Case::new("pressed_close", navigation::pressed_close),
-            Case::new("pressed_previous", navigation::pressed_previous),
-            Case::new("pressed_next", navigation::pressed_next),
+            Case::new("pressed_chevrons", navigation::pressed_chevrons),
             Case::new(
                 "the_pager_pages_the_today_list",
                 navigation::the_pager_pages_the_today_list,
             ),
             Case::new("pressed_back", navigation::pressed_back),
             Case::new(
-                "a_press_in_the_reach_fires",
-                reach::a_press_in_the_reach_fires,
-            ),
-            Case::new(
-                "a_press_beyond_the_reach_does_not",
-                reach::a_press_beyond_the_reach_does_not,
+                "a_press_fires_exactly_within_the_reach",
+                reach::a_press_fires_exactly_within_the_reach,
             ),
             Case::new(
                 "a_small_control_outside_a_layout_keeps_the_touch_square",
@@ -466,10 +453,6 @@ fn main() {
             Case::new(
                 "the_slots_have_these_places",
                 dashboard::the_slots_have_these_places,
-            ),
-            Case::new(
-                "the_weather_s_slot_is_four_columns_wide",
-                dashboard::the_weather_s_slot_is_four_columns_wide,
             ),
             Case::new(
                 "the_blocks_fill_the_screen",
@@ -499,10 +482,6 @@ fn main() {
             Case::new(
                 "the_state_names_each_slots_widget",
                 dashboard::the_state_names_each_slots_widget,
-            ),
-            Case::new(
-                "a_device_with_no_state_shows_the_fresh_layout",
-                dashboard::a_device_with_no_state_shows_the_fresh_layout,
             ),
             Case::new(
                 "the_same_state_twice_changes_no_row",
@@ -577,10 +556,6 @@ fn main() {
                 clock::the_clock_s_boxes_stay_clear_of_the_other_slots,
             ),
             Case::new(
-                "a_minute_is_one_du_update_inside_the_digits",
-                clock::a_minute_is_one_du_update_inside_the_digits,
-            ),
-            Case::new(
                 "an_hour_of_minutes_is_sixty_du_updates",
                 clock::an_hour_of_minutes_is_sixty_du_updates,
             ),
@@ -591,10 +566,6 @@ fn main() {
             Case::new(
                 "midnight_is_du_over_the_digits_and_gc16_over_the_names",
                 clock::midnight_is_du_over_the_digits_and_gc16_over_the_names,
-            ),
-            Case::new(
-                "midnight_without_a_leading_zero_is_still_du_over_the_digits",
-                clock::midnight_without_a_leading_zero_is_still_du_over_the_digits,
             ),
             Case::new(
                 "ten_o_clock_is_one_du_update_and_leaves_no_grey_in_the_cut",
@@ -657,12 +628,46 @@ fn main() {
                 battery::the_mark_is_light_grey_with_a_two_pixel_outline,
             ),
             Case::new(
+                "the_mark_is_a_large_empty_outline_in_light_grey",
+                battery_empty::the_mark_is_a_large_empty_outline_in_light_grey,
+            ),
+            Case::new(
+                "the_notice_is_in_the_pop_up_frame",
+                battery_empty::the_notice_is_in_the_pop_up_frame,
+            ),
+            Case::new(
+                "the_words_are_centred_in_their_styles",
+                battery_empty::the_words_are_centred_in_their_styles,
+            ),
+            Case::new("the_time_comes_alone", battery_empty::the_time_comes_alone),
+            Case::new(
+                "the_words_come_from_the_pack",
+                battery_empty::the_words_come_from_the_pack,
+            ),
+            Case::new("taps_do_nothing", battery_empty::taps_do_nothing),
+            Case::new(
+                "leaving_restores_the_view",
+                battery_empty::leaving_restores_the_view,
+            ),
+            Case::new(
+                "it_covers_the_dashboard",
+                battery_empty::it_covers_the_dashboard,
+            ),
+            Case::new(
+                "the_gallery_has_the_screen_with_a_sample_time",
+                battery_empty::the_gallery_has_the_screen_with_a_sample_time,
+            ),
+            Case::new(
+                "the_screen_is_written_for_looking_at",
+                battery_empty::the_screen_is_written_for_looking_at,
+            ),
+            Case::new(
                 "the_mark_is_hidden_when_the_battery_is_unknown",
                 battery::the_mark_is_hidden_when_the_battery_is_unknown,
             ),
             Case::new(
-                "the_bolt_shows_only_while_charging",
-                battery::the_bolt_shows_only_while_charging,
+                "the_bolt_shows_whenever_plugged_in",
+                battery::the_bolt_shows_whenever_plugged_in,
             ),
             Case::new(
                 "the_properties_are_not_set_again_when_nothing_visible_changed",
@@ -737,10 +742,6 @@ fn main() {
                 weather::a_day_with_nothing_leaves_its_row_blank,
             ),
             Case::new(
-                "a_clock_minute_sends_nothing_inside_top_2",
-                weather::a_clock_minute_sends_nothing_inside_top_2,
-            ),
-            Case::new(
                 "a_changed_forecast_stays_in_top_2",
                 weather::a_changed_forecast_stays_in_top_2,
             ),
@@ -785,12 +786,8 @@ fn main() {
                 calendar::a_day_that_gains_and_loses_rows_updates_only_the_slot,
             ),
             Case::new(
-                "a_cut_reports_its_box_in_screen_pixels",
-                cuts::a_cut_reports_its_box_in_screen_pixels,
-            ),
-            Case::new(
-                "a_cut_under_a_false_if_is_not_listed",
-                cuts::a_cut_under_a_false_if_is_not_listed,
+                "a_cut_reports_its_box_in_screen_pixels_and_only_while_shown",
+                cuts::a_cut_reports_its_box_in_screen_pixels_and_only_while_shown,
             ),
             Case::new(
                 "asking_for_cuts_draws_nothing",
@@ -937,10 +934,6 @@ fn main() {
             Case::new(
                 "paging_through_every_view_ends_on_a_fresh_render",
                 runner::paging_through_every_view_ends_on_a_fresh_render,
-            ),
-            Case::new(
-                "a_page_of_the_today_list_is_a_partial_update_over_its_card",
-                runner::a_page_of_the_today_list_is_a_partial_update_over_its_card,
             ),
             Case::new(
                 "a_page_of_the_today_list_is_a_partial_update_over_its_card",

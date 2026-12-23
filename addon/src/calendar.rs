@@ -440,7 +440,7 @@ mod tests {
     }
 
     #[test]
-    fn an_all_day_end_is_exclusive() {
+    fn an_all_day_end_is_exclusive_and_a_missing_one_is_a_day() {
         let s = shaped(json!([all_day("2026-12-18", "2026-12-20", "trip")]));
         assert_eq!(
             whens(&s),
@@ -450,10 +450,7 @@ mod tests {
             }]
         );
         assert_eq!(s.event_counts, [0, 1, 1, 0]);
-    }
-
-    #[test]
-    fn an_all_day_event_with_equal_dates_or_no_end_is_one_day() {
+        // Equal dates, or no end, are one day.
         let s = shaped(json!([
             all_day("2026-12-17", "2026-12-17", "equal"),
             {"start": "2026-12-18", "summary": "none", "all_day": true},
@@ -474,7 +471,7 @@ mod tests {
     }
 
     #[test]
-    fn a_timed_event_without_an_end_has_no_length() {
+    fn a_timed_event_without_an_end_has_no_length_and_a_zero_length_is_kept() {
         let s = shaped(
             json!([{"start": "2026-12-17T09:00:00+01:00", "summary": "a",
                                "all_day": false}]),
@@ -487,6 +484,20 @@ mod tests {
             }]
         );
         assert_eq!(s.event_counts, [1, 0, 0, 0]);
+        // A length of zero is kept.
+        let s = shaped(json!([timed(
+            "2026-12-17T09:00:00+01:00",
+            "2026-12-17T09:00:00+01:00",
+            "a"
+        )]));
+        assert_eq!(s.events.len(), 1);
+        assert!(matches!(
+            s.events[0].when,
+            When::Timed {
+                duration_min: 0,
+                ..
+            }
+        ));
     }
 
     #[test]
@@ -525,23 +536,21 @@ mod tests {
                 },
             ]
         );
-    }
-
-    #[test]
-    fn a_length_of_zero_is_kept() {
+        // A length is measured from the start as sent: 23:59:00.9 to 00:00:00.5 is 59.6 s, but
+        // from 23:59:00 it is 60.5 s, two minutes, so the event is still on the next day.
         let s = shaped(json!([timed(
-            "2026-12-17T09:00:00+01:00",
-            "2026-12-17T09:00:00+01:00",
+            "2026-12-17T23:59:00.9+01:00",
+            "2026-12-18T00:00:00.5+01:00",
             "a"
         )]));
-        assert_eq!(s.events.len(), 1);
-        assert!(matches!(
-            s.events[0].when,
-            When::Timed {
-                duration_min: 0,
-                ..
-            }
-        ));
+        assert_eq!(
+            whens(&s),
+            [When::Timed {
+                start: at("2026-12-17T22:59:00Z"),
+                duration_min: 2
+            }]
+        );
+        assert_eq!(s.event_counts, [1, 1, 0, 0]);
     }
 
     #[test]
@@ -579,7 +588,7 @@ mod tests {
     }
 
     #[test]
-    fn a_status_is_confirmed_when_absent_and_tentative_when_said() {
+    fn a_status_is_confirmed_when_absent_tentative_when_said_and_otherwise_refused() {
         let mut maybe = timed(
             "2026-12-17T09:00:00+01:00",
             "2026-12-17T10:00:00+01:00",
@@ -600,26 +609,18 @@ mod tests {
         let s = shaped(json!([maybe, sure, bare]));
         let flags: Vec<_> = s.events.iter().map(|e| e.tentative).collect();
         assert_eq!(flags, [true, false, false]);
-    }
-
-    #[test]
-    fn an_unknown_status_makes_an_event_unusable() {
-        let mut gone = timed(
+        // An unknown status makes an event unusable.
+        let mut odd = timed(
             "2026-12-17T09:00:00+01:00",
             "2026-12-17T10:00:00+01:00",
             "x",
         );
-        gone["status"] = json!("cancelled");
-        let mut odd = gone.clone();
         odd["status"] = json!("mostly");
         let s = shaped(json!([odd]));
         assert!(s.events.is_empty());
         assert_eq!(s.event_counts, [0; DAYS_MAX]);
         assert_eq!(s.problems.unusable, 1);
-    }
-
-    #[test]
-    fn a_cancelled_event_is_not_shown_counted_or_unusable() {
+        // A cancelled event is not shown, counted or unusable.
         let mut gone = timed(
             "2026-12-17T09:00:00+01:00",
             "2026-12-17T10:00:00+01:00",
@@ -639,17 +640,7 @@ mod tests {
     }
 
     #[test]
-    fn an_event_ending_at_local_midnight_is_not_on_the_next_day() {
-        let s = shaped(json!([timed(
-            "2026-12-17T22:00:00+01:00",
-            "2026-12-18T00:00:00+01:00",
-            "late"
-        )]));
-        assert_eq!(s.event_counts, [1, 0, 0, 0]);
-    }
-
-    #[test]
-    fn an_overnight_event_is_on_both_days() {
+    fn an_overnight_event_is_on_both_days_and_one_ending_at_midnight_is_not() {
         let s = shaped(json!([timed(
             "2026-12-17T22:00:00+01:00",
             "2026-12-18T02:00:00+01:00",
@@ -657,6 +648,13 @@ mod tests {
         )]));
         assert_eq!(s.event_counts, [1, 1, 0, 0]);
         assert_eq!(s.events.len(), 1);
+        // One that ends at local midnight is not on the next day.
+        let s = shaped(json!([timed(
+            "2026-12-17T22:00:00+01:00",
+            "2026-12-18T00:00:00+01:00",
+            "late"
+        )]));
+        assert_eq!(s.event_counts, [1, 0, 0, 0]);
     }
 
     #[test]
@@ -765,7 +763,7 @@ mod tests {
     }
 
     #[test]
-    fn a_title_is_cut_at_a_grapheme_boundary() {
+    fn a_title_is_cut_at_a_grapheme_boundary_and_a_flag_stays_whole() {
         // A family emoji is one cluster of 25 bytes; this one would start at byte 20.
         let family = "\u{1f468}\u{200d}\u{1f469}\u{200d}\u{1f467}\u{200d}\u{1f466}";
         assert_eq!(family.len(), 25);
@@ -781,6 +779,14 @@ mod tests {
         // A multibyte letter is not split either.
         let cut = title(&"\u{e9}".repeat(30));
         assert_eq!(cut, format!("{}{ELLIPSIS}", "\u{e9}".repeat(18)));
+        // A flag at the end is kept whole when trimmed, and cut whole: it is 28 bytes and
+        // starts at byte 20.
+        let scotland = "\u{1f3f4}\u{e0067}\u{e0062}\u{e0073}\u{e0063}\u{e0074}\u{e007f}";
+        let text = format!(" Match {scotland}\u{200b} ");
+        assert_eq!(title(&text), format!("Match {scotland}"));
+        let text = format!("{}{scotland}tail", "a".repeat(20));
+        assert_eq!(title(&text), format!("{}{ELLIPSIS}", "a".repeat(20)));
+        assert_eq!(title(scotland), scotland);
     }
 
     #[test]
@@ -792,17 +798,6 @@ mod tests {
         assert_eq!(title(" \u{200b} "), "");
         let s = shaped(json!([{"start": "2026-12-17", "all_day": true}]));
         assert_eq!(s.events[0].title, "");
-    }
-
-    #[test]
-    fn a_title_ending_in_a_flag_keeps_it_whole() {
-        let scotland = "\u{1f3f4}\u{e0067}\u{e0062}\u{e0073}\u{e0063}\u{e0074}\u{e007f}";
-        let text = format!(" Match {scotland}\u{200b} ");
-        assert_eq!(title(&text), format!("Match {scotland}"));
-        // A cut keeps to cluster boundaries: the flag is 28 bytes and starts at byte 20.
-        let text = format!("{}{scotland}tail", "a".repeat(20));
-        assert_eq!(title(&text), format!("{}{ELLIPSIS}", "a".repeat(20)));
-        assert_eq!(title(scotland), scotland);
     }
 
     #[test]
@@ -845,26 +840,7 @@ mod tests {
     }
 
     #[test]
-    fn a_length_is_measured_from_the_start_as_sent() {
-        // 23:59:00.9 to 00:00:00.5 is 59.6 s, but from 23:59:00 it is 60.5 s: two minutes, so
-        // the event is still on the next day.
-        let s = shaped(json!([timed(
-            "2026-12-17T23:59:00.9+01:00",
-            "2026-12-18T00:00:00.5+01:00",
-            "a"
-        )]));
-        assert_eq!(
-            whens(&s),
-            [When::Timed {
-                start: at("2026-12-17T22:59:00Z"),
-                duration_min: 2
-            }]
-        );
-        assert_eq!(s.event_counts, [1, 1, 0, 0]);
-    }
-
-    #[test]
-    fn problems_are_counted() {
+    fn problems_are_counted_and_a_failed_calendar_gives_nothing() {
         let good = answer(json!([
             timed("2026-12-17T09:00:00+01:00", "2026-12-17T08:00:00+01:00", "bad"),
             {"summary": "no start", "all_day": false},
@@ -878,6 +854,17 @@ mod tests {
                 left_out: 0
             }
         );
+        // The failed calendar gives nothing; alone, it leaves nothing.
+        let kept = answer(json!([timed(
+            "2026-12-17T09:00:00+01:00",
+            "2026-12-17T10:00:00+01:00",
+            "kept"
+        )]));
+        let s = shape(&[&Answer::Failed, &kept], berlin(), now(), DAYS_MAX);
+        assert_eq!(s.events.len(), 1);
+        let s = shape(&[&Answer::Failed], berlin(), now(), DAYS_MAX);
+        assert!(s.events.is_empty());
+        assert_eq!(s.event_counts, [0; DAYS_MAX]);
     }
 
     #[test]
@@ -948,20 +935,8 @@ mod tests {
         let titles: Vec<_> = s.events.iter().map(|e| e.title.as_str()).collect();
         assert_eq!(titles, ["begun", "edge"]);
         assert_eq!(s.event_counts, [1, 0, 0, 1]);
-    }
-
-    #[test]
-    fn a_failed_calendar_gives_nothing_and_the_others_still_show() {
-        let good = answer(json!([timed(
-            "2026-12-17T09:00:00+01:00",
-            "2026-12-17T10:00:00+01:00",
-            "kept"
-        )]));
-        let s = shape(&[&Answer::Failed, &good], berlin(), now(), DAYS_MAX);
-        assert_eq!(s.events.len(), 1);
-        let s = shape(&[&Answer::Failed], berlin(), now(), DAYS_MAX);
-        assert!(s.events.is_empty());
-        assert_eq!(s.event_counts, [0; DAYS_MAX]);
+        // Not on a day of the window is not a problem either.
+        assert_eq!(s.problems, Problems::default());
     }
 
     #[test]

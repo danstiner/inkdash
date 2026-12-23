@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex};
 use std::task::{Context, Poll};
 use std::time::{Duration, Instant};
 
-use battery::{Battery, Mark};
+use battery::{Battery, Mark, MarkState};
 use embedded_hal::i2c::I2c;
 use esp_idf_svc::hal::cpu;
 use esp_idf_svc::hal::gpio::AnyInputPin;
@@ -44,6 +44,8 @@ struct Shared {
     /// What the battery mark shows of the latest reading (`Mark::pack`). The I/O thread wakes the
     /// UI loop only when this changes, not at each reading.
     mark: AtomicU8,
+    /// Whether the battery is low (`battery::low`), so the empty-battery screen shows.
+    low_battery: AtomicBool,
     asked: AtomicBool,
     /// Wakes the thread when the UI asks, so it sleeps until the touch interrupt (when there is
     /// one) or its next deadline.
@@ -60,19 +62,26 @@ struct Shared {
     stats: Stats,
 }
 
+impl Shared {
+    fn latest_battery(&self) -> Option<Battery> {
+        *self.battery.lock().unwrap_or_else(|e| e.into_inner())
+    }
+}
+
 /// The UI thread's end of the report queue and the shared state: it takes reports and asks for
 /// readings.
 pub struct Io {
     shared: Arc<Shared>,
 }
 
-/// The link thread's end of the mailbox: a post wakes the UI loop, and so does a bare wake.
+/// A cloneable handle on the shared state, for the link and update threads: it wakes or posts to
+/// the UI loop, sets the offline and updating marks, and reads the battery.
 #[derive(Clone)]
-pub struct Waker {
+pub struct Handle {
     shared: Arc<Shared>,
 }
 
-impl Waker {
+impl Handle {
     /// Wakes the UI loop with nothing new to show: it runs, and takes what it finds.
     pub fn wake(&self) {
         self.shared.reports.wake();
@@ -86,7 +95,17 @@ impl Waker {
     }
 }
 
-impl Waker {
+impl Handle {
+    /// The latest battery reading, or `None` before the first. Within a reading, the percent is
+    /// `None` when the voltage could not be read, and the charger when it could not be read.
+    pub fn battery(&self) -> Option<Battery> {
+        self.shared.latest_battery()
+    }
+
+    pub fn plugged_in(&self) -> bool {
+        link::plugged_in(self.battery())
+    }
+
     /// Says whether the add-on is out of reach, and wakes the UI loop if that changed.
     pub fn set_offline(&self, offline: bool) {
         if self.shared.offline.swap(offline, Ordering::AcqRel) != offline {
@@ -121,6 +140,7 @@ pub fn pair() -> (Io, Worker) {
         celsius: Mutex::new(None),
         battery: Mutex::new(None),
         mark: AtomicU8::new(Mark::pack(None)),
+        low_battery: AtomicBool::new(false),
         asked: AtomicBool::new(false),
         wake: Notification::new(),
         reports: Queue::new(QUEUE),
@@ -142,9 +162,9 @@ pub fn pair() -> (Io, Worker) {
 }
 
 impl Io {
-    /// A handle for the link thread.
-    pub fn waker(&self) -> Waker {
-        Waker {
+    /// A handle for the link and update threads.
+    pub fn handle(&self) -> Handle {
+        Handle {
             shared: self.shared.clone(),
         }
     }
@@ -183,14 +203,11 @@ impl Io {
             .unwrap_or_else(|e| e.into_inner())
     }
 
-    /// The latest battery reading: none before the first, and unknown parts inside it.
+    /// The latest battery reading, or `None` before the first. Within a reading, the percent is
+    /// `None` when the voltage could not be read, and the charger when it could not be read.
     #[expect(dead_code, reason = "no screen reads the battery yet")]
     pub fn battery(&self) -> Option<Battery> {
-        *self
-            .shared
-            .battery
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
+        self.shared.latest_battery()
     }
 
     /// What the battery mark shows: none until the first reading, and while the percent is
@@ -199,7 +216,13 @@ impl Io {
         Mark::unpack(self.shared.mark.load(Ordering::Acquire))
     }
 
-    /// Asks for a reading now, which the thread takes at once unless the sensor has just failed.
+    /// Whether the battery is low and unplugged, so that the empty-battery screen shows.
+    pub fn low_battery(&self) -> bool {
+        self.shared.low_battery.load(Ordering::Acquire)
+    }
+
+    /// Asks for a reading now, which the thread takes at once unless the sensor has just
+    /// failed: then the reading starts when its backoff ends.
     pub fn ask(&self) {
         self.shared.asked.store(true, Ordering::Relaxed);
         self.shared.wake.notify_lsb();
@@ -223,7 +246,7 @@ impl Worker {
     pub fn run(
         mut self,
         mut i2c: I2cDriver<'static>,
-        found: Result<(Gt911, AnyInputPin<'static>), I2cError>,
+        found: Result<(Gt911, AnyInputPin<'static>), gt911::Error<I2cError>>,
         mut battery: Monitor,
     ) -> ! {
         // SAFETY: a null handle names the calling task, and the priority is below
@@ -251,8 +274,9 @@ impl Worker {
         // The battery is read now too, after a check that the charger is the part we expect.
         battery.check_charger(&mut i2c);
         let mut battery_due = Duration::ZERO;
-        // The mark last shown from the voltage, which holds the level steady.
-        let mut level: Option<Mark> = None;
+        let mut plug = link::PlugWatcher::default();
+        // What the battery mark's rules keep between readings.
+        let mut marks = MarkState::default();
         loop {
             let due = sht
                 .deadline()
@@ -288,7 +312,8 @@ impl Worker {
             if now >= battery_due {
                 let reading = battery.read(&mut i2c);
                 self.keep(reading);
-                level = self.show_battery(level, &reading);
+                self.watch_plug(&mut plug, &reading);
+                self.show_battery(&mut marks, &reading);
                 battery_due = now + gauge::EVERY;
             } else if sensor_turn {
                 // The charger's status rides the start of the sensor's cycle, once a cycle.
@@ -298,9 +323,20 @@ impl Worker {
                         charger: None,
                     },
                 );
-                let reading = battery.check(&mut i2c, last);
+                let mut reading = battery.check(&mut i2c, last);
+                // The kept percent may be from while charging, when the voltage reads high, or
+                // missing after a failed read: then the voltage is read again. If that cannot
+                // read the charger, its percent goes with the check's charger, which did.
+                if marks.wants_fresh_read(&reading) {
+                    let fresh = battery.read(&mut i2c);
+                    reading = Battery {
+                        charger: fresh.charger.or(reading.charger),
+                        ..fresh
+                    };
+                }
                 self.keep(reading);
-                level = self.show_battery(level, &reading);
+                self.watch_plug(&mut plug, &reading);
+                self.show_battery(&mut marks, &reading);
             }
         }
     }
@@ -314,19 +350,26 @@ impl Worker {
             .unwrap_or_else(|e| e.into_inner()) = Some(reading);
     }
 
-    /// Hands the UI the mark of `reading`, and wakes its loop only when the mark changed: the
-    /// segments or the bolt, not each reading of the percent. `level` is the mark last shown from
-    /// the percent; the one to pass next is returned, none while the charger decides the mark.
-    fn show_battery(&self, level: Option<Mark>, reading: &Battery) -> Option<Mark> {
-        let mark = Mark::next(level, reading);
-        let packed = Mark::pack(mark);
-        if self.shared.mark.swap(packed, Ordering::AcqRel) != packed {
-            self.shared.reports.wake();
+    /// Hands whether the device is plugged in on after a reading. A change makes the link report
+    /// again. Whether to start an offer it asks on every pass, from the latest reading.
+    fn watch_plug(&self, plug: &mut link::PlugWatcher, reading: &Battery) {
+        let changed = plug.changed(Some(*reading));
+        if changed {
+            crate::ota::facts_changed();
         }
-        if reading.charger_decides() {
-            None
-        } else {
-            mark
+    }
+
+    /// Hands the UI the mark of `reading` and whether the battery is low, waking the loop only
+    /// when either changed, not at each reading. `marks` is what the mark rules keep between
+    /// readings: the level held through charging, apart from the mark shown.
+    fn show_battery(&self, marks: &mut MarkState, reading: &Battery) {
+        let packed = Mark::pack(marks.next(reading));
+        let marked = self.shared.mark.swap(packed, Ordering::AcqRel) != packed;
+        let was = self.shared.low_battery.load(Ordering::Acquire);
+        let low = battery::low(was, reading);
+        self.shared.low_battery.store(low, Ordering::Release);
+        if marked || low != was {
+            self.shared.reports.wake();
         }
     }
 
@@ -340,14 +383,14 @@ impl Worker {
     }
 
     /// Moves the sensor's reading on when its time has come: at most one transaction. Also says
-    /// whether this step began a new cycle: the schedule was idle and the step started a
-    /// reading or failed to. A failed finish of a started reading does not count. Cycles are
+    /// whether this step began a new cycle: the schedule was idle or in a backoff and the step
+    /// started a reading or failed to. A failed finish of a started reading does not count. Cycles are
     /// a minute apart, failures included.
     fn step<B: I2c>(&mut self, sht: Schedule, i2c: &mut B, epoch: Instant) -> (Schedule, bool) {
         let asked = self.shared.asked.swap(false, Ordering::Relaxed);
         let (next, did) = sht.step(i2c, epoch.elapsed(), asked);
-        let sensor_turn =
-            matches!(sht, Schedule::Idle(_)) && matches!(did, Step::Started | Step::Failed(_));
+        let sensor_turn = matches!(sht, Schedule::Idle(_) | Schedule::Backoff(_))
+            && matches!(did, Step::Started | Step::Failed(_));
         match did {
             Step::Waiting | Step::Started => {}
             Step::Reading(c) => {
@@ -382,10 +425,16 @@ impl Worker {
 /// and left off: touch then stays off until a restart.
 fn start_touch(
     i2c: &mut I2cDriver<'static>,
-    found: Result<(Gt911, AnyInputPin<'static>), I2cError>,
+    found: Result<(Gt911, AnyInputPin<'static>), gt911::Error<I2cError>>,
 ) -> Option<Touch> {
     let (gt, pin) = match found {
         Ok(found) => found,
+        Err(gt911::Error::NotGt911(id)) => {
+            log::error!(
+                "touch: the controller's ID is {id:?}, not a GT911; the I/O thread runs without touch"
+            );
+            return None;
+        }
         Err(e) => {
             log::info!("touch: no controller found ({e:?}); the I/O thread runs without touch");
             return None;

@@ -39,7 +39,8 @@ fn names(n: &[&str]) -> Vec<String> {
     n.iter().map(|s| s.to_string()).collect()
 }
 
-pub fn a_press_in_the_reach_fires() -> Result<(), String> {
+/// A press on the first and last pixel of each reach fires its control; one pixel past it does not.
+pub fn a_press_fires_exactly_within_the_reach() -> Result<(), String> {
     let (surface, app) = show(View::Reach);
     let taps = taps_of(&app);
     for (name, (first, last)) in REACHING {
@@ -47,12 +48,6 @@ pub fn a_press_in_the_reach_fires() -> Result<(), String> {
             eq(tap(&surface, &taps, at(name, along)), names(&[name]))?;
         }
     }
-    Ok(())
-}
-
-pub fn a_press_beyond_the_reach_does_not() -> Result<(), String> {
-    let (surface, app) = show(View::Reach);
-    let taps = taps_of(&app);
     for (name, (first, last)) in REACHING {
         // One pixel past the reach, at the far end the box's other side, and 1 px off the
         // side that reaches 0.
