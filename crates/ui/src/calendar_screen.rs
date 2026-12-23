@@ -1,0 +1,189 @@
+//! The calendar page's texts: what `screens/calendar.slint` shows now, kept so that a look that
+//! changes nothing sets nothing and allocates nothing. Where each part is drawn is
+//! `CalendarPagePlace` of design/tokens.slint.
+
+use std::rc::Rc;
+
+use protocol::{ClockFormat, Locale};
+use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
+
+use crate::App;
+use crate::calendar_page::{COLUMNS, Page};
+use crate::{CalendarPagePlace, CalendarPageText};
+
+/// The bytes made at start for a name and an hour. A longer text grows its
+/// buffer once.
+const ROOM: usize = 64;
+
+/// The most hours the grid shows.
+const HOURS_MAX: usize = 24;
+
+/// The grid's room and the height of a line, px, from the tokens: what
+/// [`calendar_page::view`](crate::calendar_page::view) is given.
+pub fn room_and_line(app: &App) -> (u16, u16) {
+    let place = app.global::<CalendarPagePlace>();
+    (place.get_grid_room() as u16, place.get_line() as u16)
+}
+
+/// What the calendar page shows now, for one app.
+pub struct Shown {
+    names: Rows<(), SharedString>,
+    hours: Rows<(), SharedString>,
+    hour_px: u16,
+    /// The first and last column that has its day, or -1 for none.
+    days: (i32, i32),
+    /// Where a row's text is written before it is compared with the one kept.
+    scratch: String,
+    /// What was kept has not reached the app yet.
+    dirty: bool,
+    /// The models are in the app.
+    installed: bool,
+}
+
+impl Shown {
+    /// The page's texts, made at their cap.
+    pub fn new() -> Self {
+        Shown {
+            names: Rows::new(COLUMNS),
+            hours: Rows::new(HOURS_MAX),
+            hour_px: 0,
+            days: (-1, -1),
+            scratch: String::with_capacity(ROOM),
+            dirty: false,
+            installed: false,
+        }
+    }
+
+    /// Keeps what `page` shows, the hours written as `locale` writes the clock's. Returns
+    /// whether anything changed. Nothing is allocated when the texts fit the room made at
+    /// start, the first look included.
+    pub fn update(&mut self, page: &Page<'_>, locale: Option<&Locale<'_>>) -> bool {
+        let scratch = &mut self.scratch;
+        let format = locale.map_or(ClockFormat::FALLBACK, |l| l.time.clock).hours;
+        let digits = locale.and_then(|l| l.digits.as_ref());
+        let mut changed = self
+            .names
+            .keep(&page.columns, scratch, |text, c| text.push_str(c.name));
+        changed |= self
+            .hours
+            .keep(page.hours.first..page.hours.end, scratch, |text, hour| {
+                // Writing to a String cannot fail.
+                let _ = format.write(text, hour.into(), digits);
+            });
+        let covered = |c: &usize| page.columns[*c].covered;
+        let days = (
+            (0..COLUMNS).find(covered).map_or(-1, |c| c as i32),
+            (0..COLUMNS).rev().find(covered).map_or(-1, |c| c as i32),
+        );
+        changed |= (self.hour_px, self.days) != (page.hours.px, days);
+        (self.hour_px, self.days) = (page.hours.px, days);
+        self.dirty |= changed;
+        changed
+    }
+
+    /// Gives the app what `update` kept since the last time. It does nothing when nothing
+    /// changed.
+    pub fn apply(&mut self, app: &App) {
+        let text = app.global::<CalendarPageText>();
+        if !self.installed {
+            text.set_names(ModelRc::from(self.names.model.clone()));
+            text.set_hours(ModelRc::from(self.hours.model.clone()));
+            self.installed = true;
+        }
+        if !self.dirty {
+            return;
+        }
+        let shared = |text: &str, ()| SharedString::from(text);
+        self.names.apply(shared);
+        self.hours.apply(shared);
+        text.set_hour_px(f32::from(self.hour_px));
+        text.set_days_from(self.days.0);
+        text.set_days_to(self.days.1);
+        self.dirty = false;
+    }
+}
+
+impl Default for Shown {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+/// A row kept: its text, the rest of what it shows, and whether the model has yet to be given
+/// it.
+struct Row<T> {
+    text: String,
+    rest: T,
+    stale: bool,
+}
+
+/// The rows of one model, kept in the room made at start: the first `len` are shown.
+struct Rows<T, M> {
+    rows: Vec<Row<T>>,
+    len: usize,
+    model: Rc<VecModel<M>>,
+}
+
+impl<T: Copy + PartialEq + Default, M: Clone + 'static> Rows<T, M> {
+    /// Room for `cap` rows, none shown.
+    fn new(cap: usize) -> Self {
+        let row = || Row {
+            text: String::with_capacity(ROOM),
+            rest: T::default(),
+            stale: false,
+        };
+        Rows {
+            rows: (0..cap).map(|_| row()).collect(),
+            len: 0,
+            model: Rc::new(VecModel::from(Vec::with_capacity(cap))),
+        }
+    }
+
+    /// Keeps a row for each of `items`: `write` writes the row's text into `scratch` and
+    /// returns its rest. Returns whether the rows differ from the ones kept.
+    fn keep<I>(
+        &mut self,
+        items: impl IntoIterator<Item = I>,
+        scratch: &mut String,
+        mut write: impl FnMut(&mut String, I) -> T,
+    ) -> bool {
+        let mut len = 0;
+        let mut changed = false;
+        for item in items {
+            let Some(row) = self.rows.get_mut(len) else {
+                debug_assert!(false, "more rows than the page can hold");
+                break;
+            };
+            scratch.clear();
+            let rest = write(scratch, item);
+            if row.text != *scratch || row.rest != rest {
+                row.text.clear();
+                row.text.push_str(scratch);
+                row.rest = rest;
+                row.stale = true;
+                changed = true;
+            }
+            len += 1;
+        }
+        changed |= self.len != len;
+        self.len = len;
+        changed
+    }
+
+    /// Makes the model hold the rows kept: a stale row is set where it stays, a new one is
+    /// pushed, and the model's rows past the end are removed.
+    fn apply(&mut self, slint: impl Fn(&str, T) -> M) {
+        let given = self.model.row_count();
+        for (at, row) in self.rows[..self.len].iter_mut().enumerate() {
+            if at >= given {
+                self.model.push(slint(&row.text, row.rest));
+            } else if row.stale {
+                self.model.set_row_data(at, slint(&row.text, row.rest));
+            }
+            row.stale = false;
+        }
+        for at in (self.len..given).rev() {
+            self.model.remove(at);
+        }
+    }
+}

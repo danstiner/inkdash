@@ -1,20 +1,25 @@
 use std::rc::Rc;
 
+use protocol::UtcSeconds;
+use protocol::calendar::Event as Planned;
 use render::{Direction, Event};
 use slint::{ModelRc, VecModel};
 
 use crate::battery_empty;
-use crate::dashboard::{SAMPLE_MINUTE, Sample};
+use crate::calendar_page;
+use crate::calendar_screen;
+use crate::dashboard::{SAMPLE_MINUTE, SAMPLE_ZONE, Sample, sample_calendar};
 use crate::{App, View};
 
 /// The gallery's pages by name. `fit` and the `sized-*` views are test fixtures with no golden,
-/// and so is `battery-empty`.
+/// and so are `battery-empty` and `calendar-page`.
 pub fn views() -> &'static [(&'static str, View)] {
     &[
         ("controls", View::Controls),
         ("type", View::Type),
         ("dashboard", View::Dashboard),
         ("battery-empty", View::BatteryEmpty),
+        ("calendar-page", View::CalendarPage),
     ]
 }
 
@@ -22,27 +27,76 @@ pub fn views() -> &'static [(&'static str, View)] {
 const SAMPLE_SINCE: &str = "Since 11:15 pm Thu 1 January";
 
 /// Shows `view` on `app`. The dashboard shows the sample home, as its golden does, so the
-/// bench and the hashes draw its widgets too. The sample is built for this call, and only for
-/// the dashboard. The empty-battery screen shows a sample time.
+/// bench and the hashes draw its widgets too, and the calendar page its sample days. The sample
+/// is built for this call. The empty-battery screen shows a sample time.
 pub fn show(app: &App, view: View) {
     match view {
-        View::Dashboard => show_with(app, view, &mut Sample::new(app)),
+        View::Dashboard | View::CalendarPage => show_with(app, view, &mut Sample::new(app)),
         View::BatteryEmpty => battery_empty::show(app, None, Some(SAMPLE_SINCE)),
         _ => app.set_view(view),
     }
 }
 
-/// Shows `view` on `app` like `show`, with the dashboard's sample given: one built for `app`
-/// by the caller, which measures and allocates nothing more on each turn.
+/// Shows `view` on `app` like `show`, with the sample given: one built for `app` by the
+/// caller, which measures and allocates nothing more on each turn.
 pub fn show_with(app: &App, view: View, sample: &mut Sample) {
     match view {
-        View::BatteryEmpty => battery_empty::show(app, None, Some(SAMPLE_SINCE)),
-        _ => app.set_view(view),
-    }
-    if view == View::Dashboard {
-        sample.show(app, SAMPLE_MINUTE);
+        View::Dashboard => {
+            app.set_view(view);
+            sample.show(app, SAMPLE_MINUTE);
+        }
+        View::CalendarPage => {
+            app.set_view(view);
+            show_calendar_page(app, sample);
+        }
+        _ => show(app, view),
     }
 }
+
+/// Gives `app` the calendar page's sample: four days from the sample home's first, at its
+/// 09:41, with a busy day each.
+fn show_calendar_page(app: &App, sample: &mut Sample) {
+    let calendar = sample_calendar(4, &PAGE_EVENTS);
+    let locale = sample.home.locale.as_ref();
+    let now = UtcSeconds(SAMPLE_MINUTE * 60);
+    let (room, line) = calendar_screen::room_and_line(app);
+    let page = calendar_page::view(Some(&calendar), locale, None, &SAMPLE_ZONE, now, room, line)
+        .expect("the sample calendar is fresh");
+    sample.page.update(&page, locale);
+    sample.page.apply(app);
+}
+
+/// The sample page's events, in the order of the wire: all-day ones across the days, three on
+/// the first day, three at once on the second morning, and one that runs into the next day.
+static PAGE_EVENTS: [Planned<'static>; 24] = {
+    use crate::dashboard::sample_event::{all_day, timed};
+    [
+        all_day(0, 1, false, "Garden club"),
+        all_day(0, 1, false, "Library books due"),
+        all_day(0, 1, false, "Recycling"),
+        all_day(1, 2, false, "Grandma visits"),
+        all_day(1, 1, false, "Trash day"),
+        all_day(2, 2, true, "Ski trip?"),
+        all_day(3, 1, false, "Marathon"),
+        timed(0, 8, 30, 30, false, "Standup"),
+        timed(0, 10, 15, 45, false, "Dentist"),
+        timed(0, 10, 15, 30, false, "Swim lesson"),
+        timed(0, 12, 45, 60, false, "Lunch with Marta"),
+        timed(0, 14, 30, 60, true, "Coffee with Jo"),
+        timed(0, 16, 30, 90, false, "Parent evening"),
+        timed(0, 22, 0, 750, false, "Night shift"),
+        timed(1, 9, 0, 60, false, "Design review"),
+        timed(1, 11, 0, 60, false, "Interview"),
+        timed(1, 11, 0, 60, false, "Team sync"),
+        timed(1, 11, 15, 30, false, "Call with Ines"),
+        timed(1, 18, 30, 120, false, "Dinner at Marta's"),
+        timed(2, 9, 30, 90, false, "Farmers market"),
+        timed(2, 11, 0, 45, false, "Piano lesson"),
+        timed(2, 15, 0, 180, true, "Birthday party"),
+        timed(3, 10, 30, 90, false, "Brunch"),
+        timed(3, 13, 0, 240, true, "Hike"),
+    ]
+};
 
 impl App {
     /// Shows View::TouchSizes with every target paper, and makes a tap on one flip it (replacing
@@ -136,6 +190,12 @@ impl Gallery {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_sample_page_s_events_are_in_the_order_of_the_wire() {
+        assert!(PAGE_EVENTS.windows(2).all(|pair| pair[0] < pair[1]));
+        assert!(PAGE_EVENTS.len() <= protocol::calendar::EVENTS_MAX);
+    }
 
     #[test]
     fn the_gallery_pages_round_and_back_to_the_first() {
