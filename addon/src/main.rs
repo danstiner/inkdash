@@ -214,6 +214,7 @@ fn run() -> Result<(), String> {
                 upgrade_within: UPGRADE_WITHIN,
             },
             offering,
+            timers: Some(args.data.join(addon::kitchen::FILE)),
         }));
         while !stop.load(Ordering::Relaxed) {
             tokio::select! {

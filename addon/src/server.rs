@@ -112,21 +112,47 @@ fn log_due(logged: &AtomicU64, period: u64) -> bool {
     logged.fetch_max(period, Relaxed) < period
 }
 
+/// The largest message a device takes, in bytes.
+const DEVICE_TAKES: usize = 256 * 1024;
+
+/// `message` encoded, or `None` for one the wire may not carry, such as a state with a timer
+/// ending over two days ([`protocol::TIMER_WIRE_MAX_S`]) from its own time. One too large for
+/// a device is encoded all the same, and logged as an error.
+pub fn try_encode(message: &ToDevice<'_>) -> Option<Vec<u8>> {
+    let mut size = 4 * 1024;
+    loop {
+        let mut buf = vec![0; size];
+        match protocol::encode_into(message, &mut buf) {
+            Ok(n) => {
+                buf.truncate(n);
+                if n > DEVICE_TAKES {
+                    log::error!("server: a message of {n} bytes is more than a device takes");
+                }
+                return Some(buf);
+            }
+            Err(protocol::EncodeError::TooSmall) => size = size.saturating_mul(4),
+            Err(_) => return None,
+        }
+    }
+}
+
 /// `state` with `context` in place of its own. Bytes that are not a state go out as they are,
-/// with a warning: the device then shows the context they were built with.
-fn stamped(state: &[u8], context: Context) -> Vec<u8> {
+/// with a warning: the device then shows the context they were built with. `None` when the
+/// state cannot be encoded with `context`, as when a clock has stepped back so that a timer ends
+/// too far from it: nothing is sent then.
+fn stamped(state: &[u8], context: Context) -> Option<Vec<u8>> {
     match decode::<ToDevice>(state) {
         Ok(Read::Message(ToDevice::State(mut s))) => {
             s.context = context;
-            encode(&ToDevice::State(s))
+            try_encode(&ToDevice::State(s))
         }
         Ok(_) => {
             log::warn!("server: not a state, sent unstamped");
-            state.to_vec()
+            Some(state.to_vec())
         }
         Err(e) => {
             log::warn!("server: state did not decode ({e:?}), sent unstamped");
-            state.to_vec()
+            Some(state.to_vec())
         }
     }
 }
@@ -308,24 +334,44 @@ where
             .map(|o| Session::new(o, &hello.device));
         let mut running = Running::new(&self.actions, &hello.device);
         // Answers wait here until what they promise has gone out.
-        let mut owed: Vec<Acted> = Vec::new();
+        let mut owed: Vec<(Acted, bool)> = Vec::new();
+        // The state to send cannot be encoded now.
+        let mut unsendable = false;
         loop {
             if state.has_changed().unwrap_or(false) {
                 pending = state.borrow_and_update().clone();
             }
-            if let Some(bytes) = pending.take()
-                && last_sent.as_deref() != Some(&*bytes)
-            {
-                let frame = Message::Binary(stamped(&bytes, (self.context)()).into());
-                if !send(&mut ws, frame, last_heard + quiet_limit).await {
-                    return;
+            if let Some(bytes) = pending.take() {
+                if last_sent.as_deref() == Some(&*bytes) {
+                    unsendable = false;
+                } else if let Some(stamped) = stamped(&bytes, (self.context)()) {
+                    let frame = Message::Binary(stamped.into());
+                    if !send(&mut ws, frame, last_heard + quiet_limit).await {
+                        return;
+                    }
+                    last_sent = Some(bytes);
+                    if std::mem::take(&mut unsendable) {
+                        log::info!("server: {} has its state again", hello.device);
+                    }
+                } else {
+                    if !std::mem::replace(&mut unsendable, true) {
+                        log::error!(
+                            "server: the state is not valid at the time of sending, held for {}",
+                            hello.device
+                        );
+                    }
+                    pending = Some(bytes);
                 }
-                last_sent = Some(bytes);
             }
-            if !owed.is_empty() {
+            // While the state is held, the `Done` of a write waits with it: that is the answer
+            // that promises the state. Every other answer goes out.
+            let held = |(a, write): &(Acted, bool)| unsendable && *write && a.result.is_done();
+            if owed.iter().any(|o| !held(o)) {
                 // `Done` comes after the bulk messages and the state it promises.
                 let mut frames: Vec<Vec<u8>> = running.queued();
-                frames.extend(owed.drain(..).map(|a| encode(&ToDevice::Acted(a))));
+                let (waiting, going): (Vec<_>, Vec<_>) = owed.drain(..).partition(held);
+                owed = waiting;
+                frames.extend(going.into_iter().map(|(a, _)| encode(&ToDevice::Acted(a))));
                 for frame in frames {
                     if !send(
                         &mut ws,
@@ -361,7 +407,7 @@ where
                                     }
                                 }
                                 Ok(Read::Message(FromDevice::Act(act))) => {
-                                    owed.extend(running.start(act));
+                                    owed.extend(running.start(act).map(|a| (a, false)));
                                 }
                                 _ => log::debug!("server: {} sent a binary frame", hello.device),
                             }
@@ -393,7 +439,7 @@ where
                         return;
                     }
                 }
-                acted = running.next(), if !running.is_idle() => owed.push(acted),
+                (acted, kind) = running.next(), if !running.is_idle() => owed.push((acted, !kind.is_read())),
                 changed = state.changed(), if state_open => {
                     if changed.is_ok() {
                         pending = state.borrow_and_update().clone();
@@ -508,6 +554,42 @@ mod tests {
     }
 
     #[test]
+    fn a_state_that_is_not_valid_at_the_time_of_sending_is_not_sent() {
+        use protocol::{DashState, Kitchen, LayoutId, Slots, Timer, TimerState, UtcSeconds};
+        let timers = [Timer {
+            id: 1,
+            place: 0,
+            key: 1,
+            step: 0,
+            state: TimerState::Running {
+                ends: UtcSeconds(2_000_000_000),
+            },
+        }];
+        let at = |now: i64| Context {
+            now: UtcMillis(now),
+            tz: TimeZone {
+                offset_s: 0,
+                next: None,
+            },
+        };
+        let state = DashState {
+            context: at(1_999_999_000_000),
+            layout: LayoutId(2),
+            slots: Slots::from(Vec::new()),
+            locale: None,
+            kitchen: Some(Kitchen {
+                timers: protocol::cooking::List::from(&timers[..]),
+            }),
+        };
+        let bytes = encode(&ToDevice::State(state));
+        assert!(stamped(&bytes, at(1_999_999_000_000)).is_some());
+        assert!(
+            stamped(&bytes, at(1_000_000_000_000)).is_none(),
+            "over two days before its end, it cannot be encoded"
+        );
+    }
+
+    #[test]
     fn bytes_that_are_not_a_state_go_out_as_they_are() {
         let junk = [0xff, 0x00, 0x13];
         let context = Context {
@@ -517,7 +599,11 @@ mod tests {
                 next: None,
             },
         };
-        assert_eq!(stamped(&junk, context), junk, "the explicit fallback");
+        assert_eq!(
+            stamped(&junk, context).unwrap(),
+            junk,
+            "the explicit fallback"
+        );
     }
 
     fn hello() -> Hello {

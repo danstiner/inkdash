@@ -8,6 +8,7 @@ pub mod calendar;
 pub mod devicelog;
 pub mod ha;
 pub mod home;
+pub mod kitchen;
 pub mod locale;
 pub mod offer;
 pub mod options;
