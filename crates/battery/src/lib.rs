@@ -192,9 +192,9 @@ pub fn segments(percent: u8) -> u8 {
 pub const EMPTY_AT_PERCENT: u8 = 5;
 
 /// The level, in percent, at and above which the empty-battery screen is left, plugged in or not.
-/// The gap above `EMPTY_AT_PERCENT` keeps a reading that wobbles around the threshold from
-/// flipping the screen.
-pub const EMPTY_UNTIL_PERCENT: u8 = 10;
+/// The gap above `EMPTY_AT_PERCENT`, 190 mV on the E1003's curve, keeps a reading that wobbles, or
+/// a cell that rises as it rests with the screen up, from flipping the screen.
+pub const EMPTY_UNTIL_PERCENT: u8 = 20;
 
 /// Whether the empty-battery screen shows, given whether it `was` showing and the latest
 /// `reading`. It is never shown while plugged in, whatever the percent. Unplugged, it is entered at
@@ -766,11 +766,11 @@ mod tests {
     }
 
     #[test]
-    fn the_empty_screen_is_left_when_plugged_in_or_at_ten_percent() {
+    fn the_empty_screen_is_left_when_plugged_in_or_at_twenty_percent() {
         assert!(!empty(true, &plugged(3)));
-        assert!(empty(true, &unplugged(9)));
+        assert!(empty(true, &unplugged(19)));
         assert!(empty(true, &unplugged(6)));
-        assert!(!empty(true, &unplugged(10)));
+        assert!(!empty(true, &unplugged(20)));
         assert!(!empty(true, &unplugged(50)));
     }
 
@@ -807,8 +807,8 @@ mod tests {
     }
 
     #[test]
-    fn the_empty_thresholds_are_five_and_ten_percent() {
-        assert_eq!((EMPTY_AT_PERCENT, EMPTY_UNTIL_PERCENT), (5, 10));
+    fn the_empty_thresholds_are_five_and_twenty_percent() {
+        assert_eq!((EMPTY_AT_PERCENT, EMPTY_UNTIL_PERCENT), (5, 20));
     }
 
     #[test]
