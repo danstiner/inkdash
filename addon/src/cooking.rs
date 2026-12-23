@@ -565,7 +565,7 @@ fn breakable(c: char) -> bool {
 
 /// A recipe id in the 36-character form Mealie uses: lower-case hex in groups of 8-4-4-4-12.
 pub fn hyphenated(id: RecipeId) -> String {
-    let hex: String = id.0.iter().map(|b| format!("{b:02x}")).collect();
+    let hex = format!("{:032x}", u128::from_be_bytes(id.0));
     format!(
         "{}-{}-{}-{}-{}",
         &hex[..8],
