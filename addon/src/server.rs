@@ -335,7 +335,7 @@ where
         let mut running = Running::new(&self.actions, &hello.device);
         // Answers wait here until what they promise has gone out.
         let mut owed: Vec<(Acted, bool)> = Vec::new();
-        // The state to send cannot be encoded now; the answers wait for it.
+        // The state to send cannot be encoded now.
         let mut unsendable = false;
         loop {
             if state.has_changed().unwrap_or(false) {
@@ -354,7 +354,6 @@ where
                         log::info!("server: {} has its state again", hello.device);
                     }
                 } else {
-                    // Kept to try again; and no answer goes out for a state that did not.
                     if !std::mem::replace(&mut unsendable, true) {
                         log::error!(
                             "server: the state is not valid at the time of sending, held for {}",

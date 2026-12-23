@@ -134,7 +134,7 @@ impl Timers {
             stored.borrow_and_update();
             let forward = std::mem::replace(&mut from_base, false);
             let (timers, count, now, goes) = self.snapshot();
-            let late: Vec<Timer> = too_far(&timers, now).collect();
+            let late: Vec<Timer> = timers.iter().copied().filter(|t| too_far(t, now)).collect();
             for t in &late {
                 if !left_out.contains(&t.id) {
                     log::error!(
@@ -156,9 +156,9 @@ impl Timers {
                 .as_deref()
                 .map(|bytes| with_timers(bytes, &timers, now));
             let put = built.as_ref().is_some_and(|(_, put)| *put);
-            // The state carries the real time, so a build that differs only in it is not new.
             self.0.has_state.store(put, SeqCst);
             let bytes = built.map(|(bytes, _)| bytes);
+            // The state carries the real time, so a build that differs only in it is not new.
             if forward || !same_but_time(bytes.as_deref(), published.as_deref()) {
                 published = bytes.clone();
                 out.send_replace(bytes);
@@ -236,11 +236,8 @@ impl Timers {
                 let _ = self.0.written.subscribe().wait_for(|w| *w >= count).await;
             }
         }
-        if result != ActResult::Done {
+        if result != ActResult::Done || !changed {
             return result;
-        }
-        if !changed {
-            return ActResult::Done;
         }
         if !self.0.has_state.load(SeqCst) {
             // Saved, but no device has a state to show it in yet.
@@ -325,14 +322,11 @@ fn write_file(file: &Path, text: &str) -> std::io::Result<()> {
     Ok(())
 }
 
-/// The running timers that end more than [`TIMER_WIRE_MAX_S`] after `now`, which a state made at
-/// `now` cannot carry. That takes a clock stepped back a day or more.
-fn too_far(timers: &[Timer], now: UtcSeconds) -> impl Iterator<Item = Timer> + '_ {
+/// Whether `t` is running and ends more than [`TIMER_WIRE_MAX_S`] after `now`, which a state made
+/// at `now` cannot carry. That takes a clock stepped back a day or more.
+fn too_far(t: &Timer, now: UtcSeconds) -> bool {
     let latest = now + i64::from(TIMER_WIRE_MAX_S);
-    timers
-        .iter()
-        .copied()
-        .filter(move |t| matches!(t.state, TimerState::Running { ends } if ends > latest))
+    matches!(t.state, TimerState::Running { ends } if ends > latest)
 }
 
 /// `state` with `timers` in it, made at `now`, and whether it is a state with the timers in.
@@ -343,11 +337,10 @@ fn with_timers(state: &[u8], timers: &[Timer], now: UtcSeconds) -> (Arc<[u8]>, b
         log::warn!("kitchen: not a state, sent without timers");
         return (state.into(), false);
     };
-    let late: Vec<u16> = too_far(timers, now).map(|t| t.id).collect();
     let held: Vec<Timer> = timers
         .iter()
         .copied()
-        .filter(|t| !late.contains(&t.id))
+        .filter(|t| !too_far(t, now))
         .collect();
     s.context.now = UtcMillis(now.0.saturating_mul(1000));
     s.kitchen = (!held.is_empty()).then_some(Kitchen {
@@ -422,12 +415,9 @@ impl Store {
                 // A timer beyond what the wire holds, after a clock stepped back, cannot be
                 // paused as it is: what the device saw has changed.
                 let left = ends.0.saturating_sub(now.0);
-                let Ok(left_s) = u32::try_from(left).map(|l| l.min(TIMER_WIRE_MAX_S + 1)) else {
+                let Ok(left_s @ ..=TIMER_WIRE_MAX_S) = u32::try_from(left) else {
                     return ActResult::Changed;
                 };
-                if left_s > TIMER_WIRE_MAX_S {
-                    return ActResult::Changed;
-                }
                 timer.state = TimerState::Paused { left_s };
                 self.count += 1;
                 ActResult::Done

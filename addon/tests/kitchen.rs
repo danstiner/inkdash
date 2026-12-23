@@ -123,6 +123,7 @@ async fn launch_with(file: &Path, at: i64, first: Encoded) -> Rig {
 /// What the device saw up to one answer: the states, as bytes and as timers, then the answer.
 struct Heard {
     states: Vec<Seen>,
+    seq: u16,
     result: ActResult,
 }
 
@@ -153,9 +154,18 @@ fn seen(bytes: &[u8]) -> Option<Seen> {
 }
 
 impl Rig {
-    async fn act(&mut self, action: Action) -> Heard {
-        let frame = encode(&FromDevice::Act(Act { seq: 1, action }));
+    async fn send(&mut self, seq: u16, action: Action) {
+        let frame = encode(&FromDevice::Act(Act { seq, action }));
         self.ws.send(Message::Binary(frame.into())).await.unwrap();
+    }
+
+    async fn act(&mut self, action: Action) -> Heard {
+        self.send(1, action).await;
+        self.heard().await
+    }
+
+    /// Reads up to the next answer.
+    async fn heard(&mut self) -> Heard {
         let mut states = Vec::new();
         loop {
             let Message::Binary(bytes) = self.ws.next().await.expect("open").expect("frame") else {
@@ -164,6 +174,7 @@ impl Rig {
             if let Ok(Read::Message(ToDevice::Acted(acted))) = decode::<ToDevice>(&bytes) {
                 return Heard {
                     states,
+                    seq: acted.seq,
                     result: acted.result,
                 };
             }
@@ -484,7 +495,8 @@ fn file_with(name: &str, ends: &str) -> PathBuf {
     path
 }
 
-/// The timers in `show`'s output at `clock`, a handle to move the clock, and the output.
+/// [`Timers::show`] on the file at `path`, its clock at `at`: the clock, to move it, and the
+/// output.
 fn shown(path: PathBuf, at: i64) -> (Arc<AtomicI64>, watch::Receiver<Encoded>) {
     let clock = Arc::new(AtomicI64::new(at));
     let now = clock.clone();
@@ -661,9 +673,8 @@ async fn an_action_dropped_midway_leaves_the_file_with_the_next_change() {
 async fn an_action_that_changed_nothing_is_done_even_with_no_state() {
     let mut rig = launch_with(&file("nochange"), 0, None).await;
     assert_eq!(rig.start(1, 60).await.result, ActResult::Unconfirmed);
-    let id = 0;
     assert_eq!(
-        rig.act(Action::Dismiss { id: id + 100 }).await.result,
+        rig.act(Action::Dismiss { id: 100 }).await.result,
         ActResult::Done,
         "nothing to dismiss, nothing changed"
     );
@@ -705,33 +716,17 @@ async fn a_new_base_is_forwarded_even_when_only_its_time_differs() {
 async fn while_a_state_is_held_only_the_done_of_a_write_waits() {
     capture();
     let mut rig = launch(&file("holds"), 2 * DAY).await;
-    let write = encode(&FromDevice::Act(Act {
-        seq: 1,
-        action: Action::StartTimer {
-            key: 77,
-            step: 0,
-            seconds: 60,
-        },
-    }));
-    rig.ws.send(Message::Binary(write.into())).await.unwrap();
+    let write = Action::StartTimer {
+        key: 77,
+        step: 0,
+        seconds: 60,
+    };
+    rig.send(1, write).await;
     // A read is answered meanwhile, though the write's `Done` is held with its state.
-    let read = encode(&FromDevice::Act(Act {
-        seq: 2,
-        action: Action::Cookbook { held: None },
-    }));
     tokio::time::sleep(Duration::from_secs(1)).await;
-    rig.ws.send(Message::Binary(read.into())).await.unwrap();
-    let answered = tokio::time::timeout(Duration::from_secs(60), async {
-        loop {
-            let Message::Binary(bytes) = rig.ws.next().await.unwrap().unwrap() else {
-                continue;
-            };
-            if let Ok(Read::Message(ToDevice::Acted(acted))) = decode::<ToDevice>(&bytes) {
-                return acted;
-            }
-        }
-    })
-    .await
-    .expect("the read is answered");
+    rig.send(2, Action::Cookbook { held: None }).await;
+    let answered = tokio::time::timeout(Duration::from_secs(60), rig.heard())
+        .await
+        .expect("the read is answered");
     assert_eq!((answered.seq, answered.result), (2, ActResult::Done));
 }
