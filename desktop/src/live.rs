@@ -272,6 +272,7 @@ impl Window {
             now: Some(now),
             offline,
             updating: false,
+            pulling: false,
             battery: None,
         };
         dashboard::show(

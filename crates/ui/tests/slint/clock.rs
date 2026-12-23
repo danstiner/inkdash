@@ -19,6 +19,7 @@ pub fn seen<'a>(home: &'a DashState<'a>, minute: i64) -> Seen<'a> {
         now: Some(UtcMillis(minute * 60_000)),
         offline: false,
         updating: false,
+        pulling: false,
         battery: None,
     }
 }

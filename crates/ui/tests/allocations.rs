@@ -275,6 +275,7 @@ fn the_calendar_widget_keeps_every_state_without_allocating() {
             now: Some(UtcMillis(now.0 * 1000)),
             offline: false,
             updating: false,
+            pulling: false,
             battery: None,
         };
         shown.update(&seen, &Layout::of(Some(state)), &chars)

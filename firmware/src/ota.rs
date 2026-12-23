@@ -510,6 +510,10 @@ impl Tray for UpdateIcon {
     fn updating(&mut self, on: bool) {
         self.0.set_updating(on);
     }
+
+    fn pulling(&mut self, on: bool) {
+        self.0.set_pulling(on);
+    }
 }
 
 /// The spare app slot, through its partition: erased and written directly, each call under the
