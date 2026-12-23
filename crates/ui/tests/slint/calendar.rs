@@ -532,11 +532,6 @@ pub fn a_tap_on_a_calendar_widget_asks_for_its_page() -> Result<(), String> {
     board.surface.release(places[0].x + 40, places[0].y + 40);
     eq(asked.borrow().clone(), vec![])?;
     // A calendar with nothing to show (no state) has no control.
-    let bare = board_without_state();
+    let (_surface, bare) = show(View::Dashboard);
     eq(ui::controls(&bare).len(), 0)
-}
-
-fn board_without_state() -> ui::App {
-    let (_surface, app) = show(View::Dashboard);
-    app
 }

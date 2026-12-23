@@ -108,8 +108,6 @@ pub struct Live {
     /// that look.
     page_due: Option<UtcSeconds>,
     page_looked: Option<UtcSeconds>,
-    /// The dashboard is to be drawn whole: a page just closed over it.
-    back: bool,
 }
 
 impl Live {
@@ -147,7 +145,6 @@ impl Live {
             page: CalendarPage::new(),
             page_due: None,
             page_looked: None,
-            back: false,
         }
     }
 
@@ -168,23 +165,26 @@ impl Live {
             self.stated = self.held.state().is_some();
         }
         let mono = self.started.elapsed();
+        // The dashboard is to be drawn whole: a page just closed over it.
+        let mut back = false;
         match self.asked.take() {
             Some(Ask::OpenCalendar(slot)) => self.open_calendar(runner, slot, now, mono),
             Some(Ask::Close) if self.pages.page().is_some() => {
                 self.pages.close();
-                self.back = true;
+                back = true;
             }
             _ => {}
         }
         if self.pages.tick(mono) {
             log::debug!("page: closed after {IDLE_CLOSE:?} untouched");
-            self.back = true;
+            back = true;
         }
         if let Some(PageKind::Calendar { slot }) = self.pages.page() {
             self.poll_page(runner, slot, now, posted);
             if self.pages.page().is_some() {
                 return;
             }
+            back = true;
         }
         // Read after the take: a post that ends the mark has cleared it already.
         let offline = io.offline();
@@ -194,7 +194,6 @@ impl Live {
             offline != self.offline || updating != self.updating || battery != self.battery;
         let timed = self.stated
             && dashboard::needs_draw(self.due, self.looked, now.map(UtcMillis::seconds));
-        let back = std::mem::take(&mut self.back);
         if !posted && !timed && !marked && !back {
             return;
         }
@@ -265,15 +264,10 @@ impl Live {
         let t = Instant::now();
         let mut show = |app: &ui::App| dashboard::show(app, &seen, widest, shown, calendars);
         if back {
-            let draw = |app: &ui::App| {
+            redraw(runner, |app| {
                 app.set_view(View::Dashboard);
                 show(app);
-            };
-            if crate::CLEAR_GHOST {
-                runner.redraw_clearing(draw);
-            } else {
-                runner.redraw(draw);
-            }
+            });
         } else {
             runner.change(show);
         }
@@ -334,15 +328,10 @@ impl Live {
         let page = &mut self.page;
         let t = Instant::now();
         runner.controller().refresh_temperature();
-        let draw = |app: &ui::App| {
+        redraw(runner, |app| {
             app.set_view(View::CalendarPage);
             page.apply(app);
-        };
-        if crate::CLEAR_GHOST {
-            runner.redraw_clearing(draw);
-        } else {
-            runner.redraw(draw);
-        }
+        });
         log::debug!(
             "calendar page {slot}: render {} ms",
             t.elapsed().as_millis()
@@ -371,7 +360,6 @@ impl Live {
         let Some(look) = look else {
             log::debug!("calendar page {slot}: nothing to show, closed");
             self.pages.close();
-            self.back = true;
             return;
         };
         self.page_due = Some(look.due);
@@ -408,6 +396,15 @@ impl Live {
             (Some(due), Some(now)) => dashboard::wait_until(due, now).min(IDLE),
             _ => IDLE,
         }
+    }
+}
+
+/// Draws the whole screen, clearing its ghosts if the build does.
+fn redraw(runner: &mut Runner<ui::App, Device>, change: impl FnOnce(&ui::App)) {
+    if crate::CLEAR_GHOST {
+        runner.redraw_clearing(change);
+    } else {
+        runner.redraw(change);
     }
 }
 

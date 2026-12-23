@@ -81,8 +81,6 @@ component OpenLabel inherits Rectangle {
     in property <Reach> reach;
     // The slot's height, which the tap box ends on.
     in property <length> slot-height;
-    // Where the box is in the slot, which the tap box reaches back over.
-    in property <length> inset;
     height: Size.row;
     background: touch.pressed ? Palette.ink : Palette.paper;
     Label {
@@ -95,9 +93,9 @@ component OpenLabel inherits Rectangle {
     }
     touch := Hit {
         reach: {
-            left: root.inset + root.reach.left,
+            left: CalendarPlace.inset + root.reach.left,
             top: root.reach.top,
-            right: root.inset + root.reach.right,
+            right: CalendarPlace.inset + root.reach.right,
             bottom: root.slot-height - Size.row + root.reach.bottom,
         };
         box-width: root.width;
@@ -124,7 +122,6 @@ component Day inherits Rectangle {
         slot: root.slot;
         reach: root.reach;
         slot-height: root.slot-height;
-        inset: CalendarPlace.inset;
     }
     if root.day.shown && !root.opens: SectionLabel {
         x: 0;
