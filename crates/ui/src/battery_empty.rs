@@ -148,8 +148,6 @@ impl Hold {
         at: Instant,
     ) -> Turn {
         let Some(shown) = &mut self.shown else {
-            // An update that has begun runs to its end, and the screen turns the radio off, so it
-            // waits for the first look after the update ends.
             if !empty || seen.updating || seen.pulling {
                 return Turn::Same;
             }
@@ -404,8 +402,7 @@ mod tests {
     fn the_time_is_fixed_at_the_entry() {
         let (mut hold, t) = (Hold::new(), Instant::now());
         let home = dashboard::sample_state();
-        let at = |now| seen(Some(&home), Some(UtcMillis(now)));
-        hold.look(true, View::Dashboard, &at(NIGHT.0), None, t);
+        hold.look(true, View::Dashboard, &at_seen(&home, NIGHT.0), None, t);
         let first = hold.since().map(str::to_owned);
         assert_eq!(first.as_deref(), Some("Since 11:15 pm Thu 1 January"));
         for minutes in [1, 61, 600] {

@@ -75,8 +75,7 @@ pub fn radio_is_off() -> bool {
     RADIO.is_off()
 }
 
-/// Whether the Wi-Fi thread is starting or joining, which a request for the radio off waits out:
-/// the attempt in hand ends first.
+/// Whether the Wi-Fi thread is starting or joining, which a request for the radio off waits out.
 pub fn radio_is_joining() -> bool {
     RADIO.joining()
 }

@@ -7,7 +7,8 @@ use crate::battery_empty;
 use crate::dashboard::{SAMPLE_MINUTE, Sample};
 use crate::{App, View};
 
-/// The gallery's pages by name. `fit` and the `sized-*` views are test fixtures with no golden, and so is `battery-empty`.
+/// The gallery's pages by name. `fit` and the `sized-*` views are test fixtures with no golden,
+/// and so is `battery-empty`.
 pub fn views() -> &'static [(&'static str, View)] {
     &[
         ("controls", View::Controls),

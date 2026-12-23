@@ -6,9 +6,7 @@
 //! off, `DEMO_ASLEEP` later they come back, and the dashboard's sample is drawn whole. Each step
 //! is logged at info as `battery empty: <step>`. It runs each time the page is turned to.
 //!
-//! The `power-demo` feature runs it once by itself, with no touch, a few seconds after boot: the
-//! dashboard, the empty screen with the radio and the controller off, the dashboard again, and
-//! the line `power demo: done`.
+//! The `power-demo` feature runs it once by itself after boot, with no touch (`Live::script`).
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
@@ -210,24 +208,20 @@ impl Live {
             self.demo = Demo::Drawing;
         }
         match self.demo {
-            Demo::Off => {}
-            Demo::Drawing => {
-                if runner.settled() {
-                    sleep::enter(runner);
-                    self.demo = Demo::Asleep(Instant::now());
-                }
+            Demo::Drawing if runner.settled() => {
+                sleep::enter(runner);
+                self.demo = Demo::Asleep(Instant::now());
             }
-            Demo::Asleep(since) => {
-                if since.elapsed() >= DEMO_ASLEEP {
-                    self.wake(runner);
-                    log::info!("battery empty: {}", ui::battery_empty::Step::Redraw.name());
-                    ui::gallery::show(runner.next(), ui::View::Dashboard);
-                    if let Err(e) = runner.refresh() {
-                        log::error!("battery empty: redraw: {e:?}");
-                    }
-                    self.demo = Demo::Off;
+            Demo::Asleep(since) if since.elapsed() >= DEMO_ASLEEP => {
+                sleep::leave(runner);
+                log::info!("battery empty: {}", ui::battery_empty::Step::Redraw.name());
+                ui::gallery::show(runner.next(), ui::View::Dashboard);
+                if let Err(e) = runner.refresh() {
+                    log::error!("battery empty: redraw: {e:?}");
                 }
+                self.demo = Demo::Off;
             }
+            _ => {}
         }
     }
 
@@ -256,11 +250,6 @@ impl Live {
             }
             _ => {}
         }
-    }
-
-    fn wake(&mut self, runner: &mut Runner<ui::App, Device>) {
-        sleep::leave(runner);
-        self.demo = Demo::Off;
     }
 
     /// Whether the controller can be drawn to. A page turn while the demo has the controller

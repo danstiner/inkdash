@@ -149,8 +149,7 @@ impl Live {
         let turn = self
             .hold
             .look(io.empty(), view, &seen, fonts::strings(), Instant::now());
-        let mut restoring: Option<(ui::View, bool)> = None;
-        match turn {
+        let restoring = match turn {
             Turn::Enter => {
                 log::info!("battery empty: screen on");
                 runner.controller().refresh_temperature();
@@ -169,7 +168,7 @@ impl Live {
                 if down {
                     sleep::leave(runner);
                 }
-                restoring = Some((back, down));
+                Some((back, down))
             }
             Turn::Same if self.hold.showing() => {
                 // Once the screen is on the panel the radio and the controller go off.
@@ -178,8 +177,8 @@ impl Live {
                 }
                 return;
             }
-            Turn::Same => {}
-        }
+            Turn::Same => None,
+        };
         // A redraw after leaving that failed is tried again once the controller can be.
         if restoring.is_none() && self.hold.restoring() && runner.controller().retry_power_up() {
             restore(&mut self.hold, runner);
@@ -299,8 +298,9 @@ impl Live {
     }
 
     /// How long the loop may wait with nothing to do: until the dashboard next changes by
-    /// itself, by the clock as it is now, and while the empty-battery screen shows, until a wake. A change that is due waits no time, and with none
-    /// due the wait ends only with a wake. It is never longer than `IDLE`.
+    /// itself, by the clock as it is now, and while the empty-battery screen shows, until a
+    /// wake. A change that is due waits no time, and with none due the wait ends only with a
+    /// wake. It is never longer than `IDLE`.
     pub fn wait(&self) -> Duration {
         // The screen's refresh is waited for, so that the controller goes off once it is done.
         if self.hold.settling() {

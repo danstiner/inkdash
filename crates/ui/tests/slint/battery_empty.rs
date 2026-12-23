@@ -37,12 +37,12 @@ fn centred(image: &Image, band: Rect) -> Result<(i32, u16), String> {
 /// The mark is an empty outline in the battery's grey, 64 px tall, on the middle of the screen.
 pub fn the_mark_is_a_large_empty_outline_in_light_grey() -> Result<(), String> {
     let (_, _, image) = screen(Some(SINCE_TEXT));
-    let ink = image.crop(MARK).ink().ok_or("no mark")?;
+    let mark = image.crop(MARK);
+    let ink = mark.ink().ok_or("no mark")?;
     // The crop starts at the mark's top.
     eq((ink.y, ink.h), (0, 64))?;
     eq(ink.w, 135)?;
     eq(i32::from(ink.x) + i32::from(ink.w) / 2 - 1872 / 2, 0)?;
-    let mark = image.crop(MARK);
     // Nothing darker than the grey, and the outline reaches it.
     eq(mark.grey.iter().all(|&g| g >= GREY), true)?;
     eq(mark.grey.contains(&GREY), true)?;
@@ -167,8 +167,7 @@ pub fn the_gallery_has_the_screen_with_a_sample_time() -> Result<(), String> {
             .iter()
             .any(|(n, v)| *n == "battery-empty" && *v == View::BatteryEmpty),
         true,
-    )?;
-    Ok(())
+    )
 }
 
 /// Writes the screen with and without its time to target/tmp/battery-empty-*.png for people to

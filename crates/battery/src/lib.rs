@@ -746,23 +746,11 @@ mod tests {
     }
 
     fn unplugged(p: u8) -> Battery {
-        Battery {
-            percent: Some(p),
-            charger: Some(Charger {
-                charging: false,
-                full: false,
-                power_good: false,
-            }),
-        }
+        reading(Some(p), OFF)
     }
 
     fn plugged(p: u8) -> Battery {
-        let mut battery = unplugged(p);
-        battery.charger = battery.charger.map(|c| Charger {
-            power_good: true,
-            ..c
-        });
-        battery
+        reading(Some(p), IDLE)
     }
 
     #[test]
@@ -795,23 +783,14 @@ mod tests {
         };
         assert!(!empty(true, &unread));
         // A charger that charges has a supply, whatever its other flag says: the mark's rule.
-        let charging = reading(
-            Some(3),
-            supplied(true, false).map(|c| Charger {
-                power_good: false,
-                ..c
-            }),
-        );
+        let charging = reading(Some(3), ODD);
         assert!(!empty(true, &charging));
         assert!(!empty(false, &charging));
     }
 
     #[test]
     fn the_empty_screen_ignores_an_unknown_battery() {
-        let unknown = Battery {
-            percent: None,
-            charger: unplugged(3).charger,
-        };
+        let unknown = reading(None, OFF);
         assert!(!empty(false, &unknown));
         // A lost reading does not end it either: the next one says.
         assert!(empty(true, &unknown));
@@ -840,8 +819,7 @@ mod tests {
         let same = with_charger(last, last.charger);
         assert!(empty(true, &same));
         // Power comes good: the check alone ends it, the voltage as it was.
-        let charger = plugged(3).charger;
-        let after = with_charger(last, charger);
+        let after = with_charger(last, IDLE);
         assert_eq!(after.percent, last.percent);
         assert!(!empty(true, &after));
         // A check that cannot read the charger does not end it.
