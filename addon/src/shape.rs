@@ -73,7 +73,7 @@ fn millis(t: Timestamp) -> UtcMillis {
 }
 
 /// The home's date at `now`.
-fn date_at(zone: &TimeZone, now: Timestamp) -> Date {
+pub fn date_at(zone: &TimeZone, now: Timestamp) -> Date {
     zone.to_datetime(now).date()
 }
 
@@ -197,12 +197,13 @@ pub fn calendar_days(zone: &TimeZone, now: Timestamp) -> usize {
 }
 
 /// The state to send: the overview layout, with the clock in the top row's wide slot, the weather
-/// in the slot beside it and the calendars in their slots, each where it is given.
+/// in the slot beside it, the calendars in their slots and the Cook button, each where it is given.
 pub fn state<'a>(
     context: Context,
     clock: Option<Clock<'a>>,
     weather: Option<Forecast>,
     calendars: Vec<(SlotId, Calendar<'a>)>,
+    cook: Option<SlotId>,
 ) -> DashState<'a> {
     let mut slots = Vec::new();
     slots.extend(clock.map(|clock| Slot {
@@ -216,6 +217,10 @@ pub fn state<'a>(
     slots.extend(calendars.into_iter().map(|(id, calendar)| Slot {
         id,
         widget: Widget::Calendar(calendar),
+    }));
+    slots.extend(cook.map(|id| Slot {
+        id,
+        widget: Widget::Cook,
     }));
     DashState {
         context,
@@ -269,7 +274,7 @@ mod tests {
         let z = zone("America/New_York");
         let now = at("2025-12-09T03:00:00Z");
         let l = ClockLabels::at(&z, now);
-        let s = state(context(&z, now), Some(l.clock()), None, Vec::new());
+        let s = state(context(&z, now), Some(l.clock()), None, Vec::new(), None);
         assert_eq!(s.context, context(&z, now));
         assert_eq!(s.layout, LayoutId::OVERVIEW);
         assert_eq!(
@@ -282,12 +287,35 @@ mod tests {
     }
 
     #[test]
+    fn the_cook_button_is_in_its_slot_and_without_one_the_state_has_none() {
+        let z = zone("America/New_York");
+        let now = at("2025-12-09T03:00:00Z");
+        let l = ClockLabels::at(&z, now);
+        let with = state(
+            context(&z, now),
+            Some(l.clock()),
+            None,
+            Vec::new(),
+            Some(overview::BOTTOM_2),
+        );
+        assert_eq!(
+            with.slots.iter().last(),
+            Some(Slot {
+                id: overview::BOTTOM_2,
+                widget: Widget::Cook,
+            })
+        );
+        let without = state(context(&z, now), Some(l.clock()), None, Vec::new(), None);
+        assert!(without.slots.iter().all(|s| s.widget != Widget::Cook));
+    }
+
+    #[test]
     fn the_weather_is_in_top_2_after_the_clock() {
         let z = zone("America/New_York");
         let now = at("2025-12-09T03:00:00Z");
         let l = ClockLabels::at(&z, now);
         let f = forecast(&z, now, &[], None);
-        let s = state(context(&z, now), Some(l.clock()), Some(f), Vec::new());
+        let s = state(context(&z, now), Some(l.clock()), Some(f), Vec::new(), None);
         assert_eq!(
             s.slots.iter().collect::<Vec<_>>(),
             [

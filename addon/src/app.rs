@@ -13,7 +13,7 @@ use crate::ha::{self, Home};
 use crate::server::{self, Timing};
 use crate::update::Offering;
 use crate::widgets::Widgets;
-use crate::{home, shape};
+use crate::{cook, home, shape};
 
 /// Where the home's time zone comes from.
 pub enum Source {
@@ -62,9 +62,11 @@ where
     let (periods_tx, periods_rx) = watch::channel(None);
     let (states_tx, states_rx) = watch::channel(States::default());
     let (answers_tx, answers_rx) = watch::channel(Answers::new());
+    let (client, calls) = ha::call::channel();
     let widgets = match &source {
         Source::HomeAssistant { widgets, .. } => home::Sources {
             clock: widgets.clock,
+            cook: widgets.cook,
             weather: widgets.weather.clone().map(|entity| home::WeatherSource {
                 entity,
                 periods: periods_rx,
@@ -77,13 +79,23 @@ where
         },
         Source::Fixed { widgets, .. } => home::Sources {
             clock: widgets.clock,
+            cook: widgets.cook,
             ..home::Sources::clock_only()
         },
     };
     let context_now = now.clone();
     // A fixed home has canned handlers; the link has no TLS yet.
+    let (today_home, today_now) = (home_rx.clone(), now.clone());
     let actions = match &source {
         Source::Fixed { .. } => Actions::canned(false),
+        Source::HomeAssistant { widgets, .. } if widgets.cook.is_some() => {
+            cook::reads(Actions::new(false), client, move || {
+                // Until Home Assistant gives the zone there is no date to plan for.
+                let name = today_home.borrow().time_zone.clone()?;
+                let zone = TimeZone::get(&name).ok()?;
+                Some(shape::date_at(&zone, today_now()))
+            })
+        }
         Source::HomeAssistant { .. } => Actions::new(false),
     };
     let serving = server::serve_actions(
@@ -124,7 +136,7 @@ where
                     Vec::new(),
                     weather,
                     calendars,
-                    None,
+                    Some(calls),
                 )
                 .await;
                 format!("the Home Assistant client ended: {ended:?}")

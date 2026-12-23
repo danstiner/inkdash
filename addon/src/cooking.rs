@@ -555,6 +555,19 @@ fn breakable(c: char) -> bool {
     c == ' ' || c == '\t'
 }
 
+/// A recipe id in the 36-character form Mealie uses: lower-case hex in groups of 8-4-4-4-12.
+pub fn hyphenated(id: RecipeId) -> String {
+    let hex = format!("{:032x}", u128::from_be_bytes(id.0));
+    format!(
+        "{}-{}-{}-{}-{}",
+        &hex[..8],
+        &hex[8..12],
+        &hex[12..16],
+        &hex[16..20],
+        &hex[20..]
+    )
+}
+
 /// The 16 bytes of a UUID in its 36-character form.
 fn uuid(text: &str) -> Option<RecipeId> {
     let hex: String = text.chars().filter(|c| *c != '-').collect();

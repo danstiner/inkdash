@@ -5,6 +5,7 @@
 pub mod actions;
 pub mod app;
 pub mod calendar;
+pub mod cook;
 pub mod cooking;
 pub mod devicelog;
 pub mod durations;

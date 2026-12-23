@@ -54,6 +54,7 @@ pub async fn run(
         clock,
         mut weather,
         mut calendars,
+        cook,
     } = widgets;
     let mut seen: Option<String> = None;
     let mut due: Option<Instant> = None;
@@ -149,7 +150,7 @@ pub async fn run(
                     None => Vec::new(),
                 };
                 log_calendar_days(&zone, at, &shaped_calendars, &mut last_days);
-                state.send_replace(shaped(&zone, at, clock, latest, &shaped_calendars));
+                state.send_replace(shaped(&zone, at, clock, latest, &shaped_calendars, cook));
                 (sent_weather, sent_calendars, sent_at) =
                     (latest, shaped_calendars, Some(Instant::now()));
                 push_at = None;
@@ -196,7 +197,14 @@ pub async fn run(
                         sent_calendars = source.shape(&zone, at, &mut last_problems);
                         push_at = None;
                     }
-                    state.send_replace(shaped(&zone, at, clock, Some(latest), &sent_calendars));
+                    state.send_replace(shaped(
+                        &zone,
+                        at,
+                        clock,
+                        Some(latest),
+                        &sent_calendars,
+                        cook,
+                    ));
                     (sent_weather, sent_at) = (Some(latest), Some(Instant::now()));
                     log::info!("weather sent: {reason}");
                 }
@@ -214,7 +222,7 @@ pub async fn run(
                 let ready = sent_at.map_or_else(Instant::now, |sent| sent + PUSH_EVERY);
                 if Instant::now() >= ready {
                     log_calendar_days(&zone, at, &changed, &mut last_days);
-                    state.send_replace(shaped(&zone, at, clock, sent_weather, &changed));
+                    state.send_replace(shaped(&zone, at, clock, sent_weather, &changed, cook));
                     log::info!("{}", pushed(&sent_calendars, &changed));
                     (sent_calendars, sent_at) = (changed, Some(Instant::now()));
                 } else {
@@ -279,6 +287,8 @@ pub struct Sources {
     pub clock: bool,
     pub weather: Option<WeatherSource>,
     pub calendars: Option<CalendarSource>,
+    /// The slot of the Cook button, if the screen has one.
+    pub cook: Option<SlotId>,
 }
 
 impl Sources {
@@ -288,6 +298,7 @@ impl Sources {
             clock: true,
             weather: None,
             calendars: None,
+            cook: None,
         }
     }
 }
@@ -508,13 +519,14 @@ fn same(a: &Placed, b: &Placed) -> bool {
 }
 
 /// The state for `now`: the clock if the widgets have one, the weather and each calendar widget in
-/// its slot. A widget with no calendar is left out.
+/// its slot, and the Cook button. A widget with no calendar is left out.
 fn shaped(
     zone: &TimeZone,
     now: Timestamp,
     clock: bool,
     weather: Option<Forecast>,
     calendars: &[Placed],
+    cook: Option<SlotId>,
 ) -> Encoded {
     let labels = ClockLabels::at(zone, now);
     let events: Vec<_> = calendars
@@ -533,6 +545,7 @@ fn shaped(
         clock.then(|| labels.clock()),
         weather,
         widgets,
+        cook,
     );
     Some(protocol::encode(&ToDevice::State(state)).into())
 }
@@ -948,6 +961,7 @@ mod tests {
                 entity.get(ENTITY),
             )),
             &[],
+            None,
         );
         assert!(first.is_some());
         assert_eq!(first, second);
@@ -1383,6 +1397,7 @@ mod tests {
                 widgets,
                 answers: answers_rx,
             }),
+            cook: None,
         };
         let task = tokio::spawn(run(home_rx, zone_tx, state_tx, widgets, move || {
             start + begun.elapsed()
