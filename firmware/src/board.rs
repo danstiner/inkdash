@@ -19,9 +19,8 @@ use esp_idf_svc::hal::units::{FromValueType, Hertz};
 #[cfg(feature = "clock")]
 use esp_idf_svc::sys::spi_bus_remove_device;
 use esp_idf_svc::sys::{
-    esp, gpio_num_t, gpio_pull_mode_t, gpio_pull_mode_t_GPIO_FLOATING,
-    gpio_pull_mode_t_GPIO_PULLUP_ONLY, gpio_set_pull_mode, spi_bus_add_device, spi_device_handle_t,
-    spi_device_interface_config_t,
+    esp, gpio_num_t, gpio_pull_mode_t, gpio_pull_mode_t_GPIO_FLOATING, gpio_set_pull_mode,
+    spi_bus_add_device, spi_device_handle_t, spi_device_interface_config_t,
 };
 
 /// The clock of every transfer but a load's pixels: reads are corrupt at 20 MHz.
@@ -235,7 +234,7 @@ impl Rails {
 }
 
 /// The rails, shared between the main task, which cycles them at start, and the UI thread, which
-/// cuts and restores them around the empty-battery screen.
+/// cuts them for the empty-battery screen.
 #[derive(Clone)]
 pub struct Power(Arc<Mutex<Rails>>);
 
@@ -271,12 +270,6 @@ pub fn park(panel: &mut Panel) -> anyhow::Result<()> {
     reset.set_low()?;
     cs.set_low()?;
     ready_pull(panel, gpio_pull_mode_t_GPIO_FLOATING)
-}
-
-/// Puts the controller's pins back as the start has them, once its rails are on: the ready
-/// line pulled up. Chip select and reset stay low until `init` deselects and resets.
-pub fn unpark(panel: &mut Panel) -> anyhow::Result<()> {
-    ready_pull(panel, gpio_pull_mode_t_GPIO_PULLUP_ONLY)
 }
 
 /// Sets the ready line's pull. `PinDriver` keeps its own `set_pull` private, so this goes to
