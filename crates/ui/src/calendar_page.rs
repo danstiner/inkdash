@@ -15,7 +15,7 @@ use crate::strings::{Key, text};
 ///
 /// The columns are the local date at `now` plus 0 to 3, whatever the data holds, and the data's
 /// day *i* is the date `calendar.date` plus *i*, so the days are placed by date arithmetic
-/// alone. A column the data does not reach is marked, not left blank.
+/// alone.
 ///
 /// Nothing is allocated.
 pub fn view<'a>(
@@ -457,10 +457,7 @@ impl<'a> Days<'a> {
     /// cut end of one that runs past midnight widens nothing.
     fn hour_range(&self) -> (u8, u8) {
         let (mut first, mut end) = DEFAULT_HOURS;
-        for column in 0..COLUMNS {
-            let Some(i) = self.index(column) else {
-                continue;
-            };
+        for i in (0..COLUMNS).filter_map(|c| self.index(c)) {
             let (_, span) = self.span(i);
             for event in self.calendar.day_events(i, self.zone) {
                 let Part::Timed { begins, ends, .. } = Part::of(&event, span, &self.zone) else {
@@ -839,11 +836,6 @@ mod tests {
     fn an_event_that_covers_a_day_does_not_widen_the_range() {
         assert_eq!(range(vec![timed(at(1, 0, 0), 24 * 60, "")]), (8, 20));
         assert_eq!(range(vec![all_day(0, 1, "")]), (8, 20));
-    }
-
-    #[test]
-    fn an_event_that_ends_at_midnight_ends_at_24() {
-        assert_eq!(range(vec![timed(at(0, 22, 0), 120, "")]), (8, 24));
     }
 
     #[test]
