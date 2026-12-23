@@ -59,7 +59,7 @@ impl Cookbook {
             recipes: entries,
             more,
         };
-        cookbook.rev = fnv1a(&cookbook.encode()?);
+        cookbook.rev = fnv1a(&cookbook.message()?);
         Ok(cookbook)
     }
 
@@ -73,18 +73,16 @@ impl Cookbook {
 
     /// The `ToDevice::Cookbook` frame.
     pub fn message(&self) -> Result<Vec<u8>, EncodeError> {
-        self.encode()
-    }
-
-    fn encode(&self) -> Result<Vec<u8>, EncodeError> {
-        let meals = |day: usize| -> Vec<wire::Planned> {
-            self.planned[day]
-                .iter()
-                .map(|(id, name)| wire::Planned { id: *id, name })
-                .collect()
-        };
-        let days: Vec<Vec<wire::Planned>> = (0..wire::PLANNED_DAYS).map(meals).collect();
-        let days: Vec<wire::Day> = days
+        let meals: Vec<Vec<wire::Planned>> = self
+            .planned
+            .iter()
+            .map(|day| {
+                day.iter()
+                    .map(|(id, name)| wire::Planned { id: *id, name })
+                    .collect()
+            })
+            .collect();
+        let days: Vec<wire::Day> = meals
             .iter()
             .zip(self.planned_more)
             .map(|(meals, more)| wire::Day {
@@ -151,7 +149,7 @@ impl Recipe {
             steps,
             more: more_ingredients.saturating_add(more_steps),
         };
-        shaped.rev = fnv1a(&shaped.encode().map_err(Refused::Wire)?);
+        shaped.rev = fnv1a(&shaped.message().map_err(Refused::Wire)?);
         Ok(shaped)
     }
 
@@ -165,10 +163,6 @@ impl Recipe {
 
     /// The `ToDevice::Recipe` frame.
     pub fn message(&self) -> Result<Vec<u8>, EncodeError> {
-        self.encode()
-    }
-
-    fn encode(&self) -> Result<Vec<u8>, EncodeError> {
         let ingredients: Vec<wire::Ingredient> = self
             .ingredients
             .iter()
@@ -256,7 +250,6 @@ fn browse(items: &[RecipeSummary]) -> (Vec<String>, u16, Vec<(RecipeId, String, 
     let mut listed: Vec<(RecipeId, String, Vec<String>)> = items
         .iter()
         .filter_map(|r| {
-            // Categories, else tags.
             let filed = if r.categories.is_empty() {
                 &r.tags
             } else {
@@ -427,7 +420,6 @@ fn steps(all: &[mealie::Step]) -> (Vec<Step>, u16) {
             ));
         }
     }
-    // A step that does not fit whole is left out whole, with its heading.
     let mut kept = out.len().min(wire::STEPS_MAX);
     if let Some((source, _)) = out.get(kept) {
         while kept > 0 && out[kept - 1].0 == *source {
@@ -571,14 +563,11 @@ fn uuid(text: &str) -> Option<RecipeId> {
         && text
             .char_indices()
             .all(|(i, c)| (c == '-') == dashes.contains(&i));
-    if !shaped || hex.len() != 32 || !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+    if !shaped || !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
         return None;
     }
-    let mut id = [0u8; 16];
-    for (byte, pair) in id.iter_mut().zip(hex.as_bytes().chunks(2)) {
-        *byte = u8::from_str_radix(std::str::from_utf8(pair).ok()?, 16).ok()?;
-    }
-    Some(RecipeId(id))
+    let id = u128::from_str_radix(&hex, 16).ok()?;
+    Some(RecipeId(id.to_be_bytes()))
 }
 
 fn epoch_day(date: CivilDate) -> Date {
