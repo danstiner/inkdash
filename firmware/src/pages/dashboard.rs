@@ -11,7 +11,7 @@
 
 use std::time::{Duration, Instant};
 
-use protocol::{Date, UtcMillis, UtcSeconds};
+use protocol::{Date, SlotState, UtcMillis, UtcSeconds};
 use render::{Cleanup, Event, Runner};
 use ui::battery_empty::{self, Hold, Turn};
 use ui::calendar_widget::Shown as Calendars;
@@ -25,6 +25,7 @@ use crate::device::Device;
 use crate::fonts;
 use crate::io::Io;
 use crate::live::Update;
+use crate::ota;
 use crate::sleep;
 
 /// The only page.
@@ -171,8 +172,11 @@ impl Live {
                 Some((back, down))
             }
             Turn::Same if self.hold.showing() => {
-                // Once the screen is on the panel the radio and the controller go off.
-                if self.hold.settled(runner.settled()) {
+                // Once the screen is on the panel the radio and the controller go off. A pending
+                // app keeps them until the add-on has confirmed it: with no contact it would be
+                // rolled back after an hour, healthy or not.
+                let pending = ota::running().is_ok_and(|r| r.state() == SlotState::Pending);
+                if self.hold.settled(!pending && runner.settled()) {
                     sleep::enter(runner);
                 }
                 return;
