@@ -29,6 +29,8 @@ export global Space {
 export global Size {
     out property <length> rule: 2px;      // hairlines
     out property <length> stroke: 4px;    // outlines
+    out property <length> shadow: 16px;   // a pop-up's hard shadow, at its right and below it
+    out property <length> notice: 1040px; // a notice's width: a pop-up that stands alone on the screen
     out property <length> touch: 72px;    // the smallest hit area, 8 mm: a minimum only
     out property <length> control: 112px; // a button's default box
     out property <length> tap-row: 72px;  // a row that takes a press
@@ -44,8 +46,11 @@ export global Size {
     out property <length> battery-body: 38px; // the battery mark: its 34 x 18 body and the 4 px nub
     out property <length> battery-tall: 18px;
     out property <length> battery-line: self.stroke-for(34px); // its outline: 2 px
+    out property <length> empty-battery-tall: 64px; // the empty-battery screen's mark: the tray's 38 x 18 mark scaled to 64 px tall
+    out property <length> empty-battery-body: 135px; // its width, 38 px at that scale
+    out property <length> empty-battery-line: 7px;   // its outline, 2 px at that scale
     out property <length> tray-gap: 18px;     // from the battery's nub to the tray's next icon, so each lands on the 4-px columns
-    out property <length> bolt-box: 12px;     // the charging bolt's place: its 12 px width
+    out property <length> bolt-box: 12px;     // the plugged-in bolt's place: its 12 px width
     out property <length> box: 36px;      // a checkbox's square, as tall as body text
     // An icon's line: a fourteenth of its size, to a whole pixel, at least 2 px.
     pure public function stroke-for(size: length) -> length {

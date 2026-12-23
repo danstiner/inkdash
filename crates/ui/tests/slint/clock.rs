@@ -441,15 +441,6 @@ fn twenty_four() -> DashState<'static> {
 
 const H: i64 = 60;
 
-pub fn a_minute_is_one_du_update_inside_the_digits() -> Result<(), String> {
-    let mut t = Ticker::new(sample_state(), 9 * H + 41);
-    let digits = t.digits();
-    let sent = t.to(9 * H + 42);
-    eq(sent.len(), 1)?;
-    eq(sent[0].1, Waveform::Du)?;
-    eq(digits.holds(sent[0].0), true)
-}
-
 pub fn an_hour_of_minutes_is_sixty_du_updates() -> Result<(), String> {
     let mut t = Ticker::new(sample_state(), 2 * H);
     let digits = t.digits();
@@ -523,14 +514,11 @@ fn midnight_in(home: DashState<'static>) -> Result<(), String> {
     )
 }
 
+/// 23:59 to 0:00 with a leading zero, and in 24-hour with none, which drops an hours digit: the
+/// block is fixed, so the names stay and the update is the same.
 pub fn midnight_is_du_over_the_digits_and_gc16_over_the_names() -> Result<(), String> {
-    midnight_in(clock_only(sample_state()))
-}
-
-/// 23:59 to 0:00 in 24-hour with no leading zero drops a hours digit: the block is fixed, so
-/// the names stay and the update is the same as with a leading zero.
-pub fn midnight_without_a_leading_zero_is_still_du_over_the_digits() -> Result<(), String> {
-    midnight_in(clock_only(twenty_four()))
+    midnight_in(clock_only(sample_state())).map_err(|e| format!("12-hour: {e}"))?;
+    midnight_in(clock_only(twenty_four())).map_err(|e| format!("24-hour, no leading zero: {e}"))
 }
 
 pub fn ten_o_clock_is_one_du_update_and_leaves_no_grey_in_the_cut() -> Result<(), String> {

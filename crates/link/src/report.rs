@@ -3,7 +3,7 @@
 use protocol::{AppSlot, FRAME_LIMIT, Held, ID_LEN, Id, Report, SlotState, Using};
 
 /// Room for any encoded report: the one frame the protocol allows a message. The largest
-/// report is 68 bytes, which a test pins.
+/// report is 70 bytes, which a test pins.
 pub const REPORT_BYTES: usize = FRAME_LIMIT;
 
 /// What the bootloader says of a slot, in the words of ESP-IDF's OTA library.
@@ -126,6 +126,22 @@ pub struct Facts {
     /// What the device draws with; `Using::BuiltIn(Why::NotSettled)` before the UI installs
     /// its fonts.
     pub using: Using,
+    /// The latest battery reading, none before the first.
+    pub battery: Option<battery::Battery>,
+}
+
+/// What the report says of the battery: whether it is plugged in (`Battery::plugged_in`), and
+/// the percent while it is not. The percent reads high on a charger, so a plugged-in battery
+/// reports none. `None` for no reading or a charger that could not be read, which leaves
+/// plugged in unknown.
+pub fn battery_report(reading: Option<battery::Battery>) -> Option<protocol::Battery> {
+    let reading = reading?;
+    reading.charger?;
+    let plugged_in = reading.plugged_in();
+    Some(protocol::Battery {
+        soc: reading.percent.filter(|_| !plugged_in),
+        plugged_in,
+    })
 }
 
 pub fn report(facts: &Facts) -> Report {
@@ -135,6 +151,7 @@ pub fn report(facts: &Facts) -> Report {
         app: facts.running.app,
         locale: facts.locale,
         using: facts.using,
+        battery: battery_report(facts.battery),
     }
 }
 
@@ -165,6 +182,7 @@ mod tests {
             running,
             locale: pack(),
             using: Using::Pack,
+            battery: None,
         }
     }
 
@@ -179,8 +197,73 @@ mod tests {
                 app: Id::new(sha[..ID_LEN].try_into().unwrap()),
                 locale: pack(),
                 using: Using::Pack,
+                battery: None,
             }
         );
+    }
+
+    fn reading(percent: Option<u8>, power_good: Option<bool>) -> Option<battery::Battery> {
+        Some(battery::Battery {
+            percent,
+            charger: power_good.map(|power_good| battery::Charger {
+                charging: power_good,
+                full: false,
+                power_good,
+            }),
+        })
+    }
+
+    fn said(soc: Option<u8>, plugged_in: bool) -> Option<protocol::Battery> {
+        Some(protocol::Battery { soc, plugged_in })
+    }
+
+    #[test]
+    fn a_charger_that_charges_without_power_good_reports_plugged_in() {
+        let odd = Some(battery::Battery {
+            percent: Some(85),
+            charger: Some(battery::Charger {
+                charging: true,
+                full: false,
+                power_good: false,
+            }),
+        });
+        assert_eq!(battery_report(odd), said(None, true));
+    }
+
+    #[test]
+    fn a_plugged_in_battery_reports_no_charge() {
+        // The percent reads high on a charger, so it is not said, whether or not it was read.
+        for percent in [Some(0), Some(30), Some(100), None] {
+            assert_eq!(
+                battery_report(reading(percent, Some(true))),
+                said(None, true)
+            );
+        }
+    }
+
+    #[test]
+    fn an_unplugged_battery_reports_its_percent_as_far_as_it_was_read() {
+        // Unsmoothed, as it was read.
+        for percent in [Some(0), Some(30), Some(100), None] {
+            assert_eq!(
+                battery_report(reading(percent, Some(false))),
+                said(percent, false)
+            );
+        }
+    }
+
+    #[test]
+    fn a_battery_with_an_unknown_charger_is_not_reported() {
+        assert_eq!(battery_report(None), None);
+        assert_eq!(battery_report(reading(Some(78), None)), None);
+        assert_eq!(battery_report(reading(None, None)), None);
+    }
+
+    #[test]
+    fn the_report_carries_the_battery() {
+        let mut f = facts(running(Boot::Valid).unwrap());
+        f.battery = reading(Some(30), Some(false));
+        assert_eq!(report(&f).battery, said(Some(30), false));
     }
 
     #[test]
@@ -238,7 +321,7 @@ mod tests {
         assert_eq!(none.state(), SlotState::NoRollbackState);
     }
 
-    /// The protocol pins this report at 68 bytes, within its frame limit; the buffer is that
+    /// The protocol pins this report at 70 bytes, within its frame limit; the buffer is that
     /// limit, so no guess of ours can fall behind.
     #[test]
     fn the_biggest_report_fits_and_reads_back() {
@@ -252,10 +335,11 @@ mod tests {
                 id: Id::new([0xff; ID_LEN]),
             },
             using: Using::BuiltIn(Why::NotSettled),
+            battery: said(Some(100), true),
         };
         let mut buf = [0; REPORT_BYTES];
         let n = encode_into(&FromDevice::Report(r), &mut buf).unwrap();
-        assert_eq!(n, 68);
+        assert_eq!(n, 70);
         assert!(matches!(
             decode::<FromDevice>(&buf[..n]),
             Ok(Read::Message(FromDevice::Report(back))) if back == r
