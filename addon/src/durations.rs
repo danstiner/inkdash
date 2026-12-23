@@ -13,9 +13,10 @@ pub const MAX_S: u32 = 24 * 3600;
 /// The durations `text` names, in order of appearance, in seconds.
 ///
 /// - A number is a whole number, a decimal, a fraction (`1/2`, `1 1/2`, `1-1/2`, `1½`) or a word
-///   (`one`, `twenty-five`, `half an`, `an`, `two and a half`), then a unit: hours, minutes or
-///   seconds, spelled out or short. `h` and `m` count only joined to their number: `5m`, not `5 m`.
-///   `an hour and a half` and `3/4 of an hour` are read as they say.
+///   (`one`, `twenty-five`, `half an`, `an`, `two and a half`, `a quarter`, `one and one-half`),
+///   then a unit: hours, minutes or seconds, spelled out or short. `h` and `m` count only joined
+///   to their number: `5m`, not `5 m`. `an hour and a half` and `3/4 of an hour` are read as
+///   they say.
 /// - Anything ambiguous gives nothing, never a part of it: `1,5 hours`, `1990s`, `five six minutes`.
 /// - A compound adds units in falling order: `1 hour 20 minutes`, `1h, 30m`, `1 hour and 5 minutes`.
 /// - A range gives its shorter end: `10-12 minutes`, `10 to 12 minutes`, `30 seconds to 1 minute`.
@@ -129,18 +130,27 @@ fn unit_after(c: &[char], at: usize, (n, d): Ratio) -> Option<(u64, usize, usize
     })
 }
 
-/// `value` ending at `at`, with a half more if ` and a half` or `-and-a-half` follows.
-fn and_a_half(c: &[char], value: Ratio, at: usize) -> (Ratio, usize) {
-    let mut end = at;
-    for want in ["and", "a", "half"] {
-        let (w, e) = word(c, skip_spaces(c, hyphen(c, end)));
-        if w != want {
-            return (value, at);
-        }
-        end = e;
+/// `value` ending at `at`, with a spelled fraction more if one follows `and`: ` and a half`,
+/// `-and-a-half`, ` and one-half`, ` and a quarter`, ` and three quarters`.
+fn and_a_half(c: &[char], (n, d): Ratio, at: usize) -> (Ratio, usize) {
+    let (and, end) = word(c, skip_spaces(c, hyphen(c, at)));
+    match fraction_words(c, skip_spaces(c, hyphen(c, end))) {
+        Some(((fn_, fd), end)) if and == "and" => ((n * fd + fn_ * d, d * fd), end),
+        _ => ((n, d), at),
     }
-    let (n, d) = value;
-    ((2 * n + d, 2 * d), end)
+}
+
+/// A spelled fraction with its count: `a half`, `one-half`, `a quarter`, `three quarters`.
+fn fraction_words(c: &[char], at: usize) -> Option<(Ratio, usize)> {
+    let (count, end) = word(c, at);
+    let (part, end) = word(c, skip_spaces(c, hyphen(c, end)));
+    let value = match (count.as_str(), part.as_str()) {
+        ("a" | "one", "half") => (1, 2),
+        ("a" | "one", "quarter") => (1, 4),
+        ("three", "quarters") => (3, 4),
+        _ => return None,
+    };
+    Some((value, end))
 }
 
 /// A number as `(numerator, denominator)`.
@@ -167,9 +177,14 @@ fn base_quantity(c: &[char], at: usize) -> Option<(Ratio, usize)> {
         return Some((value, at + 1));
     }
     let (first, end) = word(c, at);
+    // A bare "of an hour" has no quantity.
+    if matches!(first.as_str(), "a" | "an") && of_before(c, at) {
+        return None;
+    }
+    if let Some(fraction) = fraction_words(c, at) {
+        return Some(fraction);
+    }
     match first.as_str() {
-        // A bare "of an hour" has no quantity.
-        "a" | "an" if of_before(c, at) => None,
         "a" | "an" => Some(((1, 1), end)),
         "half" => {
             // "half an hour", "half a minute"
@@ -400,6 +415,22 @@ mod tests {
             ("Bake an hour and a half", &[90 * M]),
             ("Bake 2 hours and a half", &[150 * M]),
             ("Bake a minute and a half", &[90]),
+            ("Bake an hour and a quarter", &[75 * M]),
+            ("Bake 1 hour and a quarter", &[75 * M]),
+            ("Bake an hour and three quarters", &[105 * M]),
+            ("Bake one and one-half hours", &[90 * M]),
+            ("Bake one and one half hours", &[90 * M]),
+            ("Bake 1 and one-half hours", &[90 * M]),
+            ("Bake two and a quarter hours", &[135 * M]),
+            ("Bake two and three-quarters hours", &[165 * M]),
+            ("Bake one-half hour", &[30 * M]),
+            ("Bake a quarter of an hour", &[15 * M]),
+            ("Bake three quarters of an hour", &[45 * M]),
+            ("Bake three-quarters of an hour", &[45 * M]),
+            ("Bake 1 hour and 15 minutes", &[75 * M]),
+            ("Bake three hours", &[3 * H]),
+            ("Bake one hour", &[H]),
+            ("Bake an hour and half the butter", &[H]),
             ("Bake twenty-five minutes", &[25 * M]),
             ("Bake forty-five minutes", &[45 * M]),
             ("Bake twenty five minutes", &[25 * M]),
@@ -535,6 +566,8 @@ mod tests {
             "Bake twenty-fifteen minutes",
             "Bake five-six minutes",
             "Bake 1/2⁄2 hour",
+            "Add a quarter cup, then three quarters of it",
+            "Bake three quarters",
             "Add 1 and 1/2 cups, 1-1/2 tsp",
             "Add 3 eggs",
             "Add 1/2 cup sugar",
