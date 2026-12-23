@@ -95,7 +95,7 @@ fn single(c: &[char], at: usize) -> Option<(u32, usize, usize)> {
     let (low, end) = quantity(c, at)?;
     if let Some((unit, rank, e)) = unit_after(c, end) {
         // "an hour and a half"
-        let (low, e) = and_a_half(c, e).map_or((low, e), |e| (add_half(low), e));
+        let (low, e) = and_a_half(c, low, e);
         return Some((seconds(low, unit), e, rank));
     }
     let (high, end) = quantity(c, range_sep(c, end)?)?;
@@ -114,21 +114,18 @@ fn unit_after(c: &[char], at: usize) -> Option<(u64, usize, usize)> {
     })
 }
 
-/// The end of ` and a half` at `at`.
-fn and_a_half(c: &[char], at: usize) -> Option<usize> {
+/// `value` ending at `at`, with a half more if ` and a half` follows.
+fn and_a_half(c: &[char], value: Ratio, at: usize) -> (Ratio, usize) {
     let mut end = at;
     for want in ["and", "a", "half"] {
         let (w, e) = word(c, skip_spaces(c, end));
         if w != want {
-            return None;
+            return (value, at);
         }
         end = e;
     }
-    Some(end)
-}
-
-fn add_half((n, d): Ratio) -> Ratio {
-    (2 * n + d, 2 * d)
+    let (n, d) = value;
+    ((2 * n + d, 2 * d), end)
 }
 
 /// A number as `(numerator, denominator)`.
@@ -143,48 +140,48 @@ fn seconds((n, d): Ratio, unit: u64) -> u32 {
 /// A quantity and an optional ` and a half`: `2`, `1/2`, `two and a half`.
 fn quantity(c: &[char], at: usize) -> Option<(Ratio, usize)> {
     let (value, end) = base_quantity(c, at)?;
-    Some(and_a_half(c, end).map_or((value, end), |e| (add_half(value), e)))
+    Some(and_a_half(c, value, end))
 }
 
 fn base_quantity(c: &[char], at: usize) -> Option<(Ratio, usize)> {
-    if c.get(at)?.is_ascii_digit() {
+    let ch = *c.get(at)?;
+    if ch.is_ascii_digit() {
         return digits(c, at);
     }
-    if let Some(vulgar) = c.get(at).copied().and_then(vulgar) {
-        return Some((vulgar, at + 1));
+    if let Some(value) = vulgar(ch) {
+        return Some((value, at + 1));
     }
-    let (word, end) = word(c, at);
-    match word.as_str() {
+    let (first, end) = word(c, at);
+    match first.as_str() {
         // A bare "of an hour" has no quantity.
         "a" | "an" if of_before(c, at) => None,
         "a" | "an" => Some(((1, 1), end)),
         "half" => {
             // "half an hour", "half a minute"
-            let (next, e) = self::word(c, skip_spaces(c, end));
-            Some((
-                (1, 2),
-                if matches!(next.as_str(), "a" | "an") {
-                    e
-                } else {
-                    end
-                },
-            ))
+            let (next, e) = word(c, skip_spaces(c, end));
+            let end = if matches!(next.as_str(), "a" | "an") {
+                e
+            } else {
+                end
+            };
+            Some(((1, 2), end))
         }
-        _ => number_words(c, &word, end),
+        _ => number_words(c, &first, end),
     }
 }
 
 /// `five`, `twenty-five`, `forty five`; a number word beside another that does not join it is no number.
-fn number_words(c: &[char], first: &str, end: usize) -> Option<(Ratio, usize)> {
+fn number_words(c: &[char], first: &str, mut end: usize) -> Option<(Ratio, usize)> {
     let mut value = number_word(first)?;
-    let mut end = end;
-    let next = word(c, skip_spaces(c, hyphen(c, end)));
-    if value % 10 == 0 && value >= 20 && matches!(number_word(&next.0), Some(1..=9)) {
-        value += number_word(&next.0)?;
-        end = next.1;
+    let next_word = |end| word(c, skip_spaces(c, hyphen(c, end)));
+    let (next, e) = next_word(end);
+    if value >= 20
+        && let Some(ones @ 1..=9) = number_word(&next)
+    {
+        value += ones;
+        end = e;
     }
-    let after = word(c, skip_spaces(c, hyphen(c, end)));
-    if number_word(&after.0).is_some() {
+    if number_word(&next_word(end).0).is_some() {
         return None;
     }
     Some(((value, 1), end))
@@ -269,14 +266,12 @@ fn digits(c: &[char], at: usize) -> Option<(Ratio, usize)> {
 
 /// Up to six digits (more is no time anyone means).
 fn number(c: &[char], at: usize) -> Option<(u64, usize)> {
-    let len = c[at.min(c.len())..]
-        .iter()
-        .take_while(|ch| ch.is_ascii_digit())
-        .count();
+    let rest = &c[at.min(c.len())..];
+    let len = rest.iter().take_while(|ch| ch.is_ascii_digit()).count();
     if len == 0 || len > 6 {
         return None;
     }
-    let text: String = c[at..at + len].iter().collect();
+    let text: String = rest[..len].iter().collect();
     Some((text.parse().ok()?, at + len))
 }
 
@@ -294,19 +289,18 @@ fn vulgar(ch: char) -> Option<Ratio> {
 /// The unit after a quantity, with a space or a hyphen between (`10 minutes`, `10-minute`):
 /// `(seconds in it, rank from the largest, end)`.
 fn unit(c: &[char], at: usize) -> Option<(u64, usize, usize)> {
-    let joined = at < c.len() && c[at].is_alphabetic() && !c[at].is_whitespace();
+    let joined = c.get(at).is_some_and(|ch| ch.is_alphabetic());
     let start = if c.get(at) == Some(&'-') {
         at + 1
     } else {
         skip_spaces(c, at)
     };
     let (word, end) = word(c, start);
-    let spaced = start > at;
     Some(match word.as_str() {
         "hour" | "hours" | "hr" | "hrs" => (3600, 0, end),
-        "h" if joined && !spaced => (3600, 0, end),
+        "h" if joined => (3600, 0, end),
         "minute" | "minutes" | "min" | "mins" => (60, 1, end),
-        "m" if joined && !spaced => (60, 1, end),
+        "m" if joined => (60, 1, end),
         "second" | "seconds" | "sec" | "secs" => (1, 2, end),
         _ => return None,
     })
@@ -314,14 +308,9 @@ fn unit(c: &[char], at: usize) -> Option<(u64, usize, usize)> {
 
 /// The letters from `at`, and where they end.
 fn word(c: &[char], at: usize) -> (String, usize) {
-    let len = c[at.min(c.len())..]
-        .iter()
-        .take_while(|ch| ch.is_alphabetic())
-        .count();
-    (
-        c[at.min(c.len())..at.min(c.len()) + len].iter().collect(),
-        at + len,
-    )
+    let rest = &c[at.min(c.len())..];
+    let len = rest.iter().take_while(|ch| ch.is_alphabetic()).count();
+    (rest[..len].iter().collect(), at + len)
 }
 
 fn skip_spaces(c: &[char], mut at: usize) -> usize {

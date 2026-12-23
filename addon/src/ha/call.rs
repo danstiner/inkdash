@@ -62,7 +62,7 @@ impl Client {
     ) -> Result<Option<String>, CallError> {
         let extra = json!({ "domain": domain });
         let entries = self.request("config_entries/get", extra, within).await?;
-        loaded_entry(&entries).map_err(|()| CallError::Odd)
+        loaded_entry(&entries)
     }
 
     /// Sends a command of this `kind` with `extra` as its other fields, and returns its
@@ -98,14 +98,11 @@ impl Client {
 
 /// The `entry_id` of the first entry in the list that is loaded: an entry that failed to set
 /// up, or was disabled, has none to use. `Err` when the list is not one.
-fn loaded_entry(entries: &Value) -> Result<Option<String>, ()> {
-    let entries = entries.as_array().ok_or(())?;
-    let loaded = entries.iter().find(|e| e["state"] == "loaded");
-    match loaded {
-        None => Ok(None),
-        Some(entry) => entry["entry_id"]
-            .as_str()
-            .map(|id| Some(id.into()))
-            .ok_or(()),
-    }
+fn loaded_entry(entries: &Value) -> Result<Option<String>, CallError> {
+    let entries = entries.as_array().ok_or(CallError::Odd)?;
+    let Some(entry) = entries.iter().find(|e| e["state"] == "loaded") else {
+        return Ok(None);
+    };
+    let id = entry["entry_id"].as_str().ok_or(CallError::Odd)?;
+    Ok(Some(id.into()))
 }
