@@ -28,8 +28,7 @@ export component App inherits Window {
     // The Body Secondary style's width of `body-secondary-probe-text`, for `App::body_secondary_width`.
     in property <string> body-secondary-probe-text;
     out property <length> body-secondary-text-width: probes.body-secondary-width;
-    // The recipe page's measures of `lines-probe-text`: its wrapped height in each column's style,
-    // and its width as a chip's text; `App::quantity_lines` and the like read them.
+    // The recipe page's measures of `lines-probe-text`, for `App::quantity_lines` and the like.
     in property <string> lines-probe-text;
     in property <length> heading-probe-width;
     out property <length> quantity-probe-height: probes.quantity-height;

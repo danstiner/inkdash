@@ -194,7 +194,6 @@ fn the_oldest_unsent_tap_goes_out_first_even_from_a_reused_slot() {
 #[test]
 fn a_wall_clock_step_changes_nothing() {
     // The waits take only steady instants: no wall time enters, so a step has nothing to move.
-    // A tap at one instant ends by a later steady instant alone.
     let mut a = Actions::new(0);
     a.tap(pause(1), None, at(0)).unwrap();
     assert_eq!(a.tick(at(0)), None);
@@ -206,6 +205,11 @@ fn a_wall_clock_step_changes_nothing() {
 fn one_target_has_one_pending_action_until_it_ends() {
     let id = RecipeId([3; 16]);
     let other = RecipeId([4; 16]);
+    let chip = Action::StartTimer {
+        key: 5,
+        step: 0,
+        seconds: 60,
+    };
     let pairs = [
         (pause(1), Action::Resume { id: 1 }),
         (Action::Dismiss { id: 1 }, pause(1)),
@@ -218,18 +222,7 @@ fn one_target_has_one_pending_action_until_it_ends() {
             Action::Cookbook { held: Some(1) },
         ),
         (Action::Photo { id, rev: 1 }, Action::Photo { id, rev: 2 }),
-        (
-            Action::StartTimer {
-                key: 5,
-                step: 0,
-                seconds: 60,
-            },
-            Action::StartTimer {
-                key: 5,
-                step: 0,
-                seconds: 60,
-            },
-        ),
+        (chip, chip),
     ];
     for (first, second) in pairs {
         let mut a = Actions::new(0);
@@ -276,10 +269,9 @@ fn a_wait(action: &Action) -> Duration {
 #[test]
 fn the_cap_refuses_a_ninth_loudly_and_a_freed_place_is_reused() {
     let mut a = Actions::new(0);
-    let mut seqs = Vec::new();
-    for id in 0..PENDING_MAX as u16 {
-        seqs.push(a.tap(pause(id), None, at(0)).unwrap());
-    }
+    let seqs: Vec<u16> = (0..PENDING_MAX as u16)
+        .map(|id| a.tap(pause(id), None, at(0)).unwrap())
+        .collect();
     assert_eq!(a.tap(pause(99), None, at(0)), Err(Refused::Full));
     assert!(!a.is_pending(&pause(99)));
     for _ in 0..PENDING_MAX {
