@@ -1,5 +1,4 @@
-//! The empty-battery screen: a still screen that replaces the view that was showing, from when
-//! the battery is low and unplugged until it is not (`battery::low`).
+//! The empty-battery screen, shown while `battery::low` is true.
 
 use std::time::Instant;
 
@@ -17,7 +16,6 @@ pub struct Hold {
     shown: Option<Shown>,
 }
 
-/// What the screen holds while it shows.
 #[derive(Debug)]
 struct Shown {
     /// The view it replaced, which comes back when it is left.
@@ -58,15 +56,8 @@ impl Hold {
         self.shown.as_ref()?.since.as_deref()
     }
 
-    /// Takes a look: `low` is whether the screen is to show (`battery::low`), `view` the one
-    /// on the app now, `seen` what the device has seen, and `at` the monotonic time of the look.
-    ///
-    /// It does not enter while `seen.updating`: an update runs to its end. The first look after
-    /// the update ends enters.
-    ///
-    /// Entering writes the time of the look. While the screen shows, nothing changes it but its
-    /// time: that is written once, at the first look that has a clock and a state, as of the
-    /// entry. Leaving gives back the view that was replaced.
+    /// Does not enter while `seen.updating`: an update runs to its end. The since time is the
+    /// entry's, even if the clock or zone arrives later, and is fixed once written.
     pub fn look(
         &mut self,
         low: bool,
@@ -111,7 +102,6 @@ impl Hold {
 }
 
 impl Shown {
-    /// Writes `since` if it can be and is not yet, and says whether it did.
     fn write_since(&mut self, seen: &Seen, pack: Option<Strings<'_>>) -> bool {
         if self.since.is_some() {
             return false;

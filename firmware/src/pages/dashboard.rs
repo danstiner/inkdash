@@ -118,11 +118,6 @@ impl Live {
     /// at the top, and the cycle draws from that reading: the link thread may set the clock at
     /// any time. The time changes something only when it reaches `due`, or when the clock is set
     /// far back from the last look.
-    ///
-    /// The empty-battery screen comes first. Entering it draws the whole screen once, and
-    /// leaving draws the whole dashboard once from what has been posted since. While it shows
-    /// the only draw is its time, if the zone was not known at the entry; a post is kept and
-    /// nothing else is drawn.
     pub fn poll(&mut self, runner: &mut Runner<ui::App, Device>, io: &Io) {
         let now = clock::now();
         let posted = io.take_update(&mut self.spare);

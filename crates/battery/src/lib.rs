@@ -196,10 +196,8 @@ pub const LOW_AT_PERCENT: u8 = 5;
 /// a cell that rises as it rests with the screen up, from flipping the screen.
 pub const LOW_UNTIL_PERCENT: u8 = 20;
 
-/// Whether the battery is low, which is when the empty-battery screen shows, given whether it
-/// `was` low and the latest `reading`. It is never shown while plugged in, whatever the percent. Unplugged, it is entered at
-/// `LOW_AT_PERCENT` or less and left at `LOW_UNTIL_PERCENT`. An unknown percent leaves it as it
-/// was, and an unreadable charger never enters it, as it cannot say the device is unplugged.
+/// Whether the battery is low, which is when the empty-battery screen shows. An unreadable
+/// charger never enters: it cannot say the device is unplugged.
 pub fn low(was: bool, reading: &Battery) -> bool {
     if reading.plugged_in() {
         return false;
@@ -745,7 +743,6 @@ mod tests {
         assert_eq!(HYSTERESIS_PERCENT, 3);
     }
 
-    /// `low` for a reading of `percent` and `charger`.
     fn low_at(was: bool, percent: Option<u8>, charger: Option<Charger>) -> bool {
         low(was, &reading(percent, charger))
     }

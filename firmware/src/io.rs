@@ -44,8 +44,7 @@ struct Shared {
     /// What the battery mark shows of the latest reading (`Mark::pack`). The I/O thread wakes the
     /// UI loop only when this changes, not at each reading.
     mark: AtomicU8,
-    /// Whether the battery is low (`battery::low`), so that the empty-battery screen shows. The
-    /// I/O thread wakes the UI loop when this changes.
+    /// Whether the battery is low (`battery::low`), so the empty-battery screen shows.
     low_battery: AtomicBool,
     asked: AtomicBool,
     /// Wakes the thread when the UI asks, so it sleeps until the touch interrupt (when there is
@@ -360,10 +359,9 @@ impl Worker {
         }
     }
 
-    /// Hands the UI the mark of `reading` and whether the battery is low, and wakes its loop
-    /// only when either changed: the segments or the bolt, or the empty screen, not each reading
-    /// of the percent. `marks` is what the mark rules keep between readings: the level held
-    /// through charging, apart from the mark shown.
+    /// Hands the UI the mark of `reading` and whether the battery is low, waking the loop only
+    /// when either changed, not at each reading. `marks` is what the mark rules keep between
+    /// readings: the level held through charging, apart from the mark shown.
     fn show_battery(&self, marks: &mut MarkState, reading: &Battery) {
         let packed = Mark::pack(marks.next(reading));
         let marked = self.shared.mark.swap(packed, Ordering::AcqRel) != packed;
