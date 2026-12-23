@@ -6,6 +6,7 @@ pub mod actions;
 pub mod app;
 pub mod calendar;
 pub mod devicelog;
+pub mod durations;
 pub mod ha;
 pub mod home;
 pub mod locale;
