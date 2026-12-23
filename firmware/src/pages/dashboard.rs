@@ -120,9 +120,6 @@ impl Live {
     /// at the top, and the cycle draws from that reading: the link thread may set the clock at
     /// any time. The time changes something only when it reaches `due`, or when the clock is set
     /// far back from the last look.
-    ///
-    /// If the controller does not come back after the empty-battery screen, the redraw stays
-    /// pending and is tried again as the controller's power-up backoff allows.
     pub fn poll(&mut self, runner: &mut Runner<ui::App, Device>, io: &Io) {
         let now = clock::now();
         let posted = io.take_update(&mut self.spare);
@@ -164,13 +161,11 @@ impl Live {
                 runner.change(|app| battery_empty::show_since(app, since));
                 return;
             }
-            Turn::Leave { back, down } => {
+            Turn::Leave { back } => {
                 log::info!("battery empty: screen off");
-                if down {
-                    sleep::leave(runner);
-                }
-                Some((back, down))
+                Some(back)
             }
+            Turn::Restart => sleep::leave(),
             Turn::Same if self.hold.showing() => {
                 // Once the screen is on the panel the radio and the controller go off. A pending
                 // app keeps them until the add-on has confirmed it: with no contact it would be
@@ -183,10 +178,6 @@ impl Live {
             }
             Turn::Same => None,
         };
-        // A redraw after leaving that failed is tried again once the controller can be.
-        if restoring.is_none() && self.hold.restoring() && runner.controller().retry_power_up() {
-            restore(&mut self.hold, runner);
-        }
         let marked =
             offline != self.offline || updating != self.updating || battery != self.battery;
         let timed = self.stated
@@ -254,20 +245,14 @@ impl Live {
         device.refresh_temperature();
         let (widest, shown, calendars) = (&mut self.widest, &mut self.weather, &mut self.calendars);
         let t = Instant::now();
-        let mut draw = |app: &ui::App| {
-            if let Some((back, _)) = restoring {
+        let draw = |app: &ui::App| {
+            if let Some(back) = restoring {
                 app.set_view(back);
             }
             dashboard::show(app, &seen, widest, shown, calendars);
         };
         match restoring {
-            // The controller has lost its memory: the app is set and the whole screen is sent
-            // as after a failed step.
-            Some((_, true)) => {
-                draw(runner.next());
-                restore(&mut self.hold, runner);
-            }
-            Some((_, false)) => runner.redraw(draw),
+            Some(_) => runner.redraw(draw),
             None => runner.change(draw),
         }
         let ms = t.elapsed().as_millis();
@@ -313,9 +298,6 @@ impl Live {
         if self.hold.showing() {
             return IDLE;
         }
-        if self.hold.restoring() {
-            return RESTORE_LOOK;
-        }
         match (self.due, clock::now()) {
             (Some(due), Some(now)) => dashboard::wait_until(due, now).min(IDLE),
             _ => IDLE,
@@ -323,22 +305,8 @@ impl Live {
     }
 }
 
-/// Sends the whole screen as it is on the app, after the controller came back. Until it has
-/// gone out the redraw stays pending (`Hold::restoring`) and `Live::wait` has the loop try again.
-fn restore(hold: &mut Hold, runner: &mut Runner<ui::App, Device>) {
-    log::info!("battery empty: redraw");
-    match runner.refresh() {
-        Ok(()) => hold.restored(),
-        Err(e) => log::error!("battery empty: redraw: {e:?}"),
-    }
-}
-
 /// How often the loop looks for the empty-battery screen's refresh to have finished.
 const SETTLE_LOOK: Duration = Duration::from_millis(100);
-
-/// How often the loop looks for the controller to be back, while the redraw after the empty
-/// screen has not gone out: a failed power-up waits up to a minute to be tried again.
-const RESTORE_LOOK: Duration = Duration::from_secs(1);
 
 /// A wait that ends only with a wake. An hour, for `pthread_cond_timedwait` counts the wait
 /// in milliseconds of a 32-bit `long` (24 days at most) and a larger one wraps and returns at once.

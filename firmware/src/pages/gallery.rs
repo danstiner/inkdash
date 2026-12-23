@@ -3,10 +3,10 @@
 //!
 //! The power-demo page shows the empty-battery screen and then does what the product does with
 //! it, to be watched in the log: once its refresh is done the radio and the panel controller go
-//! off, `DEMO_ASLEEP` later they come back, and the dashboard's sample is drawn whole. Each step
-//! is logged at info as `battery empty: <step>`. It runs each time the page is turned to.
+//! off, and `DEMO_ASLEEP` later the device restarts. Each step is logged at info as
+//! `battery empty: <step>`. It runs each time the page is turned to.
 //!
-//! The `power-demo` feature runs it once by itself after boot, with no touch (`Live::script`).
+//! The `power-demo` feature runs it by itself after a cold boot, with no touch (`Live::script`).
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
@@ -21,7 +21,7 @@ use crate::sleep;
 /// How long the demo keeps the controller and the radio off.
 const DEMO_ASLEEP: Duration = Duration::from_secs(20);
 
-/// How long the dashboard shows before the scripted demo's empty screen, and after.
+/// How long the dashboard shows before the scripted demo's empty screen.
 #[cfg(feature = "power-demo")]
 const DEMO_DASHBOARD: Duration = Duration::from_secs(5);
 
@@ -118,7 +118,7 @@ pub fn turned(page: Page) {
     if page == Page::PowerDemo {
         log::info!(
             "power-demo: the empty-battery screen, then the radio and the controller off for \
-             {} s, then the sample dashboard",
+             {} s, then a restart",
             DEMO_ASLEEP.as_secs()
         );
         DEMO_ARMED.store(true, Ordering::Release);
@@ -175,10 +175,7 @@ enum Script {
     Boot,
     /// The dashboard is showing since then.
     Dashboard(Instant),
-    /// The empty screen and its low-power state are running.
-    Empty,
-    /// The dashboard is back since then.
-    Back(Instant),
+    /// The demo has begun, or the boot was the demo's own restart.
     Done,
 }
 
@@ -193,10 +190,19 @@ enum Demo {
 
 impl Live {
     pub fn new(_: &mut Runner<ui::App, Device>) -> Live {
+        // The demo ends in a restart, which must not run it again.
+        #[cfg(feature = "power-demo")]
+        let script = match crate::rtc::reset() {
+            link::guard::Reset::Cold => Script::Boot,
+            link::guard::Reset::Warm => {
+                log::info!("power demo: done");
+                Script::Done
+            }
+        };
         Live {
             demo: Demo::Off,
             #[cfg(feature = "power-demo")]
-            script: Script::Boot,
+            script,
         }
     }
 
@@ -212,21 +218,13 @@ impl Live {
                 sleep::enter(runner);
                 self.demo = Demo::Asleep(Instant::now());
             }
-            Demo::Asleep(since) if since.elapsed() >= DEMO_ASLEEP => {
-                sleep::leave(runner);
-                log::info!("battery empty: redraw");
-                ui::gallery::show(runner.next(), ui::View::Dashboard);
-                if let Err(e) = runner.refresh() {
-                    log::error!("battery empty: redraw: {e:?}");
-                }
-                self.demo = Demo::Off;
-            }
+            Demo::Asleep(since) if since.elapsed() >= DEMO_ASLEEP => sleep::leave(),
             _ => {}
         }
     }
 
-    /// Runs the scripted demo: the dashboard, the empty screen through the product's steps, the
-    /// dashboard again, then `power demo: done`.
+    /// Runs the scripted demo: the dashboard, then the empty screen through the product's steps.
+    /// The boot after its restart logs `power demo: done`.
     #[cfg(feature = "power-demo")]
     fn script(&mut self, runner: &mut Runner<ui::App, Device>) {
         match self.script {
@@ -239,13 +237,6 @@ impl Live {
                 log::info!("power demo: empty screen");
                 runner.redraw(|app| ui::gallery::show(app, ui::View::BatteryEmpty));
                 self.demo = Demo::Drawing;
-                self.script = Script::Empty;
-            }
-            Script::Empty if matches!(self.demo, Demo::Off) => {
-                self.script = Script::Back(Instant::now());
-            }
-            Script::Back(since) if runner.settled() && since.elapsed() >= DEMO_DASHBOARD => {
-                log::info!("power demo: done");
                 self.script = Script::Done;
             }
             _ => {}
@@ -254,7 +245,7 @@ impl Live {
 
     /// Whether a page turn may be drawn. One during the demo is ignored: while the screen is
     /// drawn the demo would sleep on another page, and after it the page would be drawn to an
-    /// unpowered chip.
+    /// unpowered controller.
     pub fn draws(&self) -> bool {
         matches!(self.demo, Demo::Off)
     }

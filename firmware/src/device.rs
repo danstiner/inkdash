@@ -147,20 +147,6 @@ impl<'a> Device<'a> {
         Ok(t.elapsed())
     }
 
-    /// After a failed power-up, tries again once the backoff has passed. Says whether the
-    /// controller is up and initialised now, which is false while it waits to try again.
-    pub fn retry_power_up(&mut self) -> bool {
-        if let Supply::Failed(retry) = self.supply
-            && retry.ready(Instant::now())
-        {
-            match self.power_up() {
-                Ok(took) => log::info!("controller powered up again, {} ms", took.as_millis()),
-                Err(e) => log::error!("controller power-up failed: {e:?}"),
-            }
-        }
-        matches!(self.supply, Supply::Up)
-    }
-
     fn try_power_up(&mut self) -> anyhow::Result<()> {
         // Parked before the rails are cut, so a retry never cycles them with a pin feeding the
         // controller (see `park`); the pull-up comes back only once they are on.

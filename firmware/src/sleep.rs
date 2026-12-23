@@ -1,6 +1,9 @@
 //! The empty-battery screen's low-power state: once the screen is on the panel, the radio and the
 //! panel controller are off, and only the I/O thread's charger check runs. The e-paper keeps its
 //! image without power. Each step is logged at info.
+//!
+//! It is left by a restart, not by powering the controller up in place: the boot already brings
+//! up the rails, touch and Wi-Fi and draws the whole screen, and leaving is rare.
 
 use std::time::{Duration, Instant};
 
@@ -12,8 +15,7 @@ use crate::net;
 /// How long to wait for the Wi-Fi thread to leave the network and stop the radio.
 const RADIO_OFF_WITHIN: Duration = Duration::from_secs(5);
 
-/// Goes to the low-power state: the radio off, then the controller, the reverse of the order
-/// they come back in. Call it once the screen's whole-screen refresh has finished on the panel
+/// Goes to the low-power state: the radio off, then the controller. Call it once the screen's whole-screen refresh has finished on the panel
 /// (`Runner::settled`). A step that fails is logged and the next still runs, as the battery is
 /// empty and the screen is already up.
 pub fn enter(runner: &mut Runner<ui::App, Device>) {
@@ -25,18 +27,10 @@ pub fn enter(runner: &mut Runner<ui::App, Device>) {
     }
 }
 
-/// Comes back from the low-power state as far as the draw: the controller is powered and
-/// initialised, then the radio is asked to start, which the link follows. The caller draws the
-/// view that was showing next.
-pub fn leave(runner: &mut Runner<ui::App, Device>) {
-    // The latest temperature goes to the controller as it starts.
-    runner.controller().refresh_temperature();
-    match runner.controller().power_up() {
-        Ok(took) => log::info!("battery empty: controller on, {} ms", took.as_millis()),
-        Err(e) => log::error!("battery empty: controller on: {e:?}"),
-    }
-    log::info!("battery empty: wifi up");
-    net::want_radio(true);
+/// Leaves the low-power state: restarts the device.
+pub fn leave() -> ! {
+    log::info!("battery empty: restarting");
+    net::restart()
 }
 
 /// Asks the radio to stop and waits, a few seconds at most, until it has. A join under way
