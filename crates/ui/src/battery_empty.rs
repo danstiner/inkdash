@@ -47,45 +47,9 @@ pub enum Turn {
     /// The time the battery ran out, now known: `show_since` with `Hold::since`.
     Since,
     /// The whole screen, now showing the view that the screen replaced. `down` is whether the
-    /// controller and the radio were off, so that they are to come on first (`LEAVE`).
+    /// controller and the radio were off, so that they are to come on first.
     Leave { back: View, down: bool },
 }
-
-/// One step of going to and from the low-power state of the screen, which the firmware does and
-/// logs by its name.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Step {
-    /// The whole-screen refresh has finished on the panel: the image stays without power.
-    RefreshDone,
-    WifiOff,
-    ControllerOff,
-    ControllerOn,
-    WifiUp,
-    /// The whole-screen refresh to the view that was showing.
-    Redraw,
-}
-
-impl Step {
-    /// What the log says of the step.
-    pub fn name(self) -> &'static str {
-        match self {
-            Step::RefreshDone => "refresh done",
-            Step::WifiOff => "wifi off",
-            Step::ControllerOff => "controller off",
-            Step::ControllerOn => "controller on",
-            Step::WifiUp => "wifi up",
-            Step::Redraw => "redraw",
-        }
-    }
-}
-
-/// The steps once the screen is up and its refresh is done: the radio goes first, then the
-/// controller, the reverse of the order they come back in.
-pub const ENTER: [Step; 3] = [Step::RefreshDone, Step::WifiOff, Step::ControllerOff];
-
-/// The steps that bring the controller and the radio back, then draw the view that was showing.
-/// The controller is up and initialised before the radio starts, and the redraw is last.
-pub const LEAVE: [Step; 3] = [Step::ControllerOn, Step::WifiUp, Step::Redraw];
 
 impl Hold {
     pub fn new() -> Hold {
@@ -113,8 +77,7 @@ impl Hold {
     }
 
     /// Tells the hold whether the panel has finished what it was sent. Says true once, when the
-    /// screen shows and that has finished: the controller and the radio are now to go off
-    /// (`ENTER`).
+    /// screen shows and that has finished: the controller and the radio are now to go off.
     pub fn settled(&mut self, finished: bool) -> bool {
         match &mut self.shown {
             Some(shown) if finished && !shown.down => {
@@ -547,15 +510,5 @@ mod tests {
             Turn::Same
         );
         assert_eq!(hold.since(), None);
-    }
-
-    #[test]
-    fn the_steps_run_in_the_order_the_board_powers_up_in_reverse() {
-        let names = |steps: &[Step]| steps.iter().map(|s| s.name()).collect::<Vec<_>>();
-        assert_eq!(
-            names(&ENTER),
-            ["refresh done", "wifi off", "controller off"]
-        );
-        assert_eq!(names(&LEAVE), ["controller on", "wifi up", "redraw"]);
     }
 }

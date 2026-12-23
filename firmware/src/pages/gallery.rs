@@ -214,7 +214,7 @@ impl Live {
             }
             Demo::Asleep(since) if since.elapsed() >= DEMO_ASLEEP => {
                 sleep::leave(runner);
-                log::info!("battery empty: {}", ui::battery_empty::Step::Redraw.name());
+                log::info!("battery empty: redraw");
                 ui::gallery::show(runner.next(), ui::View::Dashboard);
                 if let Err(e) = runner.refresh() {
                     log::error!("battery empty: redraw: {e:?}");
@@ -252,10 +252,11 @@ impl Live {
         }
     }
 
-    /// Whether the controller can be drawn to. A page turn while the demo has the controller
-    /// off is ignored: the page would be drawn to an unpowered chip.
+    /// Whether a page turn may be drawn. One during the demo is ignored: while the screen is
+    /// drawn the demo would sleep on another page, and after it the page would be drawn to an
+    /// unpowered chip.
     pub fn draws(&self) -> bool {
-        !matches!(self.demo, Demo::Asleep(_))
+        matches!(self.demo, Demo::Off)
     }
 
     /// How long the loop may wait with nothing to do.

@@ -13,7 +13,7 @@ use std::time::{Duration, Instant};
 
 use protocol::{Date, UtcMillis, UtcSeconds};
 use render::{Cleanup, Event, Runner};
-use ui::battery_empty::{self, Hold, Step, Turn};
+use ui::battery_empty::{self, Hold, Turn};
 use ui::calendar_widget::Shown as Calendars;
 use ui::clock::Widest;
 use ui::dashboard::{self, ClockText, Seen};
@@ -322,7 +322,7 @@ impl Live {
 /// Sends the whole screen as it is on the app, after the controller came back. Until it has
 /// gone out the redraw stays pending (`Hold::restoring`) and `Live::wait` has the loop try again.
 fn restore(hold: &mut Hold, runner: &mut Runner<ui::App, Device>) {
-    log::info!("battery empty: {}", Step::Redraw.name());
+    log::info!("battery empty: redraw");
     match runner.refresh() {
         Ok(()) => hold.restored(),
         Err(e) => log::error!("battery empty: redraw: {e:?}"),
