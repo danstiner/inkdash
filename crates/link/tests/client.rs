@@ -1150,7 +1150,6 @@ fn an_act_waits_in_the_outbox_across_a_dropped_connection_and_goes_once() {
     drop(ws);
     first.join().unwrap();
     outbox.put(act(1), Instant::now() + LONG).unwrap();
-    // The next connection writes it, once.
     let second = acting(port, outbox.clone(), 0, Rig::default());
     let (mut ws, _) = accept(&listener);
     assert!(is_act(next(&mut ws, LONG), 1));

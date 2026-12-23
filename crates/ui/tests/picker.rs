@@ -302,7 +302,6 @@ fn a_category_lists_its_recipes_alone_with_its_name_for_a_title_and_no_more_row(
     assert!(v.browse.is_none() && v.plan.is_none());
     assert_eq!(v.top, ROOM.top);
     assert_eq!(texts(&v), ["Recipe 001", "Recipe 004", "Recipe 007"]);
-    // The category's bit is shared by recipes 0, 5: the first category's list.
     let v = look(&book, noon(0), Scope::Category(0), 0);
     assert_eq!(
         texts(&v),
@@ -420,13 +419,7 @@ fn it_wakes_only_for_a_midnight_that_changes_the_page_or_brings_a_dated_ahead_co
         (0, 0, -1, Some(0)),
     ];
     for (today, tomorrow, now, wake) in table {
-        let mut parts = Parts::new(1, 0);
-        if today > 0 {
-            parts = parts.plan(0, today, 0);
-        }
-        if tomorrow > 0 {
-            parts = parts.plan(1, tomorrow, 0);
-        }
+        let parts = Parts::new(1, 0).plan(0, today, 0).plan(1, tomorrow, 0);
         let book = parts.book(false, 0, 0);
         assert_eq!(
             changes_at(Some(&book), &UTC, noon(now)),

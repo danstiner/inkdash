@@ -2,13 +2,12 @@
 //! drawing.
 //!
 //! The countdown is whole minutes, rounded up: "12 min" up to 90 minutes, "1 hr 31 min" above,
-//! and hours alone from 10 hours. A running timer whose end is not after `now` is finished.
+//! and hours alone from 10 hours.
 
 use std::fmt;
 
 use localepack::Strings;
-use protocol::TIMER_WIRE_MAX_S;
-use protocol::{Kitchen, TIMERS_MAX, Timer, TimerState, UtcSeconds};
+use protocol::{Kitchen, TIMER_WIRE_MAX_S, TIMERS_MAX, Timer, TimerState, UtcSeconds};
 
 use crate::strings::{ENGLISH, Key, NAMES, text};
 
@@ -297,7 +296,7 @@ mod tests {
             (90 * 60 + 1, 1),
             (90 * 60, 60),
             (600 * 60, 60),
-            (600 * 60 + 1, 600 * 60 + 1 - 600 * 60),
+            (600 * 60 + 1, 1),
             (599 * 60 + 1, 1),
         ] {
             let timers = [running(1, 0, left_s)];
@@ -370,13 +369,7 @@ mod tests {
 
     #[test]
     fn a_time_left_past_a_day_but_within_the_wires_slack_still_shows_in_hours() {
-        let timers = [running(1, 0, 25 * 3600)];
-        let k = kitchen(&timers);
-        let places = view(Some(&k), NOW, None);
-        assert_eq!(
-            places[0].as_ref().map(|p| p.left.to_string()).as_deref(),
-            Some("25 hr")
-        );
+        assert_eq!(left(running(1, 0, 25 * 3600), NOW), "25 hr");
     }
 
     #[test]
