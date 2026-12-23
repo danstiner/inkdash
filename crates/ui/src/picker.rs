@@ -70,8 +70,7 @@ pub fn view<'a>(
         return None;
     }
     let counts = Counts::of(&book);
-    let has_categories = !book.categories.is_empty();
-    let browsing_categories = scope == Scope::Home && has_categories;
+    let browsing_categories = scope == Scope::Home && !book.categories.is_empty();
     let plan = (scope == Scope::Home)
         .then(|| plan(&book, zone, now, pack))
         .flatten();
@@ -186,23 +185,34 @@ impl<'a> View<'a> {
         let book = self.book;
         let scope = self.scope;
         let categories = scope == Scope::Home && !book.categories.is_empty();
-        let more_categories = book.more_categories;
-        let more_recipes = book.more;
+        let more = |count: u16| {
+            Row::More(More {
+                pattern: self.more,
+                count: usize::from(count),
+            })
+        };
         let named = book
             .categories
             .iter()
             .enumerate()
             .filter(move |_| categories)
-            .map(|(i, c)| Item::Category(i, c.0));
-        let left_out = (categories && more_categories > 0).then_some(Item::More(more_categories));
-        let all = categories.then_some(Item::All);
+            .map(move |(index, c)| Row::Category {
+                index,
+                name: c.0,
+                count: self.counts.of[index],
+            });
+        let left_out = (categories && book.more_categories > 0).then(|| more(book.more_categories));
+        let all = categories.then_some(Row::All {
+            label: self.all,
+            count: self.counts.all,
+        });
         let recipes = book
             .recipes
             .iter()
             .filter(move |e| !categories && holds(scope, e))
-            .map(Item::Recipe);
-        let rest = (!categories && !matches!(scope, Scope::Category(_)) && more_recipes > 0)
-            .then_some(Item::More(more_recipes));
+            .map(Row::Recipe);
+        let rest = (!categories && !matches!(scope, Scope::Category(_)) && book.more > 0)
+            .then(|| more(book.more));
         named
             .chain(left_out)
             .chain(all)
@@ -210,31 +220,7 @@ impl<'a> View<'a> {
             .chain(rest)
             .skip(self.page * self.per_page)
             .take(self.per_page)
-            .map(|item| match item {
-                Item::Category(i, name) => Row::Category {
-                    index: i,
-                    name,
-                    count: self.counts.of[i],
-                },
-                Item::All => Row::All {
-                    label: self.all,
-                    count: self.counts.all,
-                },
-                Item::Recipe(entry) => Row::Recipe(entry),
-                Item::More(count) => Row::More(More {
-                    pattern: self.more,
-                    count: usize::from(count),
-                }),
-            })
     }
-}
-
-/// What a list holds, before its text and counts.
-enum Item<'a> {
-    Category(usize, &'a str),
-    All,
-    Recipe(Entry<'a>),
-    More(u16),
 }
 
 /// One row of a list.
@@ -286,13 +272,11 @@ fn plan<'a>(
         .and_then(|i| book.planned.iter().nth(i))?;
     debug_assert!(day.meals.len() <= PLANNED_MAX);
     let mut meals = [None; PLAN_ROWS];
-    let mut listed = 0;
     for (slot, meal) in meals.iter_mut().zip(day.meals.iter()) {
         *slot = Some(meal);
-        listed += 1;
     }
-    let left = day.meals.len() - listed + usize::from(day.more);
-    if listed == 0 && left == 0 {
+    let left = day.meals.len().saturating_sub(PLAN_ROWS) + usize::from(day.more);
+    if day.meals.is_empty() && left == 0 {
         return None;
     }
     Some(Plan {
@@ -321,7 +305,7 @@ impl Counts {
         for recipe in book.recipes.iter() {
             counts.all += 1;
             for (i, n) in counts.of.iter_mut().enumerate() {
-                *n += usize::from((recipe.categories >> i) & 1 == 1);
+                *n += usize::from(holds(Scope::Category(i), &recipe));
             }
         }
         counts
