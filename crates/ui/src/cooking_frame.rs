@@ -90,8 +90,7 @@ impl Frame {
         self.failure.map_or("", |f| text(pack, f.key()))
     }
 
-    /// Gives the failure's words and whether the Cook button waits to the app; Slint redraws
-    /// only what differs.
+    /// Gives the failure's words and whether the Cook button waits to the app.
     pub fn apply(&self, app: &App, pack: Option<localepack::Strings<'_>>, waiting: bool) {
         let cooking = app.global::<Cooking>();
         let words = self.words(pack);

@@ -44,11 +44,10 @@ fn book(
     recipes: usize,
     partial: bool,
 ) -> Cookbook<'static> {
-    let names: &'static [String] = Box::leak(
+    let names = leak(
         (0..recipes.max(meals))
             .map(|i| format!("Recipe {i:02}"))
-            .collect::<Vec<_>>()
-            .into_boxed_slice(),
+            .collect(),
     );
     let id = |i: usize| RecipeId([i as u8; 16]);
     let planned: Vec<Planned<'static>> = (0..meals)
@@ -148,17 +147,15 @@ pub fn the_controls_are_close_the_meals_the_rows_and_the_pager_and_no_tap_boxes_
     let said = look(&book, 0, Scope::Home, 0);
     let (_surface, app, _shown) = shown(&said);
     let controls = ui::controls(&app);
-    let drawn: Vec<_> = controls.iter().map(|c| c.drawn).collect();
+    let mut drawn: Vec<_> = controls.iter().map(|c| c.drawn).collect();
     let mut expected = vec![CLOSE];
     expected.extend((0..3).map(|i| row(i, 240)));
     expected.extend((0..9).map(|i| row(i, 592)));
     // Page 1 of 2: the pager's way up is not drawn and takes no press.
     expected.push(Rect::new(772, 1260, 112, 112));
-    let mut sorted = drawn.clone();
-    sorted.sort_by_key(|r| (r.y, r.x));
-    let mut want = expected.clone();
-    want.sort_by_key(|r| (r.y, r.x));
-    eq(sorted, want)?;
+    drawn.sort_by_key(|r| (r.y, r.x));
+    expected.sort_by_key(|r| (r.y, r.x));
+    eq(drawn, expected)?;
     for (i, a) in controls.iter().enumerate() {
         eq(a.tap.holds(a.drawn), true)?;
         for b in &controls[i + 1..] {
@@ -370,12 +367,9 @@ pub fn the_gallery_shows_the_picker_with_its_sample_cookbook() -> Result<(), Str
             .any(|&(n, v)| n == "picker" && v == View::Picker),
         true,
     )?;
-    let (surface, app) = {
-        let (surface, app) = render::Surface::new(render::E1003, ui::app);
-        ui::gallery::show(&app, View::Picker);
-        app.show().unwrap();
-        (surface, app)
-    };
+    let (surface, app) = render::Surface::new(render::E1003, ui::app);
+    ui::gallery::show(&app, View::Picker);
+    app.show().unwrap();
     let say = app.global::<Picker>();
     eq(
         (
