@@ -8,6 +8,7 @@
 use std::cell::{Cell, RefCell};
 use std::io;
 use std::net::ToSocketAddrs;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Sender, channel};
 use std::time::{Duration, Instant};
 
@@ -61,6 +62,30 @@ pub fn quiet_idf() {
 /// radio is off the clock is held (`ota::not_trying`), so a connect under way when it went off
 /// counts nothing.
 static RADIO: Radio = Radio::new();
+
+/// Set once the device is restarting; see [`restart`].
+static RESTARTING: AtomicBool = AtomicBool::new(false);
+
+/// Restarts the device. Every software restart goes through here (clippy holds the others to
+/// it): ESP-IDF's shutdown handlers stop Wi-Fi, and the Wi-Fi and link threads, told first,
+/// treat that as no drop, failure or retry.
+pub fn restart() -> ! {
+    RESTARTING.store(true, Ordering::SeqCst);
+    #[expect(clippy::disallowed_methods, reason = "the one place that restarts")]
+    esp_idf_svc::hal::reset::restart()
+}
+
+/// Waits for the restart to land if one has begun; otherwise returns at once. The radio is
+/// marked as not joined first, so the link waits rather than trying to connect again.
+fn wait_if_restarting() {
+    if RESTARTING.load(Ordering::SeqCst) {
+        RADIO.set_joined(false);
+        log::debug!("stopping for the restart");
+        loop {
+            std::thread::park();
+        }
+    }
+}
 
 /// Asks for the radio and the link to go off (`false`) or come back (`true`). It returns at
 /// once; the Wi-Fi thread acts as soon as it runs, or in the time a join takes.
@@ -135,9 +160,11 @@ pub fn up(
 /// Leaves the network and stops the radio.
 pub fn down(mut net: Net) {
     if let Err(e) = net.wifi.disconnect() {
+        wait_if_restarting();
         log::warn!("wifi leaving: {e}");
     }
     if let Err(e) = net.wifi.stop() {
+        wait_if_restarting();
         log::warn!("wifi stopping: {e}");
     }
     log::info!("wifi down");
@@ -180,6 +207,7 @@ impl Net {
                     return true;
                 }
                 Err(e) => {
+                    wait_if_restarting();
                     failures += 1;
                     crate::ota::attempt_failed();
                     let wait = link::backoff(failures);
@@ -351,7 +379,9 @@ fn serve(modem: Modem<'static>, wifi: &Wifi, ready: &Sender<Ready>) {
         RADIO.set_joined(true);
         // How the session ended: `None` for the radio going off, an error otherwise.
         let ended = loop {
-            match net.wait_for_drop() {
+            let dropped = net.wait_for_drop();
+            wait_if_restarting();
+            match dropped {
                 Ok(Dropped::Network) => {}
                 Ok(Dropped::Radio) => break None,
                 Err(e) => break Some(e),
@@ -383,6 +413,7 @@ fn serve(modem: Modem<'static>, wifi: &Wifi, ready: &Sender<Ready>) {
 /// Counts a start or session that failed, as a failed attempt for the out-of-reach clock, and
 /// logs it, in full the first time and then summarised.
 fn failed(failures: &mut u32, failing: &mut Streak, what: &str, e: &EspError) {
+    wait_if_restarting();
     *failures += 1;
     ota::attempt_failed();
     match failing.failed(Instant::now()) {
@@ -421,6 +452,7 @@ fn hold(settings: &Settings, handle: &Handle, updates: impl link::Updates) -> ! 
                 Ok(stream)
             }
             Err(e) => {
+                wait_if_restarting();
                 crate::ota::attempt_failed();
                 // A pinned build cannot connect at all; the link crate says so, once.
                 if e.kind() != io::ErrorKind::Unsupported {

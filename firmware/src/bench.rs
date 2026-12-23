@@ -129,7 +129,7 @@ pub fn run(board: &mut Board, io: &Io, declared: u16) -> anyhow::Result<()> {
         }
         // The next boot takes the next threshold: the run flag is set since the entry.
         esp_idf_svc::hal::delay::FreeRtos::delay_ms(200);
-        esp_idf_svc::hal::reset::restart();
+        crate::net::restart();
     }
     log::info!(
         "bench [setup]: {declared} C declared, {PURE_RUNS} runs of each pure case, {LOAD_RUNS} of each load"
