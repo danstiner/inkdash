@@ -1,10 +1,9 @@
 //! The dev build's pages: the design gallery's, then the touch-sizes page, then the power-demo
 //! page. `pages/dashboard.rs` has the same interface.
 //!
-//! The power-demo page shows the empty-battery screen and then does what the product does with
-//! it, to be watched in the log: once its refresh is done the radio and the panel controller go
-//! off, and `DEMO_ASLEEP` later the device restarts. Each step is logged at info as
-//! `battery empty: <step>`. It runs each time the page is turned to.
+//! The power-demo page runs the empty-battery screen's low-power steps: once the refresh is
+//! done the radio and the controller go off, and `DEMO_ASLEEP` later the device restarts. It
+//! runs each time the page is turned to.
 //!
 //! The `power-demo` feature runs it by itself after a cold boot, with no touch (`Live::script`).
 
@@ -168,7 +167,6 @@ pub struct Live {
     script: Script,
 }
 
-/// Where the `power-demo` build's scripted run is.
 #[cfg(feature = "power-demo")]
 enum Script {
     /// Waiting for the first screen to settle.
@@ -179,10 +177,8 @@ enum Script {
     Done,
 }
 
-/// Where the power demo is.
 enum Demo {
     Off,
-    /// The screen is being drawn.
     Drawing,
     /// The controller and the radio are off since then.
     Asleep(Instant),

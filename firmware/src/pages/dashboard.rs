@@ -167,9 +167,8 @@ impl Live {
             }
             Turn::Restart => sleep::leave(),
             Turn::Same if self.hold.showing() => {
-                // Once the screen is on the panel the radio and the controller go off. A pending
-                // app keeps them until the add-on has confirmed it: with no contact it would be
-                // rolled back after an hour, healthy or not.
+                // A pending app keeps the radio and controller on until confirmed: without
+                // contact the watcher rolls it back.
                 let confirmed = !ota::awaits_confirmation();
                 if self.hold.settled(confirmed && runner.settled()) {
                     sleep::enter(runner);

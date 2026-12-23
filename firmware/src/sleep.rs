@@ -15,9 +15,9 @@ use crate::net;
 /// How long to wait for the Wi-Fi thread to leave the network and stop the radio.
 const RADIO_OFF_WITHIN: Duration = Duration::from_secs(5);
 
-/// Goes to the low-power state: the radio off, then the controller. Call it once the screen's whole-screen refresh has finished on the panel
-/// (`Runner::settled`). A step that fails is logged and the next still runs, as the battery is
-/// empty and the screen is already up.
+/// Goes to the low-power state. Call once the refresh has finished (`Runner::settled`). A step
+/// that fails is logged and the next still runs, as the battery is empty and the screen is
+/// already up.
 pub fn enter(runner: &mut Runner<ui::App, Device>) {
     log::info!("battery empty: wifi off");
     radio_off();
@@ -27,7 +27,6 @@ pub fn enter(runner: &mut Runner<ui::App, Device>) {
     }
 }
 
-/// Leaves the low-power state: restarts the device.
 pub fn leave() -> ! {
     log::info!("battery empty: restarting");
     net::restart()
