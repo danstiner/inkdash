@@ -42,7 +42,7 @@ export component App inherits Window {
     background: white;
     default-font-family: Type.sans;
     probes := Probes { display-text: root.display-probe-text; body-text: root.body-probe-text; body-secondary-text: root.body-secondary-probe-text; lines-text: root.lines-probe-text; heading-width: root.heading-probe-width; }
-    // Both pages are kept, so that a switch builds nothing: the one not shown is off the screen,
+    // Every page is kept, so that a switch builds nothing: one not shown is off the screen,
     // where nothing of it is drawn or touched and none of its controls is listed.
     Dashboard {
         x: root.view == View.dashboard ? 0 : -Screen.width;
