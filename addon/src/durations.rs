@@ -11,7 +11,7 @@ pub const MAX_S: u32 = cooking::DURATION_MAX_S;
 
 /// The durations `text` names, in order of appearance, in seconds.
 ///
-/// - A number is a whole number, a decimal, a fraction (`1/2`, `1 1/2`, `1½`) or a word
+/// - A number is a whole number, a decimal, a fraction (`1/2`, `1 1/2`, `1-1/2`, `1½`) or a word
 ///   (`one`, `twenty-five`, `half an`, `an`, `two and a half`), then a unit: hours, minutes or
 ///   seconds, spelled out or short. `h` and `m` count only joined to their number: `5m`, not `5 m`.
 ///   `an hour and a half` and `3/4 of an hour` are read as they say.
@@ -93,32 +93,46 @@ fn compound(c: &[char], at: usize) -> Option<(u32, usize)> {
 /// One quantity and unit, or a range sharing a unit (`10-12 minutes`): `(seconds, end, rank)`.
 fn single(c: &[char], at: usize) -> Option<(u32, usize, usize)> {
     let (low, end) = quantity(c, at)?;
-    if let Some((unit, rank, e)) = unit_after(c, end) {
+    if let Some((unit, rank, e)) = unit_after(c, end, low) {
         // "an hour and a half"
         let (low, e) = and_a_half(c, low, e);
         return Some((seconds(low, unit), e, rank));
     }
     let (high, end) = quantity(c, range_sep(c, end)?)?;
-    let (unit, rank, e) = unit_after(c, end)?;
-    Some((seconds(low.min(high), unit), e, rank))
+    let (unit, rank, e) = unit_after(c, end, high)?;
+    Some((seconds(lesser(low, high), unit), e, rank))
 }
 
-/// The unit, after `of a`/`of an` if there is one: `3/4 of an hour`.
-fn unit_after(c: &[char], at: usize) -> Option<(u64, usize, usize)> {
+/// The smaller of two ratios, by value.
+fn lesser(a: Ratio, b: Ratio) -> Ratio {
+    if u128::from(a.0) * u128::from(b.1) <= u128::from(b.0) * u128::from(a.1) {
+        a
+    } else {
+        b
+    }
+}
+
+/// The unit after `value`: at once, after `of a`/`of an` (`3/4 of an hour`), or for less than
+/// one after `a`/`an` alone (`1/2 an hour`).
+fn unit_after(c: &[char], at: usize, (n, d): Ratio) -> Option<(u64, usize, usize)> {
     unit(c, at).or_else(|| {
-        let (of, e) = word(c, skip_spaces(c, at));
-        let (a, e) = word(c, skip_spaces(c, e));
-        (of == "of" && matches!(a.as_str(), "a" | "an"))
+        let (first, e) = word(c, skip_spaces(c, at));
+        let (a, e) = match first.as_str() {
+            "of" => word(c, skip_spaces(c, e)),
+            _ if n < d => (first, e),
+            _ => return None,
+        };
+        matches!(a.as_str(), "a" | "an")
             .then(|| unit(c, e))
             .flatten()
     })
 }
 
-/// `value` ending at `at`, with a half more if ` and a half` follows.
+/// `value` ending at `at`, with a half more if ` and a half` or `-and-a-half` follows.
 fn and_a_half(c: &[char], value: Ratio, at: usize) -> (Ratio, usize) {
     let mut end = at;
     for want in ["and", "a", "half"] {
-        let (w, e) = word(c, skip_spaces(c, end));
+        let (w, e) = word(c, skip_spaces(c, hyphen(c, end)));
         if w != want {
             return (value, at);
         }
@@ -233,7 +247,7 @@ fn of_before(c: &[char], at: usize) -> bool {
     before.trim_end().ends_with(" of")
 }
 
-/// `3`, `1.5`, `1/2`, `1 1/2`, `1½` and `1 ½`.
+/// `3`, `1.5`, `1/2`, `1 1/2`, `1-1/2`, `1 and 1/2`, `1½` and `1 ½`.
 fn digits(c: &[char], at: usize) -> Option<(Ratio, usize)> {
     let (whole, mut end) = number(c, at)?;
     let mut value = (whole, 1);
@@ -249,10 +263,11 @@ fn digits(c: &[char], at: usize) -> Option<(Ratio, usize)> {
     {
         return Some(((whole, den), e));
     } else {
-        let next = skip_spaces(c, end);
+        let (next, joined) = fraction_start(c, end);
         let part = match number(c, next) {
+            // After a joiner only a fraction under one makes a mixed number: `1-3/2` is a range.
             Some((n, e)) if c.get(e).copied().is_some_and(is_slash) => number(c, e + 1)
-                .filter(|(d, _)| *d > 0)
+                .filter(|(d, _)| *d > 0 && (!joined || n < *d))
                 .map(|(d, e)| ((n, d), e)),
             _ => c.get(next).copied().and_then(vulgar).map(|v| (v, next + 1)),
         };
@@ -262,6 +277,23 @@ fn digits(c: &[char], at: usize) -> Option<(Ratio, usize)> {
         }
     }
     Some((value, end))
+}
+
+/// Where a mixed number's fraction would start after its whole part, and whether a joiner came
+/// between: `1 1/2`, or joined `1-1/2`, `1 - 1/2`, `1 and 1/2`, `1 & 1/2`.
+fn fraction_start(c: &[char], at: usize) -> (usize, bool) {
+    let next = skip_spaces(c, at);
+    if c.get(next) == Some(&'-') {
+        return (skip_spaces(c, next + 1), true);
+    }
+    let (w, e) = word(c, next);
+    if w == "and" {
+        (skip_spaces(c, e), true)
+    } else if c.get(next) == Some(&'&') {
+        (skip_spaces(c, next + 1), true)
+    } else {
+        (next, false)
+    }
 }
 
 /// Up to six digits (more is no time anyone means).
@@ -379,6 +411,17 @@ mod tests {
             ("Bake 1 1∕2 hours", &[90 * M]),
             ("Bake 1½ hours", &[90 * M]),
             ("Bake 1 ½ hours", &[90 * M]),
+            ("Bake 1-1/2 hours", &[90 * M]),
+            ("Bake 2-1/2 hours", &[150 * M]),
+            ("Bake 1-1/4 hours", &[75 * M]),
+            ("Bake 1-½ hours", &[90 * M]),
+            ("Bake 1 - 1/2 hours", &[90 * M]),
+            ("Bake 1 and 1/2 hours", &[90 * M]),
+            ("Bake 1 & 1/2 hours", &[90 * M]),
+            ("Bake one-and-a-half hours", &[90 * M]),
+            ("Bake two-and-a-half hours", &[150 * M]),
+            ("Bake 1/2 an hour", &[30 * M]),
+            ("Bake 3/4 an hour", &[45 * M]),
             ("Bake ¼ hour", &[15 * M]),
             ("Bake ⅓ hour", &[20 * M]),
             ("Bake an hour", &[H]),
@@ -430,6 +473,13 @@ mod tests {
             ("10 or 12 min", &[10 * M]),
             ("one or two hours", &[H]),
             ("1 to 1 1/2 hours", &[H]),
+            ("1 1/2-2 hours", &[90 * M]),
+            ("1.5-2 hours", &[90 * M]),
+            ("1½ to 2 hours", &[90 * M]),
+            ("2 1/2 to 3 hours", &[150 * M]),
+            ("3 to 2 1/2 hours", &[150 * M]),
+            ("1/2-3/4 hour", &[30 * M]),
+            ("1-1/2 to 2 hours", &[90 * M]),
             ("1-2 hours", &[H]),
             ("10 minutes to 1 hour", &[10 * M]),
             ("1 hour 30 minutes to 2 hours", &[H + 30 * M]),
@@ -484,6 +534,7 @@ mod tests {
             "Bake twenty-fifteen minutes",
             "Bake five-six minutes",
             "Bake 1/2⁄2 hour",
+            "Add 1 and 1/2 cups, 1-1/2 tsp",
             "Add 3 eggs",
             "Add 1/2 cup sugar",
             "Take the second pan",
