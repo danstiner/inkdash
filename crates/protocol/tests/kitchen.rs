@@ -134,13 +134,7 @@ fn the_most_timers_fit_a_state_and_a_fifth_is_refused_both_ways() {
         })
         .is_err()
     );
-    // Read: an array of five timers.
-    let mut e = Encoder::new(Vec::new());
-    e.array(1).unwrap().array(5).unwrap();
-    for t in &five {
-        e.encode(t).unwrap();
-    }
-    assert!(minicbor::decode::<Kitchen>(&e.into_writer()).is_err());
+    assert!(minicbor::decode::<Kitchen>(&kitchen_bytes(&five)).is_err());
 }
 
 #[test]
