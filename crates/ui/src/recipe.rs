@@ -409,22 +409,15 @@ pub fn ingredient_height(heading: bool, lines: u32) -> u32 {
 /// Where chips of these widths go when they wrap in [`CHIP_ROOM`]: each one's x from the first
 /// chip's, and its row. A chip wider than the room has a row of its own.
 pub fn chip_places(widths: &[u32]) -> impl Iterator<Item = (u32, u32)> + '_ {
-    let (mut row, mut end) = (0, None::<u32>);
-    widths.iter().map(move |&w| match end {
-        Some(used) if used + CHIP_GAP + w <= CHIP_ROOM => {
-            let x = used + CHIP_GAP;
-            end = Some(x + w);
-            (x, row)
-        }
-        Some(_) => {
+    let (mut row, mut next) = (0, 0);
+    widths.iter().map(move |&w| {
+        if next > 0 && next + w > CHIP_ROOM {
             row += 1;
-            end = Some(w);
-            (0, row)
+            next = 0;
         }
-        None => {
-            end = Some(w);
-            (0, 0)
-        }
+        let x = next;
+        next = x + w + CHIP_GAP;
+        (x, row)
     })
 }
 

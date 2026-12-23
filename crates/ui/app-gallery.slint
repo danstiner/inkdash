@@ -45,8 +45,7 @@ export component App inherits Window {
     // only this entry has it.
     in property <string> headline-probe-text;
     out property <length> headline-text-width: headline-probe.preferred-width;
-    // The recipe page's measures of `lines-probe-text`: its wrapped height in each column's style,
-    // and its width as a chip's text; `App::quantity_lines` and the like read them.
+    // The recipe page's measures of `lines-probe-text`, for `App::quantity_lines` and the like.
     in property <string> lines-probe-text;
     in property <length> heading-probe-width;
     out property <length> quantity-probe-height: probes.quantity-height;
