@@ -6,8 +6,7 @@ import { Body, Headline } from "type.slint";
 // Navigation fills the rectangle it is given and holds no state. Like the controls, it keeps
 // Size.touch as its smallest, and a disabled chevron is not drawn but keeps its place.
 
-// What a control asks of the app's pages: Rust opens the page, and closes it. Nothing here holds
-// state.
+// What a control asks of the app's pages: Rust opens the page, and closes it.
 export global PageEvents {
     // Set by whoever handles the callbacks; until then the controls that ask are inert: they
     // are not listed and show no press.

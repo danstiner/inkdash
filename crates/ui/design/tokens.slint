@@ -153,9 +153,7 @@ export global PageFrame {
 }
 
 // Where the calendar page puts its parts, in px from the screen's top left. The page has no title:
-// the day names head it, and Close is where `Page` puts it. Four day columns share one hour column
-// and the strip beside it. Below the header band come the all-day band's two rows, then the hour
-// grid, whose bottom is fixed on the bottom margin and whose top comes from the hours shown.
+// the day names head it, and Close is where `Page` puts it.
 export global CalendarPagePlace {
     // The hour column, as wide as the widest two digits need with room to spare, and the strip
     // after it for the now line's block.
@@ -202,7 +200,7 @@ export global CalendarPagePlace {
     // A box this tall or taller wraps its title at spaces onto as many whole lines as fit.
     out property <length> box-wrap: 100px;
     // The now line: a line across today's column, and a block in the strip, both centred on the
-    // time, with the line under the boxes.
+    // time.
     out property <length> now-line: 4px;
     out property <length> now-block-width: 24px;
     out property <length> now-block-height: 12px;

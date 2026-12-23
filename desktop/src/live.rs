@@ -192,11 +192,7 @@ fn watch(
             Some(_) => dashboard::wait_until(due, now()).min(POLL),
             None => POLL,
         };
-        let wait = if clicks.is_some() {
-            wait.min(CLICK_POLL)
-        } else {
-            wait
-        };
+        let wait = clicks.map_or(wait, |_| wait.min(CLICK_POLL));
         let heard = match heard.recv_timeout(wait) {
             Ok(bytes) => Some(bytes),
             Err(RecvTimeoutError::Timeout) => None,
@@ -385,9 +381,7 @@ impl Window {
         });
         Some(Image::of(&frame))
     }
-}
 
-impl Window {
     /// Opens or closes the calendar page as clicks asked, closes it when it has been idle for
     /// an hour or its slot has no calendar to show, and sets what an open page shows at `now`.
     fn page_for(&mut self, state: &protocol::DashState<'_>, now: UtcMillis) {
