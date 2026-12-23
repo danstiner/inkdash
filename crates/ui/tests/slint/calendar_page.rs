@@ -161,12 +161,8 @@ impl Said {
                 .collect(),
             boxes: (0..4)
                 .flat_map(|c| {
-                    let day = page.day(c);
-                    let blocks = day
-                        .iter()
-                        .flat_map(|d| d.blocks().to_vec())
-                        .collect::<Vec<_>>();
-                    blocks.into_iter().map(move |b| {
+                    let blocks = page.day(c).into_iter().flat_map(|d| d.blocks().to_vec());
+                    blocks.map(move |b| {
                         let lane = u16::from(b.lane) * 214;
                         Boxed {
                             rect: Rect::new(
@@ -187,6 +183,11 @@ impl Said {
                 .collect(),
             now_y: page.now_y(),
         }
+    }
+
+    fn boxed(&self, title: &str) -> Result<&Boxed, String> {
+        let found = self.boxes.iter().find(|b| b.title == title);
+        found.ok_or_else(|| format!("no box {title}"))
     }
 
     /// The now line's rows and its block's, as px of the screen, if there is a line.
@@ -917,16 +918,8 @@ pub fn a_box_s_ink_stays_inside_its_lane() -> Result<(), String> {
 
 pub fn a_box_wraps_its_title_only_when_it_is_tall_enough() -> Result<(), String> {
     let (_rig, said, p) = looked(&lanes())?;
-    let long = said
-        .boxes
-        .iter()
-        .find(|b| b.title.starts_with("A long afternoon"))
-        .ok_or("no long box")?;
-    let short = said
-        .boxes
-        .iter()
-        .find(|b| b.title == "Dentist")
-        .ok_or("no short box")?;
+    let long = said.boxed("A long afternoon of the garden club")?;
+    let short = said.boxed("Dentist")?;
     // A tall box has two lines of ink; a short one has one.
     let lines = |b: &Boxed| {
         let ink = dark(
@@ -943,11 +936,7 @@ pub fn a_box_wraps_its_title_only_when_it_is_tall_enough() -> Result<(), String>
 pub fn the_marks_are_before_the_title() -> Result<(), String> {
     let (_rig, said, p) = looked(&lanes())?;
     let mark = |title: &str| -> Result<Rect, String> {
-        let b = said
-            .boxes
-            .iter()
-            .find(|b| b.title == title)
-            .ok_or("no box")?;
+        let b = said.boxed(title)?;
         // The first 24 px after the bar and its inset.
         let first = p.crop(Rect::new(b.rect.x + 15, b.rect.y, 24, b.rect.h));
         dark(&first, 128).ok_or_else(|| "no mark".into())
@@ -957,11 +946,7 @@ pub fn the_marks_are_before_the_title() -> Result<(), String> {
         eq((title, m.w <= 24, m.h <= 24), (title, true, true))?;
     }
     // A plain event has no mark: its title starts at the inset.
-    let plain = said
-        .boxes
-        .iter()
-        .find(|b| b.title == "Dentist")
-        .ok_or("no box")?;
+    let plain = said.boxed("Dentist")?;
     let r = Rect::new(
         plain.rect.x + 3,
         plain.rect.y,
