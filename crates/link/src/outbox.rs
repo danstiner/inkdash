@@ -60,7 +60,7 @@ impl Outbox {
     /// is refused.
     pub fn put(&self, act: Act, expires: Instant) -> Result<(), Refused> {
         let mut entries = self.lock();
-        if entries.waiting(act.seq) {
+        if entries.slots.iter().flatten().any(|e| e.seq == act.seq) {
             return Err(Refused::Waiting);
         }
         let puts = entries.puts;
@@ -86,17 +86,12 @@ impl Outbox {
     /// taken for writing already, or never waited: the session may have written it.
     pub fn cancel(&self, seq: u16) -> bool {
         let mut entries = self.lock();
-        match entries
+        entries
             .slots
             .iter_mut()
             .find(|s| s.as_ref().is_some_and(|e| e.seq == seq))
-        {
-            Some(slot) => {
-                *slot = None;
-                true
-            }
-            None => false,
-        }
+            .and_then(Option::take)
+            .is_some()
     }
 
     /// How many `Act`s wait.
@@ -126,16 +121,14 @@ impl Outbox {
     fn take(&self, now: Instant, frame: &mut [u8; FRAME_TARGET]) -> Option<usize> {
         let mut entries = self.lock();
         for slot in &mut entries.slots {
-            if slot.as_ref().is_some_and(|e| e.expires <= now) {
-                *slot = None;
-            }
+            slot.take_if(|e| e.expires <= now);
         }
-        let slot = entries
+        let entry = entries
             .slots
             .iter_mut()
             .filter(|slot| slot.is_some())
-            .min_by_key(|slot| slot.as_ref().map(|e| e.put))?;
-        let entry = slot.take()?;
+            .min_by_key(|slot| slot.as_ref().map(|e| e.put))?
+            .take()?;
         *frame = entry.bytes;
         Some(entry.len)
     }
@@ -149,12 +142,6 @@ impl Outbox {
 impl Default for Outbox {
     fn default() -> Self {
         Outbox::new()
-    }
-}
-
-impl Entries {
-    fn waiting(&self, seq: u16) -> bool {
-        self.slots.iter().flatten().any(|e| e.seq == seq)
     }
 }
 
@@ -174,9 +161,9 @@ mod tests {
         Instant::now() + std::time::Duration::from_secs(60)
     }
 
-    fn served(outbox: &Outbox) -> Vec<u16> {
+    fn served(outbox: &Outbox, now: Instant) -> Vec<u16> {
         let mut seqs = Vec::new();
-        assert!(outbox.serve(Instant::now(), |frame| {
+        assert!(outbox.serve(now, |frame| {
             let Ok(Read::Message(FromDevice::Act(act))) = decode::<FromDevice>(frame) else {
                 panic!("not an act: {frame:?}");
             };
@@ -192,9 +179,9 @@ mod tests {
         for seq in [5, 3, 9] {
             outbox.put(act(seq), later()).unwrap();
         }
-        assert_eq!(served(&outbox), [5, 3, 9]);
+        assert_eq!(served(&outbox, Instant::now()), [5, 3, 9]);
         assert!(outbox.is_empty());
-        assert_eq!(served(&outbox), [] as [u16; 0]);
+        assert_eq!(served(&outbox, Instant::now()), [] as [u16; 0]);
     }
 
     #[test]
@@ -226,7 +213,7 @@ mod tests {
         outbox.put(act(2), later()).unwrap();
         assert!(outbox.cancel(1));
         assert!(!outbox.cancel(1));
-        assert_eq!(served(&outbox), [2]);
+        assert_eq!(served(&outbox, Instant::now()), [2]);
         assert!(!outbox.cancel(2));
     }
 
@@ -242,7 +229,7 @@ mod tests {
             false
         }));
         assert_eq!(offered, 1);
-        assert_eq!(served(&outbox), [2, 3]);
+        assert_eq!(served(&outbox, Instant::now()), [2, 3]);
     }
 
     #[test]
@@ -252,7 +239,7 @@ mod tests {
             for seq in 0..8 {
                 outbox.put(act(round * 8 + seq), later()).unwrap();
             }
-            assert_eq!(served(&outbox).len(), 8);
+            assert_eq!(served(&outbox, Instant::now()).len(), 8);
         }
     }
 
@@ -263,15 +250,7 @@ mod tests {
         let second = std::time::Duration::from_secs(1);
         outbox.put(act(1), now + second).unwrap();
         outbox.put(act(2), now + 3 * second).unwrap();
-        let mut seqs = Vec::new();
-        assert!(outbox.serve(now + 2 * second, |frame| {
-            let Ok(Read::Message(FromDevice::Act(a))) = decode::<FromDevice>(frame) else {
-                panic!("not an act");
-            };
-            seqs.push(a.seq);
-            true
-        }));
-        assert_eq!(seqs, [2]);
+        assert_eq!(served(&outbox, now + 2 * second), [2]);
         assert!(outbox.is_empty());
         // At its time exactly it has expired too.
         outbox.put(act(3), now).unwrap();
