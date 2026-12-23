@@ -326,8 +326,7 @@ pub fn every_gallery_control_presses_and_taps_on_the_model() -> Result<(), Strin
             seen += 1;
         }
     }
-    // The controls page's, as tests/slint/looks.rs finds them, less the pager's down, and the
-    // calendar page's Close, which that test does not walk.
+    // The controls page's controls less the pager's down, plus the calendar page's Close.
     eq(seen, 11)
 }
 

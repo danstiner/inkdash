@@ -8,12 +8,6 @@ import { Icon } from "../design/icons.slint";
 import { PageClose } from "../design/navigation.slint";
 import { BodyEmphasized, BodyRegular, BodySecondary } from "../design/type.slint";
 
-// A day's header. A day the calendar does not have keeps its name and shows it is not known.
-export struct CalendarPageColumn {
-    name: string,
-    covered: bool,
-}
-
 // A bar of the all-day band across the columns `from` to `to`, in `row` 0 or 1.
 export struct CalendarPageBar {
     title: string,
@@ -44,17 +38,17 @@ export struct CalendarPageBlock {
 }
 
 export global CalendarPageText {
-    in property <[CalendarPageColumn]> columns;
+    // The four days' names.
+    in property <[string]> names;
+    // The first and last column whose day the calendar has; -1 when it has none.
+    in property <int> days-from: -1;
+    in property <int> days-to: -1;
     // The label of each hour shown, from the first; the grid's end rule has none.
     in property <[string]> hours;
     in property <length> hour-px;
     in property <[CalendarPageBar]> bars;
     // Each column's "+N more" under its bars, empty for none.
     in property <[string]> more;
-    // The columns the hour rules run across, from the first to the last the calendar has; -1
-    // when it has none.
-    in property <int> rules-from: -1;
-    in property <int> rules-to: -1;
     in property <[CalendarPageBlock]> blocks;
     // The now line in today's column, `now-y` below the grid's top, when `now` is set.
     in property <bool> now: false;
@@ -155,17 +149,18 @@ export component CalendarPage inherits Rectangle {
     property <int> hours: CalendarPageText.hours.length;
     // The grid's top and its hour rules' left and width.
     property <length> grid-top: Place.grid-bottom - root.hours * CalendarPageText.hour-px;
-    property <length> rules-x: Place.day-x(CalendarPageText.rules-from);
-    property <length> rules-width: Place.day-x(CalendarPageText.rules-to) + Place.day-width - self.rules-x;
+    property <length> rules-x: Place.day-x(CalendarPageText.days-from);
+    property <length> rules-width: Place.day-x(CalendarPageText.days-to) + Place.day-width - self.rules-x;
     background: Palette.paper;
-    // Today's name is bold and ink; the days after it are grey.
-    for column[c] in CalendarPageText.columns: Rectangle {
+    // Today's name is bold and ink; the days after it are grey. A day the calendar does not
+    // have keeps its name and has a mark where its band starts: no bars, no rules.
+    for name[c] in CalendarPageText.names: Rectangle {
         if c == 0: BodyEmphasized {
             x: Place.day-x(c);
             y: Place.header-y;
             width: min(Place.day-width, Place.name-end - self.x);
             elide: true;
-            text: column.name;
+            text: name;
         }
         if c != 0: BodyRegular {
             x: Place.day-x(c);
@@ -173,20 +168,17 @@ export component CalendarPage inherits Rectangle {
             width: min(Place.day-width, Place.name-end - self.x);
             elide: true;
             color: Palette.muted;
-            text: column.name;
+            text: name;
+        }
+        if c < CalendarPageText.days-from || c > CalendarPageText.days-to: Icon {
+            x: Place.day-x(c) + (Place.day-width - self.width) / 2;
+            y: Place.band-y;
+            name: "cloud-off";
         }
     }
     PageClose {
         page-width: root.width;
         tapped => { root.closed(); }
-    }
-    // A day the calendar does not have: no bars, no rules, and a mark where its band starts.
-    for column[c] in CalendarPageText.columns: Rectangle {
-        if !column.covered: Icon {
-            x: Place.day-x(c) + (Place.day-width - self.width) / 2;
-            y: Place.band-y;
-            name: "cloud-off";
-        }
     }
     for bar in CalendarPageText.bars: Bar { bar: bar; }
     for more[c] in CalendarPageText.more: Rectangle {
@@ -199,7 +191,7 @@ export component CalendarPage inherits Rectangle {
         }
     }
     // The hours and their rules are there when some day has a grid.
-    if CalendarPageText.rules-from >= 0: Rectangle {
+    if CalendarPageText.days-from >= 0: Rectangle {
         for label[i] in CalendarPageText.hours: BodySecondary {
             x: Place.hours-x;
             y: root.grid-top + i * CalendarPageText.hour-px + (Size.rule - self.height) / 2;

@@ -203,8 +203,9 @@ fn now_line_move(from: (i64, i64), to: (i64, i64)) -> (Vec<Waveform>, Work) {
     let mut shown = ui::calendar_screen::Shown::new();
     let mut look = |app: &ui::App, now: UtcSeconds| {
         let (room, line) = ui::calendar_screen::room_and_line(app);
-        let page = ui::calendar_page::view(Some(&calendar), None, None, &zone, now, room, line);
-        shown.update(page.as_ref(), None);
+        let page = ui::calendar_page::view(Some(&calendar), None, None, &zone, now, room, line)
+            .expect("the calendar is fresh");
+        shown.update(&page, None);
         shown.apply(app);
     };
     look(pipe.next(), at(from));

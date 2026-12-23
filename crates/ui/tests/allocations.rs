@@ -139,6 +139,20 @@ fn the_weather_widget_keeps_a_view_without_allocating() {
     assert_eq!(calls(), before);
 }
 
+/// A calendar of `days` days from `date`, with the counts its events give in `zone`.
+fn calendar<'a>(date: Date, days: u8, zone: TimeZone, events: &'a [Event<'a>]) -> Calendar<'a> {
+    let mut calendar = Calendar {
+        date,
+        days,
+        event_counts: [0; DAYS_MAX],
+        events: Events::from(events),
+    };
+    for i in 0..usize::from(days) {
+        calendar.event_counts[i] = calendar.day_events(i, zone).count() as u16;
+    }
+    calendar
+}
+
 #[test]
 fn the_calendar_lists_and_their_wake_up_allocate_nothing() {
     let day = Date(20_800);
@@ -167,15 +181,7 @@ fn the_calendar_lists_and_their_wake_up_allocate_nothing() {
         offset_s: 5 * 3600 + 1800,
         next: None,
     };
-    let mut calendar = Calendar {
-        date: day,
-        days: 2,
-        event_counts: [0; DAYS_MAX],
-        events: Events::from(&list[..]),
-    };
-    for i in 0..2 {
-        calendar.event_counts[i] = calendar.day_events(i, zone).count() as u16;
-    }
+    let calendar = calendar(day, 2, zone, &list);
     let mut out = String::with_capacity(4096);
 
     let before = calls();
@@ -349,15 +355,7 @@ fn the_calendar_page_keeps_its_texts_and_looks_again_without_allocating() {
         offset_s: 0,
         next: None,
     };
-    let mut calendar = Calendar {
-        date: day,
-        days: 3,
-        event_counts: [0; DAYS_MAX],
-        events: Events::from(&list[..]),
-    };
-    for i in 0..3 {
-        calendar.event_counts[i] = calendar.day_events(i, tz).count() as u16;
-    }
+    let calendar = calendar(day, 3, tz, &list);
     let locale = Locale::FALLBACK;
     // `minute` past 10:00.
     let look = |minute: i64| -> Page<'_> {
@@ -377,14 +375,14 @@ fn the_calendar_page_keeps_its_texts_and_looks_again_without_allocating() {
     // A first look keeps its texts in the room made at start, so even it needs no more.
     let page = look(0);
     let before = calls();
-    assert!(shown.update(Some(&page), Some(&locale)));
+    assert!(shown.update(&page, Some(&locale)));
     assert_eq!(calls(), before);
 
     // The same page, and the same texts a minute later: nothing is kept anew.
     for minute in [0, 1] {
         let page = look(minute);
         let before = calls();
-        assert!(!shown.update(Some(&page), Some(&locale)));
+        assert!(!shown.update(&page, Some(&locale)));
         assert_eq!(calls(), before);
     }
 
@@ -393,7 +391,7 @@ fn the_calendar_page_keeps_its_texts_and_looks_again_without_allocating() {
     for minute in [5, 15, 25, 35] {
         let page = look(minute);
         let before = calls();
-        assert!(shown.update(Some(&page), Some(&locale)));
+        assert!(shown.update(&page, Some(&locale)));
         assert_eq!(calls(), before);
     }
 }

@@ -90,7 +90,7 @@ export component Pager inherits Rectangle {
 // Close where a page `page-width` wide puts it: in the header's right end, its icon on the margin.
 export component PageClose inherits CloseButton {
     in property <length> page-width;
-    x: root.page-width - Grid.margin + PageFrame.close-overhang - Size.control;
+    x: PageFrame.close-x(root.page-width);
     y: PageFrame.middle - self.height / 2;
     width: Size.control;
     height: Size.control;
@@ -125,7 +125,7 @@ export component Page inherits Rectangle {
         x: root.back == "" ? Grid.margin : Grid.left(4);
         y: PageFrame.middle - self.height / 2;
         // To the margin, or to Space.s before Close's hit area.
-        width: (root.closable ? root.width - Grid.margin + PageFrame.close-overhang - Size.control - Space.s : root.width - Grid.margin) - self.x;
+        width: (root.closable ? PageFrame.close-x(root.width) - Space.s : root.width - Grid.margin) - self.x;
         text: root.title;
     }
     if root.closable: PageClose {

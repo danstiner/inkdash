@@ -48,31 +48,25 @@ mod tests {
     use super::{display, prepare};
 
     #[test]
-    fn text_is_composed() {
+    fn display_composes_keeps_zero_width_spaces_and_prepares() {
         assert_eq!(display("e\u{301}"), "\u{e9}");
-    }
-
-    #[test]
-    fn text_keeps_zero_width_spaces() {
         assert_eq!(display("a\u{200b}b"), "a\u{200b}b");
+        assert_eq!(display("a\u{2764}"), "a\u{2764}\u{fe0f}");
     }
 
     #[test]
-    fn text_emoji_get_a_presentation_selector() {
+    fn emoji_get_a_presentation_selector_and_nothing_else_does() {
         for c in ['\u{263a}', '\u{2764}', '\u{2708}', '\u{1f600}'] {
             assert_eq!(prepare(&format!("a{c}b")), format!("a{c}\u{fe0f}b"));
         }
-    }
-
-    #[test]
-    fn an_existing_selector_stays_alone() {
+        // An existing selector stays alone.
         assert_eq!(prepare("\u{2764}\u{fe0f}"), "\u{2764}\u{fe0f}");
         assert_eq!(prepare("\u{2764}\u{fe0e}"), "\u{2764}\u{fe0e}");
-    }
-
-    #[test]
-    fn ascii_text_gets_no_selector() {
+        // ASCII, other scripts and marks pass through.
         assert_eq!(prepare("1 # * 9"), "1 # * 9");
+        for text in ["\u{5065}\u{592a}", "\u{e2b}\u{e32}", "e\u{301}"] {
+            assert_eq!(prepare(text), text);
+        }
     }
 
     #[test]
@@ -94,17 +88,5 @@ mod tests {
         // A subdivision flag: base and tags.
         let scotland = "\u{1f3f4}\u{e0067}\u{e0062}\u{e0073}\u{e0063}\u{e0074}\u{e007f}";
         assert_eq!(prepare(scotland), scotland);
-    }
-
-    #[test]
-    fn other_scripts_and_marks_pass_through() {
-        for text in ["\u{5065}\u{592a}", "\u{e2b}\u{e32}", "e\u{301}"] {
-            assert_eq!(prepare(text), text);
-        }
-    }
-
-    #[test]
-    fn display_prepares() {
-        assert_eq!(display("a\u{2764}"), "a\u{2764}\u{fe0f}");
     }
 }
