@@ -29,8 +29,6 @@ pub struct Seen<'a> {
     pub offline: bool,
     /// An update is being fetched or installed.
     pub updating: bool,
-    /// A pull is in flight, from before its first chunk: the empty-battery screen waits for it.
-    pub pulling: bool,
     /// What the battery mark shows, none when the battery is unknown.
     pub battery: Option<battery::Mark>,
 }
@@ -230,7 +228,6 @@ fn sample_seen<'a>(home: &'a DashState<'a>, minutes: i64) -> Seen<'a> {
         now: Some(UtcMillis(home.context.now.0 + minutes * 60_000)),
         offline: false,
         updating: false,
-        pulling: false,
         battery: Some(SAMPLE_BATTERY),
     }
 }
@@ -566,7 +563,6 @@ mod tests {
             now: Some(UtcMillis(WEDNESDAY + now)),
             offline: false,
             updating: false,
-            pulling: false,
             battery: None,
         }
     }
@@ -590,7 +586,6 @@ mod tests {
             now: Some(UtcMillis(now)),
             offline: false,
             updating: false,
-            pulling: false,
             battery: None,
         };
         let local = |s: &Seen| local_date(s).unwrap();

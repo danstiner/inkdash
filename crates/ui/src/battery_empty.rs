@@ -1,5 +1,5 @@
 //! The empty-battery screen: a still screen that replaces the view that was showing, from when
-//! the battery is empty and unplugged until it is not (`battery::empty`).
+//! the battery is low and unplugged until it is not (`battery::low`).
 
 use std::time::Instant;
 
@@ -58,25 +58,25 @@ impl Hold {
         self.shown.as_ref()?.since.as_deref()
     }
 
-    /// Takes a look: `empty` is whether the screen is to show (`battery::empty`), `view` the one
+    /// Takes a look: `low` is whether the screen is to show (`battery::low`), `view` the one
     /// on the app now, `seen` what the device has seen, and `at` the monotonic time of the look.
     ///
-    /// It does not enter while `seen.updating` or `seen.pulling`: an update runs to its end. The
-    /// first look after the update ends enters.
+    /// It does not enter while `seen.updating`: an update runs to its end. The first look after
+    /// the update ends enters.
     ///
     /// Entering writes the time of the look. While the screen shows, nothing changes it but its
     /// time: that is written once, at the first look that has a clock and a state, as of the
     /// entry. Leaving gives back the view that was replaced.
     pub fn look(
         &mut self,
-        empty: bool,
+        low: bool,
         view: View,
         seen: &Seen,
         pack: Option<Strings<'_>>,
         at: Instant,
     ) -> Turn {
         let Some(shown) = &mut self.shown else {
-            if !empty || seen.updating || seen.pulling {
+            if !low || seen.updating {
                 return Turn::Same;
             }
             let mut shown = Shown {
@@ -89,7 +89,7 @@ impl Hold {
             self.shown = Some(shown);
             return Turn::Enter;
         };
-        if !empty {
+        if !low {
             let back = shown.back;
             self.shown = None;
             return Turn::Leave { back };
@@ -241,30 +241,6 @@ mod tests {
             Turn::Enter
         );
         assert!(hold.showing());
-    }
-
-    #[test]
-    fn it_does_not_enter_while_a_pull_is_in_flight_with_no_chunk_yet() {
-        let (mut hold, t) = (Hold::new(), Instant::now());
-        let home = dashboard::sample_state();
-        // The icon is not on yet: `updating` comes at the first chunk.
-        let pulling = Seen {
-            pulling: true,
-            ..seen(Some(&home), Some(NIGHT))
-        };
-        assert!(!pulling.updating);
-        for s in [0, 60] {
-            assert_eq!(
-                hold.look(true, View::Dashboard, &pulling, None, after(t, s)),
-                Turn::Same
-            );
-            assert!(!hold.showing());
-        }
-        let idle = seen(Some(&home), Some(NIGHT));
-        assert_eq!(
-            hold.look(true, View::Dashboard, &idle, None, after(t, 120)),
-            Turn::Enter
-        );
     }
 
     #[test]

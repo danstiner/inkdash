@@ -189,25 +189,25 @@ pub fn segments(percent: u8) -> u8 {
 }
 
 /// The level, in percent, at and below which an unplugged device shows the empty-battery screen.
-pub const EMPTY_AT_PERCENT: u8 = 5;
+pub const LOW_AT_PERCENT: u8 = 5;
 
 /// The level, in percent, at and above which the empty-battery screen is left, plugged in or not.
-/// The gap above `EMPTY_AT_PERCENT`, 190 mV on the E1003's curve, keeps a reading that wobbles, or
+/// The gap above `LOW_AT_PERCENT`, 190 mV on the E1003's curve, keeps a reading that wobbles, or
 /// a cell that rises as it rests with the screen up, from flipping the screen.
-pub const EMPTY_UNTIL_PERCENT: u8 = 20;
+pub const LOW_UNTIL_PERCENT: u8 = 20;
 
-/// Whether the empty-battery screen shows, given whether it `was` showing and the latest
-/// `reading`. It is never shown while plugged in, whatever the percent. Unplugged, it is entered at
-/// `EMPTY_AT_PERCENT` or less and left at `EMPTY_UNTIL_PERCENT`. An unknown percent leaves it as it
+/// Whether the battery is low, which is when the empty-battery screen shows, given whether it
+/// `was` low and the latest `reading`. It is never shown while plugged in, whatever the percent. Unplugged, it is entered at
+/// `LOW_AT_PERCENT` or less and left at `LOW_UNTIL_PERCENT`. An unknown percent leaves it as it
 /// was, and an unreadable charger never enters it, as it cannot say the device is unplugged.
-pub fn empty(was: bool, reading: &Battery) -> bool {
+pub fn low(was: bool, reading: &Battery) -> bool {
     if reading.plugged_in() {
         return false;
     }
     match reading.percent {
         None => was,
-        Some(level) if was => level < EMPTY_UNTIL_PERCENT,
-        Some(level) => reading.charger.is_some() && level <= EMPTY_AT_PERCENT,
+        Some(level) if was => level < LOW_UNTIL_PERCENT,
+        Some(level) => reading.charger.is_some() && level <= LOW_AT_PERCENT,
     }
 }
 
@@ -745,59 +745,59 @@ mod tests {
         assert_eq!(HYSTERESIS_PERCENT, 3);
     }
 
-    /// `empty` for a reading of `percent` and `charger`.
-    fn empty_at(was: bool, percent: Option<u8>, charger: Option<Charger>) -> bool {
-        empty(was, &reading(percent, charger))
+    /// `low` for a reading of `percent` and `charger`.
+    fn low_at(was: bool, percent: Option<u8>, charger: Option<Charger>) -> bool {
+        low(was, &reading(percent, charger))
     }
 
     #[test]
     fn the_empty_screen_is_entered_at_five_percent_unplugged() {
-        assert!(empty_at(false, Some(5), OFF));
-        assert!(empty_at(false, Some(0), OFF));
-        assert!(!empty_at(false, Some(6), OFF));
+        assert!(low_at(false, Some(5), OFF));
+        assert!(low_at(false, Some(0), OFF));
+        assert!(!low_at(false, Some(6), OFF));
     }
 
     #[test]
     fn the_empty_screen_is_never_entered_plugged_in() {
-        assert!(!empty_at(false, Some(3), IDLE));
+        assert!(!low_at(false, Some(3), IDLE));
         // A charger that charges has a supply, whatever its other flag says: the mark's rule.
-        assert!(!empty_at(false, Some(3), ODD));
+        assert!(!low_at(false, Some(3), ODD));
     }
 
     #[test]
     fn the_empty_screen_is_left_when_plugged_in_or_at_twenty_percent() {
-        assert!(!empty_at(true, Some(3), IDLE));
-        assert!(!empty_at(true, Some(3), ODD));
+        assert!(!low_at(true, Some(3), IDLE));
+        assert!(!low_at(true, Some(3), ODD));
         // The voltage could not be read, and the charger is all there is to go by.
-        assert!(!empty_at(true, None, IDLE));
-        assert!(empty_at(true, Some(6), OFF));
-        assert!(empty_at(true, Some(19), OFF));
-        assert!(!empty_at(true, Some(20), OFF));
+        assert!(!low_at(true, None, IDLE));
+        assert!(low_at(true, Some(6), OFF));
+        assert!(low_at(true, Some(19), OFF));
+        assert!(!low_at(true, Some(20), OFF));
     }
 
     #[test]
     fn an_unknown_percent_leaves_the_empty_screen_as_it_was() {
-        assert!(!empty_at(false, None, OFF));
-        assert!(empty_at(true, None, OFF));
+        assert!(!low_at(false, None, OFF));
+        assert!(low_at(true, None, OFF));
     }
 
     #[test]
     fn a_charger_that_cannot_be_read_leaves_the_empty_screen_as_it_was() {
-        assert!(!empty_at(false, Some(3), None));
-        assert!(empty_at(true, Some(3), None));
+        assert!(!low_at(false, Some(3), None));
+        assert!(low_at(true, Some(3), None));
     }
 
     #[test]
     fn plugging_in_is_seen_at_the_next_check_with_no_new_percent() {
         let last = reading(Some(3), OFF);
-        assert!(empty(false, &last));
+        assert!(low(false, &last));
         // Still unplugged at the minute's check: still empty.
-        assert!(empty(true, &with_charger(last, last.charger)));
+        assert!(low(true, &with_charger(last, last.charger)));
         // Power comes good: the check alone ends it, the voltage as it was.
         let after = with_charger(last, IDLE);
         assert_eq!(after.percent, last.percent);
-        assert!(!empty(true, &after));
+        assert!(!low(true, &after));
         // A check that cannot read the charger does not end it.
-        assert!(empty(true, &with_charger(last, None)));
+        assert!(low(true, &with_charger(last, None)));
     }
 }
