@@ -50,10 +50,10 @@ pub enum Kind {
 }
 
 impl Kind {
+    const ALL: [Kind; 3] = [Kind::Cookbook, Kind::Recipe, Kind::Photo];
+
     fn from_u8(n: u8) -> Option<Kind> {
-        [Kind::Cookbook, Kind::Recipe, Kind::Photo]
-            .into_iter()
-            .find(|k| *k as u8 == n)
+        Kind::ALL.into_iter().find(|k| *k as u8 == n)
     }
 
     /// How many slots there are of this kind.
@@ -105,7 +105,7 @@ impl Kind {
     }
 
     fn of_slot(slot: usize) -> Kind {
-        [Kind::Cookbook, Kind::Recipe, Kind::Photo]
+        Kind::ALL
             .into_iter()
             .find(|k| k.range().contains(&slot))
             .expect("slot below SLOTS")
@@ -170,6 +170,19 @@ struct Entry {
     crc: u32,
 }
 
+impl Entry {
+    fn of(h: &Header) -> Entry {
+        Entry {
+            used: true,
+            key: h.key,
+            rev: h.rev,
+            len: h.len as u32,
+            writes: h.writes,
+            crc: h.body_crc,
+        }
+    }
+}
+
 /// Which slots hold what, read from the headers at start.
 pub struct Cache {
     entries: [Entry; SLOTS],
@@ -219,10 +232,7 @@ impl Cache {
                 continue;
             };
             // Two slots with one key: the later write is the one that counts.
-            let twin = kind
-                .range()
-                .find(|&s| cache.entries[s].used && cache.entries[s].key == h.key);
-            if let Some(s) = twin {
+            if let Some(s) = cache.slot_of(kind, h.key) {
                 // The loser is erased, so it cannot come back when the winner is evicted.
                 let loser = if cache.entries[s].writes > h.writes {
                     slot
@@ -235,14 +245,7 @@ impl Cache {
                 }
                 cache.entries[s].used = false;
             }
-            cache.entries[slot] = Entry {
-                used: true,
-                key: h.key,
-                rev: h.rev,
-                len: h.len as u32,
-                writes: h.writes,
-                crc: h.body_crc,
-            };
+            cache.entries[slot] = Entry::of(&h);
             cache.writes = cache.writes.max(h.writes.saturating_add(1));
         }
         Ok(cache)
@@ -285,8 +288,8 @@ impl Cache {
     }
 
     /// Starts writing `body` as `key`'s message at `rev`. `on_screen` is the message being
-    /// shown, whose slot is never taken. One write is open at a time. Nothing changes until
-    /// the first [`step`](Cache::step), which drops what the slot held.
+    /// shown, whose slot is never taken. Nothing changes until the first
+    /// [`step`](Cache::step), which drops what the slot held.
     pub fn begin(
         &mut self,
         kind: Kind,
@@ -386,18 +389,8 @@ impl Cache {
         flash.write(at, &encode(&h)).map_err(Error::Flash)?;
         write.done = true;
         self.busy = false;
-        let older = h
-            .kind
-            .range()
-            .find(|&s| s != write.slot && self.entries[s].used && self.entries[s].key == h.key);
-        self.entries[write.slot] = Entry {
-            used: true,
-            key: h.key,
-            rev: h.rev,
-            len: h.len as u32,
-            writes: h.writes,
-            crc: h.body_crc,
-        };
+        let older = self.slot_of(h.kind, h.key).filter(|&s| s != write.slot);
+        self.entries[write.slot] = Entry::of(&h);
         // The slot that was on screen holds the key's older copy; erased, it cannot return.
         if let Some(s) = older {
             self.entries[s].used = false;

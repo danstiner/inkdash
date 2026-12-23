@@ -2,8 +2,8 @@
 //! and the duration chips. No drawing.
 //!
 //! The page measures each item once when the recipe opens (how many lines its text wraps to,
-//! how wide each chip is) and hands the measures to [`Layout::open`]. Everything after that is
-//! reading the layout back. A [`Layout`] is made once at start, and nothing allocates.
+//! how wide each chip is) and hands the measures to [`Layout::open`]. A [`Layout`] is made once
+//! at start, and nothing allocates.
 
 use protocol::cooking::{
     DURATIONS_MAX, INGREDIENTS_MAX, Ingredient, Recipe, RecipeId, STEPS_MAX, Step,
@@ -320,11 +320,7 @@ impl<const N: usize> Column<N> {
         if page >= self.pages() {
             return 0..0;
         }
-        let start = if page == 0 {
-            0
-        } else {
-            usize::from(self.starts[page])
-        };
+        let start = usize::from(self.starts[page]);
         let end = if page + 1 < self.pages() {
             usize::from(self.starts[page + 1])
         } else {
@@ -355,8 +351,7 @@ impl<const N: usize> Default for Column<N> {
 }
 
 /// The ingredients that are ticked, one bit a row, kept with the recipe held. The page passes
-/// the set in; a tick changes nothing else. A heading's bit means nothing and is never drawn;
-/// [`Layout::toggle_tick`] never sets it.
+/// the set in; a tick changes nothing else.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Ticks(u64);
 
@@ -431,11 +426,7 @@ pub fn step_height(heading: bool, lines: u32, chip_rows: u32) -> u32 {
     if heading {
         return HEADING * lines.max(1);
     }
-    let chips = match chip_rows {
-        0 => 0,
-        n => CHIP_GAP + n * CHIP + (n - 1) * CHIP_GAP,
-    };
-    STEP_LINE * lines.max(1) + chips
+    STEP_LINE * lines.max(1) + chip_rows * (CHIP_GAP + CHIP)
 }
 
 #[cfg(test)]
@@ -544,15 +535,12 @@ mod tests {
     #[test]
     fn a_heading_stays_with_the_item_after_it() {
         // 500 + 500 fill a page; a heading would end it, so it moves to the next page.
-        let table = [(500, false, false), (500, false, false), (50, true, false)];
+        let half = (500, false, false);
         let mut c = Column::<8>::new();
-        c.fit(
-            items(&[table[0], table[1], table[2], (500, false, false)]),
-            0,
-        );
+        c.fit(items(&[half, half, (50, true, false), half]), 0);
         assert_eq!(pages(&c), [0..2, 2..4]);
         // A heading that is the last item has nothing to stay with.
-        c.fit(items(&[table[0], table[1], (4, true, false)]), 0);
+        c.fit(items(&[half, half, (4, true, false)]), 0);
         assert_eq!((c.pages(), c.page(0)), (1, 0..3));
         // A heading with an item too tall to share a page with it is left where it fell.
         c.fit(

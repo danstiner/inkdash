@@ -45,7 +45,7 @@ export component CookingFrame inherits Rectangle {
     callback went-back();
     callback closed();
     // The header's controls reach the gap under them, and the screen's edge outward.
-    property <length> below: (Grid.margin + Size.header + Space.m - Grid.margin - Size.header / 2 - Size.control / 2) / 2;
+    property <length> below: (CookingPlace.weekday-y - root.middle - Size.control / 2) / 2;
     property <length> middle: Grid.margin + Size.header / 2;
     out property <length> title-x: root.back ? Grid.margin + Size.control + Space.s : Grid.margin;
     width: Screen.width;
@@ -108,7 +108,6 @@ export component CookingFrame inherits Rectangle {
         width: CookingPlace.side-width;
         text: Cooking.failure;
     }
-    // The main area: the page's children, from the margin to the main width.
     Rectangle {
         x: Grid.margin;
         y: CookingPlace.weekday-y;
