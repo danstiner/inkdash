@@ -2,7 +2,7 @@ mod fixtures;
 
 use std::time::{Duration, Instant};
 
-use addon::ha::session::{Backoff, Event, Fail, Session, Step};
+use addon::ha::session::{Backoff, CallError, Event, Fail, Session, Step};
 use fixtures::fixture;
 use protocol::Secret;
 
@@ -554,4 +554,82 @@ fn a_late_refusal_of_an_earlier_read_leaves_the_current_one() {
     feed(&mut s, "subscribe_result", current, t1 + secs(1)).unwrap();
     let answer = feed(&mut s, "template_reported", current, t1 + secs(1)).unwrap();
     assert!(matches!(answer.events[..], [Event::Reported(Some(_))]));
+}
+
+/// Asks for something that returns its answer, as call 7, and returns the command's id.
+fn ask(s: &mut Session, within: Duration, at: Instant) -> u64 {
+    let text = s
+        .request(
+            7,
+            "config_entries/get",
+            serde_json::json!({"domain": "x"}),
+            within,
+            at,
+        )
+        .unwrap();
+    serde_json::from_str::<serde_json::Value>(&text).unwrap()["id"]
+        .as_u64()
+        .unwrap()
+}
+
+#[test]
+fn a_request_is_answered_with_its_result_under_its_call() {
+    let (token, t0) = (Secret::new(TOKEN), Instant::now());
+    let mut s = answered(&token, t0);
+    let id = ask(&mut s, secs(5), t0);
+    let reply = serde_json::json!({"id": id, "type": "result", "success": true, "result": [1]});
+    let step = s.on_text(&reply.to_string(), t0).unwrap();
+    assert_eq!(
+        step.events,
+        [Event::Answered {
+            call: 7,
+            outcome: Ok(serde_json::json!([1]))
+        }]
+    );
+}
+
+#[test]
+fn a_request_before_sign_in_is_not_sent() {
+    let (token, t0) = (Secret::new(TOKEN), Instant::now());
+    let mut s = Session::new(&token, &[], t0);
+    assert!(
+        s.request(7, "x", serde_json::json!({}), secs(5), t0)
+            .is_none()
+    );
+}
+
+#[test]
+fn a_request_past_its_limit_times_out_on_its_own_time_and_its_late_answer_is_dropped() {
+    let (token, t0) = (Secret::new(TOKEN), Instant::now());
+    let mut s = answered(&token, t0);
+    let id = ask(&mut s, secs(5), t0);
+    assert!(s.deadline() <= t0 + secs(5));
+    assert!(s.tick(t0 + secs(4)).unwrap().events.is_empty());
+    let step = s.tick(t0 + secs(5)).unwrap();
+    assert_eq!(
+        step.events,
+        [Event::Answered {
+            call: 7,
+            outcome: Err(CallError::TimedOut)
+        }]
+    );
+    let late = serde_json::json!({"id": id, "type": "result", "success": true, "result": 1});
+    assert!(
+        s.on_text(&late.to_string(), t0 + secs(6))
+            .unwrap()
+            .events
+            .is_empty()
+    );
+    // And the same answer twice is one Home Assistant never sends.
+    assert!(s.on_text(&late.to_string(), t0 + secs(6)).is_err());
+}
+
+#[test]
+fn a_request_may_outlast_the_limit_of_other_commands() {
+    let (token, t0) = (Secret::new(TOKEN), Instant::now());
+    let mut s = answered(&token, t0);
+    ask(&mut s, secs(120), t0);
+    // The pings that keep the connection are answered; the request alone is open.
+    assert!(s.tick(t0 + secs(31)).is_ok());
+    assert!(s.deadline() <= t0 + secs(120));
 }

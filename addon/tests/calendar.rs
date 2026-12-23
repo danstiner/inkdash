@@ -440,6 +440,7 @@ mod client {
                 Vec::new(),
                 None,
                 Some(calendars),
+                None,
             )
             .await
         });

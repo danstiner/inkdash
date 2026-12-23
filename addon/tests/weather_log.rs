@@ -72,6 +72,7 @@ async fn no_line_about_the_reports_holds_the_entity_id() {
             Vec::new(),
             Some(weather),
             None,
+            None,
         )
         .await
     });

@@ -26,6 +26,19 @@ pub enum Behaviour {
     Lose,
 }
 
+/// What the fake answers to a request that returns its answer.
+#[derive(Clone)]
+pub enum Reply {
+    /// A successful `result`.
+    Result(Value),
+    /// An error with this code.
+    Refuse(&'static str),
+    /// Nothing.
+    Silence,
+    /// Closes the connection.
+    Close,
+}
+
 pub struct Fake {
     pub url: String,
     pub seen: Arc<Mutex<Vec<Value>>>,
@@ -57,6 +70,8 @@ pub struct Fake {
     /// here is answered with `calendar_events`.
     calendars: Arc<Mutex<HashMap<String, &'static str>>>,
     calendar_events: broadcast::Sender<(String, &'static str)>,
+    /// The answers to requests, by `domain.service` for a service call, else by command type.
+    replies: Arc<Mutex<HashMap<String, Reply>>>,
 }
 
 impl Fake {
@@ -80,6 +95,7 @@ impl Fake {
             entity_events: broadcast::channel(8).0,
             calendars: Arc::default(),
             calendar_events: broadcast::channel(8).0,
+            replies: Arc::default(),
         };
         let (seen, connects) = (fake.seen.clone(), fake.connects.clone());
         let (zone, change) = (fake.zone.clone(), fake.change.clone());
@@ -90,6 +106,7 @@ impl Fake {
             (fake.template_late.clone(), fake.template_first.clone());
         let (entities, entity_events) = (fake.entities.clone(), fake.entity_events.clone());
         let (calendars, calendar_events) = (fake.calendars.clone(), fake.calendar_events.clone());
+        let replies = fake.replies.clone();
         tokio::spawn(async move {
             let mut n = 0;
             while let Ok((tcp, _)) = listener.accept().await {
@@ -114,6 +131,7 @@ impl Fake {
                     entity_events: entity_events.subscribe(),
                     calendars: calendars.clone(),
                     calendar_events: calendar_events.subscribe(),
+                    replies: replies.clone(),
                 };
                 tokio::spawn(async move {
                     if let Ok(ws) = tokio_tungstenite::accept_async(tcp).await {
@@ -183,6 +201,11 @@ impl Fake {
         let _ = self.calendar_events.send((entity.into(), fixture));
     }
 
+    /// Sets the answer to a service call (`domain.service`) or to a command of this type.
+    pub fn set_reply(&self, key: &str, reply: Reply) {
+        self.replies.lock().unwrap().insert(key.into(), reply);
+    }
+
     pub fn push_config_change(&self) {
         let _ = self.change.send(());
     }
@@ -210,6 +233,7 @@ struct Conn {
     entity_events: broadcast::Receiver<&'static str>,
     calendars: Arc<Mutex<HashMap<String, &'static str>>>,
     calendar_events: broadcast::Receiver<(String, &'static str)>,
+    replies: Arc<Mutex<HashMap<String, Reply>>>,
 }
 
 /// How long a `Lose` connection serves after its first subscription.
@@ -368,6 +392,28 @@ impl Conn {
                             fixture("subscribe_result", id)
                         }
                         "ping" => fixture("pong", id),
+                        kind @ ("call_service" | "config_entries/get") => {
+                            let key = match kind {
+                                "call_service" => format!(
+                                    "{}.{}",
+                                    request["domain"].as_str().unwrap(),
+                                    request["service"].as_str().unwrap()
+                                ),
+                                other => other.into(),
+                            };
+                            let reply = self.replies.lock().unwrap().get(&key).cloned();
+                            match reply {
+                                Some(Reply::Result(result)) => json!(
+                                    {"id": id, "type": "result", "success": true, "result": result}
+                                ),
+                                Some(Reply::Refuse(code)) => json!({
+                                    "id": id, "type": "result", "success": false,
+                                    "error": {"code": code, "message": "invented"}
+                                }),
+                                Some(Reply::Close) => return finish(ws).await,
+                                Some(Reply::Silence) | None => continue,
+                            }
+                        }
                         _ => continue,
                     };
                     send(ws, reply).await;

@@ -15,6 +15,10 @@ use super::states::{self, EntityId};
 pub const ANSWER_WITHIN: Duration = Duration::from_secs(30);
 /// How often a ping goes out.
 pub const PING_EVERY: Duration = Duration::from_secs(30);
+/// The limit given to a request whose own would overflow the clock.
+pub const FAR_OFF: Duration = Duration::from_secs(10 * 365 * 24 * 3600);
+/// How long the late answer of a request that timed out is still expected.
+const FORGET_AFTER: Duration = Duration::from_secs(300);
 const PINGS_UNANSWERED: usize = 2;
 /// The wait before a refused forecast subscription is tried again; each refusal doubles it.
 pub const FORECAST_RETRY_FIRST: Duration = Duration::from_secs(30);
@@ -52,9 +56,29 @@ pub enum Fail {
     Broken(String),
 }
 
+/// Why a request that returns its answer (see `Session::request`) has none.
+#[derive(Clone, Debug, PartialEq)]
+pub enum CallError {
+    /// Home Assistant refused it, with its error code.
+    Refused(String),
+    /// No answer came within the request's time limit.
+    TimedOut,
+    /// The connection ended first; the request may or may not have been carried out.
+    Lost,
+    /// The client has stopped, so the request was never sent and may be tried again.
+    Closed,
+    /// Home Assistant answered, but not in the shape the request expects.
+    Odd,
+}
+
 #[derive(Debug, PartialEq)]
 pub enum Event {
     SignedIn,
+    /// The end of a request made with `Session::request`, by the `call` it was made with.
+    Answered {
+        call: u64,
+        outcome: Result<Value, CallError>,
+    },
     TimeZone(String),
     /// The `event` of a `subscribe_entities` message.
     Entities(Value),
@@ -104,6 +128,8 @@ enum Kind {
     Calendar(usize),
     Unsubscribe,
     Ping,
+    /// A request that returns its answer; its entry in `calls` holds the rest.
+    Call,
 }
 
 enum Stage {
@@ -135,6 +161,12 @@ pub struct Session<'a> {
     stage: Stage,
     next_id: u64,
     pending: HashMap<u64, (Kind, Instant)>,
+    /// The requests that return their answer: by command id, the caller's `call` and when the
+    /// time limit ends.
+    calls: HashMap<u64, (u64, Instant)>,
+    /// The command ids of requests that timed out, and when each is forgotten; their late
+    /// answers are dropped until then.
+    abandoned: HashMap<u64, Instant>,
     sign_in_by: Instant,
     ping_at: Instant,
 }
@@ -233,6 +265,8 @@ impl<'a> Session<'a> {
             stage: Stage::AwaitRequired,
             next_id: 1,
             pending: HashMap::new(),
+            calls: HashMap::new(),
+            abandoned: HashMap::new(),
             sign_in_by: now + ANSWER_WITHIN,
             ping_at: now + PING_EVERY,
         }
@@ -282,6 +316,32 @@ impl<'a> Session<'a> {
         self
     }
 
+    pub fn signed_in(&self) -> bool {
+        matches!(self.stage, Stage::SignedIn)
+    }
+
+    /// Asks Home Assistant for something and returns its `result`: the command of this
+    /// `kind`, with `extra` as its other fields. The end comes as `Event::Answered` for `call`:
+    /// the answer, a refusal, or a timeout once `within` has passed. A late answer is dropped.
+    /// Unlike the other commands, a late one does not end the connection: Home Assistant may be
+    /// waiting on a slow integration.
+    pub fn request(
+        &mut self,
+        call: u64,
+        kind: &str,
+        extra: Value,
+        within: Duration,
+        now: Instant,
+    ) -> Option<String> {
+        if !self.signed_in() {
+            return None;
+        }
+        let id = self.next_id;
+        let due = now.checked_add(within).unwrap_or(now + FAR_OFF);
+        self.calls.insert(id, (call, due));
+        Some(self.command(Kind::Call, kind, extra, now))
+    }
+
     /// When `tick` next has something to do.
     pub fn deadline(&self) -> Instant {
         if !matches!(self.stage, Stage::SignedIn) {
@@ -290,11 +350,12 @@ impl<'a> Session<'a> {
         let late = self
             .pending
             .values()
-            .filter(|(kind, _)| *kind != Kind::Ping)
+            .filter(|(kind, _)| !matches!(kind, Kind::Ping | Kind::Call))
             .map(|(_, sent)| *sent + ANSWER_WITHIN)
             .min();
         [
             late,
+            self.calls.values().map(|(_, due)| *due).min(),
             Some(self.ping_at),
             self.forecast_retry_at,
             self.forecast_silent_at,
@@ -317,13 +378,12 @@ impl<'a> Session<'a> {
         if !matches!(self.stage, Stage::SignedIn) {
             return broken("sign-in timed out");
         }
-        if self
-            .pending
-            .values()
-            .any(|(kind, sent)| *kind != Kind::Ping && now >= *sent + ANSWER_WITHIN)
-        {
+        if self.pending.values().any(|(kind, sent)| {
+            !matches!(kind, Kind::Ping | Kind::Call) && now >= *sent + ANSWER_WITHIN
+        }) {
             return broken("a command went unanswered for 30 s");
         }
+        self.time_out_calls(now, &mut step);
         if now >= self.ping_at {
             let unanswered = self.pending.values().filter(|(k, _)| *k == Kind::Ping);
             if unanswered.count() >= PINGS_UNANSWERED {
@@ -353,6 +413,17 @@ impl<'a> Session<'a> {
         }
         self.tick_calendars(now, &mut step);
         Ok(step)
+    }
+
+    /// Ends the requests whose time limit is over.
+    fn time_out_calls(&mut self, now: Instant, step: &mut Step) {
+        self.abandoned.retain(|_, forget_at| now < *forget_at);
+        for (id, (call, _)) in self.calls.extract_if(|_, (_, due)| now >= *due) {
+            self.pending.remove(&id);
+            self.abandoned.insert(id, now + FORGET_AFTER);
+            let outcome = Err(CallError::TimedOut);
+            step.events.push(Event::Answered { call, outcome });
+        }
     }
 
     /// Subscribes to a template that renders the weather entity's `last_reported`, and sets
@@ -620,6 +691,12 @@ impl<'a> Session<'a> {
     }
 
     fn result(&mut self, message: &Value, now: Instant, step: &mut Step) -> Result<(), Fail> {
+        if message["id"]
+            .as_u64()
+            .is_some_and(|id| self.abandoned.remove(&id).is_some())
+        {
+            return Ok(());
+        }
         let Some((kind, _)) = message["id"]
             .as_u64()
             .and_then(|id| self.pending.remove(&id))
@@ -630,6 +707,10 @@ impl<'a> Session<'a> {
             && self.calendars.lanes[i].id != message["id"].as_u64()
         {
             // The answer to a subscription that has been ended since.
+            return Ok(());
+        }
+        if kind == Kind::Call {
+            self.answer_call(message, step);
             return Ok(());
         }
         if message["success"] != true {
@@ -689,6 +770,21 @@ impl<'a> Session<'a> {
             self.follow_zone(zone, now, step);
         }
         Ok(())
+    }
+
+    /// Ends a request with Home Assistant's answer to it.
+    fn answer_call(&mut self, message: &Value, step: &mut Step) {
+        let Some((call, _)) = message["id"].as_u64().and_then(|id| self.calls.remove(&id)) else {
+            return;
+        };
+        let outcome = if message["success"] == true {
+            Ok(message["result"].clone())
+        } else {
+            // Only the code: the message can name an entity.
+            let code = error_code(&message["error"]["code"]);
+            Err(CallError::Refused(code.into()))
+        };
+        step.events.push(Event::Answered { call, outcome });
     }
 }
 

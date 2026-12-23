@@ -124,6 +124,7 @@ where
                     Vec::new(),
                     weather,
                     calendars,
+                    None,
                 )
                 .await;
                 format!("the Home Assistant client ended: {ended:?}")
