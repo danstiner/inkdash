@@ -255,7 +255,7 @@ impl<'a> Day<'a> {
     /// Makes the group from `start` half width if it used the second lane.
     fn halve(&mut self, start: usize) {
         let group = &mut self.blocks[start..self.len];
-        if group.iter().any(|b| usize::from(b.lane) > 0) {
+        if group.iter().any(|b| b.lane > 0) {
             group.iter_mut().for_each(|b| b.half = true);
         }
     }
@@ -1240,33 +1240,24 @@ mod tests {
 
     #[test]
     fn a_box_is_past_from_the_first_5_minute_mark_at_or_after_its_end() {
-        let events = Box::leak(Box::new([timed(at(0, 9, 0), 32, "a")]));
-        let past = |h, m, s| {
-            let p = page_in(&UTC, events, at(0, h, m) + s);
-            p.day(0).unwrap().blocks()[0].past
+        let past = |zone: &TimeZone, minutes: u32, now: UtcSeconds| {
+            let events = [timed(at(0, 9, 0), minutes, "a")];
+            page_in(zone, &events, now).day(0).unwrap().blocks()[0].past
         };
-        assert!(!past(9, 34, 59));
-        assert!(past(9, 35, 0));
-        assert!(!past(9, 0, 0));
+        assert!(!past(&UTC, 32, at(0, 9, 34) + 59));
+        assert!(past(&UTC, 32, at(0, 9, 35)));
+        assert!(!past(&UTC, 32, at(0, 9, 0)));
         // An end on a mark is over on it.
-        let events = Box::leak(Box::new([timed(at(0, 9, 0), 30, "a")]));
-        assert!(
-            !page_in(&UTC, events, at(0, 9, 29) + 59)
-                .day(0)
-                .unwrap()
-                .blocks()[0]
-                .past
-        );
-        assert!(page_in(&UTC, events, at(0, 9, 30)).day(0).unwrap().blocks()[0].past);
+        assert!(!past(&UTC, 30, at(0, 9, 29) + 59));
+        assert!(past(&UTC, 30, at(0, 9, 30)));
         // By the house's clock, which here is 3 minutes ahead of the UTC marks.
         let odd = TimeZone {
             offset_s: 3 * 60,
             next: None,
         };
-        let events = Box::leak(Box::new([timed(at(0, 9, 0), 32, "a")]));
         // 09:32 UTC is 09:35 local, a mark.
-        assert!(page_in(&odd, events, at(0, 9, 32)).day(0).unwrap().blocks()[0].past);
-        assert!(!page_in(&odd, events, at(0, 9, 31)).day(0).unwrap().blocks()[0].past);
+        assert!(past(&odd, 32, at(0, 9, 32)));
+        assert!(!past(&odd, 32, at(0, 9, 31)));
     }
 
     #[test]
@@ -1322,21 +1313,14 @@ mod tests {
         assert_eq!(p.hours.end, 23);
         assert_eq!(p.changes_at(), at(1, 0, 0));
         // An event that ends today thins its bar at the mark at or after its end.
-        let events = [timed(at(0, 9, 0), 62, "a")];
-        assert_eq!(
-            page_in(&UTC, &events, at(0, 20, 1)).changes_at(),
-            at(1, 0, 0)
-        );
-        let events = [timed(at(0, 21, 0), 62, "a")];
-        assert_eq!(
-            page_in(&UTC, &events, at(0, 20, 1)).changes_at(),
-            at(0, 20, 5)
-        );
-        let events = [timed(at(0, 19, 0), 62, "a")];
-        assert_eq!(
-            page_in(&UTC, &events, at(0, 19, 1)).changes_at(),
-            at(0, 19, 5)
-        );
+        for (start, now, want) in [
+            (at(0, 9, 0), at(0, 20, 1), at(1, 0, 0)),
+            (at(0, 21, 0), at(0, 20, 1), at(0, 20, 5)),
+            (at(0, 19, 0), at(0, 19, 1), at(0, 19, 5)),
+        ] {
+            let events = [timed(start, 62, "a")];
+            assert_eq!(page_in(&UTC, &events, now).changes_at(), want);
+        }
     }
 
     #[test]
