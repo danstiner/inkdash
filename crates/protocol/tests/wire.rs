@@ -764,3 +764,13 @@ fn a_refresh_whose_body_is_not_a_map_is_an_error() {
     });
     assert!(decode::<FromDevice>(&bytes).is_err());
 }
+
+#[test]
+fn a_refresh_whose_map_is_cut_short_is_an_error_whatever_length_it_claims() {
+    for pairs in [1, 1 << 63, u64::MAX] {
+        let bytes = envelope(CURRENT.major, 1, 5, |e| {
+            e.map(pairs).unwrap();
+        });
+        assert!(decode::<FromDevice>(&bytes).is_err(), "{pairs}");
+    }
+}
