@@ -17,8 +17,7 @@ use esp_idf_svc::hal::reset;
 use esp_idf_svc::hal::task::thread::ThreadSpawnConfiguration;
 use link::Pulled;
 use link::bench_boot::{self as rules, Boot, CheckIn, Decision, Run, Why};
-use protocol::Verdict;
-use protocol::{Act, Action};
+use protocol::{Act, Action, Verdict};
 
 use crate::{board, fonts, heap, io, ota, rtc, settings};
 
@@ -66,7 +65,7 @@ pub fn check_in(boot: Boot) -> anyhow::Result<()> {
     let actions = io.actions();
     let mut taps: u8 = 0;
     loop {
-        // A tap a second, from two seconds after the report: each is timed to the wire.
+        // A tap a second, from two seconds after the report.
         if taps < TAPS
             && since(&REPORTED).is_some_and(|s| s >= Duration::from_secs(2 + u64::from(taps)))
         {

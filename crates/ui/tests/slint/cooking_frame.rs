@@ -9,7 +9,7 @@ use ui::dashboard::ClockText;
 use ui::{Cooking, View, WidgetKind};
 
 use crate::looks::pipeline;
-use crate::{centre, ink_inside, page, show, sized};
+use crate::{centre, ink_inside, page, pressed_in, show, sized};
 
 /// The side column's boxes, and the main area, in px.
 const FAILURE: Rect = Rect::new(1436, 1316, 404, 56);
@@ -381,39 +381,20 @@ pub fn the_cook_tap_box_reaches_the_slot_s_sides_and_its_word() -> Result<(), St
 }
 
 pub fn a_press_on_cook_inks_the_circle_and_a_release_taps() -> Result<(), String> {
-    let (surface, app) = cook();
-    let taps = std::rc::Rc::new(std::cell::Cell::new(0));
-    let seen = taps.clone();
-    app.global::<Cooking>()
-        .on_tapped(move || seen.set(seen.get() + 1));
-    let drawn_box = ui::controls(&app)[0].drawn;
-    let at = centre(drawn_box);
-    let before = page(&surface);
-    surface.press(at.0, at.1);
-    let cut = [drawn_box];
-    let down = Image::of(&surface.render(&Zones {
-        pictures: &[],
-        cut: &cut,
-    }));
-    let changed = down
-        .changed_from(&before)
-        .ok_or("the press changed nothing")?;
-    eq(
-        (
-            drawn_box.holds(changed),
-            down.crop(drawn_box).is_black_and_white(),
-            taps.get(),
-        ),
-        (true, true, 0),
-    )?;
-    let circle = down.crop(drawn_box);
+    let drawn_box = ui::controls(&cook().1)[0].drawn;
+    // `pressed_in` counts `App.tapped`, so the button's callback is passed on to it.
+    let make = || {
+        let (surface, app) = cook();
+        let weak = app.as_weak();
+        app.global::<Cooking>()
+            .on_tapped(move || weak.unwrap().invoke_tapped("cook".into()));
+        (surface, app)
+    };
+    let circle = pressed_in(make, "cook", centre(drawn_box), drawn_box)?.look;
     eq(
         circle.grey.iter().filter(|&&g| g == 0).count() * 2 > circle.grey.len() / 2,
         true,
-    )?;
-    surface.release(at.0, at.1);
-    eq(&page(&surface), &before)?;
-    eq(taps.get(), 1)
+    )
 }
 
 pub fn a_waiting_cook_button_is_inked_and_takes_no_press() -> Result<(), String> {
