@@ -176,7 +176,7 @@ impl Store {
 
 /// A recipe's key: the first 8 bytes of its id.
 fn recipe_key(id: &[u8; 16]) -> u64 {
-    u64::from_be_bytes([id[0], id[1], id[2], id[3], id[4], id[5], id[6], id[7]])
+    (u128::from_be_bytes(*id) >> 64) as u64
 }
 
 /// The partition as the cache's flash.

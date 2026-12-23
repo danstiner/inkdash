@@ -72,40 +72,43 @@ impl Shown {
         if let Some(more) = plan.and_then(|p| p.more) {
             self.write(format_args!("{more}"));
         }
-        set_text(&picker.get_plan_more(), &self.text, |t| {
+        set_if(picker.get_plan_more(), self.text.as_str(), |t| {
             picker.set_plan_more(t.into())
         });
-        set_text(
-            &picker.get_plan_label(),
-            plan.map_or("", |p| p.label),
-            |t| picker.set_plan_label(t.into()),
-        );
-        set_text(
-            &picker.get_browse_label(),
+        set_if(picker.get_plan_label(), plan.map_or("", |p| p.label), |t| {
+            picker.set_plan_label(t.into())
+        });
+        set_if(
+            picker.get_browse_label(),
             view.and_then(|v| v.browse).unwrap_or(""),
             |t| picker.set_browse_label(t.into()),
         );
-        set_text(&picker.get_title(), view.map_or("", |v| v.title), |t| {
+        set_if(picker.get_title(), view.map_or("", |v| v.title), |t| {
             picker.set_title(t.into())
         });
         let rows = self.apply_rows(view);
         clear_from(&self.rows, rows);
-        let flags = view.map_or((false, false, 1, 1, 0), |v| {
-            (
-                v.back(),
-                v.partial,
-                v.page as i32 + 1,
-                v.pages as i32,
-                v.top,
-            )
+        set_if(picker.get_back(), view.is_some_and(|v| v.back()), |b| {
+            picker.set_back(b)
         });
-        set_if(picker.get_back(), flags.0, |b| picker.set_back(b));
-        set_if(picker.get_partial(), flags.1, |b| picker.set_partial(b));
-        set_if(picker.get_page(), flags.2, |n| picker.set_page(n));
-        set_if(picker.get_pages(), flags.3, |n| picker.set_pages(n));
-        set_if(picker.get_top(), f32::from(flags.4), |y| {
-            picker.set_top(y);
+        set_if(picker.get_partial(), view.is_some_and(|v| v.partial), |b| {
+            picker.set_partial(b)
         });
+        set_if(
+            picker.get_page(),
+            view.map_or(1, |v| v.page as i32 + 1),
+            |n| picker.set_page(n),
+        );
+        set_if(
+            picker.get_pages(),
+            view.map_or(1, |v| v.pages as i32),
+            |n| picker.set_pages(n),
+        );
+        set_if(
+            picker.get_top(),
+            view.map_or(0.0, |v| f32::from(v.top)),
+            |y| picker.set_top(y),
+        );
     }
 
     /// Appends `text` to the buffer, to its room: the rest is cut, and logged once.
@@ -140,27 +143,22 @@ impl Shown {
             .enumerate()
         {
             self.text.clear();
-            let (kind, name) = match row {
+            let (kind, words, at_right) = match row {
                 Row::Category { name, count, .. } => {
                     self.write(format_args!("{count}"));
-                    (RowKind::Tap, name)
+                    (RowKind::Tap, name, self.text.as_str())
                 }
                 Row::All { label, count } => {
                     self.write(format_args!("{count}"));
-                    (RowKind::Tap, label)
+                    (RowKind::Tap, label, self.text.as_str())
                 }
-                Row::Recipe(entry) => (RowKind::Tap, entry.name),
+                Row::Recipe(entry) => (RowKind::Tap, entry.name, ""),
                 Row::More(more) => {
                     self.write(format_args!("{more}"));
-                    (RowKind::Note, "")
+                    (RowKind::Note, self.text.as_str(), "")
                 }
             };
-            // A "+N more" row's words are its own, with no count at the right.
-            if kind == RowKind::Note {
-                set_row(&self.rows, at, kind, &self.text, "");
-            } else {
-                set_row(&self.rows, at, kind, name, &self.text);
-            }
+            set_row(&self.rows, at, kind, words, at_right);
             count = at + 1;
         }
         count
@@ -194,14 +192,7 @@ fn clear_from(model: &VecModel<PickerRow>, from: usize) {
 }
 
 /// Calls `set` with `new` when it is not `now`.
-fn set_if<T: PartialEq>(now: T, new: T, set: impl FnOnce(T)) {
-    if now != new {
-        set(new);
-    }
-}
-
-/// Calls `set` with `new` when it is not the text `now`.
-fn set_text(now: &slint::SharedString, new: &str, set: impl FnOnce(&str)) {
+fn set_if<T>(now: impl PartialEq<T>, new: T, set: impl FnOnce(T)) {
     if now != new {
         set(new);
     }
