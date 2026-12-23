@@ -203,13 +203,11 @@ where
         };
         let now = Instant::now();
         let mut refreshed = self.refreshed.lock().expect("no panic holds the lock");
-        if let Some(last) = refreshed.get(device)
-            && now.duration_since(*last) < REFRESH_EVERY
-        {
+        refreshed.retain(|_, last| now.duration_since(*last) < REFRESH_EVERY);
+        if refreshed.contains_key(device) {
             log::debug!("server: {device} asked for a refresh again, skipped");
             return;
         }
-        refreshed.retain(|_, last| now.duration_since(*last) < REFRESH_EVERY);
         refreshed.insert(device.to_owned(), now);
         log::debug!("server: {device} asked for a refresh");
         refresh.notify_one();

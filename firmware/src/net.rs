@@ -258,8 +258,8 @@ fn serve(modem: Modem<'static>, wifi: &Wifi, up_now: &AtomicBool, ready: &Sender
 /// Set when the UI opens the calendar page, taken by the link thread to send one `Refresh`.
 static REFRESH: AtomicBool = AtomicBool::new(false);
 
-/// Asks the add-on to read the calendars now. Sent on the open connection; with the link down
-/// the ask is dropped when the next connection opens, so the page shows what is held.
+/// Asks the add-on to read the calendars now. With the link down the ask is dropped when the
+/// next connection opens.
 pub fn ask_refresh() {
     REFRESH.store(true, Ordering::Release);
 }

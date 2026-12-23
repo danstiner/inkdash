@@ -283,17 +283,13 @@ mod session {
         // Neither has answered: nothing is ended or asked again.
         assert!(s.refresh_calendars(t0 + secs(1)).send.is_empty());
         // The family calendar answers; only it is made again.
-        feed(
-            &mut s,
-            "subscribe_result",
-            first[0]["id"].as_u64().unwrap(),
-            t0,
-        )
-        .unwrap();
+        accept(&mut s, &first[..1], t0);
         let step = s.refresh_calendars(t0 + secs(2));
         let asked: Vec<Value> = step.send.iter().map(|t| json(t)).collect();
-        let types: Vec<&str> = asked.iter().map(|m| m["type"].as_str().unwrap()).collect();
-        assert_eq!(types, ["unsubscribe_events", "calendar/event/subscribe"]);
+        assert_eq!(
+            types(&asked),
+            ["unsubscribe_events", "calendar/event/subscribe"]
+        );
         assert_eq!(asked[1]["entity_id"], first[0]["entity_id"]);
     }
 

@@ -359,7 +359,7 @@ fn run_session<S: Read + Write>(
         }
     };
     let opened = Instant::now();
-    // Asked while the link was down: the page showed what was held, and an ask is not kept.
+    // Asked while the link was down: an ask is not kept.
     link.take_refresh();
     link.connected(addon_build(response.headers()));
     sink(Change::Connected, link);

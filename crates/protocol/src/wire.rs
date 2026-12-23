@@ -233,11 +233,9 @@ impl<'b> Message<'b> for FromDevice<'b> {
             }
             T_REFRESH => {
                 // The pairs are for later builds to read.
-                let Some(pairs) = d.map()? else {
-                    return Err(minicbor::decode::Error::message(
-                        "a refresh map has a length",
-                    ));
-                };
+                let pairs = d.map()?.ok_or_else(|| {
+                    minicbor::decode::Error::message("a refresh map has a length")
+                })?;
                 for _ in 0..pairs * 2 {
                     d.skip()?;
                 }
