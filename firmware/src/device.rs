@@ -60,9 +60,7 @@ enum Supply {
 /// failed. The controller's memory is empty and the caller's picture of the panel is wrong, so
 /// the caller does not count this as a failure of the panel and sends the whole screen
 /// (`Runner::refresh`) before anything else. Raised by `ensure_up`, once per successful retried
-/// power-up, for whichever command came first: every command that needs the controller goes
-/// through it (`clear`, `read_area`, `wait`, `wait_quiet`, `load`, `load_look`, `show`,
-/// `fast_table`, `check_stream`).
+/// power-up, for whichever command came first.
 #[derive(Debug)]
 pub struct PoweredUp;
 
@@ -152,32 +150,24 @@ impl<'a> Device<'a> {
     /// After a failed power-up, tries again once the backoff has passed. Says whether the
     /// controller is up and initialised now, which is false while it waits to try again.
     pub fn retry_power_up(&mut self) -> bool {
-        match self.supply {
-            Supply::Up => true,
-            Supply::Off => false,
-            Supply::Failed(retry) if retry.ready(Instant::now()) => match self.power_up() {
-                Ok(took) => {
-                    log::info!("controller powered up again, {} ms", took.as_millis());
-                    true
-                }
-                Err(e) => {
-                    log::error!("controller power-up failed: {e:?}");
-                    false
-                }
-            },
-            Supply::Failed(_) => false,
+        if let Supply::Failed(retry) = self.supply
+            && retry.ready(Instant::now())
+        {
+            match self.power_up() {
+                Ok(took) => log::info!("controller powered up again, {} ms", took.as_millis()),
+                Err(e) => log::error!("controller power-up failed: {e:?}"),
+            }
         }
+        matches!(self.supply, Supply::Up)
     }
 
     fn try_power_up(&mut self) -> anyhow::Result<()> {
-        // Parked before the rails are cut, so a retry never cycles them with chip select and
-        // reset high or the ready pull-up on. Chip select and reset stay low until `init`, and
-        // the pull-up waits for the rails, so that it does not feed the controller while it is
-        // unpowered.
+        // Parked before the rails are cut, so a retry never cycles them with a pin feeding the
+        // controller (see `park`); the pull-up comes back only once they are on.
         board::park(&mut self.board.panel)?;
         self.board.power.cycle()?;
         board::unpark(&mut self.board.panel)?;
-        let info = self.board.panel.init(board::VCOM_MV, self.declared)?;
+        let info = self.board.panel.init(E1003.vcom_mv, self.declared)?;
         self.running = None;
         self.sent = None;
         self.stream_failed = false;
@@ -194,11 +184,8 @@ impl<'a> Device<'a> {
 
     /// Fails unless the controller is initialised. After a failed power-up it tries again once
     /// the backoff has passed. When that works, the command that asked still fails, once, with
-    /// `PoweredUp`: the caller's recovery, which sends the whole screen to the controller's
-    /// empty memory and starts the waveform tables from the real one (the runner's `refresh`),
-    /// must run before anything else is sent, and the next command finds the controller up
-    /// with nothing left over. A failed power-up returns its own error, which is a hardware
-    /// failure.
+    /// `PoweredUp`, so the caller's recovery runs before anything else is sent. A failed
+    /// power-up returns its own error, which is a hardware failure.
     fn ensure_up(&mut self) -> anyhow::Result<()> {
         match self.supply {
             Supply::Up => Ok(()),
@@ -306,7 +293,7 @@ impl<'a> Device<'a> {
     }
 
     /// Loads the area out of `levels`, packed as a frame's over `source`. Fails while the
-    /// controller is not up (`ensure_up`); the callers that stream first have checked already.
+    /// controller is not up (`ensure_up`).
     pub fn load_run(&mut self, area: Rect, source: Rect, levels: &[u16]) -> anyhow::Result<()> {
         self.ensure_up()?;
         let area = Area {

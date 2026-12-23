@@ -339,7 +339,7 @@ const FALLBACK_C: u16 = 20;
 fn init_panel(board: &mut board::Board) {
     log::debug!("panel init starts");
     let t = Instant::now();
-    match board.panel.init(board::VCOM_MV, FALLBACK_C) {
+    match board.panel.init(E1003.vcom_mv, FALLBACK_C) {
         Ok(info) => log::info!(
             "panel up in {} ms, {}x{}, firmware {}, waveform {}, {FALLBACK_C} C declared",
             t.elapsed().as_millis(),
@@ -425,8 +425,7 @@ fn serve(board: &mut board::Board, io: &io::Io, declared: u16) -> anyhow::Result
             Err(e) => {
                 // Back off on every failure, longer as they repeat, and send the whole
                 // screen only for the first few. A controller powered up again is no failure
-                // of the panel: the count starts over, so the screen is sent whole, as the
-                // controller's memory is empty, and again if that fails.
+                // of the panel: the count starts over, so the screen is sent whole.
                 if e.is::<PoweredUp>() {
                     failures = 0;
                     log::debug!("panel step: {e}");

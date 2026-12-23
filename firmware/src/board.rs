@@ -30,8 +30,6 @@ const BASE_HZ: u32 = 10_000_000;
 /// 24 MHz limit, which the ESP32-S3 cannot make; the clock test found every clock up to 40 MHz
 /// clean (measured, 22 C). If loads ever go wrong, fall back to 20 MHz, 80 MHz over four.
 pub const LOAD_HZ: u32 = 26_666_667;
-/// The panel's VCOM in millivolts, which the controller is initialised with.
-pub const VCOM_MV: u16 = 1400;
 
 type Device = SpiDeviceDriver<'static, &'static SpiDriver<'static>>;
 
@@ -226,6 +224,16 @@ pub struct Rails {
     _sd_cs: PinDriver<'static, Output>,
 }
 
+impl Rails {
+    /// Cuts both rails, the panel's drive before the controller: it comes on after it too, so
+    /// it is never on without it.
+    fn off(&mut self) -> anyhow::Result<()> {
+        self.panel.set_low()?;
+        self.controller.set_low()?;
+        Ok(())
+    }
+}
+
 /// The rails, shared between the main task, which cycles them at start, and the UI thread, which
 /// cuts and restores them around the empty-battery screen.
 #[derive(Clone)]
@@ -236,12 +244,10 @@ impl Power {
         self.0.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    /// Cuts both rails for 300 ms so the controller starts clean. The panel's drive goes first
-    /// and comes back last, as in `off`, so it is never on without the controller.
+    /// Cuts both rails for 300 ms so the controller starts clean.
     pub fn cycle(&self) -> anyhow::Result<()> {
         let mut rails = self.rails();
-        rails.panel.set_low()?;
-        rails.controller.set_low()?;
+        rails.off()?;
         FreeRtos::delay_ms(300);
         rails.controller.set_high()?;
         rails.panel.set_high()?;
@@ -251,10 +257,7 @@ impl Power {
     /// Cuts both rails: the panel's drive first, then the controller, the reverse of the order
     /// `cycle` brings them up in. The panel keeps its image.
     pub fn off(&self) -> anyhow::Result<()> {
-        let mut rails = self.rails();
-        rails.panel.set_low()?;
-        rails.controller.set_low()?;
-        Ok(())
+        self.rails().off()
     }
 }
 
@@ -270,7 +273,7 @@ pub fn park(panel: &mut Panel) -> anyhow::Result<()> {
     ready_pull(panel, gpio_pull_mode_t_GPIO_FLOATING)
 }
 
-/// Puts the controller's pins back as the start has them, before its rails come on: the ready
+/// Puts the controller's pins back as the start has them, once its rails are on: the ready
 /// line pulled up. Chip select and reset stay low until `init` deselects and resets.
 pub fn unpark(panel: &mut Panel) -> anyhow::Result<()> {
     ready_pull(panel, gpio_pull_mode_t_GPIO_PULLUP_ONLY)
