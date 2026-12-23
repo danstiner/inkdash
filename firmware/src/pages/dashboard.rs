@@ -95,7 +95,6 @@ enum Ask {
     Ticked(usize),
     Turned(Column, bool),
     RecipeBack,
-    RecipeClose,
 }
 
 /// The most bytes of the recipe kept in memory: a cache slot's.
@@ -273,18 +272,10 @@ impl Live {
             .next(self.cook.picker_open(), self.cook.recipe_open(), held, busy);
         let id = match next {
             Some(Reload::Cookbook) => {
-                let Some(store) = self.store.as_mut() else {
-                    return false;
-                };
-                self.incoming.bytes.resize(BULK_BYTES, 0);
-                let len = store
-                    .read_cookbook(&mut self.incoming.bytes)
-                    .filter(|&len| cookbook(&self.incoming.bytes[..len]).is_some());
-                if let Some(len) = len {
-                    self.book[..len].copy_from_slice(&self.incoming.bytes[..len]);
+                let len = load_cookbook(self.store.as_mut(), &mut self.incoming, &mut self.book);
+                if len > 0 {
                     self.book_len = len;
                 }
-                self.incoming.bytes.clear();
                 return true;
             }
             Some(Reload::Recipe(id)) => id,
@@ -295,12 +286,13 @@ impl Live {
         };
         self.incoming.bytes.resize(RECIPE_BYTES, 0);
         let len = store.read_recipe(&id, &mut self.incoming.bytes);
-        let rev = len.and_then(|len| recipe(&self.incoming.bytes[..len]).map(|r| (len, r.rev)));
-        if let Some((len, rev)) = rev {
+        if let Some(len) = len
+            && let Some(r) = recipe(&self.incoming.bytes[..len])
+        {
             self.recipe[..len].copy_from_slice(&self.incoming.bytes[..len]);
             self.recipe_len = len;
             self.recipe_new = true;
-            self.cached = Some((id, rev));
+            self.cached = Some((id, r.rev));
         }
         self.incoming.bytes.clear();
         true
@@ -308,14 +300,16 @@ impl Live {
 
     /// Whether `write_step` has something to do now: the loop must not wait.
     fn cache_work(&self) -> bool {
-        self.store.is_some()
-            && (self.offering
-                || self.book_dirty
-                || self.recipe_dirty
-                || self.store.as_ref().is_some_and(Store::writing)
-                || self
-                    .newer
-                    .due(self.cook.picker_open(), self.cook.recipe_open()))
+        let Some(store) = &self.store else {
+            return false;
+        };
+        self.offering
+            || self.book_dirty
+            || self.recipe_dirty
+            || store.writing()
+            || self
+                .newer
+                .due(self.cook.picker_open(), self.cook.recipe_open())
     }
 
     /// Draws what a post or the time has changed since the last call. The clock is read once,
@@ -597,12 +591,11 @@ impl Live {
     /// Does what a tap on the cooking pages asked.
     fn ask(&mut self, ask: Ask, now: Option<UtcMillis>, time: Time) -> Reaction {
         match ask {
-            // A page that closed by itself on a recipe: Cook returns to it.
-            Ask::Cook if self.cook.kept().is_some() => {
-                let id = self.cook.kept().expect("checked");
-                self.open_recipe(id, time)
-            }
             Ask::Cook => {
+                // A page that closed by itself on a recipe: Cook returns to it.
+                if let Some(id) = self.cook.kept() {
+                    return self.open_recipe(id, time);
+                }
                 let held = {
                     let state = self.held.state();
                     let book = cookbook(&self.book[..self.book_len]);
@@ -614,7 +607,7 @@ impl Live {
                 };
                 self.cook.tap(held, time)
             }
-            Ask::Close | Ask::RecipeClose => {
+            Ask::Close => {
                 self.recipe_page.forget();
                 self.cook.close()
             }
@@ -839,10 +832,9 @@ const UTC: TimeZone = TimeZone {
     next: None,
 };
 
-/// Reads the cache's cookbook into `book`, once at start (before any message arrives, so
-/// `scratch` is free); its length, or 0 when there is none.
-/// It is read into `scratch` (made at start) and copied only when it decodes, so a cookbook
-/// that fails its check leaves `book` as it was.
+/// Reads the cache's cookbook into `book` through `scratch`, which must be free; its length, or
+/// 0 when there is none. It is copied only when it decodes, so a cookbook that fails its check
+/// leaves `book` as it was.
 fn load_cookbook(store: Option<&mut Store>, scratch: &mut Bulk, book: &mut [u8]) -> usize {
     let Some(store) = store else {
         return 0;
@@ -908,7 +900,7 @@ fn connect(app: &ui::App, asked: &Rc<Cell<Option<Ask>>>) {
     let say = app.global::<Say>();
     say.on_ticked(indexed(Ask::Ticked));
     say.on_went_back(ask(Ask::RecipeBack));
-    say.on_closed(ask(Ask::RecipeClose));
+    say.on_closed(ask(Ask::Close));
     let turn = |column, forward| ask(Ask::Turned(column, forward));
     say.on_ingredients_previous(turn(Column::Ingredients, false));
     say.on_ingredients_next(turn(Column::Ingredients, true));

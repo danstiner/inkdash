@@ -4,8 +4,9 @@
 //! something to do.
 //!
 //! The rules are `cooking`'s, the pending asks are `actions`'s; this joins them with the
-//! picker's place (its list and page), the recipe open and the failure row. It draws nothing and decides only:
-//! each call says by a [`Reaction`] what the panel must do. Made at start; nothing allocates.
+//! picker's place (its list and page), the recipe open and the failure row. It draws nothing
+//! and decides only: each call says by a [`Reaction`] what the panel must do. Made at start;
+//! nothing allocates.
 
 use std::time::{Duration, Instant};
 
@@ -71,7 +72,7 @@ impl Cook {
 
     /// Whether a cooking page is open.
     pub fn open(&self) -> bool {
-        self.pages.page().is_some_and(PageKind::is_cooking)
+        self.page().is_some()
     }
 
     /// The cooking page that is open.
