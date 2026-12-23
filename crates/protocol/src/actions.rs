@@ -2,8 +2,7 @@
 //!
 //! An [`Act`] is one small message with a number, which [`Acted`] repeats. Each action
 //! names its target in its own fields: a recipe, a timer. A kind this build does not know
-//! still decodes, so the add-on can answer that it is [`Unknown`](ActResult::Unknown) (its
-//! handlers come in a later change), and a
+//! still decodes, so the add-on can answer that it is [`Unknown`](ActResult::Unknown), and a
 //! result this build does not know reads as a failure. Arrays may have no set length, and
 //! items after the last known are skipped, which a later minor may add.
 
@@ -11,8 +10,7 @@ use minicbor::decode::{self, Decoder};
 use minicbor::encode::{self, Encoder, Write};
 use minicbor::{Decode, Encode};
 
-use crate::cooking::{DURATION_MAX_S, DURATION_MIN_S, RecipeId};
-use crate::state::{has_item, skip_rest};
+use crate::cooking::{DURATION_MAX_S, DURATION_MIN_S, Fields, RecipeId};
 
 // Kind 0 is kept for the todo list's tick.
 const K_COOKBOOK: u64 = 1;
@@ -25,8 +23,7 @@ const K_DISMISS: u64 = 7;
 
 const K_LAST_RESULT: u64 = 6;
 
-/// One request from the device. The device numbers its requests; the add-on's [`Acted`]
-/// carries the number back.
+/// One request from the device.
 ///
 /// Encoded as `[seq, kind, ...the action's fields]`. Over the envelope it is at most 31 bytes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -35,7 +32,7 @@ pub struct Act {
     pub action: Action,
 }
 
-/// What is asked. Each kind's fields follow the kind on the wire.
+/// What is asked.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Action {
     /// The cookbook, unless the device already holds this `rev`.
@@ -99,18 +96,16 @@ impl<C> Encode<C> for Act {
         _: &mut C,
     ) -> Result<(), encode::Error<W::Error>> {
         self.action.check().map_err(encode::Error::message)?;
-        let held = |e: &mut Encoder<W>, held: &Option<u32>| match held {
-            Some(rev) => e.u32(*rev).map(drop),
-            None => e.null().map(drop),
-        };
         match &self.action {
-            Action::Cookbook { held: h } => {
-                e.array(3)?.u16(self.seq)?.u64(K_COOKBOOK)?;
-                held(e, h)?;
+            Action::Cookbook { held } => {
+                e.array(3)?.u16(self.seq)?.u64(K_COOKBOOK)?.encode(held)?;
             }
-            Action::Recipe { id, held: h } => {
-                e.array(4)?.u16(self.seq)?.u64(K_RECIPE)?.encode(id)?;
-                held(e, h)?;
+            Action::Recipe { id, held } => {
+                e.array(4)?
+                    .u16(self.seq)?
+                    .u64(K_RECIPE)?
+                    .encode(id)?
+                    .encode(held)?;
             }
             Action::Photo { id, rev } => {
                 e.array(4)?
@@ -146,19 +141,21 @@ impl<C> Encode<C> for Act {
 
 impl<'b, C> Decode<'b, C> for Act {
     fn decode(d: &mut Decoder<'b>, _: &mut C) -> Result<Self, decode::Error> {
-        let mut f = Fields::open(d)?;
+        let mut f = Fields::open(d, SHORT)?;
         f.next(d)?;
         let seq = d.u16()?;
         f.next(d)?;
         let kind = d.u64()?;
         let action = match kind {
-            K_COOKBOOK => Action::Cookbook { held: f.held(d)? },
+            K_COOKBOOK => Action::Cookbook {
+                held: held(&mut f, d)?,
+            },
             K_RECIPE => {
                 f.next(d)?;
                 let id = d.decode()?;
                 Action::Recipe {
                     id,
-                    held: f.held(d)?,
+                    held: held(&mut f, d)?,
                 }
             }
             K_PHOTO => {
@@ -221,7 +218,7 @@ pub enum ActResult {
     /// The home refused or failed.
     Home,
     TimedOut,
-    /// The home took the request but did not show the change.
+    /// The request may have reached the home, but the change did not show in time.
     Unconfirmed,
     /// A result a later minor added, a failure. Only a number past the known ones is sent:
     /// `Other(0)` would read as `Done`.
@@ -276,7 +273,7 @@ impl<C> Encode<C> for Acted {
 
 impl<'b, C> Decode<'b, C> for Acted {
     fn decode(d: &mut Decoder<'b>, _: &mut C) -> Result<Self, decode::Error> {
-        let mut f = Fields::open(d)?;
+        let mut f = Fields::open(d, SHORT)?;
         f.next(d)?;
         let seq = d.u16()?;
         f.next(d)?;
@@ -286,48 +283,13 @@ impl<'b, C> Decode<'b, C> for Acted {
     }
 }
 
-/// Where a decoder is in an array whose items it must find.
-struct Fields {
-    start: usize,
-    len: Option<u64>,
-    read: u64,
-}
+/// The text of the error for an array short of a field.
+const SHORT: &str = "action is missing a field";
 
-impl Fields {
-    fn open(d: &mut Decoder<'_>) -> Result<Self, decode::Error> {
-        let start = d.position();
-        let len = d.array()?;
-        Ok(Fields {
-            start,
-            len,
-            read: 0,
-        })
-    }
-
-    /// Before reading the next item: an error when the array has none.
-    fn next(&mut self, d: &mut Decoder<'_>) -> Result<(), decode::Error> {
-        if !has_item(d, self.len, self.read)? {
-            return Err(decode::Error::message("action is missing a field").at(self.start));
-        }
-        self.read += 1;
-        Ok(())
-    }
-
-    /// A revision held, or null for none.
-    fn held(&mut self, d: &mut Decoder<'_>) -> Result<Option<u32>, decode::Error> {
-        self.next(d)?;
-        if d.datatype()? == minicbor::data::Type::Null {
-            d.skip()?;
-            Ok(None)
-        } else {
-            d.u32().map(Some)
-        }
-    }
-
-    /// After the last known item: skips those a later minor added.
-    fn close(self, d: &mut Decoder<'_>) -> Result<(), decode::Error> {
-        skip_rest(d, self.len, self.read)
-    }
+/// A revision held, or null for none.
+fn held(f: &mut Fields, d: &mut Decoder<'_>) -> Result<Option<u32>, decode::Error> {
+    f.next(d)?;
+    d.decode()
 }
 
 #[cfg(test)]
@@ -547,7 +509,6 @@ mod tests {
             bytes.truncate(at);
             bytes.push(0x1A);
             bytes.extend(seconds.to_be_bytes());
-            bytes[4] = 0x85;
             assert!(read_act(&bytes).is_err(), "{seconds}");
         }
         for seconds in [DURATION_MIN_S, DURATION_MAX_S] {
@@ -606,10 +567,11 @@ mod tests {
                 ActResult::NotAllowed,
                 ActResult::Unknown,
                 ActResult::Changed,
-                ActResult::Home
+                ActResult::Home,
+                ActResult::TimedOut,
+                ActResult::Unconfirmed,
             ]
             .iter()
-            .chain(&[ActResult::TimedOut, ActResult::Unconfirmed])
             .all(|r| !r.is_done())
         );
         // It goes back out as it came.
@@ -664,9 +626,9 @@ mod tests {
     }
 
     /// A reader as old firmware and an old add-on have it: no types past these.
-    struct Today;
+    struct Old<const LAST_KNOWN: u64>;
 
-    impl<'b> Message<'b> for Today {
+    impl<'b, const LAST_KNOWN: u64> Message<'b> for Old<LAST_KNOWN> {
         fn type_id(&self) -> u64 {
             unreachable!("only read")
         }
@@ -674,10 +636,9 @@ mod tests {
             unreachable!("only read")
         }
         fn decode_body(type_id: u64, d: &mut Decoder<'b>) -> Result<Option<Self>, decode::Error> {
-            const LAST_KNOWN: u64 = 4;
             Ok((type_id <= LAST_KNOWN).then(|| {
                 d.skip().unwrap();
-                Today
+                Old
             }))
         }
     }
@@ -688,37 +649,15 @@ mod tests {
             seq: 1,
             result: ActResult::Done,
         }));
-        assert!(matches!(decode::<Today>(&acted), Ok(Read::Unknown)));
+        assert!(matches!(decode::<Old<4>>(&acted), Ok(Read::Unknown)));
         // The types it knew still read.
         let logged = encode(&ToDevice::Logged(crate::Logged { store: 0, next: 1 }));
-        assert!(matches!(decode::<Today>(&logged), Ok(Read::Message(_))));
+        assert!(matches!(decode::<Old<4>>(&logged), Ok(Read::Message(_))));
     }
 
     #[test]
     fn todays_add_on_sees_act_as_unknown() {
-        struct OldFromDevice;
-        impl<'b> Message<'b> for OldFromDevice {
-            fn type_id(&self) -> u64 {
-                unreachable!("only read")
-            }
-            fn encode_body<W: Write>(
-                &self,
-                _: &mut Encoder<W>,
-            ) -> Result<(), encode::Error<W::Error>> {
-                unreachable!("only read")
-            }
-            fn decode_body(
-                type_id: u64,
-                d: &mut Decoder<'b>,
-            ) -> Result<Option<Self>, decode::Error> {
-                const LAST_KNOWN: u64 = 3;
-                Ok((type_id <= LAST_KNOWN).then(|| {
-                    d.skip().unwrap();
-                    OldFromDevice
-                }))
-            }
-        }
         let bytes = act(Action::Pause { id: 1 });
-        assert!(matches!(decode::<OldFromDevice>(&bytes), Ok(Read::Unknown)));
+        assert!(matches!(decode::<Old<3>>(&bytes), Ok(Read::Unknown)));
     }
 }
