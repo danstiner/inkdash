@@ -417,18 +417,12 @@ impl<'a> Session<'a> {
 
     /// Ends the requests whose time limit is over.
     fn time_out_calls(&mut self, now: Instant, step: &mut Step) {
-        let over: Vec<u64> = (self.calls.iter())
-            .filter(|(_, (_, due))| now >= *due)
-            .map(|(id, _)| *id)
-            .collect();
         self.abandoned.retain(|_, forget_at| now < *forget_at);
-        for id in over {
+        for (id, (call, _)) in self.calls.extract_if(|_, (_, due)| now >= *due) {
             self.pending.remove(&id);
             self.abandoned.insert(id, now + FORGET_AFTER);
-            if let Some((call, _)) = self.calls.remove(&id) {
-                let outcome = Err(CallError::TimedOut);
-                step.events.push(Event::Answered { call, outcome });
-            }
+            let outcome = Err(CallError::TimedOut);
+            step.events.push(Event::Answered { call, outcome });
         }
     }
 
@@ -777,9 +771,7 @@ impl<'a> Session<'a> {
         }
         Ok(())
     }
-}
 
-impl Session<'_> {
     /// Ends a request with Home Assistant's answer to it.
     fn answer_call(&mut self, message: &Value, step: &mut Step) {
         let Some((call, _)) = message["id"].as_u64().and_then(|id| self.calls.remove(&id)) else {
