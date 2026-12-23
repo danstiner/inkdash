@@ -394,7 +394,7 @@ mod tests {
     }
 
     /// The charger with the input supply good, in the state its flags give.
-    const fn supplied(charging: bool, full: bool) -> Option<Charger> {
+    const fn plugged(charging: bool, full: bool) -> Option<Charger> {
         Some(Charger {
             charging,
             full,
@@ -402,9 +402,9 @@ mod tests {
         })
     }
 
-    const FAST: Option<Charger> = supplied(true, false);
-    const DONE: Option<Charger> = supplied(false, true);
-    const IDLE: Option<Charger> = supplied(false, false);
+    const FAST: Option<Charger> = plugged(true, false);
+    const DONE: Option<Charger> = plugged(false, true);
+    const IDLE: Option<Charger> = plugged(false, false);
     const OFF: Option<Charger> = Some(Charger {
         charging: false,
         full: false,
@@ -745,79 +745,54 @@ mod tests {
         assert_eq!(HYSTERESIS_PERCENT, 3);
     }
 
-    fn unplugged(p: u8) -> Battery {
-        reading(Some(p), OFF)
-    }
-
-    fn plugged(p: u8) -> Battery {
-        reading(Some(p), IDLE)
+    /// `empty` for a reading of `percent` and `charger`.
+    fn empty_at(was: bool, percent: Option<u8>, charger: Option<Charger>) -> bool {
+        empty(was, &reading(percent, charger))
     }
 
     #[test]
     fn the_empty_screen_is_entered_at_five_percent_unplugged() {
-        assert!(empty(false, &unplugged(5)));
-        assert!(empty(false, &unplugged(0)));
-        assert!(!empty(false, &unplugged(6)));
+        assert!(empty_at(false, Some(5), OFF));
+        assert!(empty_at(false, Some(0), OFF));
+        assert!(!empty_at(false, Some(6), OFF));
     }
 
     #[test]
     fn the_empty_screen_is_never_entered_plugged_in() {
-        assert!(!empty(false, &plugged(3)));
+        assert!(!empty_at(false, Some(3), IDLE));
+        // A charger that charges has a supply, whatever its other flag says: the mark's rule.
+        assert!(!empty_at(false, Some(3), ODD));
     }
 
     #[test]
     fn the_empty_screen_is_left_when_plugged_in_or_at_twenty_percent() {
-        assert!(!empty(true, &plugged(3)));
-        assert!(empty(true, &unplugged(19)));
-        assert!(empty(true, &unplugged(6)));
-        assert!(!empty(true, &unplugged(20)));
-        assert!(!empty(true, &unplugged(50)));
-    }
-
-    #[test]
-    fn plugging_in_ends_the_empty_screen_whatever_the_last_voltage_read() {
+        assert!(!empty_at(true, Some(3), IDLE));
+        assert!(!empty_at(true, Some(3), ODD));
         // The voltage could not be read, and the charger is all there is to go by.
-        let unread = Battery {
-            percent: None,
-            ..plugged(3)
-        };
-        assert!(!empty(true, &unread));
-        // A charger that charges has a supply, whatever its other flag says: the mark's rule.
-        let charging = reading(Some(3), ODD);
-        assert!(!empty(true, &charging));
-        assert!(!empty(false, &charging));
+        assert!(!empty_at(true, None, IDLE));
+        assert!(empty_at(true, Some(6), OFF));
+        assert!(empty_at(true, Some(19), OFF));
+        assert!(!empty_at(true, Some(20), OFF));
     }
 
     #[test]
-    fn the_empty_screen_ignores_an_unknown_battery() {
-        let unknown = reading(None, OFF);
-        assert!(!empty(false, &unknown));
-        // A lost reading does not end it either: the next one says.
-        assert!(empty(true, &unknown));
+    fn an_unknown_percent_leaves_the_empty_screen_as_it_was() {
+        assert!(!empty_at(false, None, OFF));
+        assert!(empty_at(true, None, OFF));
     }
 
     #[test]
-    fn the_empty_screen_is_not_entered_when_the_charger_cannot_be_read() {
-        let blind = Battery {
-            charger: None,
-            ..unplugged(3)
-        };
-        assert!(!empty(false, &blind));
-        assert!(empty(true, &blind));
-    }
-
-    #[test]
-    fn the_empty_thresholds_are_five_and_twenty_percent() {
-        assert_eq!((EMPTY_AT_PERCENT, EMPTY_UNTIL_PERCENT), (5, 20));
+    fn a_charger_that_cannot_be_read_leaves_the_empty_screen_as_it_was() {
+        assert!(!empty_at(false, Some(3), None));
+        assert!(empty_at(true, Some(3), None));
     }
 
     #[test]
     fn plugging_in_is_seen_at_the_next_check_with_no_new_percent() {
-        let last = unplugged(3);
+        let last = reading(Some(3), OFF);
         assert!(empty(false, &last));
         // Still unplugged at the minute's check: still empty.
-        let same = with_charger(last, last.charger);
-        assert!(empty(true, &same));
+        assert!(empty(true, &with_charger(last, last.charger)));
         // Power comes good: the check alone ends it, the voltage as it was.
         let after = with_charger(last, IDLE);
         assert_eq!(after.percent, last.percent);
