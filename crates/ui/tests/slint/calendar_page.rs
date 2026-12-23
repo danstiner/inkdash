@@ -445,16 +445,11 @@ fn label_ink(p: &Image, hours: &Hours, i: u16) -> Option<Rect> {
 pub fn an_hour_label_is_centred_on_its_rule_in_its_column() -> Result<(), String> {
     let (_rig, said, p) = looked(&busy())?;
     let hours = said.hours;
+    // Grey, not ink.
+    let column = p.crop(Rect::new(HOURS_X, 0, 48, 1404));
+    eq(*column.grey.iter().min().unwrap_or(&255) >= QUIET, true)?;
     for i in 0..hours.count() {
         let ink = label_ink(&p, &hours, i).ok_or("no label")?;
-        // Grey, not ink.
-        let darkest = *p
-            .crop(Rect::new(HOURS_X, 0, 48, 1404))
-            .grey
-            .iter()
-            .min()
-            .unwrap_or(&255);
-        eq(darkest >= QUIET, true)?;
         let mid = i32::from(ink.y) + i32::from(ink.h) / 2;
         let rule = i32::from(rule_y(&hours, i)) + 1;
         eq((i, (mid - rule).abs() <= 3), (i, true))?;
@@ -618,19 +613,13 @@ pub fn a_day_with_more_events_shows_its_count_in_the_second_row() -> Result<(), 
         model.row_data(0).map(|s| s.to_string()),
         Some("+2 more".to_string()),
     )?;
-    for (c, more) in said.more.iter().enumerate() {
-        let row = Rect::new(day_x(c as u16), BAND_Y + BAND_ROW, DAY_WIDTH, BAND_ROW);
-        let ink = ink_in(&p, row);
-        if more.is_some() && c == 0 {
-            let ink = ink.ok_or("no count")?;
-            // Inset like a bar's text, in the second row.
-            eq(
-                (ink.x >= row.x + 12, ink.right() <= row.right() - 12),
-                (true, true),
-            )?;
-        }
-    }
-    Ok(())
+    // Inset like a bar's text, in the second row.
+    let row = Rect::new(day_x(0), BAND_Y + BAND_ROW, DAY_WIDTH, BAND_ROW);
+    let ink = ink_in(&p, row).ok_or("no count")?;
+    eq(
+        (ink.x >= row.x + 12, ink.right() <= row.right() - 12),
+        (true, true),
+    )
 }
 
 pub fn a_day_the_calendar_does_not_have_keeps_its_name_and_shows_cloud_off() -> Result<(), String> {

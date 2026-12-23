@@ -55,7 +55,6 @@ fn all_writes_every_view_as_its_golden_shows_it() {
         }
     }
     for file in expected {
-        // The views with no golden are checked by the render-and-assert tests of crates/ui.
         if NO_GOLDEN.contains(&file.as_str()) {
             continue;
         }
