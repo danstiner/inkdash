@@ -33,6 +33,8 @@ pub enum Reply {
     Result(Value),
     /// An error with this code.
     Refuse(&'static str),
+    /// A successful `result`, after this long.
+    Late(std::time::Duration, Value),
     /// Nothing.
     Silence,
     /// Closes the connection.
@@ -410,6 +412,10 @@ impl Conn {
                                     "id": id, "type": "result", "success": false,
                                     "error": {"code": code, "message": "invented"}
                                 }),
+                                Some(Reply::Late(wait, result)) => {
+                                    sleep_until(Instant::now() + wait).await;
+                                    json!({"id": id, "type": "result", "success": true, "result": result})
+                                }
                                 Some(Reply::Close) => return finish(ws).await,
                                 Some(Reply::Silence) | None => continue,
                             }
