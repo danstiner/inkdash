@@ -1,8 +1,8 @@
 // The calendar page: four day names across the header with Close at its end, the all-day band
 // under them, then the hour grid. `ui::calendar_screen::Shown` sets `CalendarPageText`, and
 // `CalendarPagePlace` says where each part is. The grid's bottom is fixed and its top follows the
-// hours shown. The events' boxes are drawn over the rules, and the now line over the rules and
-// under the boxes, inside the grid's area from `grid-top` down.
+// hours shown. The events' boxes and the now line are drawn over the rules, inside the grid's
+// area, from `grid-top` down.
 import { CalendarPagePlace as Place, Palette, Size, Space, Type } from "../design/tokens.slint";
 import { Icon } from "../design/icons.slint";
 import { PageClose } from "../design/navigation.slint";
@@ -24,7 +24,7 @@ export struct CalendarPageBar {
 }
 
 // A box of the hour grid: an event, or the "+N more" of the events that did not fit. `top` and
-// `bottom` are below the grid's top. A box in the second lane is `half` width.
+// `bottom` are below the grid's top.
 export struct CalendarPageBlock {
     title: string,
     column: int,
@@ -198,8 +198,7 @@ export component CalendarPage inherits Rectangle {
             text: more;
         }
     }
-    // The hours and their rules are there when some day has a grid. A label is grey, and a rule
-    // is a faint grey at the top of each hour, the last one ending on the grid's bottom.
+    // The hours and their rules are there when some day has a grid.
     if CalendarPageText.rules-from >= 0: Rectangle {
         for label[i] in CalendarPageText.hours: BodySecondary {
             x: Place.hours-x;

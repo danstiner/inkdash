@@ -161,12 +161,8 @@ impl Said {
                 .collect(),
             boxes: (0..4)
                 .flat_map(|c| {
-                    let day = page.day(c);
-                    let blocks = day
-                        .iter()
-                        .flat_map(|d| d.blocks().to_vec())
-                        .collect::<Vec<_>>();
-                    blocks.into_iter().map(move |b| {
+                    let blocks = page.day(c).into_iter().flat_map(|d| d.blocks().to_vec());
+                    blocks.map(move |b| {
                         let lane = u16::from(b.lane) * 214;
                         Boxed {
                             rect: Rect::new(
@@ -187,6 +183,11 @@ impl Said {
                 .collect(),
             now_y: page.now_y(),
         }
+    }
+
+    fn boxed(&self, title: &str) -> Result<&Boxed, String> {
+        let found = self.boxes.iter().find(|b| b.title == title);
+        found.ok_or_else(|| format!("no box {title}"))
     }
 
     /// The now line's rows and its block's, as px of the screen, if there is a line.
@@ -498,16 +499,11 @@ fn label_ink(p: &Image, hours: &Hours, i: u16) -> Option<Rect> {
 pub fn an_hour_label_is_centred_on_its_rule_in_its_column() -> Result<(), String> {
     let (_rig, said, p) = looked(&busy())?;
     let hours = said.hours;
+    // Grey, not ink.
+    let column = p.crop(Rect::new(HOURS_X, 0, 48, 1404));
+    eq(*column.grey.iter().min().unwrap_or(&255) >= QUIET, true)?;
     for i in 0..hours.count() {
         let ink = label_ink(&p, &hours, i).ok_or("no label")?;
-        // Grey, not ink.
-        let darkest = *p
-            .crop(Rect::new(HOURS_X, 0, 48, 1404))
-            .grey
-            .iter()
-            .min()
-            .unwrap_or(&255);
-        eq(darkest >= QUIET, true)?;
         let mid = i32::from(ink.y) + i32::from(ink.h) / 2;
         let rule = i32::from(rule_y(&hours, i)) + 1;
         eq((i, (mid - rule).abs() <= 3), (i, true))?;
@@ -671,19 +667,13 @@ pub fn a_day_with_more_events_shows_its_count_in_the_second_row() -> Result<(), 
         model.row_data(0).map(|s| s.to_string()),
         Some("+2 more".to_string()),
     )?;
-    for (c, more) in said.more.iter().enumerate() {
-        let row = Rect::new(day_x(c as u16), BAND_Y + BAND_ROW, DAY_WIDTH, BAND_ROW);
-        let ink = ink_in(&p, row);
-        if more.is_some() && c == 0 {
-            let ink = ink.ok_or("no count")?;
-            // Inset like a bar's text, in the second row.
-            eq(
-                (ink.x >= row.x + 12, ink.right() <= row.right() - 12),
-                (true, true),
-            )?;
-        }
-    }
-    Ok(())
+    // Inset like a bar's text, in the second row.
+    let row = Rect::new(day_x(0), BAND_Y + BAND_ROW, DAY_WIDTH, BAND_ROW);
+    let ink = ink_in(&p, row).ok_or("no count")?;
+    eq(
+        (ink.x >= row.x + 12, ink.right() <= row.right() - 12),
+        (true, true),
+    )
 }
 
 pub fn a_day_the_calendar_does_not_have_keeps_its_name_and_shows_cloud_off() -> Result<(), String> {
@@ -917,16 +907,8 @@ pub fn a_box_s_ink_stays_inside_its_lane() -> Result<(), String> {
 
 pub fn a_box_wraps_its_title_only_when_it_is_tall_enough() -> Result<(), String> {
     let (_rig, said, p) = looked(&lanes())?;
-    let long = said
-        .boxes
-        .iter()
-        .find(|b| b.title.starts_with("A long afternoon"))
-        .ok_or("no long box")?;
-    let short = said
-        .boxes
-        .iter()
-        .find(|b| b.title == "Dentist")
-        .ok_or("no short box")?;
+    let long = said.boxed("A long afternoon of the garden club")?;
+    let short = said.boxed("Dentist")?;
     // A tall box has two lines of ink; a short one has one.
     let lines = |b: &Boxed| {
         let ink = dark(
@@ -943,11 +925,7 @@ pub fn a_box_wraps_its_title_only_when_it_is_tall_enough() -> Result<(), String>
 pub fn the_marks_are_before_the_title() -> Result<(), String> {
     let (_rig, said, p) = looked(&lanes())?;
     let mark = |title: &str| -> Result<Rect, String> {
-        let b = said
-            .boxes
-            .iter()
-            .find(|b| b.title == title)
-            .ok_or("no box")?;
+        let b = said.boxed(title)?;
         // The first 24 px after the bar and its inset.
         let first = p.crop(Rect::new(b.rect.x + 15, b.rect.y, 24, b.rect.h));
         dark(&first, 128).ok_or_else(|| "no mark".into())
@@ -957,11 +935,7 @@ pub fn the_marks_are_before_the_title() -> Result<(), String> {
         eq((title, m.w <= 24, m.h <= 24), (title, true, true))?;
     }
     // A plain event has no mark: its title starts at the inset.
-    let plain = said
-        .boxes
-        .iter()
-        .find(|b| b.title == "Dentist")
-        .ok_or("no box")?;
+    let plain = said.boxed("Dentist")?;
     let r = Rect::new(
         plain.rect.x + 3,
         plain.rect.y,

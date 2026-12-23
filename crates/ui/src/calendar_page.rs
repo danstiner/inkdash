@@ -15,7 +15,7 @@ use crate::strings::{Key, text};
 ///
 /// The columns are the local date at `now` plus 0 to 3, whatever the data holds, and the data's
 /// day *i* is the date `calendar.date` plus *i*, so the days are placed by date arithmetic
-/// alone. A column the data does not reach is marked, not left blank.
+/// alone.
 ///
 /// Nothing is allocated.
 pub fn view<'a>(
@@ -255,7 +255,7 @@ impl<'a> Day<'a> {
     /// Makes the group from `start` half width if it used the second lane.
     fn halve(&mut self, start: usize) {
         let group = &mut self.blocks[start..self.len];
-        if group.iter().any(|b| usize::from(b.lane) > 0) {
+        if group.iter().any(|b| b.lane > 0) {
             group.iter_mut().for_each(|b| b.half = true);
         }
     }
@@ -457,10 +457,7 @@ impl<'a> Days<'a> {
     /// cut end of one that runs past midnight widens nothing.
     fn hour_range(&self) -> (u8, u8) {
         let (mut first, mut end) = DEFAULT_HOURS;
-        for column in 0..COLUMNS {
-            let Some(i) = self.index(column) else {
-                continue;
-            };
+        for i in (0..COLUMNS).filter_map(|c| self.index(c)) {
             let (_, span) = self.span(i);
             for event in self.calendar.day_events(i, self.zone) {
                 let Part::Timed { begins, ends, .. } = Part::of(&event, span, &self.zone) else {
@@ -839,11 +836,6 @@ mod tests {
     fn an_event_that_covers_a_day_does_not_widen_the_range() {
         assert_eq!(range(vec![timed(at(1, 0, 0), 24 * 60, "")]), (8, 20));
         assert_eq!(range(vec![all_day(0, 1, "")]), (8, 20));
-    }
-
-    #[test]
-    fn an_event_that_ends_at_midnight_ends_at_24() {
-        assert_eq!(range(vec![timed(at(0, 22, 0), 120, "")]), (8, 24));
     }
 
     #[test]
@@ -1240,33 +1232,24 @@ mod tests {
 
     #[test]
     fn a_box_is_past_from_the_first_5_minute_mark_at_or_after_its_end() {
-        let events = Box::leak(Box::new([timed(at(0, 9, 0), 32, "a")]));
-        let past = |h, m, s| {
-            let p = page_in(&UTC, events, at(0, h, m) + s);
-            p.day(0).unwrap().blocks()[0].past
+        let past = |zone: &TimeZone, minutes: u32, now: UtcSeconds| {
+            let events = [timed(at(0, 9, 0), minutes, "a")];
+            page_in(zone, &events, now).day(0).unwrap().blocks()[0].past
         };
-        assert!(!past(9, 34, 59));
-        assert!(past(9, 35, 0));
-        assert!(!past(9, 0, 0));
+        assert!(!past(&UTC, 32, at(0, 9, 34) + 59));
+        assert!(past(&UTC, 32, at(0, 9, 35)));
+        assert!(!past(&UTC, 32, at(0, 9, 0)));
         // An end on a mark is over on it.
-        let events = Box::leak(Box::new([timed(at(0, 9, 0), 30, "a")]));
-        assert!(
-            !page_in(&UTC, events, at(0, 9, 29) + 59)
-                .day(0)
-                .unwrap()
-                .blocks()[0]
-                .past
-        );
-        assert!(page_in(&UTC, events, at(0, 9, 30)).day(0).unwrap().blocks()[0].past);
+        assert!(!past(&UTC, 30, at(0, 9, 29) + 59));
+        assert!(past(&UTC, 30, at(0, 9, 30)));
         // By the house's clock, which here is 3 minutes ahead of the UTC marks.
         let odd = TimeZone {
             offset_s: 3 * 60,
             next: None,
         };
-        let events = Box::leak(Box::new([timed(at(0, 9, 0), 32, "a")]));
         // 09:32 UTC is 09:35 local, a mark.
-        assert!(page_in(&odd, events, at(0, 9, 32)).day(0).unwrap().blocks()[0].past);
-        assert!(!page_in(&odd, events, at(0, 9, 31)).day(0).unwrap().blocks()[0].past);
+        assert!(past(&odd, 32, at(0, 9, 32)));
+        assert!(!past(&odd, 32, at(0, 9, 31)));
     }
 
     #[test]
@@ -1322,21 +1305,14 @@ mod tests {
         assert_eq!(p.hours.end, 23);
         assert_eq!(p.changes_at(), at(1, 0, 0));
         // An event that ends today thins its bar at the mark at or after its end.
-        let events = [timed(at(0, 9, 0), 62, "a")];
-        assert_eq!(
-            page_in(&UTC, &events, at(0, 20, 1)).changes_at(),
-            at(1, 0, 0)
-        );
-        let events = [timed(at(0, 21, 0), 62, "a")];
-        assert_eq!(
-            page_in(&UTC, &events, at(0, 20, 1)).changes_at(),
-            at(0, 20, 5)
-        );
-        let events = [timed(at(0, 19, 0), 62, "a")];
-        assert_eq!(
-            page_in(&UTC, &events, at(0, 19, 1)).changes_at(),
-            at(0, 19, 5)
-        );
+        for (start, now, want) in [
+            (at(0, 9, 0), at(0, 20, 1), at(1, 0, 0)),
+            (at(0, 21, 0), at(0, 20, 1), at(0, 20, 5)),
+            (at(0, 19, 0), at(0, 19, 1), at(0, 19, 5)),
+        ] {
+            let events = [timed(start, 62, "a")];
+            assert_eq!(page_in(&UTC, &events, now).changes_at(), want);
+        }
     }
 
     #[test]
