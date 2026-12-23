@@ -174,6 +174,6 @@ pub fn same_pixels_at_four_bits() -> Result<(), String> {
     eq(waveforms, vec![Waveform::Du])?;
     parts += updates.iter().filter(|u| u.area != E1003.screen()).count();
     same(&updates, p.shown(), &page, &after)?;
-    // Every look of `looks.rs`, and updates of less than the screen among the changes.
+    // Every control across the gallery views, and partial updates among the changes.
     eq((looks, parts > 0, views.len()), (12, true, 5))
 }
