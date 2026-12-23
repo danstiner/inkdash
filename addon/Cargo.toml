@@ -17,7 +17,7 @@ signal-hook = "0.4.6"
 # The WebSocket library traces whole requests and frames, tokens included, so release builds drop trace;
 # on a tungstenite bump, check that its debug lines still carry no payload.
 log = { version = "0.4.35", features = ["release_max_level_debug"] }
-tokio = { version = "1.54.1", default-features = false, features = ["macros", "net", "rt", "time", "sync"] }
+tokio = { version = "1.54.1", default-features = false, features = ["macros", "net", "rt", "time", "sync", "io-util"] }
 # No TLS: the Supervisor's proxy speaks plain `ws://`.
 tokio-tungstenite = { version = "0.30.0", default-features = false, features = ["connect"] }
 futures-util = { version = "0.3.34", default-features = false, features = ["sink"] }
@@ -35,6 +35,10 @@ icu_properties = "2.4.0"
 icu_segmenter = "2.4.0"
 icu_provider = "2.4.0"
 unicode-segmentation = "1.14.0"
+# Reads a recipe's picture, which Mealie stores as WebP.
+image-webp = "0.2.5"
+# Compresses the picture's packed rows for the wire.
+miniz_oxide = { version = "0.9.1", default-features = false, features = ["with-alloc"] }
 
 [dev-dependencies]
 sha2 = "0.11.3"

@@ -197,6 +197,7 @@ fn run() -> Result<(), String> {
                 url: args.ha_url.clone(),
                 token,
                 widgets: options.widgets,
+                mealie: options.mealie_url,
             },
             (None, fixed) => Source::Fixed {
                 home: fixed.unwrap_or_default(),

@@ -163,8 +163,23 @@ async fn a_handler_that_fails_answers_its_reason() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn a_handler_that_never_answers_is_silent_until_its_time_is_out() {
+async fn the_canned_photo_fails_at_once_as_the_canned_recipe_does() {
     let mut ws = connect(Actions::canned(false)).await;
+    let start = Instant::now();
+    let photo = Action::Photo {
+        id: recipe(2),
+        rev: 1,
+    };
+    ask(&mut ws, 5, photo).await;
+    let (acted, at) = answer(&mut ws, start).await;
+    assert_eq!((acted.seq, acted.result), (5, ActResult::Home));
+    assert!(at < secs(1));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_handler_that_never_answers_is_silent_until_its_time_is_out() {
+    let never = Actions::new(false).on(Kind::Photo, false, |_, _| Box::pin(std::future::pending()));
+    let mut ws = connect(never).await;
     let start = Instant::now();
     ask(
         &mut ws,

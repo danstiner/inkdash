@@ -831,3 +831,102 @@ fn what_a_cap_left_out_is_counted_and_a_list_counts_itself_however_it_was_sent()
     assert!(c.recipes.is_empty() && c.categories.is_empty());
     assert!(c.planned.iter().all(|d| d.meals.is_empty()));
 }
+
+#[test]
+fn a_small_photo_is_these_bytes_and_reads_back() {
+    let photo = Photo {
+        id: ID,
+        rev: 0x0102_0304,
+        width: 4,
+        height: 2,
+        pixels: &[0x78, 0x9c, 0xff],
+    };
+    let message = ToDevice::Photo(photo);
+    let expected = [
+        &[0x84, 1, 0, 8, 0x85, 0x50][..],
+        &[7; 16],
+        &[0x1a, 1, 2, 3, 4, 4, 2, 0x43, 0x78, 0x9c, 0xff],
+    ]
+    .concat();
+    assert_eq!(encode(&message), expected);
+    assert_eq!(read(&expected).unwrap(), message);
+}
+
+#[test]
+fn a_photo_may_fill_its_cache_slot_and_no_more() {
+    let photo = |pixels: &[u8]| {
+        let message = ToDevice::Photo(Photo {
+            id: ID,
+            rev: u32::MAX,
+            width: u16::MAX,
+            height: u16::MAX,
+            pixels,
+        });
+        let mut buf = vec![0; 128 * 1024];
+        encode_into(&message, &mut buf)
+    };
+    assert_eq!(photo(&vec![9; PHOTO_PIXELS_MAX]), Ok(PHOTO_MESSAGE_MAX));
+    assert_eq!(
+        photo(&vec![9; PHOTO_PIXELS_MAX + 1]),
+        Err(EncodeError::Invalid)
+    );
+    assert_eq!(photo(&[]), Err(EncodeError::Invalid));
+}
+
+#[test]
+fn a_photo_with_no_size_or_no_pixels_or_too_many_or_too_few_fields_is_refused_on_reading() {
+    let with = |width: u8, height: u8, pixels: usize| {
+        let mut bytes = vec![0x84, 1, 0, 8, 0x85, 0x50];
+        bytes.extend([7; 16]);
+        bytes.extend([1, width, height, 0x5a]);
+        bytes.extend(u32::try_from(pixels).unwrap().to_be_bytes());
+        bytes.extend(vec![0; pixels]);
+        bytes
+    };
+    assert!(read(&with(4, 2, 9)).is_ok());
+    assert!(read(&with(4, 2, PHOTO_PIXELS_MAX)).is_ok());
+    assert!(read(&with(0, 2, 9)).is_err());
+    assert!(read(&with(4, 0, 9)).is_err());
+    assert!(read(&with(4, 2, 0)).is_err());
+    assert!(read(&with(4, 2, PHOTO_PIXELS_MAX + 1)).is_err());
+    // Three of the five fields.
+    let short = [&[0x84, 1, 0, 8, 0x83, 0x50][..], &[7; 16], &[1, 4]].concat();
+    assert!(read(&short).is_err());
+}
+
+#[test]
+fn a_photo_reads_with_a_later_field_after_it_and_in_an_array_of_no_set_length() {
+    let plain = [
+        &[0x84, 1, 0, 8, 0x85, 0x50][..],
+        &[7; 16],
+        &[1, 4, 2, 0x41, 5],
+    ]
+    .concat();
+    let later = [
+        &[0x84, 1, 0, 8, 0x86, 0x50][..],
+        &[7; 16],
+        &[1, 4, 2, 0x41, 5, 0x65],
+        b"later",
+    ]
+    .concat();
+    let open = [
+        &[0x84, 1, 0, 8, 0x9f, 0x50][..],
+        &[7; 16],
+        &[1, 4, 2, 0x41, 5, 0xff],
+    ]
+    .concat();
+    let want = read(&plain).unwrap();
+    assert_eq!(read(&later).unwrap(), want);
+    assert_eq!(read(&open).unwrap(), want);
+}
+
+#[test]
+fn a_reader_of_today_sees_a_photo_as_unknown() {
+    let photo = [
+        &[0x84, 1, 0, 8, 0x85, 0x50][..],
+        &[7; 16],
+        &[1, 4, 2, 0x41, 5],
+    ]
+    .concat();
+    assert_eq!(decode::<Today>(&photo).unwrap(), Read::Unknown);
+}

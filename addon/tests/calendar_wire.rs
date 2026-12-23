@@ -180,6 +180,7 @@ async fn run(
         url: fake.url.clone(),
         token: Secret::new("invented-supervisor"),
         widgets,
+        mealie: None,
     };
     tokio::spawn(app::run(Parts {
         listener,

@@ -48,6 +48,12 @@ pub const DURATIONS_MAX: usize = 3;
 pub const DURATION_MIN_S: u32 = 60;
 /// The longest timer, in seconds: a day.
 pub const DURATION_MAX_S: u32 = 24 * 60 * 60;
+/// The most a whole encoded [`Photo`] may take: the device's cache slot for one, 68 KiB, less its
+/// 40-byte header.
+pub const PHOTO_MESSAGE_MAX: usize = 68 * 1024 - 40;
+/// The most pixel bytes a [`Photo`] may carry: what is left of [`PHOTO_MESSAGE_MAX`] after the
+/// 38 bytes the rest of the largest message takes, so every photo that is written fits its slot.
+pub const PHOTO_PIXELS_MAX: usize = PHOTO_MESSAGE_MAX - 38;
 
 /// The recipes to browse and the meals planned, with what was left out.
 ///
@@ -119,6 +125,23 @@ pub struct Recipe<'a> {
     pub steps: List<'a, Step<'a>, STEPS_MAX>,
     /// The ingredients and steps left out by the caps.
     pub more: u16,
+}
+
+/// A recipe's picture, ready to draw: the pixels of a picture zone.
+///
+/// Encoded as `[id, rev, width, height, pixels]`, with `pixels` a byte string: the zone's rows
+/// in order, each pixel a 4-bit level (0 black to 15 white, the first of a pair in the high
+/// nibble, a row ending on a whole byte), zlib-compressed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Photo<'a> {
+    pub id: RecipeId,
+    /// A hash of the picture, so a device that holds this one can be told so.
+    pub rev: u32,
+    /// The zone's size in pixels, neither of them 0.
+    pub width: u16,
+    pub height: u16,
+    /// At most [`PHOTO_PIXELS_MAX`] bytes.
+    pub pixels: &'a [u8],
 }
 
 /// An ingredient row, or a heading over those after it: `[heading, quantity, text]`.
@@ -454,6 +477,64 @@ record!(
     [text: STEP_MAX],
     heading_is_alone
 );
+
+impl Photo<'_> {
+    fn check(&self) -> Result<(), &'static str> {
+        if self.width == 0 || self.height == 0 {
+            return Err("photo with no size");
+        }
+        if self.pixels.is_empty() || self.pixels.len() > PHOTO_PIXELS_MAX {
+            return Err("photo pixels empty or over the cache slot");
+        }
+        Ok(())
+    }
+}
+
+impl<C> Encode<C> for Photo<'_> {
+    fn encode<W: Write>(
+        &self,
+        e: &mut Encoder<W>,
+        _: &mut C,
+    ) -> Result<(), encode::Error<W::Error>> {
+        self.check().map_err(encode::Error::message)?;
+        e.array(5)?
+            .encode(self.id)?
+            .u32(self.rev)?
+            .u16(self.width)?
+            .u16(self.height)?
+            .bytes(self.pixels)?;
+        Ok(())
+    }
+}
+
+impl<'b, C> Decode<'b, C> for Photo<'b> {
+    fn decode(d: &mut Decoder<'b>, _: &mut C) -> Result<Self, decode::Error> {
+        let mut f = Fields::open(d, "photo is short")?;
+        let start = f.start;
+        f.next(d)?;
+        let id = d.decode()?;
+        f.next(d)?;
+        let rev = d.u32()?;
+        f.next(d)?;
+        let width = d.u16()?;
+        f.next(d)?;
+        let height = d.u16()?;
+        f.next(d)?;
+        let pixels = d.bytes()?;
+        f.close(d)?;
+        let photo = Photo {
+            id,
+            rev,
+            width,
+            height,
+            pixels,
+        };
+        photo
+            .check()
+            .map_err(|why| decode::Error::message(why).at(start))?;
+        Ok(photo)
+    }
+}
 
 impl<C> Encode<C> for Category<'_> {
     fn encode<W: Write>(

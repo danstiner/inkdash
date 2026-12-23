@@ -10,10 +10,11 @@ use crate::actions::Actions;
 use crate::ha::calendar::Answers;
 use crate::ha::states::States;
 use crate::ha::{self, Home};
+use crate::photo::MealieUrl;
 use crate::server::{self, Timing};
 use crate::update::Offering;
 use crate::widgets::Widgets;
-use crate::{cook, home, shape};
+use crate::{cook, home, photo, shape};
 
 /// Where the home's time zone comes from.
 pub enum Source {
@@ -22,6 +23,8 @@ pub enum Source {
         token: Secret,
         /// What fills the screen's slots.
         widgets: Widgets,
+        /// Where recipe pictures come from; without it there are none.
+        mealie: Option<MealieUrl>,
     },
     /// No Home Assistant: the home stays as given, and the screen shows the clock if `widgets`
     /// has one. It has no weather or calendars to show.
@@ -88,13 +91,19 @@ where
     let (today_home, today_now) = (home_rx.clone(), now.clone());
     let actions = match &source {
         Source::Fixed { .. } => Actions::canned(false),
-        Source::HomeAssistant { widgets, .. } if widgets.cook.is_some() => {
-            cook::reads(Actions::new(false), client, move || {
+        Source::HomeAssistant {
+            widgets, mealie, ..
+        } if widgets.cook.is_some() => {
+            let reads = cook::reads(Actions::new(false), client, move || {
                 // Until Home Assistant gives the zone there is no date to plan for.
                 let name = today_home.borrow().time_zone.clone()?;
                 let zone = TimeZone::get(&name).ok()?;
                 Some(shape::date_at(&zone, today_now()))
-            })
+            });
+            match mealie {
+                Some(url) => photo::reads(reads, url.clone()),
+                None => reads,
+            }
         }
         Source::HomeAssistant { .. } => Actions::new(false),
     };
@@ -115,6 +124,7 @@ where
                 url,
                 token,
                 widgets,
+                ..
             } => {
                 let weather = widgets.weather.clone().map(|entity| ha::Weather {
                     entity,

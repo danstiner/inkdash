@@ -1,6 +1,7 @@
 use std::path::Path;
 
 use crate::offer::Updates;
+use crate::photo::MealieUrl;
 use crate::widgets::Widgets;
 
 /// The shortest `device_token` the add-on accepts.
@@ -19,6 +20,8 @@ pub struct Options {
     pub updates: Updates,
     /// What fills the screen's slots.
     pub widgets: Widgets,
+    /// Where recipe pictures are fetched from, if anywhere.
+    pub mealie_url: Option<MealieUrl>,
 }
 
 impl Options {
@@ -26,6 +29,7 @@ impl Options {
         "device_token",
         "log_level",
         "updates",
+        "mealie_url",
         "weather_entity",
         "widgets",
     ];
@@ -60,11 +64,18 @@ impl Options {
             );
         }
         let widgets = Widgets::read(json.get("widgets"))?;
+        let mealie_url = match json.get("mealie_url") {
+            None | Some(serde_json::Value::Null) => None,
+            Some(serde_json::Value::String(text)) if text.is_empty() => None,
+            Some(serde_json::Value::String(text)) => Some(MealieUrl::parse(text)?),
+            Some(_) => return Err("the option mealie_url must be text".into()),
+        };
         Ok(Self {
             device_token: protocol::Secret::new(token),
             log_level: log_level(&json)?,
             updates: updates(&json)?,
             widgets,
+            mealie_url,
         })
     }
 }
@@ -118,6 +129,7 @@ impl std::fmt::Debug for Options {
             .field("log_level", &self.log_level)
             .field("updates", &self.updates)
             .field("widgets", &self.widgets)
+            .field("mealie_url", &self.mealie_url)
             .finish()
     }
 }
@@ -297,6 +309,51 @@ mod tests {
         for text in [format!("{options:?}"), format!("{options:#?}")] {
             assert!(!text.contains("weather.example"), "{text}");
             assert!(!text.contains("calendar.one"), "{text}");
+        }
+    }
+
+    #[test]
+    fn the_mealie_url_is_read_over_plain_http_or_left_empty() {
+        let with = |url: &str| {
+            Options::parse(&format!(
+                r#"{{"device_token":"{TOKEN}","mealie_url":{url}}}"#
+            ))
+        };
+        for none in ["null", r#""""#] {
+            assert_eq!(with(none).unwrap().mealie_url, None, "{none}");
+        }
+        let read = |text: &str| with(&format!("{text:?}")).unwrap().mealie_url.unwrap();
+        assert_eq!(read("http://mealie.lan"), read("http://mealie.lan:80/"));
+        assert_eq!(read("http://10.0.0.5:9000/").host_port(), "10.0.0.5:9000");
+        assert_eq!(read("http://[fd00::5]:9000").host_port(), "[fd00::5]:9000");
+        assert_ne!(read("http://mealie.lan/kitchen"), read("http://mealie.lan"));
+        assert_eq!(
+            read("http://mealie.lan/kitchen//"),
+            read("http://mealie.lan/kitchen")
+        );
+        for refused in [
+            "\"https://mealie.lan\"",
+            "\"mealie.lan\"",
+            "\"http://\"",
+            "\"http://:9000\"",
+            "\"http://mealie.lan:nine\"",
+            "\"http://user:hidden_house@mealie.lan\"",
+            "\"http://mealie.lan/?token=hidden_house\"",
+            "\"http://mealie.lan/a b\"",
+            "\"http://fd00::5\"",
+            "\"http://fd00::5:9000\"",
+            "\"http://[fd00::5\"",
+            "\"http://fd00::5]\"",
+            "\"http://mealie.lan]\"",
+            "\"http://[mealie.lan]\"",
+            "\"http://[fd00::5]x\"",
+            "\"http://mealie.lan/caf\u{e9}\"",
+            "\"http://caf\u{e9}.lan\"",
+            "5",
+        ] {
+            let message = with(refused).err().unwrap();
+            assert!(message.starts_with("the option mealie_url"), "{message}");
+            assert!(!message.contains("hidden_house"), "{message}");
         }
     }
 
