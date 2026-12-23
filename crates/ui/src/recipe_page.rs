@@ -87,14 +87,8 @@ impl Page {
     /// closed by itself comes back as it was; a new `rev` clears the ticks, another recipe also
     /// starts from its first pages.
     pub fn open(&mut self, app: &App, recipe: &Recipe<'_>, pack: Option<Strings<'_>>) {
-        let Page {
-            layout,
-            widths,
-            words,
-            ..
-        } = self;
         let mut chip = 0;
-        layout.open(
+        self.layout.open(
             recipe,
             |i| ingredient_lines(app, i),
             |s| {
@@ -105,19 +99,14 @@ impl Page {
                 }
             },
             |seconds| {
-                words.clear();
-                let _ = write!(
-                    words,
-                    "{}",
-                    countdown(i64::from(seconds.div_ceil(60)), pack)
-                );
-                let width = chip_width(app.chip_text_width(words));
-                widths[chip] = width;
+                write_countdown(&mut self.words, seconds.div_ceil(60), pack);
+                let width = chip_width(app.chip_text_width(&self.words));
+                self.widths[chip] = width;
                 chip += 1;
                 width
             },
         );
-        if layout.ingredients.too_tall + layout.steps.too_tall > 0 {
+        if self.layout.ingredients.too_tall + self.layout.steps.too_tall > 0 {
             log::warn!("a recipe has an item taller than its page: it is cut");
         }
         if self.id != Some(recipe.id) {
@@ -192,13 +181,14 @@ impl Page {
         let (title, meta) = recipe.map_or(("", ""), |r| (r.name, r.meta));
         set_text(&say.get_title(), title, |t| say.set_title(t.into()));
         set_text(&say.get_meta(), meta, |t| say.set_meta(t.into()));
-        let labels = recipe.map(|_| {
-            (
-                text(pack, Key::PackCookIngredients),
-                text(pack, Key::PackCookMethod),
-            )
-        });
-        let (ingredients, method) = labels.unwrap_or_default();
+        let (ingredients, method) = recipe
+            .map(|_| {
+                (
+                    text(pack, Key::PackCookIngredients),
+                    text(pack, Key::PackCookMethod),
+                )
+            })
+            .unwrap_or_default();
         set_text(&say.get_ingredients_label(), ingredients, |t| {
             say.set_ingredients_label(t.into())
         });
@@ -297,17 +287,13 @@ impl Page {
             let secs = step.chips.as_slice();
             let widths = &self.widths[chip..chip + secs.len()];
             let top = y + height - chip_block(chip_rows(widths));
-            for (k, (c, (x, row))) in secs.iter().zip(chip_places(widths)).enumerate() {
-                let slot = chips + k;
-                if slot >= CHIP_ITEMS {
-                    break;
-                }
-                self.words.clear();
-                let _ = write!(self.words, "{}", countdown(i64::from(c.minutes), pack));
+            let places = secs.iter().zip(chip_places(widths));
+            for (k, (c, (x, row))) in places.take(CHIP_ITEMS - chips).enumerate() {
+                write_countdown(&mut self.words, c.minutes, pack);
                 let words = self.words.as_str();
                 let (cx, cy) = (x as f32, (top + row * (CHIP + CHIP_GAP)) as f32);
                 let width = widths[k] as f32;
-                edit(&self.chips, slot, |now| {
+                edit(&self.chips, chips + k, |now| {
                     put(&mut now.shown, true)
                         | put(&mut now.x, cx)
                         | put(&mut now.y, cy)
@@ -322,6 +308,12 @@ impl Page {
         }
         (count, chips)
     }
+}
+
+/// Replaces `words` with a chip's: a countdown of `minutes`.
+fn write_countdown(words: &mut String, minutes: u32, pack: Option<Strings<'_>>) {
+    words.clear();
+    let _ = write!(words, "{}", countdown(i64::from(minutes), pack));
 }
 
 /// A chip's width: its text's, and the padding at both ends, to a whole 4 px, and no wider than
@@ -487,7 +479,6 @@ pub fn show_sample(app: &App) {
     };
     KEPT.with_borrow_mut(|kept| {
         let page = kept.get_or_insert_with(Page::new);
-        // The sample is laid out once: a second look finds the same page.
         if page.id != Some(recipe.id) {
             page.open(app, &recipe, None);
         }

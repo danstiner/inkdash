@@ -169,6 +169,7 @@ export component RecipePage inherits Rectangle {
     // The column's pagers sit on the picker's: the last row of the main area.
     property <length> pager-y: CookingPlace.failure-y + Size.row - Size.control - CookingPlace.weekday-y;
     property <Reach> pager-reach: { left: 0, top: Space.xs, right: 0, bottom: 0 };
+    property <length> pager-width: 2 * Size.control + Size.pager-number;
     frame := CookingFrame {
         title: Recipe.title;
         compact: true;
@@ -227,9 +228,9 @@ export component RecipePage inherits Rectangle {
             }
         }
         Pager {
-            x: Grid.centred(RecipePlace.ingredients-width, 2 * Size.control + Size.pager-number);
+            x: Grid.centred(RecipePlace.ingredients-width, root.pager-width);
             y: root.pager-y;
-            width: 2 * Size.control + Size.pager-number;
+            width: root.pager-width;
             height: Size.control;
             page: Recipe.ingredients-page;
             pages: Recipe.ingredients-pages;
@@ -238,9 +239,9 @@ export component RecipePage inherits Rectangle {
             next => { Recipe.ingredients-next(); }
         }
         Pager {
-            x: RecipePlace.method-x + Grid.centred(RecipePlace.method-width, 2 * Size.control + Size.pager-number);
+            x: RecipePlace.method-x + Grid.centred(RecipePlace.method-width, root.pager-width);
             y: root.pager-y;
-            width: 2 * Size.control + Size.pager-number;
+            width: root.pager-width;
             height: Size.control;
             page: Recipe.steps-page;
             pages: Recipe.steps-pages;

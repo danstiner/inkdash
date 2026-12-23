@@ -759,8 +759,9 @@ impl Live {
         let look = self.cook.look(book.as_ref(), &zone, at, fonts::strings());
         // The next minute in the frame, or the plan's day, whichever is first.
         self.page_due = now.map(|_| {
+            let minute = at.next_minute();
             let day = ui::picker::changes_at(book.as_ref(), &zone, at);
-            day.map_or(at.next_minute(), |d| d.min(at.next_minute()))
+            day.map_or(minute, |d| d.min(minute))
         });
         self.page_looked = now.map(UtcMillis::seconds);
         self.opens = [None; LIST_ROWS];
@@ -842,12 +843,11 @@ fn load_cookbook(store: Option<&mut Store>, scratch: &mut Bulk, book: &mut [u8])
     scratch.bytes.resize(BULK_BYTES, 0);
     let len = store
         .read_cookbook(&mut scratch.bytes)
-        .filter(|&len| cookbook(&scratch.bytes[..len]).is_some());
-    if let Some(len) = len {
-        book[..len].copy_from_slice(&scratch.bytes[..len]);
-    }
+        .filter(|&len| cookbook(&scratch.bytes[..len]).is_some())
+        .unwrap_or(0);
+    book[..len].copy_from_slice(&scratch.bytes[..len]);
     scratch.bytes.clear();
-    len.unwrap_or(0)
+    len
 }
 
 /// Records that the cache now holds the message `frame`, newer than memory's.

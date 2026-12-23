@@ -106,16 +106,8 @@ impl Cb {
     }
 
     fn raw(&self, s: Style) -> Vec<u8> {
-        let mut out = Vec::new();
+        let mut out = vec![0x84, 1, 0, 6];
         let mut e = Encoder::new(&mut out);
-        e.array(4)
-            .unwrap()
-            .u16(1)
-            .unwrap()
-            .u16(0)
-            .unwrap()
-            .u64(6)
-            .unwrap();
         s.open(&mut e, 8);
         e.i32(19_000)
             .unwrap()
@@ -243,16 +235,8 @@ impl Rc {
     }
 
     fn raw(&self, s: Style) -> Vec<u8> {
-        let mut out = Vec::new();
+        let mut out = vec![0x84, 1, 0, 7];
         let mut e = Encoder::new(&mut out);
-        e.array(4)
-            .unwrap()
-            .u16(1)
-            .unwrap()
-            .u16(0)
-            .unwrap()
-            .u64(7)
-            .unwrap();
         s.open(&mut e, 8);
         e.bytes(&vec![7; self.id_len])
             .unwrap()
@@ -620,27 +604,18 @@ fn a_recipe_with_a_photo_and_without_one_reads_back() {
 fn later_fields_and_arrays_of_no_set_length_read_as_the_plain_message() {
     for (later, indefinite) in [(true, false), (false, true), (true, true)] {
         let style = Style { later, indefinite };
-        let cb = Cb {
-            days: 2,
-            ..Cb::default()
-        };
-        let plain = cb.raw(Style::default());
-        let varied = cb.raw(style);
-        assert_ne!(plain, varied);
-        assert_eq!(
-            read(&varied).unwrap(),
-            read(&plain).unwrap(),
-            "{later} {indefinite}"
-        );
-        let rc = Rc::default();
-        let plain = rc.raw(Style::default());
-        let varied = rc.raw(style);
-        assert_ne!(plain, varied);
-        assert_eq!(
-            read(&varied).unwrap(),
-            read(&plain).unwrap(),
-            "{later} {indefinite}"
-        );
+        let (cb, rc) = (Cb::default(), Rc::default());
+        for (plain, varied) in [
+            (cb.raw(Style::default()), cb.raw(style)),
+            (rc.raw(Style::default()), rc.raw(style)),
+        ] {
+            assert_ne!(plain, varied);
+            assert_eq!(
+                read(&varied).unwrap(),
+                read(&plain).unwrap(),
+                "{later} {indefinite}"
+            );
+        }
     }
 }
 
@@ -648,7 +623,7 @@ fn later_fields_and_arrays_of_no_set_length_read_as_the_plain_message() {
 fn a_cookbook_or_recipe_short_of_a_field_is_refused() {
     for bytes in [
         // Four of the cookbook's seven fields.
-        [&[0x84, 1, 0, 6, 0x84, 3, 1, 0xf4, 0x80][..]].concat(),
+        vec![0x84, 1, 0, 6, 0x84, 3, 1, 0xf4, 0x80],
         // One of the recipe's eight.
         [&[0x84, 1, 0, 7, 0x81, 0x50][..], &[7; 16]].concat(),
     ] {
@@ -756,16 +731,8 @@ fn steps_and_ingredients_the_page_cannot_show_are_refused_and_the_rest_read() {
 #[test]
 fn the_same_are_refused_when_read() {
     let raw = |ingredient: (bool, &str), steps: &[(bool, bool, u32)]| {
-        let mut out = Vec::new();
+        let mut out = vec![0x84, 1, 0, 7];
         let mut e = Encoder::new(&mut out);
-        e.array(4)
-            .unwrap()
-            .u16(1)
-            .unwrap()
-            .u16(0)
-            .unwrap()
-            .u64(7)
-            .unwrap();
         e.array(8).unwrap().bytes(&[7; 16]).unwrap().u32(1).unwrap();
         e.str("Soup").unwrap().str("").unwrap().null().unwrap();
         e.array(1).unwrap().array(3).unwrap();

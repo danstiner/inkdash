@@ -652,7 +652,7 @@ fn a_cook_tap_its_answer_a_look_and_a_turn_allocate_nothing() {
     assert_eq!(calls(), before);
 }
 
-// The production app keeps both views built; the gallery's app, which a workspace build gives
+// The production app keeps its views built; the gallery's app, which a workspace build gives
 // `ui`, holds its views under `if`s. CI runs this file for `ui` alone as well.
 #[cfg(not(feature = "gallery"))]
 #[test]
