@@ -48,29 +48,11 @@ async fn connect(actions: Actions) -> Client {
     connect_on(actions, rx).await
 }
 
-type Rig = Arc<Server<fn(&Hello, &Secret) -> bool, fn() -> Context>>;
-
 async fn connect_on(actions: Actions, rx: watch::Receiver<Encoded>) -> Client {
-    join(&rig(actions, rx)).await
-}
-
-fn rig(actions: Actions, rx: watch::Receiver<Encoded>) -> Rig {
     fn allow(_: &Hello, token: &Secret) -> bool {
         token_matches(&Secret::new(TOKEN), token)
     }
-    let server = Server::new(
-        allow as fn(&Hello, &Secret) -> bool,
-        rx,
-        context as fn() -> Context,
-        TIMING,
-    )
-    .actions(actions);
-    Arc::new(server)
-}
-
-/// A new connection of the same device to `server`.
-async fn join(server: &Rig) -> Client {
-    let server = server.clone();
+    let server = Server::new(allow, rx, context, TIMING).actions(actions);
     let (near, far) = duplex(64 * 1024);
     tokio::spawn(async move { server.handle(far).await });
     let hello = Hello {
