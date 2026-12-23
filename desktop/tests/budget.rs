@@ -99,7 +99,6 @@ fn a_minute_tick() {
         now: Some(UtcMillis(minute * 60_000)),
         offline: false,
         updating: false,
-        pulling: false,
         battery: None,
     };
     let mut model = Model::new(E1003);

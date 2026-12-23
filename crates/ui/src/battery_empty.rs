@@ -1,5 +1,4 @@
-//! The empty-battery screen: a still screen that replaces the view that was showing, from when
-//! the battery is empty and unplugged until it is not (`battery::empty`).
+//! The empty-battery screen, shown while `battery::low` is true.
 
 use std::time::Instant;
 
@@ -21,7 +20,6 @@ pub struct Hold {
     restoring: bool,
 }
 
-/// What the screen holds while it shows.
 #[derive(Debug)]
 struct Shown {
     /// The view it replaced, which comes back when it is left.
@@ -93,25 +91,19 @@ impl Hold {
         self.shown.as_ref()?.since.as_deref()
     }
 
-    /// Takes a look: `empty` is whether the screen is to show (`battery::empty`), `view` the one
-    /// on the app now, `seen` what the device has seen, and `at` the monotonic time of the look.
-    ///
-    /// It does not enter while `seen.updating` or `seen.pulling`: an update runs to its end, and
-    /// the screen turns the radio off. The first look after the update ends enters.
-    ///
-    /// Entering writes the time of the look. While the screen shows, nothing changes it but its
-    /// time: that is written once, at the first look that has a clock and a state, as of the
-    /// entry. Leaving gives back the view that was replaced.
+    /// Does not enter while `seen.updating`: an update runs to its end, and the screen turns the
+    /// radio off. The since time is the entry's, even if the clock or zone arrives later, and is
+    /// fixed once written.
     pub fn look(
         &mut self,
-        empty: bool,
+        low: bool,
         view: View,
         seen: &Seen,
         pack: Option<Strings<'_>>,
         at: Instant,
     ) -> Turn {
         let Some(shown) = &mut self.shown else {
-            if !empty || seen.updating || seen.pulling {
+            if !low || seen.updating {
                 return Turn::Same;
             }
             let mut shown = Shown {
@@ -127,7 +119,7 @@ impl Hold {
             self.restoring = false;
             return Turn::Enter;
         };
-        if !empty {
+        if !low {
             let (back, down) = (shown.back, shown.down);
             self.shown = None;
             self.restoring = down;
@@ -151,7 +143,6 @@ impl Hold {
 }
 
 impl Shown {
-    /// Writes `since` if it can be and is not yet, and says whether it did.
     fn write_since(&mut self, seen: &Seen, pack: Option<Strings<'_>>) -> bool {
         if self.since.is_some() {
             return false;
@@ -281,30 +272,6 @@ mod tests {
             Turn::Enter
         );
         assert!(hold.showing());
-    }
-
-    #[test]
-    fn it_does_not_enter_while_a_pull_is_in_flight_with_no_chunk_yet() {
-        let (mut hold, t) = (Hold::new(), Instant::now());
-        let home = dashboard::sample_state();
-        // The icon is not on yet: `updating` comes at the first chunk.
-        let pulling = Seen {
-            pulling: true,
-            ..seen(Some(&home), Some(NIGHT))
-        };
-        assert!(!pulling.updating);
-        for s in [0, 60] {
-            assert_eq!(
-                hold.look(true, View::Dashboard, &pulling, None, after(t, s)),
-                Turn::Same
-            );
-            assert!(!hold.showing());
-        }
-        let idle = seen(Some(&home), Some(NIGHT));
-        assert_eq!(
-            hold.look(true, View::Dashboard, &idle, None, after(t, 120)),
-            Turn::Enter
-        );
     }
 
     #[test]

@@ -5,9 +5,9 @@
 //! (the clock was set) and the dashboard's next change by itself (`Live::wait`): the earliest
 //! of the minute's end, if a clock is drawn, and the times its calendars and weather give.
 //!
-//! While the battery is empty and unplugged (`Io::empty`) the empty-battery screen replaces the
-//! dashboard and holds still: `Live` takes the add-on's posts but draws nothing and waits for
-//! nothing of the clock, until the battery is no longer empty and the dashboard is drawn again.
+//! While the battery is low and unplugged (`Io::low_battery`) the empty-battery screen replaces
+//! the dashboard and holds still: `Live` takes the add-on's posts but draws nothing and waits for
+//! nothing of the clock, until the battery is no longer low and the dashboard is drawn again.
 
 use std::time::{Duration, Instant};
 
@@ -121,11 +121,8 @@ impl Live {
     /// any time. The time changes something only when it reaches `due`, or when the clock is set
     /// far back from the last look.
     ///
-    /// The empty-battery screen comes first. Entering it draws the whole screen once, and
-    /// leaving draws the whole dashboard once from what has been posted since. While it shows
-    /// the only draw is its time, if the zone was not known at the entry; a post is kept and
-    /// nothing else is drawn. If the controller would not come back, the redraw stays pending
-    /// and is tried again as the controller's power-up backoff allows.
+    /// If the controller does not come back after the empty-battery screen, the redraw stays
+    /// pending and is tried again as the controller's power-up backoff allows.
     pub fn poll(&mut self, runner: &mut Runner<ui::App, Device>, io: &Io) {
         let now = clock::now();
         let posted = io.take_update(&mut self.spare);
@@ -143,13 +140,16 @@ impl Live {
             now,
             offline,
             updating,
-            pulling: io.pulling(),
             battery,
         };
         let view = runner.next().get_view();
-        let turn = self
-            .hold
-            .look(io.empty(), view, &seen, fonts::strings(), Instant::now());
+        let turn = self.hold.look(
+            io.low_battery(),
+            view,
+            &seen,
+            fonts::strings(),
+            Instant::now(),
+        );
         let restoring = match turn {
             Turn::Enter => {
                 log::info!("battery empty: screen on");

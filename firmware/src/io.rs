@@ -44,9 +44,8 @@ struct Shared {
     /// What the battery mark shows of the latest reading (`Mark::pack`). The I/O thread wakes the
     /// UI loop only when this changes, not at each reading.
     mark: AtomicU8,
-    /// Whether the empty-battery screen is to show (`battery::empty`). The I/O thread wakes the
-    /// UI loop when this changes.
-    empty: AtomicBool,
+    /// Whether the battery is low (`battery::low`), so the empty-battery screen shows.
+    low_battery: AtomicBool,
     asked: AtomicBool,
     /// Wakes the thread when the UI asks, so it sleeps until the touch interrupt (when there is
     /// one) or its next deadline.
@@ -60,9 +59,6 @@ struct Shared {
     offline: AtomicBool,
     /// Whether an update is being fetched or installed, which the tray says with an icon.
     updating: AtomicBool,
-    /// Whether the link has a pull in flight, from before its first chunk, which the empty-battery
-    /// screen waits out. Nothing shows it.
-    pulling: AtomicBool,
     stats: Stats,
 }
 
@@ -125,14 +121,6 @@ impl Handle {
         }
     }
 
-    /// Says whether a pull is in flight. The UI loop is woken when it ends, so a screen that
-    /// waited for it can enter.
-    pub fn set_pulling(&self, pulling: bool) {
-        if self.shared.pulling.swap(pulling, Ordering::AcqRel) && !pulling {
-            self.shared.reports.wake();
-        }
-    }
-
     /// Ends the mark with no wake and says whether it was on. The caller posts after it, so the
     /// UI takes both at once.
     pub fn clear_offline(&self) -> bool {
@@ -152,14 +140,13 @@ pub fn pair() -> (Io, Worker) {
         celsius: Mutex::new(None),
         battery: Mutex::new(None),
         mark: AtomicU8::new(Mark::pack(None)),
-        empty: AtomicBool::new(false),
+        low_battery: AtomicBool::new(false),
         asked: AtomicBool::new(false),
         wake: Notification::new(),
         reports: Queue::new(QUEUE),
         mail: Mailbox::new(Update::new()),
         offline: AtomicBool::new(false),
         updating: AtomicBool::new(false),
-        pulling: AtomicBool::new(false),
         stats: Stats::default(),
     });
     (
@@ -197,11 +184,6 @@ impl Io {
         self.shared.updating.load(Ordering::Acquire)
     }
 
-    /// Whether a pull is in flight, as the link thread last said.
-    pub fn pulling(&self) -> bool {
-        self.shared.pulling.load(Ordering::Acquire)
-    }
-
     /// Waits up to `timeout` for a report or the link's wake, which ends the wait with `None`.
     pub fn next(&self, timeout: Duration) -> Option<Stamped> {
         self.shared.reports.pop_wait(timeout)
@@ -234,9 +216,9 @@ impl Io {
         Mark::unpack(self.shared.mark.load(Ordering::Acquire))
     }
 
-    /// Whether the battery is empty and unplugged, so that the empty-battery screen shows.
-    pub fn empty(&self) -> bool {
-        self.shared.empty.load(Ordering::Acquire)
+    /// Whether the battery is low and unplugged, so that the empty-battery screen shows.
+    pub fn low_battery(&self) -> bool {
+        self.shared.low_battery.load(Ordering::Acquire)
     }
 
     /// Asks for a reading now, which the thread takes at once unless the sensor has just
@@ -377,17 +359,16 @@ impl Worker {
         }
     }
 
-    /// Hands the UI the mark of `reading` and whether the battery is empty, and wakes its loop
-    /// only when either changed: the segments or the bolt, or the empty screen, not each reading
-    /// of the percent. `marks` is what the mark rules keep between readings: the level held
-    /// through charging, apart from the mark shown.
+    /// Hands the UI the mark of `reading` and whether the battery is low, waking the loop only
+    /// when either changed, not at each reading. `marks` is what the mark rules keep between
+    /// readings: the level held through charging, apart from the mark shown.
     fn show_battery(&self, marks: &mut MarkState, reading: &Battery) {
         let packed = Mark::pack(marks.next(reading));
         let marked = self.shared.mark.swap(packed, Ordering::AcqRel) != packed;
-        let was = self.shared.empty.load(Ordering::Acquire);
-        let empty = battery::empty(was, reading);
-        self.shared.empty.store(empty, Ordering::Release);
-        if marked || empty != was {
+        let was = self.shared.low_battery.load(Ordering::Acquire);
+        let low = battery::low(was, reading);
+        self.shared.low_battery.store(low, Ordering::Release);
+        if marked || low != was {
             self.shared.reports.wake();
         }
     }
