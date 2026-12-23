@@ -1,6 +1,4 @@
-//! The recipe page, drawn: that a tick is one DU inside its box, that a page turn changes one
-//! column and sends GC16 over it alone, that a 48-part recipe pages with every part on one page,
-//! what each tap says, and that a quantity too wide for its column wraps rather than being cut.
+//! The recipe page, drawn: its updates, paging, wrapping and taps.
 
 use golden::{Image, eq};
 use render::{Rect, Waveform, Zones};
@@ -32,10 +30,13 @@ fn leak<T>(items: Vec<T>) -> &'static [T] {
 fn recipe(ingredients: usize, headings: bool, steps: usize) -> Recipe<'static> {
     let name = |what: &str, i: usize| -> &'static str { Box::leak(format!("{what} {i}").into()) };
     let rows: Vec<Ingredient<'static>> = (0..ingredients)
-        .map(|i| Ingredient {
-            heading: headings && i % 12 == 0,
-            quantity: if headings && i % 12 == 0 { "" } else { "1 cup" },
-            text: name("flour", i),
+        .map(|i| {
+            let heading = headings && i % 12 == 0;
+            Ingredient {
+                heading,
+                quantity: if heading { "" } else { "1 cup" },
+                text: name("flour", i),
+            }
         })
         .collect();
     let parts: Vec<Step<'static>> = (0..steps)
@@ -213,16 +214,9 @@ pub fn a_48_part_recipe_pages_with_every_part_on_exactly_one_page_in_order() -> 
     eq(pages > 1, true)?;
     for _ in 0..pages {
         let model = say.get_ingredients();
-        eq(
-            model.iter().filter(|i| i.kind != ItemKind::None).count() <= INGREDIENT_ITEMS,
-            true,
-        )?;
-        rows.extend(
-            model
-                .iter()
-                .filter(|i| i.kind != ItemKind::None)
-                .map(|i| i.row),
-        );
+        let items: Vec<_> = model.iter().filter(|i| i.kind != ItemKind::None).collect();
+        eq(items.len() <= INGREDIENT_ITEMS, true)?;
+        rows.extend(items.iter().map(|i| i.row));
         page.turn(Column::Ingredients, true);
         page.apply(&app, Some(&r), None);
     }
@@ -405,6 +399,5 @@ pub fn the_gallery_shows_a_recipe_with_both_columns_paged() -> Result<(), String
         (has_ink(&p, INGREDIENTS_PAGER), has_ink(&p, METHOD_PAGER)),
         (true, true),
     )?;
-    // The chips have a box and their words: ink in the method column's first step.
     eq(say.get_chips().iter().any(|c| c.shown), true)
 }
