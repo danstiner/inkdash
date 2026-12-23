@@ -631,6 +631,10 @@ fn main() {
                 battery_empty::the_mark_is_a_large_empty_outline_in_light_grey,
             ),
             Case::new(
+                "the_notice_is_in_the_pop_up_frame",
+                battery_empty::the_notice_is_in_the_pop_up_frame,
+            ),
+            Case::new(
                 "the_words_are_centred_in_their_styles",
                 battery_empty::the_words_are_centred_in_their_styles,
             ),

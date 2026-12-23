@@ -6,12 +6,16 @@ use crate::{page, show, taps_of};
 
 /// What the screen is made of, top to bottom, on the E1003: the mark 64 px tall, 48 px, the
 /// heading's box (128), 8 px, the instruction's box (72), 24 px and the time's box (56), the
-/// block centred on the screen.
+/// block centred on the screen. The pop-up's frame is 96 px outside the block, 1040 px wide,
+/// and the bands are what is inside its 4 px outline.
 const TOP: u16 = (1404 - 400) / 2;
-const MARK: Rect = Rect::new(0, TOP, 1872, 64);
-const HEADING: Rect = Rect::new(0, TOP + 112, 1872, 128);
-const INSTRUCTION: Rect = Rect::new(0, TOP + 248, 1872, 72);
-const SINCE: Rect = Rect::new(0, TOP + 344, 1872, 56);
+const FRAME: Rect = Rect::new(416, TOP - 96, 1040, 400 + 192);
+const INSIDE: u16 = FRAME.x + 4;
+const WIDE: u16 = FRAME.w - 8;
+const MARK: Rect = Rect::new(INSIDE, TOP, WIDE, 64);
+const HEADING: Rect = Rect::new(INSIDE, TOP + 112, WIDE, 128);
+const INSTRUCTION: Rect = Rect::new(INSIDE, TOP + 248, WIDE, 72);
+const SINCE: Rect = Rect::new(INSIDE, TOP + 344, WIDE, 56);
 const SCREEN: Rect = Rect::new(0, 0, 1872, 1404);
 
 /// The mark's light grey.
@@ -30,7 +34,7 @@ fn screen(since: Option<&str>) -> (render::Surface, ui::App, Image) {
 /// How far the ink of `band` is from the middle of the screen, and its width.
 fn centred(image: &Image, band: Rect) -> Result<(i32, u16), String> {
     let ink = image.crop(band).ink().ok_or("a band has no ink")?;
-    let middle = i32::from(ink.x) + i32::from(ink.w) / 2 - 1872 / 2;
+    let middle = i32::from(band.x + ink.x) + i32::from(ink.w) / 2 - 1872 / 2;
     Ok((middle, ink.w))
 }
 
@@ -42,13 +46,37 @@ pub fn the_mark_is_a_large_empty_outline_in_light_grey() -> Result<(), String> {
     // The crop starts at the mark's top.
     eq((ink.y, ink.h), (0, 64))?;
     eq(ink.w, 135)?;
-    eq(i32::from(ink.x) + i32::from(ink.w) / 2 - 1872 / 2, 0)?;
+    eq(
+        i32::from(MARK.x + ink.x) + i32::from(ink.w) / 2 - 1872 / 2,
+        0,
+    )?;
     // Nothing darker than the grey, and the outline reaches it.
     eq(mark.grey.iter().all(|&g| g >= GREY), true)?;
     eq(mark.grey.contains(&GREY), true)?;
     // Empty: the middle of the body is paper.
-    let body = Rect::new(ink.x + 14, TOP + 14, ink.w - 28 - 14, ink.h - 28);
+    let body = Rect::new(MARK.x + ink.x + 14, TOP + 14, ink.w - 28 - 14, ink.h - 28);
     eq(image.crop(body).ink(), None)
+}
+
+/// The notice is in the pop-up's frame: a 4 px outline, and a 16 px shadow at the right and below
+/// that starts 16 px in, with nothing else on the screen.
+pub fn the_notice_is_in_the_pop_up_frame() -> Result<(), String> {
+    let (_, _, image) = screen(Some(SINCE_TEXT));
+    let Rect { x, y, w, h } = FRAME;
+    eq(image.ink(), Some(Rect::new(x, y, w + 16, h + 16)))?;
+    let black = |r: Rect| image.crop(r).grey.iter().all(|&g| g == 0);
+    for edge in [
+        Rect::new(x, y, w, 4),
+        Rect::new(x, y, 4, h),
+        Rect::new(x + w, y + 16, 16, h),
+        Rect::new(x + 16, y + h, w, 16),
+    ] {
+        eq(black(edge), true)?;
+    }
+    // Inside the outline is paper, and so are the two corners the shadow leaves.
+    eq(image.crop(Rect::new(x + 4, y + 4, w - 8, 88)).ink(), None)?;
+    eq(image.crop(Rect::new(x + w, y, 16, 16)).ink(), None)?;
+    eq(image.crop(Rect::new(x, y + h, 16, 16)).ink(), None)
 }
 
 /// The words are black, centred, and as wide as their styles set them.
