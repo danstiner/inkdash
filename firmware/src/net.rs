@@ -100,11 +100,6 @@ pub fn radio_is_off() -> bool {
     RADIO.is_off()
 }
 
-/// Whether the Wi-Fi thread is starting or joining, which a request for the radio off waits out.
-pub fn radio_is_joining() -> bool {
-    RADIO.joining()
-}
-
 /// A joined station.
 pub struct Net {
     wifi: BlockingWifi<EspWifi<'static>>,

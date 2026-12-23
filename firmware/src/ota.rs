@@ -263,6 +263,15 @@ pub fn attempt_failed() {
     }
 }
 
+/// Whether `watch` may still roll this app back: it runs a pending slot and has not yet tried
+/// to confirm it.
+static AWAITS_CONFIRMATION: AtomicBool = AtomicBool::new(false);
+
+/// Whether the app may still be rolled back for want of contact, so the radio must stay on.
+pub fn awaits_confirmation() -> bool {
+    AWAITS_CONFIRMATION.load(Ordering::Acquire)
+}
+
 /// Whether the running slot awaits confirmation, as the bootloader has it.
 pub fn pending() -> Result<bool, EspError> {
     Ok(ota()?.get_running_slot()?.state == SlotState::Unverified)
@@ -277,6 +286,7 @@ pub fn watch(networked: bool, handle: Handle) -> std::io::Result<()> {
         log::error!("reading the slot state: {e:?}");
         false
     });
+    AWAITS_CONFIRMATION.store(pending, Ordering::Release);
     if !pending && !networked {
         return Ok(());
     }
@@ -304,6 +314,7 @@ pub fn watch(networked: bool, handle: Handle) -> std::io::Result<()> {
                     Decision::Confirm => {
                         confirm();
                         pending = false;
+                        AWAITS_CONFIRMATION.store(false, Ordering::Release);
                         if !networked {
                             return;
                         }

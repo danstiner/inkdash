@@ -11,7 +11,7 @@
 
 use std::time::{Duration, Instant};
 
-use protocol::{Date, SlotState, UtcMillis, UtcSeconds};
+use protocol::{Date, UtcMillis, UtcSeconds};
 use render::{Cleanup, Event, Runner};
 use ui::battery_empty::{self, Hold, Turn};
 use ui::calendar_widget::Shown as Calendars;
@@ -175,8 +175,8 @@ impl Live {
                 // Once the screen is on the panel the radio and the controller go off. A pending
                 // app keeps them until the add-on has confirmed it: with no contact it would be
                 // rolled back after an hour, healthy or not.
-                let pending = ota::running().is_ok_and(|r| r.state() == SlotState::Pending);
-                if self.hold.settled(!pending && runner.settled()) {
+                let confirmed = !ota::awaits_confirmation();
+                if self.hold.settled(confirmed && runner.settled()) {
                     sleep::enter(runner);
                 }
                 return;
