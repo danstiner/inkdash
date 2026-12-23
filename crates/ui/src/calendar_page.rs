@@ -1,16 +1,17 @@
-//! What the calendar page says: its four days, the hours it shows and its all-day band. No
-//! drawing, and no lanes yet.
+//! What the calendar page says: its four days, the hours it shows, its all-day band, and each
+//! day's events in lanes on the hour grid, with the past and the now line. No drawing.
 
 use localepack::Strings;
-use protocol::calendar::{Calendar, DAYS_MAX, Event, When};
+use protocol::calendar::{Calendar, DAYS_MAX, EVENTS_MAX, Event, When};
 use protocol::{Date, Locale, TimeZone, UtcSeconds};
 
 use crate::calendar::{self, More};
 use crate::days;
 use crate::strings::{Key, text};
 
-/// The page at `now`, with `room` px for the hour grid, or `None` when there is nothing it may
-/// show: no calendar, or one gone stale.
+/// The page at `now`, with `room` px for the hour grid and lines of `line` px, or `None` when
+/// there is nothing it may show: no calendar, or one gone stale. `room` holds at most
+/// [`LANE_BOXES`] lines.
 ///
 /// The columns are the local date at `now` plus 0 to 3, whatever the data holds, and the data's
 /// day *i* is the date `calendar.date` plus *i*, so the days are placed by date arithmetic
@@ -24,7 +25,12 @@ pub fn view<'a>(
     zone: &TimeZone,
     now: UtcSeconds,
     room: u16,
+    line: u16,
 ) -> Option<Page<'a>> {
+    assert!(
+        line > 0 && usize::from(room / line) <= LANE_BOXES,
+        "a day holds at most {BLOCKS_MAX} boxes: room {room} px over lines of {line} px is too many"
+    );
     let calendar = calendar::fresh(calendar, zone, now)?;
     let locale = locale.unwrap_or(&Locale::FALLBACK);
     let today = zone.date_at(now);
@@ -46,15 +52,274 @@ pub fn view<'a>(
         columns,
         hours: Hours::fitted(days.hour_range(), room),
         band: Band::of(&days, pack),
+        days,
+        now,
+        line,
+        more: text(pack, Key::PackCalendarMore),
+        untitled: text(pack, Key::PackCalendarNoTitle),
     })
 }
 
-/// The page: its columns, one hour range for all of them, and the all-day band.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// The page: its columns, one hour range for all of them, the all-day band, and the events.
+///
+/// It holds the instant it was made for, so two pages that look alike are not equal; compare
+/// what is drawn, not the page.
+#[derive(Clone, Copy, Debug)]
 pub struct Page<'a> {
     pub columns: [Column<'a>; COLUMNS],
     pub hours: Hours,
     pub band: Band<'a>,
+    days: Days<'a>,
+    now: UtcSeconds,
+    line: u16,
+    /// The pack's "+N more" pattern and its text for an empty title.
+    more: &'a str,
+    untitled: &'a str,
+}
+
+impl<'a> Page<'a> {
+    /// The timed events of `column` in lanes, or `None` for a day the calendar does not have.
+    ///
+    /// The parts go by their drawn top, which is the wire's order except across the repeated
+    /// hour of a clock change, so a lane's last box is its lowest.
+    pub fn day(&self, column: usize) -> Option<Day<'a>> {
+        let i = self.days.index(column)?;
+        let span = self.days.span(i).1;
+        let mut parts = [Block::EMPTY; EVENTS_MAX];
+        let mut n = 0;
+        for event in self.days.calendar.day_events(i, self.days.zone) {
+            let Part::Timed { begins, ends, end } = Part::of(&event, span, &self.days.zone) else {
+                continue;
+            };
+            assert!(
+                n < EVENTS_MAX,
+                "a day has more than EVENTS_MAX ({EVENTS_MAX}) parts"
+            );
+            let part = self.block(&event, begins, ends, end);
+            let mut at = n;
+            while at > 0 && parts[at - 1].top > part.top {
+                parts[at] = parts[at - 1];
+                at -= 1;
+            }
+            parts[at] = part;
+            n += 1;
+        }
+        Some(Day::pack(&parts[..n], self.more))
+    }
+
+    /// The now line's y in px below the grid's top, at the latest 5-minute mark. Only today's
+    /// column has it, and only within the hours shown.
+    pub fn now_y(&self) -> Option<u16> {
+        let minute = self.mark_minute()?;
+        let from = u32::from(self.hours.first) * 60;
+        let into = u32::from(minute).checked_sub(from)?;
+        (minute < u16::from(self.hours.end) * 60)
+            .then(|| (into * u32::from(self.hours.px) / 60) as u16)
+    }
+
+    /// The next instant at which the page looks different because time passed, never later
+    /// than the real one. The earliest of: the mark at which a box of today that ends today
+    /// becomes past; the now line's next move (the next mark within the hours, or the first
+    /// hour's start before them); the house's next offset change; and the next local midnight.
+    pub fn changes_at(&self) -> UtcSeconds {
+        let zone = &self.days.zone;
+        let midnight = zone.next_day_start(self.now);
+        let mut at = midnight;
+        if let Some(change) = zone.next.map(|c| c.at).filter(|c| *c > self.now) {
+            at = at.min(change);
+        }
+        let Some(minute) = self.mark_minute() else {
+            return at;
+        };
+        let mark = mark_at(zone, self.now);
+        let first = u16::from(self.hours.first) * 60;
+        if (first..u16::from(self.hours.end) * 60).contains(&minute) {
+            at = at.min(mark + MARK_S);
+        } else if minute < first {
+            at = at.min(mark + i64::from(first - minute) * 60);
+        }
+        for block in self.day(0).iter().flat_map(|d| d.blocks().iter()) {
+            // A "+N more" draws no bar, so its turning past changes nothing on the page.
+            if matches!(block.body, Body::Event(_)) && !block.past && block.ends < midnight {
+                at = at.min(mark_at_or_after(zone, block.ends));
+            }
+        }
+        at
+    }
+
+    /// The local minute of the day at the latest 5-minute mark, if today's column is known.
+    fn mark_minute(&self) -> Option<u16> {
+        self.columns[0].covered.then(|| {
+            self.days
+                .zone
+                .minute_of_day_at(mark_at(&self.days.zone, self.now))
+        })
+    }
+
+    /// The part of `event` between the minutes `begins` and `ends`, on the grid. A part that
+    /// ends before it begins, across a clock change, counts as one line from its start.
+    fn block(
+        &self,
+        event: &Event<'a>,
+        begins: Option<u16>,
+        ends: Option<u16>,
+        end: UtcSeconds,
+    ) -> Block<'a> {
+        let height = self.hours.height();
+        let first = self.hours.first as u32 * 60;
+        let px = |minute: u16| {
+            (u32::from(minute).saturating_sub(first) * u32::from(self.hours.px) / 60)
+                .min(u32::from(height)) as u16
+        };
+        let top = begins.map_or(0, px);
+        let bottom = ends.map_or(height, px);
+        let size = bottom.saturating_sub(top).max(self.line);
+        let top = top.min(height.saturating_sub(size));
+        Block {
+            top,
+            bottom: top + size,
+            lane: 0,
+            half: false,
+            ends: end,
+            past: self.now >= mark_at_or_after(&self.days.zone, end),
+            body: Body::Event(Entry {
+                title: title_or(event.title, self.untitled),
+                tentative: event.tentative,
+                from_before: begins.is_none(),
+                past_midnight: ends.is_none(),
+            }),
+        }
+    }
+}
+
+/// How many lanes a day has.
+pub const LANES: usize = 2;
+
+/// The most boxes a lane holds: the room in lines of the tokens' size.
+pub const LANE_BOXES: usize = 24;
+
+/// The most boxes a day has.
+pub const BLOCKS_MAX: usize = LANES * LANE_BOXES;
+
+/// A day's timed events in lanes. Every timed part of the day is a box or counted in one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Day<'a> {
+    blocks: [Block<'a>; BLOCKS_MAX],
+    len: usize,
+}
+
+impl<'a> Day<'a> {
+    /// The boxes, in the order of their tops.
+    pub fn blocks(&self) -> &[Block<'a>] {
+        &self.blocks[..self.len]
+    }
+
+    /// Packs `parts`, sorted by top, into lanes. The first lane whose last box ends at or above
+    /// the part's top takes it; a part that fits neither joins the second lane's last box.
+    fn pack(parts: &[Block<'a>], more: &'a str) -> Self {
+        let mut day = Day {
+            blocks: [Block::EMPTY; BLOCKS_MAX],
+            len: 0,
+        };
+        let mut last: [Option<usize>; LANES] = [None; LANES];
+        // The run of boxes joined by overlap: where it starts and how far down it reaches.
+        let (mut group, mut reach) = (0, 0);
+        for part in parts {
+            if day.len > 0 && part.top >= reach {
+                day.halve(group);
+                group = day.len;
+            }
+            let lane =
+                (0..LANES).find(|l| last[*l].is_none_or(|k| day.blocks[k].bottom <= part.top));
+            match lane {
+                Some(lane) => {
+                    day.blocks[day.len] = Block {
+                        lane: lane as u8,
+                        ..*part
+                    };
+                    last[lane] = Some(day.len);
+                    day.len += 1;
+                    reach = reach.max(part.bottom);
+                }
+                None => {
+                    let held = &mut day.blocks[last[LANES - 1].unwrap_or(0)];
+                    held.hold(part, more);
+                    reach = reach.max(held.bottom);
+                }
+            }
+        }
+        day.halve(group);
+        day
+    }
+
+    /// Makes the group from `start` half width if it used the second lane.
+    fn halve(&mut self, start: usize) {
+        let group = &mut self.blocks[start..self.len];
+        if group.iter().any(|b| b.lane > 0) {
+            group.iter_mut().for_each(|b| b.half = true);
+        }
+    }
+}
+
+/// A box on the grid: from `top` to `bottom` px below the grid's top, in a lane.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Block<'a> {
+    pub top: u16,
+    pub bottom: u16,
+    pub lane: u8,
+    /// Half the column's width, at the lane's side; else the whole width.
+    pub half: bool,
+    /// When what it holds ends: the latest end, for a "+N more".
+    pub ends: UtcSeconds,
+    /// Whether it has ended, from the first 5-minute mark at or after its end.
+    pub past: bool,
+    pub body: Body<'a>,
+}
+
+impl<'a> Block<'a> {
+    const EMPTY: Self = Block {
+        top: 0,
+        bottom: 0,
+        lane: 0,
+        half: false,
+        ends: UtcSeconds(0),
+        past: false,
+        body: Body::Event(Entry {
+            title: "",
+            tentative: false,
+            from_before: false,
+            past_midnight: false,
+        }),
+    };
+
+    /// Takes `part` in as one more event of a "+N more", which starts with this box's own.
+    fn hold(&mut self, part: &Block<'a>, more: &'a str) {
+        self.body = match self.body {
+            Body::Event(_) => Body::More(More::new(more, 2)),
+            Body::More(m) => Body::More(More::new(more, m.count + 1)),
+        };
+        self.bottom = self.bottom.max(part.bottom);
+        self.ends = self.ends.max(part.ends);
+        self.past &= part.past;
+    }
+}
+
+/// What a box shows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Body<'a> {
+    Event(Entry<'a>),
+    More(More<'a>),
+}
+
+/// An event's box.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Entry<'a> {
+    pub title: &'a str,
+    pub tentative: bool,
+    /// The part carried over from the day before: `chevron-up`.
+    pub from_before: bool,
+    /// The part cut at midnight: `chevron-down`.
+    pub past_midnight: bool,
 }
 
 /// How many days the page shows.
@@ -161,6 +426,7 @@ pub struct Bar<'a> {
 }
 
 /// The calendar read by the page's columns.
+#[derive(Clone, Copy, Debug)]
 struct Days<'a> {
     calendar: Calendar<'a>,
     zone: TimeZone,
@@ -194,7 +460,7 @@ impl<'a> Days<'a> {
         for i in (0..COLUMNS).filter_map(|c| self.index(c)) {
             let (_, span) = self.span(i);
             for event in self.calendar.day_events(i, self.zone) {
-                let Part::Timed { begins, ends } = Part::of(&event, span, &self.zone) else {
+                let Part::Timed { begins, ends, .. } = Part::of(&event, span, &self.zone) else {
                     continue;
                 };
                 let last = match begins {
@@ -278,11 +544,31 @@ impl<'a> Days<'a> {
 }
 
 fn title_of<'a>(event: &Event<'a>, pack: Option<Strings<'a>>) -> &'a str {
-    if event.title.trim().is_empty() {
-        text(pack, Key::PackCalendarNoTitle)
+    title_or(event.title, text(pack, Key::PackCalendarNoTitle))
+}
+
+/// `title`, or `untitled` for an empty one.
+fn title_or<'a>(title: &'a str, untitled: &'a str) -> &'a str {
+    if title.trim().is_empty() {
+        untitled
     } else {
-        event.title
+        title
     }
+}
+
+/// The seconds between the house clock's marks.
+const MARK_S: i64 = 300;
+
+/// The latest 5-minute mark of the house's clock at or before `at`, by its local seconds.
+fn mark_at(zone: &TimeZone, at: UtcSeconds) -> UtcSeconds {
+    let local = at.0 + zone.offset_s_at(at);
+    UtcSeconds(at.0 - local.rem_euclid(MARK_S))
+}
+
+/// The first mark at or after `at`.
+fn mark_at_or_after(zone: &TimeZone, at: UtcSeconds) -> UtcSeconds {
+    let mark = mark_at(zone, at);
+    if mark == at { at } else { mark + MARK_S }
 }
 
 /// What an event is on one day.
@@ -295,6 +581,8 @@ enum Part {
         begins: Option<u16>,
         /// The minute it ends, 1440 for midnight, if it ends on this day.
         ends: Option<u16>,
+        /// The event's end, which may be on a later day.
+        end: UtcSeconds,
     },
 }
 
@@ -321,6 +609,7 @@ impl Part {
                     zone.minute_of_day_at(end)
                 }
             }),
+            end,
         }
     }
 }
@@ -423,7 +712,7 @@ mod tests {
     /// The page at 10:00 on Monday for a calendar from `first`.
     fn page<'a>(first: Date, days: u8, events: &'a [Event<'a>], unsent: u16) -> Option<Page<'a>> {
         let calendar = calendar(first, days, events, unsent);
-        view(Some(&calendar), None, None, &UTC, at(0, 10, 0), ROOM)
+        view(Some(&calendar), None, None, &UTC, at(0, 10, 0), ROOM, LINE)
     }
 
     fn shown(events: Vec<Event<'_>>) -> Page<'_> {
@@ -471,7 +760,7 @@ mod tests {
     #[test]
     fn stale_or_no_data_gives_no_page() {
         assert!(page(MONDAY.saturating_add(-2), 4, &[], 0).is_none());
-        assert!(view(None, None, None, &UTC, at(0, 10, 0), ROOM).is_none());
+        assert!(view(None, None, None, &UTC, at(0, 10, 0), ROOM, LINE).is_none());
     }
 
     #[test]
@@ -482,7 +771,16 @@ mod tests {
         };
         let calendar = calendar(MONDAY, 4, &[], 0);
         // 22:00Z on Monday is 01:00 on Tuesday in the house.
-        let p = view(Some(&calendar), None, None, &ahead, at(0, 22, 0), ROOM).unwrap();
+        let p = view(
+            Some(&calendar),
+            None,
+            None,
+            &ahead,
+            at(0, 22, 0),
+            ROOM,
+            LINE,
+        )
+        .unwrap();
         assert_eq!(covered(&p), [true, true, true, false]);
         assert_eq!(names(&p)[2], "Thu");
     }
@@ -713,7 +1011,7 @@ mod tests {
             let unsent = rng.below(3) as u16;
             let first = MONDAY.saturating_add(rng.below(3) as i64 - 1);
             let calendar = calendar_in(&zone, first, days, &events, unsent);
-            let Some(p) = view(Some(&calendar), None, None, &zone, at(0, 10, 0), ROOM) else {
+            let Some(p) = view(Some(&calendar), None, None, &zone, at(0, 10, 0), ROOM, LINE) else {
                 continue;
             };
             let shift = MONDAY.days_since(first);
@@ -766,6 +1064,466 @@ mod tests {
             let h = p.hours;
             assert!(h.first <= 8 && h.end >= 20 && h.end <= 24, "round {round}");
             assert_eq!(h.px % 4, 0);
+        }
+    }
+
+    /// A box as `(top, bottom, lane, half)`.
+    type Shape = (u16, u16, u8, bool);
+
+    fn shapes(day: &Day<'_>) -> Vec<Shape> {
+        day.blocks()
+            .iter()
+            .map(|b| (b.top, b.bottom, b.lane, b.half))
+            .collect()
+    }
+
+    /// Today's boxes, for events within the default 8 to 20: an hour is 88 px.
+    fn lanes(events: Vec<Event<'_>>) -> Vec<Shape> {
+        shapes(&shown(events).day(0).unwrap())
+    }
+
+    fn entry<'a>(day: &Day<'a>, n: usize) -> Entry<'a> {
+        match day.blocks()[n].body {
+            Body::Event(e) => e,
+            Body::More(_) => panic!("box {n} is a count"),
+        }
+    }
+
+    fn count(day: &Day<'_>, n: usize) -> usize {
+        match day.blocks()[n].body {
+            Body::More(m) => m.count,
+            Body::Event(_) => panic!("box {n} is an event"),
+        }
+    }
+
+    #[test]
+    fn back_to_back_events_stack_in_one_lane() {
+        let m = |h, min, t| timed(at(0, h, min), 30, t);
+        let got = lanes(vec![m(9, 0, "a"), m(9, 30, "b"), m(10, 0, "c")]);
+        assert_eq!(
+            got,
+            [
+                (88, 132, 0, false),
+                (132, 176, 0, false),
+                (176, 220, 0, false)
+            ]
+        );
+    }
+
+    #[test]
+    fn overlapping_events_go_side_by_side_at_half_width() {
+        let got = lanes(vec![
+            timed(at(0, 9, 0), 60, "a"),
+            timed(at(0, 9, 30), 60, "b"),
+        ]);
+        assert_eq!(got, [(88, 176, 0, true), (132, 220, 1, true)]);
+    }
+
+    #[test]
+    fn a_chain_of_overlaps_is_one_group_and_the_next_event_is_not_in_it() {
+        let got = lanes(vec![
+            timed(at(0, 9, 0), 60, "a"),
+            timed(at(0, 9, 30), 60, "b"),
+            timed(at(0, 10, 0), 60, "c"),
+            timed(at(0, 12, 0), 30, "d"),
+        ]);
+        assert_eq!(
+            got,
+            [
+                (88, 176, 0, true),
+                (132, 220, 1, true),
+                (176, 264, 0, true),
+                (352, 396, 0, false)
+            ]
+        );
+    }
+
+    #[test]
+    fn a_third_event_at_the_same_time_makes_the_second_lanes_box_a_count() {
+        let p = shown(vec![
+            timed(at(0, 9, 0), 120, "a"),
+            timed(at(0, 9, 0), 120, "b"),
+            timed(at(0, 9, 30), 30, "c"),
+            timed(at(0, 11, 30), 30, "z"),
+        ]);
+        let day = p.day(0).unwrap();
+        assert_eq!(entry(&day, 0).title, "a");
+        assert_eq!(count(&day, 1), 3 - 1);
+        assert_eq!(
+            shapes(&day),
+            [(88, 264, 0, true), (88, 264, 1, true), (308, 352, 0, false)]
+        );
+        // One more joins the count, and it reaches the latest bottom of what it holds.
+        let p = shown(vec![
+            timed(at(0, 9, 0), 60, "a"),
+            timed(at(0, 9, 0), 60, "b"),
+            timed(at(0, 9, 30), 30, "c"),
+            timed(at(0, 9, 45), 90, "d"),
+        ]);
+        let day = p.day(0).unwrap();
+        assert_eq!((count(&day, 1), day.blocks()[1].bottom), (3, 286));
+    }
+
+    #[test]
+    fn very_short_and_zero_length_events_are_one_line() {
+        // 5 minutes is 7 px; the next starts 7 px later and goes beside it.
+        let got = lanes(vec![timed(at(0, 9, 0), 5, "a"), timed(at(0, 9, 5), 5, "b")]);
+        assert_eq!(got, [(88, 132, 0, true), (95, 139, 1, true)]);
+        assert_eq!(
+            lanes(vec![timed(at(0, 10, 0), 0, "z")]),
+            [(176, 220, 0, false)]
+        );
+    }
+
+    #[test]
+    fn a_part_carried_over_starts_at_the_top_and_one_cut_at_midnight_ends_at_the_bottom() {
+        let p = shown(vec![
+            timed(at(-1, 23, 0), 11 * 60, "night"),
+            timed(at(0, 9, 0), 60, "a"),
+        ]);
+        let day = p.day(0).unwrap();
+        // Until 10:00: two hours of 88 px.
+        assert_eq!(shapes(&day), [(0, 176, 0, true), (88, 176, 1, true)]);
+        assert!(entry(&day, 0).from_before && !entry(&day, 0).past_midnight);
+        let p = shown(vec![timed(at(0, 22, 0), 240, "late")]);
+        let day = p.day(0).unwrap();
+        assert_eq!((p.hours.first, p.hours.end), (8, 23));
+        let height = p.hours.height();
+        assert_eq!(height, 1080);
+        assert_eq!(shapes(&day), [(1008, height, 0, false)]);
+        assert!(entry(&day, 0).past_midnight && !entry(&day, 0).from_before);
+    }
+
+    #[test]
+    fn a_carried_part_that_ended_before_the_first_hour_is_one_line_at_the_top() {
+        let p = shown(vec![timed(at(-1, 22, 0), 240, "night")]);
+        assert_eq!(shapes(&p.day(0).unwrap()), [(0, 44, 0, false)]);
+    }
+
+    #[test]
+    fn a_box_that_would_pass_the_bottom_moves_up_to_end_on_it() {
+        let p = shown(vec![
+            timed(at(0, 23, 50), 5, "a"),
+            timed(at(0, 23, 55), 0, "b"),
+        ]);
+        let h = p.hours.height();
+        assert_eq!(h, 1088);
+        // Both move up to the same place, so the second goes beside the first.
+        assert_eq!(
+            shapes(&p.day(0).unwrap()),
+            [(h - 44, h, 0, true), (h - 44, h, 1, true)]
+        );
+    }
+
+    #[test]
+    fn a_tentative_event_and_its_title_are_kept() {
+        let mut e = timed(at(0, 9, 0), 30, "t");
+        e.tentative = true;
+        let day = shown(vec![e, timed(at(0, 12, 0), 30, " ")]).day(0).unwrap();
+        assert!(entry(&day, 0).tentative);
+        assert_eq!(entry(&day, 1).title, text(None, Key::PackCalendarNoTitle));
+    }
+
+    /// The page for events at `now`, in `zone`.
+    fn page_in<'a>(zone: &TimeZone, events: &'a [Event<'a>], now: UtcSeconds) -> Page<'a> {
+        let calendar = calendar(MONDAY, 4, events, 0);
+        view(Some(&calendar), None, None, zone, now, ROOM, LINE).unwrap()
+    }
+
+    #[test]
+    fn a_box_is_past_from_the_first_5_minute_mark_at_or_after_its_end() {
+        let past = |zone: &TimeZone, minutes: u32, now: UtcSeconds| {
+            let events = [timed(at(0, 9, 0), minutes, "a")];
+            page_in(zone, &events, now).day(0).unwrap().blocks()[0].past
+        };
+        assert!(!past(&UTC, 32, at(0, 9, 34) + 59));
+        assert!(past(&UTC, 32, at(0, 9, 35)));
+        assert!(!past(&UTC, 32, at(0, 9, 0)));
+        // An end on a mark is over on it.
+        assert!(!past(&UTC, 30, at(0, 9, 29) + 59));
+        assert!(past(&UTC, 30, at(0, 9, 30)));
+        // By the house's clock, which here is 3 minutes ahead of the UTC marks.
+        let odd = TimeZone {
+            offset_s: 3 * 60,
+            next: None,
+        };
+        // 09:32 UTC is 09:35 local, a mark.
+        assert!(past(&odd, 32, at(0, 9, 32)));
+        assert!(!past(&odd, 32, at(0, 9, 31)));
+    }
+
+    #[test]
+    fn marks_go_by_the_local_seconds_of_the_zone() {
+        let odd = TimeZone {
+            offset_s: 30,
+            next: None,
+        };
+        // 09:32:00Z is 09:32:30 local, after the 09:30:00 local mark, which is 09:29:30Z.
+        assert_eq!(mark_at(&odd, at(0, 9, 32)), at(0, 9, 29) + 30);
+        assert_eq!(mark_at_or_after(&odd, at(0, 9, 29) + 30), at(0, 9, 29) + 30);
+        assert_eq!(mark_at_or_after(&odd, at(0, 9, 30)), at(0, 9, 34) + 30);
+        assert_eq!(mark_at(&UTC, at(0, 9, 34) + 59), at(0, 9, 30));
+    }
+
+    #[test]
+    fn the_now_line_is_at_the_mark_in_todays_column_within_the_hours() {
+        let y = |h, m| page_in(&UTC, &[], at(0, h, m)).now_y();
+        // 10:05 is 125 minutes into the grid.
+        assert_eq!(y(10, 7), Some(125 * 88 / 60));
+        assert_eq!(y(10, 5), y(10, 9));
+        assert_eq!(y(8, 0), Some(0));
+        assert_eq!(y(7, 59), None);
+        assert_eq!(y(19, 59), Some(715 * 88 / 60));
+        assert_eq!(y(20, 0), None);
+        // Today not covered: dated ahead.
+        let calendar = calendar(MONDAY.saturating_add(1), 4, &[], 0);
+        let p = view(Some(&calendar), None, None, &UTC, at(0, 10, 0), ROOM, LINE).unwrap();
+        assert_eq!(p.now_y(), None);
+    }
+
+    #[test]
+    fn the_page_changes_at_the_next_mark_while_it_shows_time_and_else_at_midnight() {
+        let next = |h, m, s| {
+            let now = at(0, h, m) + s;
+            let at = page_in(&UTC, &[], now).changes_at();
+            (at.0 - now.0, at)
+        };
+        assert_eq!(next(10, 7, 0).0, 3 * 60);
+        assert_eq!(next(10, 5, 0).0, 5 * 60);
+        // Before the hours, the first hour; after them, midnight.
+        assert_eq!(next(6, 3, 0).0, 117 * 60);
+        assert_eq!(next(20, 1, 0).1, at(1, 0, 0));
+        // An event of today that has not ended does not wake the page before its time.
+        let events = [timed(at(0, 9, 0), 60, "a")];
+        assert_eq!(
+            page_in(&UTC, &events, at(0, 6, 3)).changes_at(),
+            at(0, 8, 0)
+        );
+        // An event that runs past midnight never becomes past today.
+        let events = [timed(at(0, 22, 0), 240, "late")];
+        let p = page_in(&UTC, &events, at(0, 23, 10));
+        assert_eq!(p.hours.end, 23);
+        assert_eq!(p.changes_at(), at(1, 0, 0));
+        // An event that ends today thins its bar at the mark at or after its end.
+        for (start, now, want) in [
+            (at(0, 9, 0), at(0, 20, 1), at(1, 0, 0)),
+            (at(0, 21, 0), at(0, 20, 1), at(0, 20, 5)),
+            (at(0, 19, 0), at(0, 19, 1), at(0, 19, 5)),
+        ] {
+            let events = [timed(start, 62, "a")];
+            assert_eq!(page_in(&UTC, &events, now).changes_at(), want);
+        }
+    }
+
+    #[test]
+    fn a_23_hour_day_is_placed_by_the_wall_clock() {
+        // 01:30Z to 02:30Z is 01:30 to 03:30 by the wall clock.
+        let events = [timed(at(0, 1, 30), 60, "a")];
+        let p = page_in(&SPRING, &events, at(0, 0, 10));
+        assert_eq!(p.hours.first, 1);
+        assert_eq!(
+            shapes(&p.day(0).unwrap()),
+            [(30 * p.hours.px / 60, 150 * p.hours.px / 60, 0, false)]
+        );
+        // The last 30 minutes of the day end at its bottom.
+        let events = [timed(at(0, 22, 30), 30, "z")];
+        let p = page_in(&SPRING, &events, at(0, 0, 10));
+        let (_, bottom, _, _) = shapes(&p.day(0).unwrap())[0];
+        assert_eq!(bottom, p.hours.height());
+    }
+
+    #[test]
+    fn a_25_hour_day_with_a_repeated_hour_keeps_boxes_apart() {
+        // 00:30Z is 01:30 local, 01:15Z is 01:15 local again; the second sorts first by top.
+        let events = sorted(vec![
+            timed(at(0, 0, 30), 30, "first"),
+            timed(at(0, 1, 15), 30, "second"),
+        ]);
+        let p = page_in(&FALL, &events, at(0, 0, 10));
+        let day = p.day(0).unwrap();
+        assert_eq!(entry(&day, 0).title, "second");
+        assert_eq!(entry(&day, 1).title, "first");
+        assert_eq!(shapes(&day).iter().map(|b| b.2).collect::<Vec<_>>(), [0, 1]);
+    }
+
+    #[test]
+    fn a_day_filled_with_hours_in_two_lanes_has_48_boxes_and_no_more() {
+        let titles: Vec<String> = (0..50).map(|n| format!("e{n}")).collect();
+        // Over 24 hours an hour is 44 px, a line.
+        let slot = |k: usize| at(0, k as i64 / 2, 0);
+        let mut events: Vec<_> = (0..48).map(|k| timed(slot(k), 60, &titles[k])).collect();
+        let p = shown(events.clone());
+        let day = p.day(0).unwrap();
+        assert_eq!(day.blocks().len(), BLOCKS_MAX);
+        assert!(
+            day.blocks()
+                .iter()
+                .all(|b| matches!(b.body, Body::Event(_)))
+        );
+        events.push(timed(slot(20), 60, &titles[49]));
+        let day = shown(events).day(0).unwrap();
+        assert_eq!(day.blocks().len(), BLOCKS_MAX);
+        assert_eq!(count(&day, 21), 2);
+    }
+
+    /// The count of timed parts of `column`'s day, from the events' instants and the day's
+    /// bounds alone: the events on the day that are not whole-day or all-day.
+    fn timed_parts(p: &Page<'_>, column: usize) -> usize {
+        let Some(i) = p.days.index(column) else {
+            return 0;
+        };
+        let date = p.days.calendar.date.saturating_add(i as i64);
+        let zone = p.days.zone;
+        let (from, to) = (zone.day_start(date), zone.day_start(date.saturating_add(1)));
+        p.days
+            .calendar
+            .day_events(i, zone)
+            .filter(|e| match e.when {
+                When::AllDay { .. } => false,
+                When::Timed {
+                    start,
+                    duration_min,
+                } => {
+                    let end = start + i64::from(duration_min) * 60;
+                    !(duration_min > 0 && start <= from && end >= to)
+                }
+            })
+            .count()
+    }
+
+    fn overlap(a: &Block<'_>, b: &Block<'_>) -> bool {
+        a.top < b.bottom && b.top < a.bottom
+    }
+
+    /// A page of generated events, starting on a quarter hour so that many collide.
+    fn generated<'a>(
+        rng: &mut Rng,
+        titles: &'a [String],
+        zone: &TimeZone,
+    ) -> (Vec<Event<'a>>, UtcSeconds) {
+        let n = rng.below(70) as usize;
+        // Half the days are crowded with half-hour slots.
+        let dense = rng.below(2) == 0;
+        let events = (0..n)
+            .map(|k| {
+                let (day, hour, slots, step) = if dense {
+                    (0, 8, 24, 1800)
+                } else {
+                    (rng.below(5) as i64 - 1, 0, 96, 900)
+                };
+                let start = at(day, hour, 0) + rng.below(slots) as i64 * step;
+                // Some starts fall in or beside a clock change's skipped or repeated hour.
+                let start = match zone.next {
+                    Some(change) if rng.below(2) == 0 => {
+                        change.at + (rng.below(25) as i64 - 12) * 900
+                    }
+                    _ => start,
+                };
+                let minutes = [0, 5, 30, 30, 60, 90, 600, 1500][rng.below(8) as usize];
+                timed(start, minutes, titles[k].as_str())
+            })
+            .collect();
+        (
+            sorted(events),
+            at(0, 0, 0) + rng.below(1440) as i64 * 60 + rng.below(60) as i64,
+        )
+    }
+
+    #[test]
+    fn boxes_never_overlap_and_every_part_is_drawn_or_counted_over_generated_days() {
+        let titles: Vec<String> = (0..80).map(|n| format!("e{n}")).collect();
+        let mut rng = Rng(11);
+        let mut most = 0;
+        for round in 0..300 {
+            let zone = [UTC, SPRING, FALL][round % 3];
+            let (events, now) = generated(&mut rng, &titles, &zone);
+            let p = page_in(&zone, &events, now);
+            let h = p.hours.height();
+            for c in 0..COLUMNS {
+                let Some(day) = p.day(c) else {
+                    assert!(!p.columns[c].covered);
+                    continue;
+                };
+                let again = page_in(&zone, &events, now);
+                assert_eq!(Some(day), again.day(c), "same input, same output");
+                let blocks = day.blocks();
+                most = most.max(blocks.len());
+                assert!(blocks.len() <= BLOCKS_MAX, "round {round}");
+                let held: usize = blocks
+                    .iter()
+                    .map(|b| match b.body {
+                        Body::Event(_) => 1,
+                        Body::More(m) => m.count,
+                    })
+                    .sum();
+                assert_eq!(held, timed_parts(&p, c), "round {round} column {c}");
+                for (k, a) in blocks.iter().enumerate() {
+                    assert!(a.top < a.bottom && a.bottom <= h, "round {round}: {a:?}");
+                    assert!(a.bottom - a.top >= LINE, "round {round}: {a:?}");
+                    assert!(a.lane < 2 && (a.lane == 0 || a.half));
+                    for b in &blocks[k + 1..] {
+                        if overlap(a, b) {
+                            assert!(a.lane != b.lane && a.half && b.half, "round {round}");
+                        }
+                    }
+                }
+            }
+        }
+        assert!(most > 10, "the sweep reaches full days: {most}");
+    }
+
+    /// What the page shows: its boxes, now line and column names.
+    #[allow(clippy::type_complexity)]
+    fn look<'a>(p: &Page<'a>) -> (Vec<Option<Day<'a>>>, Option<u16>, [Column<'a>; COLUMNS]) {
+        (
+            (0..COLUMNS).map(|c| p.day(c)).collect(),
+            p.now_y(),
+            p.columns,
+        )
+    }
+
+    #[test]
+    fn the_page_does_not_look_different_before_changes_at_over_generated_days() {
+        let titles: Vec<String> = (0..80).map(|n| format!("e{n}")).collect();
+        let mut rng = Rng(5);
+        for round in 0..120 {
+            let zone = [UTC, SPRING, FALL][round % 3];
+            let (events, now) = generated(&mut rng, &titles, &zone);
+            let events: Vec<_> = events.into_iter().take(12).collect();
+            let p = page_in(&zone, &events, now);
+            let at = p.changes_at();
+            assert!(at > now, "round {round}");
+            let before = look(&p);
+            let mut t = now;
+            while t < at {
+                assert_eq!(
+                    look(&page_in(&zone, &events, t)),
+                    before,
+                    "round {round} at {t}"
+                );
+                t = (t + 61).min(at - 1).max(t + 1);
+            }
+        }
+    }
+
+    #[test]
+    fn the_page_looks_different_at_changes_at_unless_it_is_midnight_or_an_offset_change() {
+        let titles: Vec<String> = (0..80).map(|n| format!("e{n}")).collect();
+        let mut rng = Rng(9);
+        for round in 0..300 {
+            let zone = [UTC, SPRING, FALL][round % 3];
+            let (events, now) = generated(&mut rng, &titles, &zone);
+            let events: Vec<_> = events.into_iter().take(12).collect();
+            let at = page_in(&zone, &events, now).changes_at();
+            if at == zone.next_day_start(now) || zone.next.is_some_and(|c| c.at == at) {
+                continue;
+            }
+            let before = look(&page_in(&zone, &events, at - 1));
+            assert_ne!(
+                look(&page_in(&zone, &events, at)),
+                before,
+                "round {round} at {at}"
+            );
         }
     }
 }
