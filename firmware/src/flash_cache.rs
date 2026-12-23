@@ -4,8 +4,8 @@
 //!
 //! The cookbook is read once, at start ([`Store::read_cookbook`]); after that memory is the copy
 //! shown. [`Store::offer`] is handed the message in memory and starts writing it when the cache
-//! lacks its `rev`, if no write is open (it says so when one is, and the caller offers again);
-//! [`Store::step`] then does one sector of the open write, from the offered bytes it keeps.
+//! lacks its `rev` and no write is open; [`Store::step`] then does one sector of the open write,
+//! from the offered bytes it keeps.
 
 use cache::{Cache, Flash, Kind, Step, Write};
 use esp_idf_svc::partition::EspPartition;

@@ -517,8 +517,9 @@ impl Live {
         let look = self.cook.look(book.as_ref(), &zone, at, fonts::strings());
         // The next minute in the frame, or the plan's day, whichever is first.
         self.page_due = now.map(|_| {
+            let minute = at.next_minute();
             let day = ui::picker::changes_at(book.as_ref(), &zone, at);
-            day.map_or(at.next_minute(), |d| d.min(at.next_minute()))
+            day.map_or(minute, |d| d.min(minute))
         });
         self.page_looked = now.map(UtcMillis::seconds);
         self.opens = [None; LIST_ROWS];
@@ -586,9 +587,8 @@ const UTC: TimeZone = TimeZone {
 };
 
 /// Reads the cache's cookbook into `book`, once at start (before any message arrives, so
-/// `scratch` is free); its length, or 0 when there is none.
-/// It is read into `scratch` (made at start) and copied only when it decodes, so a cookbook
-/// that fails its check leaves `book` as it was.
+/// `scratch` is free); its length, or 0 when there is none. It is copied only when it decodes,
+/// so a cookbook that fails its check leaves `book` as it was.
 fn load_cookbook(store: Option<&mut Store>, scratch: &mut Bulk, book: &mut [u8]) -> usize {
     let Some(store) = store else {
         return 0;
@@ -596,12 +596,11 @@ fn load_cookbook(store: Option<&mut Store>, scratch: &mut Bulk, book: &mut [u8])
     scratch.bytes.resize(BULK_BYTES, 0);
     let len = store
         .read_cookbook(&mut scratch.bytes)
-        .filter(|&len| cookbook(&scratch.bytes[..len]).is_some());
-    if let Some(len) = len {
-        book[..len].copy_from_slice(&scratch.bytes[..len]);
-    }
+        .filter(|&len| cookbook(&scratch.bytes[..len]).is_some())
+        .unwrap_or(0);
+    book[..len].copy_from_slice(&scratch.bytes[..len]);
     scratch.bytes.clear();
-    len.unwrap_or(0)
+    len
 }
 
 /// The cookbook in `frame`, read in place; none when it holds no cookbook.
