@@ -198,8 +198,7 @@ export component CalendarPage inherits Rectangle {
             text: more;
         }
     }
-    // The hours and their rules are there when some day has a grid. A label is grey, and a rule
-    // is a faint grey at the top of each hour, the last one ending on the grid's bottom.
+    // The hours and their rules are there when some day has a grid.
     if CalendarPageText.rules-from >= 0: Rectangle {
         for label[i] in CalendarPageText.hours: BodySecondary {
             x: Place.hours-x;

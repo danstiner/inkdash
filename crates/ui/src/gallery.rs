@@ -24,7 +24,7 @@ pub fn views() -> &'static [(&'static str, View)] {
 
 /// Shows `view` on `app`. The dashboard shows the sample home, as its golden does, so the
 /// bench and the hashes draw its widgets too, and the calendar page shows its sample days. The
-/// sample is built for this call, and only for these two views.
+/// sample is built for this call, and only for the dashboard.
 pub fn show(app: &App, view: View) {
     if view == View::Dashboard {
         show_with(app, view, &mut Sample::new(app));
@@ -54,8 +54,7 @@ thread_local! {
 }
 
 /// Gives `app` the calendar page's sample: four days from the sample home's first, at its
-/// 09:41, with a busy day each. The texts are kept, so a turn that finds the same page sets
-/// nothing and allocates nothing.
+/// 09:41, with a busy day each.
 fn show_calendar_page(app: &App) {
     PAGE.with_borrow_mut(|kept| {
         let (shown, locale) = kept.get_or_insert_with(|| (Shown::new(), sample_state().locale));
