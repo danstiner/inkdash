@@ -457,6 +457,14 @@ pub enum Reload {
 }
 
 impl Newer {
+    /// A tap asked for recipe `id`, which memory does not hold: the cache's copy is wanted if
+    /// the tap now waits for it. A tap that was ignored leaves what the wait before it wants.
+    pub fn tapped(&mut self, id: RecipeId, cook: &Cook) {
+        if cook.view.waiting() == Some(Target::Recipe(id)) {
+            self.want = Some(id);
+        }
+    }
+
     /// The next copy to read, with its flag taken. Nothing while `busy` (a write open, a
     /// message waiting for the cache, or memory newer than the cache's: it goes first, so
     /// that nothing in memory is lost), and nothing for a page that is open and showing the

@@ -578,14 +578,15 @@ impl Live {
     /// A tap on a recipe: opens it at once from memory. Else it waits for the add-on's copy,
     /// and for the cache's, which `write_step` reads at the next idle step.
     fn open_recipe(&mut self, id: RecipeId, time: Time) -> Reaction {
-        let held = match recipe(&self.recipe[..self.recipe_len]).filter(|r| r.id == id) {
-            Some(r) => Held::Fresh(r.rev),
-            None => {
-                self.newer.want = self.store.is_some().then_some(id);
-                Held::Nothing
-            }
-        };
-        self.cook.tap_recipe(id, held, time)
+        let in_memory = recipe(&self.recipe[..self.recipe_len])
+            .filter(|r| r.id == id)
+            .map(|r| r.rev);
+        let held = in_memory.map_or(Held::Nothing, Held::Fresh);
+        let reaction = self.cook.tap_recipe(id, held, time);
+        if in_memory.is_none() && self.store.is_some() {
+            self.newer.tapped(id, &self.cook);
+        }
+        reaction
     }
 
     /// Does what a tap on the cooking pages asked.

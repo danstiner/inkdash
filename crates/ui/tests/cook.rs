@@ -704,3 +704,18 @@ fn the_cache_is_read_back_only_when_nothing_is_open_for_it_or_waiting_to_be_writ
     };
     assert_eq!(newer.next(false, false, Some(SOUP), false), None);
 }
+
+#[test]
+fn an_ignored_tap_leaves_the_recipe_the_cache_is_read_for() {
+    use ui::cook::Newer;
+    let other = RecipeId([9; 16]);
+    let mut cook = in_picker();
+    let mut newer = Newer::default();
+    cook.tap_recipe(SOUP, Held::Nothing, at(1));
+    newer.tapped(SOUP, &cook);
+    assert_eq!(newer.want, Some(SOUP));
+    // A tap while the first waits is ignored: the wait is still for the soup.
+    cook.tap_recipe(other, Held::Nothing, at(2));
+    newer.tapped(other, &cook);
+    assert_eq!(newer.want, Some(SOUP));
+}
