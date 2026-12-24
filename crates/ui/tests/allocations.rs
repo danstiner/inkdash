@@ -401,7 +401,7 @@ fn the_calendar_page_keeps_its_texts_and_looks_again_without_allocating() {
 fn opening_a_recipe_and_reading_its_pages_allocates_nothing() {
     use protocol::cooking::{Ingredient, Recipe, RecipeId, Step};
     use protocol::{List, Read, ToDevice, decode, encode};
-    use ui::recipe::{Layout as Pages, Ticks};
+    use ui::recipe::{Pages, Ticks, ingredient_height, step_height};
 
     let ingredients = [Ingredient {
         heading: false,
@@ -432,10 +432,14 @@ fn opening_a_recipe_and_reading_its_pages_allocates_nothing() {
     let mut pages = Pages::new();
     let before = calls();
     for _ in 0..2 {
-        pages.open(&recipe, |_| 2, |_| 5, |_| 150);
+        pages.open(
+            &recipe,
+            |i| ingredient_height(i.heading, 2),
+            |s| step_height(s.heading, 5, 1),
+        );
         let mut seen = 0;
         for page in 0..pages.ingredients.pages() {
-            let ticks = pages.toggle_tick(&recipe, Ticks::NONE, 1);
+            let ticks = Ticks::NONE.toggled(1);
             seen += pages
                 .ingredients_on(&recipe, page, ticks)
                 .filter(|r| r.ticked || !r.text.is_empty())
@@ -444,7 +448,7 @@ fn opening_a_recipe_and_reading_its_pages_allocates_nothing() {
         for page in 0..pages.steps.pages() {
             seen += pages
                 .steps_on(&recipe, page)
-                .map(|s| s.chips.as_slice().len())
+                .map(|s| s.durations.iter().count())
                 .sum::<usize>();
         }
         assert!(seen > 0);
