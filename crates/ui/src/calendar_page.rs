@@ -735,7 +735,7 @@ mod tests {
     }
 
     #[test]
-    fn stale_data_data_dated_ahead_or_none_gives_no_page() {
+    fn no_data_or_data_stale_or_dated_ahead_gives_no_page() {
         assert!(page(MONDAY.saturating_add(-2), 4, &[], 0).is_none());
         assert!(page(MONDAY.saturating_add(1), 4, &[], 0).is_none());
         assert!(view(None, None, None, &UTC, at(0, 10, 0), ROOM, LINE).is_none());
