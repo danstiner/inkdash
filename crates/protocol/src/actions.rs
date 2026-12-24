@@ -1,10 +1,9 @@
 //! What the device asks the add-on to do, and the answer.
 //!
-//! An [`Act`] is one small message with a number, which [`Acted`] repeats. Each action
-//! names its target in its own fields: a recipe, a timer. A kind this build does not know
-//! still decodes, so the add-on can answer that it is [`Unknown`](ActResult::Unknown), and a
-//! result this build does not know reads as a failure. Arrays may have no set length, and
-//! items after the last known are skipped, which a later minor may add.
+//! A kind this build does not know still decodes, so the add-on can answer that it is
+//! [`Unknown`](ActResult::Unknown), and a result this build does not know reads as a
+//! failure. Arrays may have no set length, and items after the last known are skipped,
+//! which a later minor may add.
 
 use minicbor::decode::{self, Decoder};
 use minicbor::encode::{self, Encoder, Write};
