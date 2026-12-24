@@ -562,7 +562,7 @@ fn later_fields_and_arrays_of_no_set_length_read_as_the_plain_message() {
 #[test]
 fn a_cookbook_or_recipe_short_of_a_field_is_refused() {
     for bytes in [
-        // Four of the cookbook's seven fields.
+        // Four of the cookbook's eight fields.
         vec![0x84, 1, 0, 6, 0x84, 3, 1, 0xf4, 0x80],
         // One of the recipe's eight.
         [&[0x84, 1, 0, 7, 0x81, 0x50][..], &[7; 16]].concat(),

@@ -1,10 +1,9 @@
 //! The cookbook and a recipe: what the cook pages show, as the add-on shaped them.
 //!
 //! Each is one message, sent only in answer to the device's request. Every list and text has a
-//! bound. Reading checks them all, so a received message is always within them, and building
-//! one that is not is refused when it is encoded. Lists are read in place ([`List`]): they
-//! allocate nothing. Every array may have no set length, and a reader skips items after the
-//! last it knows, which a later minor may add.
+//! bound, checked on read and on encode. Lists are read in place ([`List`]): they allocate
+//! nothing. Arrays may have no set length, and a reader skips items after the last it knows,
+//! which a later minor may add.
 
 use minicbor::decode::{self, Decoder};
 use minicbor::encode::{self, Encoder, Write};
