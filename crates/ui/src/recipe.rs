@@ -244,8 +244,7 @@ impl<const N: usize> Column<N> {
     }
 }
 
-/// The ingredients that are ticked, one bit a row, kept with the recipe held. The page passes
-/// the set in; a tick changes nothing else.
+/// The ingredients that are ticked, one bit a row, kept with the recipe held.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Ticks(u64);
 
