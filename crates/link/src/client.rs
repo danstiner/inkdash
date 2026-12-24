@@ -258,8 +258,7 @@ fn timed_out(e: &Error) -> bool {
 /// each pass of the read loop and answers `Some` only when a fact may have changed; that report
 /// is sent if it differs from the last one sent.
 ///
-/// A `Refresh` goes out for each ask made on the link's handle (`Link::with_refresh`). An ask
-/// made before the connection opened is dropped, not queued.
+/// A `Refresh` goes out for each ask made on the link's handle (`Link::with_refresh`).
 ///
 /// An `Offer` stands until its `Outcome` or the close. On each pass `updates` is asked for the
 /// facts, and when `may_start` allows, the session pulls the image into `updates.target()`.
@@ -362,8 +361,6 @@ fn run_session<S: Read + Write>(
         }
     };
     let opened = Instant::now();
-    // Asked while the link was down: an ask is not kept.
-    link.take_refresh();
     link.connected(addon_build(response.headers()));
     sink(Change::Connected, link);
     let closed = |why: &str| {

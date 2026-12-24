@@ -50,8 +50,7 @@ pub struct Calendars {
     pub retry_first: Duration,
     /// The wall clock the windows are cut from.
     pub wall: Box<dyn Fn() -> Timestamp + Send + Sync>,
-    /// Notified when a device asks for the calendars now: each is subscribed again, and its
-    /// answer replaces the one held.
+    /// Notified when a device asks for the calendars now (`Session::refresh_calendars`).
     pub refresh: Arc<Notify>,
 }
 
@@ -179,23 +178,24 @@ async fn converse(
     // The first entities event holds every entity that exists, so it settles which are missing.
     let mut counted = wanted.is_empty();
     loop {
-        // `now` is read once a wait has ended: a command stamped with the time before the wait
-        // would count the wait against its answer window.
-        let step = tokio::select! {
-            next = timeout_at(deadline(&session), rx.next()) => match next {
-                Err(_) => session.tick(Instant::now().into_std())?,
-                Ok(Some(Ok(Message::Text(text)))) => {
-                    session.on_text(text.as_str(), Instant::now().into_std())?
-                }
-                Ok(Some(Ok(Message::Close(_)))) | Ok(None) => {
-                    return Err(Fail::Broken("closed by Home Assistant".into()));
-                }
-                Ok(Some(Ok(_))) => continue,
-                Ok(Some(Err(e))) => {
-                    return Err(Fail::Broken(format!("socket error: {}", kind(&e))));
-                }
-            },
-            () = refresh_asked(calendars) => session.refresh_calendars(Instant::now().into_std()),
+        let next = tokio::select! {
+            next = timeout_at(deadline(&session), rx.next()) => Some(next),
+            () = refresh_asked(calendars) => None,
+        };
+        // Read once the wait has ended: a command stamped with the time before the wait would
+        // count the wait against its answer window.
+        let now = Instant::now().into_std();
+        let step = match next {
+            None => session.refresh_calendars(now),
+            Some(Err(_)) => session.tick(now)?,
+            Some(Ok(Some(Ok(Message::Text(text))))) => session.on_text(text.as_str(), now)?,
+            Some(Ok(Some(Ok(Message::Close(_)))) | Ok(None)) => {
+                return Err(Fail::Broken("closed by Home Assistant".into()));
+            }
+            Some(Ok(Some(Ok(_)))) => continue,
+            Some(Ok(Some(Err(e)))) => {
+                return Err(Fail::Broken(format!("socket error: {}", kind(&e))));
+            }
         };
         *read_config |= publish(step.events, out, &mut counted, said);
         for text in step.send {

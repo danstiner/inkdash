@@ -1,8 +1,8 @@
 use minicbor::Encoder;
 use protocol::{
     CURRENT, Clock, ClockFormat, Context, DashState, Day, FromDevice, Hello, LayoutId, Locale,
-    Message, Period, Periods, Read, Secret, Slot, SlotId, Slots, TimeFormat, TimeZone,
-    TimeZoneChange, ToDevice, UtcMillis, UtcSeconds, Version, Widget, decode, encode, overview,
+    Period, Periods, Read, Secret, Slot, SlotId, Slots, TimeFormat, TimeZone, TimeZoneChange,
+    ToDevice, UtcMillis, UtcSeconds, Version, Widget, decode, encode, overview,
 };
 
 const FIXTURE: &[u8] = include_bytes!("fixtures/state-v1.cbor");
@@ -637,7 +637,7 @@ fn a_refresh_request_is_pinned_and_round_trips() {
         decode::<FromDevice>(&bytes).unwrap(),
         Read::Message(FromDevice::Refresh)
     );
-    // A later build may add fields to the map.
+    // A later build may give it a body.
     let with_field = envelope(CURRENT.major, 1, 5, |e| {
         e.map(1).unwrap().u8(0).unwrap().u8(7).unwrap();
     });
@@ -645,52 +645,4 @@ fn a_refresh_request_is_pinned_and_round_trips() {
         decode::<FromDevice>(&with_field).unwrap(),
         Read::Message(FromDevice::Refresh)
     );
-}
-
-/// The device's messages as a build from before the refresh request reads them.
-#[derive(Debug, PartialEq)]
-struct Before;
-
-impl<'b> Message<'b> for Before {
-    fn type_id(&self) -> u64 {
-        0
-    }
-
-    fn encode_body<W: minicbor::encode::Write>(
-        &self,
-        _: &mut Encoder<W>,
-    ) -> Result<(), minicbor::encode::Error<W::Error>> {
-        Ok(())
-    }
-
-    fn decode_body(
-        type_id: u64,
-        _: &mut minicbor::Decoder<'b>,
-    ) -> Result<Option<Self>, minicbor::decode::Error> {
-        Ok((type_id <= 3).then_some(Before))
-    }
-}
-
-#[test]
-fn an_older_reader_skips_the_refresh_request() {
-    let bytes = encode(&FromDevice::Refresh);
-    assert_eq!(decode::<Before>(&bytes).unwrap(), Read::Unknown);
-}
-
-#[test]
-fn a_refresh_whose_body_is_not_a_map_is_an_error() {
-    let bytes = envelope(CURRENT.major, 1, 5, |e| {
-        e.u8(0).unwrap();
-    });
-    assert!(decode::<FromDevice>(&bytes).is_err());
-}
-
-#[test]
-fn a_refresh_whose_map_is_cut_short_is_an_error_whatever_length_it_claims() {
-    for pairs in [1, 1 << 63, u64::MAX] {
-        let bytes = envelope(CURRENT.major, 1, 5, |e| {
-            e.map(pairs).unwrap();
-        });
-        assert!(decode::<FromDevice>(&bytes).is_err(), "{pairs}");
-    }
 }

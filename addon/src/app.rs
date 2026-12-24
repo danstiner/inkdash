@@ -90,7 +90,7 @@ where
         move || shape::context(&zone_rx.borrow(), context_now()),
         timing,
         offering,
-        Some(refresh.clone()),
+        refresh.clone(),
     );
     let wall = now.clone();
     let shaping = home::run(home_rx, zone_tx, state_tx, widgets, now);

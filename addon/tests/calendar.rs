@@ -250,47 +250,31 @@ mod session {
     }
 
     #[test]
-    fn a_refresh_after_midnight_asks_for_the_window_last_asked() {
+    fn a_refresh_updates_the_subscribed_calendars_at_most_once_a_minute() {
         let (token, t0) = (Secret::new(TOKEN), Instant::now());
         let (wall, entities) = (Wall::at(noon()), names(&[FAMILY, WORK]));
         let clock = || wall.now();
         let (mut s, config) = signed_in(&token, &entities, &clock, t0);
         let first: Vec<Value> = config.send.iter().map(|t| json(t)).collect();
         accept(&mut s, &first, t0);
-        // The clock steps over local midnight before the day's change has been made.
-        wall.0.store(noon() + 14 * 3600, Relaxed);
         let step = s.refresh_calendars(t0 + secs(1));
-        let asked: Vec<Value> = step.send.iter().map(|t| json(t)).collect();
-        let subscribes: Vec<&Value> = asked
-            .iter()
-            .filter(|m| m["type"] == "calendar/event/subscribe")
-            .collect();
-        assert_eq!(subscribes.len(), 2);
-        for m in subscribes {
-            assert_eq!(m["start"], first[0]["start"]);
-            assert_eq!(m["end"], first[0]["end"]);
-        }
-        assert!(step.events.is_empty());
-    }
-
-    #[test]
-    fn a_refresh_leaves_a_subscription_that_is_still_unanswered() {
-        let (token, t0) = (Secret::new(TOKEN), Instant::now());
-        let (wall, entities) = (Wall::at(noon()), names(&[FAMILY, WORK]));
-        let clock = || wall.now();
-        let (mut s, config) = signed_in(&token, &entities, &clock, t0);
-        let first: Vec<Value> = config.send.iter().map(|t| json(t)).collect();
-        // Neither has answered: nothing is ended or asked again.
-        assert!(s.refresh_calendars(t0 + secs(1)).send.is_empty());
-        // The family calendar answers; only it is made again.
-        accept(&mut s, &first[..1], t0);
-        let step = s.refresh_calendars(t0 + secs(2));
-        let asked: Vec<Value> = step.send.iter().map(|t| json(t)).collect();
+        let update = json(&step.send[0]);
+        let id = update["id"].as_u64().unwrap();
+        assert_eq!(sent(&step), [(id, "call_service".to_string())]);
+        assert_eq!(update["domain"], "homeassistant");
+        assert_eq!(update["service"], "update_entity");
         assert_eq!(
-            types(&asked),
-            ["unsubscribe_events", "calendar/event/subscribe"]
+            update["service_data"]["entity_id"],
+            serde_json::json!([FAMILY, WORK])
         );
-        assert_eq!(asked[1]["entity_id"], first[0]["entity_id"]);
+        assert!(s.refresh_calendars(t0 + secs(60)).send.is_empty());
+        // The answer waits for the calendars' sources: a late one does not end the connection,
+        // and neither does a refusal.
+        let late = s.tick(t0 + secs(61)).unwrap();
+        assert_eq!(sent(&late), [(id + 1, "ping".to_string())]);
+        let refused = feed(&mut s, "error_result", id, t0 + secs(61)).unwrap();
+        assert!(refused.send.is_empty());
+        assert_eq!(s.refresh_calendars(t0 + secs(61)).send.len(), 1);
     }
 
     #[test]

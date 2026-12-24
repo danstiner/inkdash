@@ -31,9 +31,9 @@ pub enum FromDevice<'a> {
     /// Log lines for the add-on to keep. The device sends them unasked, when it has some. It
     /// borrows from the received message.
     Log(Log<'a>),
-    /// The device asks the add-on to read its calendars from Home Assistant now, because the
-    /// device is about to show them. The answer is a state, sent only if one changed. An add-on
-    /// that does not know the message skips it.
+    /// The device asks the add-on to read its calendars from their sources now, because the
+    /// device is showing them. The answer is a state, sent only if one changed. An add-on that
+    /// does not know the message skips it.
     Refresh,
 }
 
@@ -232,14 +232,7 @@ impl<'b> Message<'b> for FromDevice<'b> {
                 FromDevice::Log(log)
             }
             T_REFRESH => {
-                // The pairs are for later builds to read.
-                let pairs = d.map()?.ok_or_else(|| {
-                    minicbor::decode::Error::message("a refresh map has a length")
-                })?;
-                for _ in 0..pairs {
-                    d.skip()?;
-                    d.skip()?;
-                }
+                d.skip()?;
                 FromDevice::Refresh
             }
             _ => return Ok(None),

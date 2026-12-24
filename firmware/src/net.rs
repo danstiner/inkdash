@@ -426,8 +426,8 @@ fn failed(failures: &mut u32, failing: &mut Streak, what: &str, e: &EspError) {
 /// Set when the UI opens the calendar page, taken by the link thread to send one `Refresh`.
 static REFRESH: AtomicBool = AtomicBool::new(false);
 
-/// Asks the add-on to read the calendars now. With the link down the ask is dropped when the
-/// next connection opens.
+/// Asks the add-on to read the calendars now. With the link down the ask waits for the next
+/// connection.
 pub fn ask_refresh() {
     REFRESH.store(true, Ordering::Release);
 }

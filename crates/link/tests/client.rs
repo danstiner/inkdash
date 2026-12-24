@@ -1,7 +1,7 @@
 use std::collections::VecDeque;
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::AtomicBool;
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -1064,11 +1064,9 @@ fn a_failed_download_clears_the_icon_and_does_not_restart() {
 }
 
 #[test]
-fn an_ask_to_refresh_is_sent_once_and_one_from_before_the_connection_is_dropped() {
-    static ASK: AtomicBool = AtomicBool::new(false);
+fn an_ask_to_refresh_is_sent_once() {
+    static ASK: AtomicBool = AtomicBool::new(true);
     let (listener, port) = listener();
-    // An ask from before the connection.
-    ASK.store(true, Ordering::Release);
     let handle = thread::spawn(move || {
         let (settings, timing) = (settings(port), quick());
         let stream = plain(&settings, &timing).unwrap();
@@ -1085,21 +1083,8 @@ fn an_ask_to_refresh_is_sent_once_and_one_from_before_the_connection_is_dropped(
         )
     });
     let (mut ws, _) = accept(&listener);
-    ws.get_ref()
-        .set_read_timeout(Some(Duration::from_millis(500)))
-        .unwrap();
-    // Nothing for the old ask; a live one is sent once. The ask is made after a quiet read,
-    // when the session has passed its connect.
-    assert!(ws.read().is_err());
-    ASK.store(true, Ordering::Release);
-    let Message::Binary(frame) = ws.read().unwrap() else {
-        panic!("not binary");
-    };
-    assert!(matches!(
-        decode::<FromDevice>(&frame),
-        Ok(Decoded::Message(FromDevice::Refresh))
-    ));
-    assert!(ws.read().is_err());
+    assert_eq!(next(&mut ws, SHORT), Some(FromDevice::Refresh));
+    assert_eq!(next(&mut ws, SHORT), None);
     ws.close(None).ok();
     handle.join().unwrap();
 }

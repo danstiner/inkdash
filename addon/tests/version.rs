@@ -64,7 +64,7 @@ async fn each_end_learns_the_others_build() {
         },
         timing,
         None,
-        None,
+        Default::default(),
     ));
 
     let (tx, builds) = channel();

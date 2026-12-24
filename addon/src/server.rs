@@ -4,12 +4,11 @@
 //! is logged by the `device` of its hello. tungstenite traces the upgrade request, token
 //! included, so the add-on's release log cap keeps trace out.
 
-use std::collections::HashMap;
 use std::convert::Infallible;
 use std::hint::black_box;
 use std::io;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering::Relaxed};
-use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use futures_util::{SinkExt, StreamExt};
@@ -145,9 +144,6 @@ fn describe(hello: &Hello, report: &Report) -> String {
     )
 }
 
-/// The least time between two refreshes taken for one device.
-const REFRESH_EVERY: Duration = Duration::from_secs(60);
-
 /// This add-on's build, `version+commit` (see build.rs), which the device logs.
 pub const VERSION: &str = env!("INKDASH_VERSION");
 
@@ -161,9 +157,8 @@ pub struct Server<A, C> {
     refusals: Refusals,
     offering: Option<Offering>,
     logs: DeviceLogs,
-    refresh: Option<Arc<Notify>>,
-    /// When each device's last refresh was taken.
-    refreshed: Mutex<HashMap<String, Instant>>,
+    /// Notified when a device asks for the calendars to be read now.
+    refresh: Arc<Notify>,
 }
 
 impl<A, C> Server<A, C>
@@ -181,8 +176,7 @@ where
             refusals: Refusals::default(),
             offering: None,
             logs: DeviceLogs::default(),
-            refresh: None,
-            refreshed: Mutex::default(),
+            refresh: Arc::default(),
         }
     }
 
@@ -190,31 +184,6 @@ where
     pub fn offering(mut self, offering: Offering) -> Self {
         self.offering = Some(offering);
         self
-    }
-
-    /// Notifies `refresh` when a device asks for its calendars to be read now.
-    pub fn refreshing(mut self, refresh: Arc<Notify>) -> Self {
-        self.refresh = Some(refresh);
-        self
-    }
-
-    /// A device asked for a refresh: passed on unless the same device had one less than
-    /// `REFRESH_EVERY` ago. Whether anything acts on it is not asked: an ask while Home
-    /// Assistant is away, or with a fixed source, still uses the minute.
-    fn refresh_asked(&self, device: &str) {
-        let Some(refresh) = &self.refresh else {
-            return;
-        };
-        let now = Instant::now();
-        let mut refreshed = self.refreshed.lock().expect("no panic holds the lock");
-        refreshed.retain(|_, last| now.duration_since(*last) < REFRESH_EVERY);
-        if refreshed.contains_key(device) {
-            log::debug!("server: {device} asked for a refresh again, skipped");
-            return;
-        }
-        refreshed.insert(device.to_owned(), now);
-        log::debug!("server: {device} asked for a refresh");
-        refresh.notify_one();
     }
 
     /// The security check is `authorize`, in the upgrade; nothing reaches a socket without it.
@@ -368,7 +337,8 @@ where
                                     }
                                 }
                                 Ok(Read::Message(FromDevice::Refresh)) => {
-                                    self.refresh_asked(&hello.device);
+                                    log::debug!("server: {} asked for a refresh", hello.device);
+                                    self.refresh.notify_one();
                                 }
                                 _ => log::debug!("server: {} sent a binary frame", hello.device),
                             }
@@ -432,7 +402,7 @@ pub async fn serve<A, C>(
     context: C,
     timing: Timing,
     offering: Option<Offering>,
-    refresh: Option<Arc<Notify>>,
+    refresh: Arc<Notify>,
 ) -> Infallible
 where
     A: Fn(&Hello, &Secret) -> bool + Send + Sync + 'static,
@@ -442,9 +412,7 @@ where
     if let Some(offering) = offering {
         server = server.offering(offering);
     }
-    if let Some(refresh) = refresh {
-        server = server.refreshing(refresh);
-    }
+    server.refresh = refresh;
     let server = Arc::new(server);
     let slots = Arc::new(Semaphore::new(MAX_CONNECTIONS));
     let started = Instant::now();

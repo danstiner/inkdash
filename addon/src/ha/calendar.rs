@@ -132,7 +132,7 @@ pub fn distinct(entities: &[EntityId]) -> Vec<&str> {
 }
 
 /// The span a subscription asks for.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Debug, PartialEq)]
 pub struct Window {
     /// Today's local midnight, as ISO 8601 with the zone's offset.
     pub start: String,
