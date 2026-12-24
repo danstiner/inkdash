@@ -193,7 +193,7 @@ async fn run(
         offering: None,
     }));
     let (tx, rx) = channel();
-    // One a rig: the tests of this file run at once.
+    // One per rig: the tests of this file run at once.
     let refresh: &'static AtomicBool = Box::leak(Box::default());
     std::thread::spawn(move || {
         let settings = link::Settings {
