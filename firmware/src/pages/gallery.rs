@@ -1,18 +1,38 @@
-//! The dev build's pages: the design gallery's, then the touch-sizes page. `pages/dashboard.rs`
-//! has the same interface.
+//! The dev build's pages: the design gallery's, then the touch-sizes page, then the power-demo
+//! page. `pages/dashboard.rs` has the same interface.
+//!
+//! The power-demo page runs the empty-battery screen's low-power steps: once the refresh is
+//! done the radio and the controller go off, and `DEMO_ASLEEP` later the device restarts. It
+//! runs each time the page is turned to.
+//!
+//! The `power-demo` feature runs it by itself after a cold boot, with no touch (`Live::script`).
 
-use std::time::Duration;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
 
 use crate::device::Device;
 use crate::io::Io;
 use render::{Direction, Event, Runner};
 use ui::gallery::{Gallery, TARGETS_PER_COLUMN, TOUCH_SIZES, target_rect};
 
+use crate::sleep;
+
+/// How long the demo keeps the controller and the radio off.
+const DEMO_ASLEEP: Duration = Duration::from_secs(20);
+
+/// How long the dashboard shows before the scripted demo's empty screen.
+#[cfg(feature = "power-demo")]
+const DEMO_DASHBOARD: Duration = Duration::from_secs(5);
+
+/// Set when the demo page was turned to; `Live::poll` takes it and starts the demo.
+static DEMO_ARMED: AtomicBool = AtomicBool::new(false);
+
 /// One of the gallery's pages, or the touch-sizes page after the last of them.
 #[derive(Clone, Copy, PartialEq)]
 pub enum Page {
     Gallery(Gallery),
     TouchSizes,
+    PowerDemo,
 }
 
 impl Page {
@@ -24,6 +44,7 @@ impl Page {
         match self {
             Page::Gallery(g) => g.name(),
             Page::TouchSizes => "touch-sizes",
+            Page::PowerDemo => "power-demo",
         }
     }
 
@@ -37,7 +58,8 @@ impl Page {
                     Page::Gallery(g)
                 }
             }
-            Page::TouchSizes => Page::Gallery(Gallery::default()),
+            Page::TouchSizes => Page::PowerDemo,
+            Page::PowerDemo => Page::Gallery(Gallery::default()),
         };
     }
 
@@ -47,12 +69,13 @@ impl Page {
                 g.previous();
                 Page::Gallery(g)
             }
-            Page::Gallery(_) => Page::TouchSizes,
+            Page::Gallery(_) => Page::PowerDemo,
             Page::TouchSizes => {
                 let mut g = Gallery::default();
                 g.previous();
                 Page::Gallery(g)
             }
+            Page::PowerDemo => Page::TouchSizes,
         };
     }
 
@@ -71,6 +94,7 @@ impl Page {
         match self {
             Page::Gallery(g) => g.apply(app),
             Page::TouchSizes => app.show_touch_sizes(),
+            Page::PowerDemo => ui::gallery::show(app, ui::View::BatteryEmpty),
         }
     }
 }
@@ -90,6 +114,14 @@ pub fn event(page: Page, event: Event) {
 
 /// Runs after the page turned and was drawn: the touch-sizes page says how to use it.
 pub fn turned(page: Page) {
+    if page == Page::PowerDemo {
+        log::info!(
+            "power-demo: the empty-battery screen, then the radio and the controller off for \
+             {} s, then a restart",
+            DEMO_ASLEEP.as_secs()
+        );
+        DEMO_ARMED.store(true, Ordering::Release);
+    }
     if page == Page::TouchSizes {
         log::info!(
             "touch-sizes: columns {:?} px, each with rows 1-5 then squares 1-3; \
@@ -128,21 +160,103 @@ fn log_tap(x: u16, y: u16) {
     }
 }
 
-/// The gallery has no add-on: nothing posts and no time shows.
-pub struct Live;
+/// The gallery has no add-on: nothing posts and no time shows. It runs the power demo.
+pub struct Live {
+    demo: Demo,
+    #[cfg(feature = "power-demo")]
+    script: Script,
+}
+
+#[cfg(feature = "power-demo")]
+enum Script {
+    /// Waiting for the first screen to settle.
+    Boot,
+    /// The dashboard is showing since then.
+    Dashboard(Instant),
+    /// The demo has begun, or the boot was the demo's own restart.
+    Done,
+}
+
+enum Demo {
+    Off,
+    Drawing,
+    /// The controller and the radio are off since then.
+    Asleep(Instant),
+}
 
 impl Live {
     pub fn new(_: &mut Runner<ui::App, Device>) -> Live {
-        Live
+        // The demo ends in a restart, which must not run it again.
+        #[cfg(feature = "power-demo")]
+        let script = match crate::rtc::reset() {
+            link::guard::Reset::Cold => Script::Boot,
+            link::guard::Reset::Warm => {
+                log::info!("power demo: done");
+                Script::Done
+            }
+        };
+        Live {
+            demo: Demo::Off,
+            #[cfg(feature = "power-demo")]
+            script,
+        }
     }
 
-    pub fn poll(&mut self, _: &mut Runner<ui::App, Device>, _: &Io) {}
+    /// Runs the power demo with the same steps as the product's (`sleep`).
+    pub fn poll(&mut self, runner: &mut Runner<ui::App, Device>, _: &Io) {
+        #[cfg(feature = "power-demo")]
+        self.script(runner);
+        if DEMO_ARMED.swap(false, Ordering::AcqRel) {
+            self.demo = Demo::Drawing;
+        }
+        match self.demo {
+            Demo::Drawing if runner.settled() => {
+                sleep::enter(runner);
+                self.demo = Demo::Asleep(Instant::now());
+            }
+            Demo::Asleep(since) if since.elapsed() >= DEMO_ASLEEP => sleep::leave(),
+            _ => {}
+        }
+    }
+
+    /// Runs the scripted demo: the dashboard, then the empty screen through the product's steps.
+    /// The boot after its restart logs `power demo: done`.
+    #[cfg(feature = "power-demo")]
+    fn script(&mut self, runner: &mut Runner<ui::App, Device>) {
+        match self.script {
+            Script::Boot if runner.settled() => {
+                log::info!("power demo: dashboard");
+                runner.redraw(|app| ui::gallery::show(app, ui::View::Dashboard));
+                self.script = Script::Dashboard(Instant::now());
+            }
+            Script::Dashboard(since) if runner.settled() && since.elapsed() >= DEMO_DASHBOARD => {
+                log::info!("power demo: empty screen");
+                runner.redraw(|app| ui::gallery::show(app, ui::View::BatteryEmpty));
+                self.demo = Demo::Drawing;
+                self.script = Script::Done;
+            }
+            _ => {}
+        }
+    }
+
+    /// Whether a page turn may be drawn. One during the demo is ignored: while the screen is
+    /// drawn the demo would sleep on another page, and after it the page would be drawn to an
+    /// unpowered controller.
+    pub fn draws(&self) -> bool {
+        matches!(self.demo, Demo::Off)
+    }
 
     /// There are no pages to leave idle.
     pub fn touched(&mut self) {}
 
     /// How long the loop may wait with nothing to do.
     pub fn wait(&self) -> Duration {
-        Duration::from_secs(1)
+        match self.demo {
+            #[cfg(not(feature = "power-demo"))]
+            Demo::Off => Duration::from_secs(1),
+            #[cfg(feature = "power-demo")]
+            Demo::Off if matches!(self.script, Script::Done) => Duration::from_secs(1),
+            _ => Duration::from_millis(100),
+        }
     }
 }

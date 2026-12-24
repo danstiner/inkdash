@@ -86,17 +86,42 @@ pub fn clock_text(seen: &Seen, widest: &mut Widest) -> ClockText {
 /// The sample home's events: two all-day ones and timed ones on its first day and the next,
 /// one of them tentative and one running into the next day, in the order of the wire.
 static SAMPLE_EVENTS: [Event<'static>; 10] = {
-    const fn all_day(date: i32, title: &'static str) -> Event<'static> {
+    use sample_event::{all_day, timed};
+    [
+        all_day(0, 1, false, "Garden club"),
+        all_day(1, 1, false, "Ines visiting"),
+        timed(0, 8, 30, 30, false, "Standup"),
+        timed(0, 10, 15, 45, false, "Dentist"),
+        timed(0, 12, 45, 60, false, "Lunch with Marta"),
+        timed(0, 14, 30, 60, true, "Coffee with Jo"),
+        timed(0, 16, 30, 90, false, "Parent evening"),
+        timed(0, 22, 0, 750, false, "Night shift"),
+        timed(1, 9, 0, 60, false, "Design review"),
+        timed(1, 18, 30, 120, false, "Dinner at Marta's"),
+    ]
+};
+
+/// The sample's events, by the day after its first that they start on.
+pub(crate) mod sample_event {
+    use super::{Date, Event, UtcSeconds, When};
+
+    pub(crate) const fn all_day(
+        date: i32,
+        days: u16,
+        tentative: bool,
+        title: &'static str,
+    ) -> Event<'static> {
         Event {
             when: When::AllDay {
                 date: Date(date),
-                days: 1,
+                days,
             },
-            tentative: false,
+            tentative,
             title,
         }
     }
-    const fn timed(
+
+    pub(crate) const fn timed(
         date: i64,
         hour: i64,
         minute: i64,
@@ -113,19 +138,27 @@ static SAMPLE_EVENTS: [Event<'static>; 10] = {
             title,
         }
     }
-    [
-        all_day(0, "Garden club"),
-        all_day(1, "Ines visiting"),
-        timed(0, 8, 30, 30, false, "Standup"),
-        timed(0, 10, 15, 45, false, "Dentist"),
-        timed(0, 12, 45, 60, false, "Lunch with Marta"),
-        timed(0, 14, 30, 60, true, "Coffee with Jo"),
-        timed(0, 16, 30, 90, false, "Parent evening"),
-        timed(0, 22, 0, 750, false, "Night shift"),
-        timed(1, 9, 0, 60, false, "Design review"),
-        timed(1, 18, 30, 120, false, "Dinner at Marta's"),
-    ]
+}
+
+/// The sample's zone.
+pub(crate) const SAMPLE_ZONE: TimeZone = TimeZone {
+    offset_s: 0,
+    next: None,
 };
+
+/// A calendar of `days` days from the sample's first, holding `events` in the wire's order.
+pub(crate) fn sample_calendar(days: u8, events: &'static [Event<'static>]) -> Calendar<'static> {
+    let mut calendar = Calendar {
+        date: Date(0),
+        days,
+        event_counts: [0; protocol::calendar::DAYS_MAX],
+        events: Events::from(events),
+    };
+    for i in 0..usize::from(days) {
+        calendar.event_counts[i] = calendar.day_events(i, SAMPLE_ZONE).count() as u16;
+    }
+    calendar
+}
 
 /// A made-up 12-hour home whose clock starts on a Thursday at the epoch, with a forecast from
 /// that day and a reading at 09:00: for the pages the desktop writes, the goldens and the
@@ -169,23 +202,10 @@ pub fn sample_state() -> DashState<'static> {
             observed: UtcSeconds(9 * 3600),
         }),
     };
-    let tz = TimeZone {
-        offset_s: 0,
-        next: None,
-    };
-    let mut calendar = Calendar {
-        date: Date(0),
-        days: 2,
-        event_counts: [0; protocol::calendar::DAYS_MAX],
-        events: Events::from(&SAMPLE_EVENTS[..]),
-    };
-    for i in 0..usize::from(calendar.days) {
-        calendar.event_counts[i] = calendar.day_events(i, tz).count() as u16;
-    }
     DashState {
         context: Context {
             now: UtcMillis(0),
-            tz,
+            tz: SAMPLE_ZONE,
         },
         layout: LayoutId::OVERVIEW,
         slots: vec![
@@ -202,7 +222,7 @@ pub fn sample_state() -> DashState<'static> {
             },
             Slot {
                 id: overview::MIDDLE_1,
-                widget: Widget::Calendar(calendar),
+                widget: Widget::Calendar(sample_calendar(2, &SAMPLE_EVENTS)),
             },
         ]
         .into(),
@@ -232,10 +252,10 @@ fn sample_seen<'a>(home: &'a DashState<'a>, minutes: i64) -> Seen<'a> {
     }
 }
 
-/// The battery in the sample: 70 percent, not charging.
+/// The battery in the sample: 70 percent, unplugged.
 const SAMPLE_BATTERY: battery::Mark = battery::Mark {
     segments: 3,
-    charging: false,
+    plugged_in: false,
 };
 
 /// What the clock says in `sample_state` at 13:05, for a device to time `clock_text` on at
@@ -288,14 +308,14 @@ pub fn show(
 /// and says whether it did: Slint redraws the mark only then.
 pub fn show_battery(app: &App, mark: Option<battery::Mark>) -> bool {
     let status = app.global::<crate::Status>();
-    let (segments, charging) = match mark {
-        Some(mark) => (i32::from(mark.segments), mark.charging),
+    let (segments, plugged_in) = match mark {
+        Some(mark) => (i32::from(mark.segments), mark.plugged_in),
         None => (-1, false),
     };
-    let changed = status.get_battery() != segments || status.get_charging() != charging;
+    let changed = status.get_battery() != segments || status.get_plugged_in() != plugged_in;
     if changed {
         status.set_battery(segments);
-        status.set_charging(charging);
+        status.set_plugged_in(plugged_in);
     }
     changed
 }
@@ -316,10 +336,13 @@ pub const SAMPLE_MINUTE: i64 = 9 * 60 + 41;
 /// `sample_state` with what the widgets keep of it, for one app. The caller that shows it
 /// builds it once, and then every `show` measures and allocates nothing more.
 pub struct Sample {
-    home: DashState<'static>,
+    pub(crate) home: DashState<'static>,
     widest: Widest,
     weather: Shown,
     calendars: Calendars,
+    /// The gallery's calendar page.
+    #[cfg(feature = "gallery")]
+    pub(crate) page: crate::calendar_screen::Shown,
 }
 
 impl Sample {
@@ -338,6 +361,8 @@ impl Sample {
             widest: Widest::new(app.measure_clock_digits()),
             weather: Shown::new(),
             calendars,
+            #[cfg(feature = "gallery")]
+            page: crate::calendar_screen::Shown::new(),
         }
     }
 
@@ -463,7 +488,7 @@ fn tomorrow_ends(clock: &Clock, tz: &TimeZone) -> UtcSeconds {
 }
 
 /// None once tomorrow is over: the clock's labels are stale, and a wrong date is worse than none.
-fn shown<'a>(seen: &Seen<'a>) -> Option<Day<'a>> {
+pub(crate) fn shown<'a>(seen: &Seen<'a>) -> Option<Day<'a>> {
     let (state, now) = state_now(seen)?;
     let clock = slots::clock(state)?;
     if now >= tomorrow_ends(&clock, &state.context.tz) {

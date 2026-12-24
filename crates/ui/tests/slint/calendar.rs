@@ -11,13 +11,13 @@ use ui::View;
 
 use crate::clock::seen;
 use crate::dashboard::slots;
-use crate::{Kept, ink_inside, page, say, show};
+use crate::{Kept, ink_in, ink_inside, page, say, show};
 
 /// A row's height, `Size.row`.
 const ROW: u16 = 56;
 
 /// `events` kept for the life of the test.
-fn kept(events: Vec<Event<'static>>) -> &'static [Event<'static>] {
+pub fn kept(events: Vec<Event<'static>>) -> &'static [Event<'static>] {
     Box::leak(events.into_boxed_slice())
 }
 
@@ -43,7 +43,7 @@ fn all_day(title: &'static str) -> Event<'static> {
     }
 }
 
-fn tentative(event: Event<'static>) -> Event<'static> {
+pub fn tentative(event: Event<'static>) -> Event<'static> {
     Event {
         tentative: true,
         ..event
@@ -51,7 +51,7 @@ fn tentative(event: Event<'static>) -> Event<'static> {
 }
 
 /// A calendar from the sample home's first day, `days` long, with the counts its events give.
-fn calendar(days: u8, first: i32, events: &'static [Event<'static>]) -> Calendar<'static> {
+pub fn calendar(days: u8, first: i32, events: &'static [Event<'static>]) -> Calendar<'static> {
     let zone = TimeZone {
         offset_s: 0,
         next: None,
@@ -142,12 +142,6 @@ fn today_rows(board: &Board, slot: SlotId) -> Vec<ui::CalendarRow> {
 /// The part of the crop from `y` for `h` px, over the width the rows have.
 fn band(board: &Board, y: u16, h: u16) -> Rect {
     Rect::new(0, y, board.slot.w, h)
-}
-
-/// The slot's ink, up to the first y with none.
-fn ink_in(crop: &Image, r: Rect) -> Option<Rect> {
-    let ink = crop.crop(r).ink()?;
-    Some(Rect::new(r.x + ink.x, r.y + ink.y, ink.w, ink.h))
 }
 
 /// `n` timed events from 13:00 on, one an hour apart: more than any slot holds. Their titles

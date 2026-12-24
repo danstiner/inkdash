@@ -2,13 +2,14 @@ import { Screen, Type } from "design/tokens.slint";
 import { WidgetKind } from "common.slint";
 import { Probes } from "probes.slint";
 import { Dashboard } from "screens/dashboard.slint";
+import { BatteryEmpty } from "screens/battery-empty.slint";
 import { CalendarPage } from "screens/calendar.slint";
 import { PageEvents } from "design/navigation.slint";
 
 export * from "common.slint";
 
 // The production build's views. app-gallery.slint has the same `App` with the gallery's pages too.
-export enum View { dashboard, calendar-page }
+export enum View { dashboard, battery-empty, calendar-page }
 
 export component App inherits Window {
     in property <View> view;
@@ -34,5 +35,6 @@ export component App inherits Window {
     default-font-family: Type.sans;
     probes := Probes { display-text: root.display-probe-text; body-text: root.body-probe-text; body-secondary-text: root.body-secondary-probe-text; }
     if view == View.dashboard: Dashboard { layout: root.layout; widgets: root.widgets; }
+    if view == View.battery-empty: BatteryEmpty {}
     if view == View.calendar-page: CalendarPage { closed => { PageEvents.close(); } }
 }

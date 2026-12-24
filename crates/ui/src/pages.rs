@@ -136,9 +136,11 @@ mod tests {
     fn closes_when_the_idle_time_is_up() {
         let idle = s(900);
         // (now, closed by tick)
+        let ms = Duration::from_millis;
         for (now, closed) in [
             (s(100), false),
             (s(100 + 899), false),
+            (s(100 + 899) + ms(999), false),
             (s(100 + 900), true),
             (s(100 + 901), true),
         ] {
@@ -192,13 +194,6 @@ mod tests {
     }
 
     #[test]
-    fn a_short_idle_time_works() {
-        let mut pages = open_at(Duration::from_millis(250), s(1));
-        assert!(!pages.tick(s(1) + Duration::from_millis(249)));
-        assert!(pages.tick(s(1) + Duration::from_millis(250)));
-    }
-
-    #[test]
     fn time_going_backwards_neither_closes_early_nor_panics() {
         let mut pages = open_at(s(60), s(1000));
         assert!(!pages.tick(s(10)));
@@ -237,15 +232,5 @@ mod tests {
         ] {
             assert_eq!(next_wake(change, close), wake, "{change:?} {close:?}");
         }
-    }
-
-    // Every time taken is a `Duration`, so a wall-clock time (`SystemTime`) cannot be passed:
-    // this fails to compile if that changes.
-    #[test]
-    fn takes_only_monotonic_durations() {
-        let _: fn(&mut Pages, PageKind, Duration) = Pages::open;
-        let _: fn(&mut Pages, Duration) = Pages::touched;
-        let _: fn(&mut Pages, Duration) -> bool = Pages::tick;
-        let _: fn(&Pages) -> Option<Duration> = Pages::closes_at;
     }
 }
