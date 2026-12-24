@@ -106,13 +106,8 @@ impl Cb {
     fn raw(&self, s: Style) -> Vec<u8> {
         let mut out = vec![0x84, 1, 0, 6];
         let mut e = Encoder::new(&mut out);
-        s.open(&mut e, 8);
-        e.i32(19_000)
-            .unwrap()
-            .u32(u32::MAX)
-            .unwrap()
-            .bool(true)
-            .unwrap();
+        s.open(&mut e, 7);
+        e.i32(19_000).unwrap().bool(true).unwrap();
         s.list(&mut e, self.days);
         for _ in 0..self.days {
             s.open(&mut e, 2);
@@ -176,7 +171,6 @@ impl Cb {
             .collect();
         f(&Cookbook {
             date: Date(19_000),
-            rev: u32::MAX,
             partial: true,
             planned: List::from(&days[..]),
             categories: List::from(&categories[..]),
@@ -336,7 +330,6 @@ fn a_small_cookbook_is_these_bytes_and_reads_back() {
     }];
     let cookbook = Cookbook {
         date: Date(3),
-        rev: 1,
         partial: false,
         planned: List::from(&days[..]),
         categories: List::from(&categories[..]),
@@ -347,7 +340,7 @@ fn a_small_cookbook_is_these_bytes_and_reads_back() {
     let message = ToDevice::Cookbook(cookbook);
     let item = [&[0x50][..], &[7; 16], &[0x64], b"Soup"].concat();
     let expected = [
-        &[0x84, 1, 0, 6, 0x88, 3, 1, 0xf4, 0x82, 0x82, 0x81, 0x82][..],
+        &[0x84, 1, 0, 6, 0x87, 3, 0xf4, 0x82, 0x82, 0x81, 0x82][..],
         &item,
         &[0, 0x82, 0x80, 3, 0x81, 0x65],
         b"Mains",
@@ -407,7 +400,7 @@ fn a_small_recipe_is_these_bytes_and_reads_back() {
 #[test]
 fn the_largest_cookbook_is_this_many_bytes_and_reads_back() {
     let bytes = Cb::largest().with(|c| write(&ToDevice::Cookbook(*c)).unwrap());
-    assert_eq!(bytes.len(), 39_588);
+    assert_eq!(bytes.len(), 39_583);
     assert!(bytes.len() <= 40 * 1024);
     assert_eq!(bytes, Cb::largest().raw(Style::default()));
     let ToDevice::Cookbook(c) = read(&bytes).unwrap() else {
@@ -562,8 +555,8 @@ fn later_fields_and_arrays_of_no_set_length_read_as_the_plain_message() {
 #[test]
 fn a_cookbook_or_recipe_short_of_a_field_is_refused() {
     for bytes in [
-        // Four of the cookbook's eight fields.
-        vec![0x84, 1, 0, 6, 0x84, 3, 1, 0xf4, 0x80],
+        // Three of the cookbook's seven fields.
+        vec![0x84, 1, 0, 6, 0x83, 3, 0xf4, 0x80],
         // One of the recipe's eight.
         [&[0x84, 1, 0, 7, 0x81, 0x50][..], &[7; 16]].concat(),
     ] {
