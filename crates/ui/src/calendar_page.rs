@@ -10,7 +10,8 @@ use crate::days;
 use crate::strings::{Key, text};
 
 /// The page at `now`, with `room` px for the hour grid and lines of `line` px, or `None` when
-/// there is nothing it may show: no calendar, or one gone stale. `room` holds at most
+/// there is nothing it may show: no calendar, one gone stale, or one dated ahead of today.
+/// `room` holds at most
 /// [`LANE_BOXES`] lines.
 ///
 /// The columns are the local date at `now` plus 0 to 3, whatever the data holds, and the data's
@@ -34,22 +35,21 @@ pub fn view<'a>(
     let calendar = calendar::fresh(calendar, zone, now)?;
     let locale = locale.unwrap_or(&Locale::FALLBACK);
     let today = zone.date_at(now);
-    let shift = days::today_index(calendar.date, zone, now);
+    let shift = usize::try_from(days::today_index(calendar.date, zone, now)).ok()?;
     let days = Days {
         calendar,
         zone: *zone,
         shift,
     };
-    let columns = std::array::from_fn(|c| Column {
-        name: match c {
+    Some(Page {
+        names: std::array::from_fn(|c| match c {
             0 => text(pack, Key::PackCalendarToday),
             1 => text(pack, Key::PackCalendarTomorrow),
             _ => locale.weekdays[(today.weekday() + c) % 7],
-        },
-        covered: days.index(c).is_some(),
-    });
-    Some(Page {
-        columns,
+        }),
+        days_synced: usize::from(calendar.days)
+            .saturating_sub(shift)
+            .min(COLUMNS),
         hours: Hours::fitted(days.hour_range(), room),
         band: Band::of(&days, pack),
         days,
@@ -66,7 +66,11 @@ pub fn view<'a>(
 /// what is drawn, not the page.
 #[derive(Clone, Copy, Debug)]
 pub struct Page<'a> {
-    pub columns: [Column<'a>; COLUMNS],
+    /// "Today", "Tomorrow", then the locale's short weekdays.
+    pub names: [&'a str; COLUMNS],
+    /// How many of the columns, from today's, the calendar has. The page says the rest are
+    /// not known.
+    pub days_synced: usize,
     pub hours: Hours,
     pub band: Band<'a>,
     days: Days<'a>,
@@ -149,7 +153,7 @@ impl<'a> Page<'a> {
 
     /// The local minute of the day at the latest 5-minute mark, if today's column is known.
     fn mark_minute(&self) -> Option<u16> {
-        self.columns[0].covered.then(|| {
+        (self.days_synced > 0).then(|| {
             self.days
                 .zone
                 .minute_of_day_at(mark_at(&self.days.zone, self.now))
@@ -325,15 +329,6 @@ pub struct Entry<'a> {
 /// How many days the page shows.
 pub const COLUMNS: usize = DAYS_MAX;
 
-/// A day's header.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Column<'a> {
-    /// "Today", "Tomorrow", then the locale's short weekday.
-    pub name: &'a str,
-    /// The calendar has this day. If not, the page says it is not known.
-    pub covered: bool,
-}
-
 /// The hours the grid shows: from `first` up to `end`, which is 24 at most.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Hours {
@@ -430,16 +425,14 @@ pub struct Bar<'a> {
 struct Days<'a> {
     calendar: Calendar<'a>,
     zone: TimeZone,
-    /// Today's place in the calendar's days: negative when it is dated ahead.
-    shift: i64,
+    /// Today's place in the calendar's days.
+    shift: usize,
 }
 
 impl<'a> Days<'a> {
     /// The calendar's day for `column`, if it has that day.
     fn index(&self, column: usize) -> Option<usize> {
-        usize::try_from(self.shift + column as i64)
-            .ok()
-            .filter(|i| *i < usize::from(self.calendar.days))
+        Some(self.shift + column).filter(|i| *i < usize::from(self.calendar.days))
     }
 
     /// The date of the calendar's day `i`, and the instants it runs between.
@@ -720,46 +713,31 @@ mod tests {
         page(MONDAY, 4, events, 0).unwrap()
     }
 
-    fn covered(page: &Page<'_>) -> [bool; COLUMNS] {
-        page.columns.map(|c| c.covered)
-    }
-
-    fn names<'a>(page: &Page<'a>) -> [&'a str; COLUMNS] {
-        page.columns.map(|c| c.name)
-    }
-
     #[test]
     fn the_columns_are_the_four_days_from_today() {
         let p = page(MONDAY, 4, &[], 0).unwrap();
-        assert_eq!(names(&p), ["Today", "Tomorrow", "Wed", "Thu"]);
-        assert_eq!(covered(&p), [true; 4]);
+        assert_eq!(p.names, ["Today", "Tomorrow", "Wed", "Thu"]);
+        assert_eq!(p.days_synced, 4);
     }
 
     #[test]
     fn data_a_day_old_leaves_the_fourth_day_not_known() {
         let yesterday = MONDAY.saturating_add(-1);
         let p = page(yesterday, 4, &[], 0).unwrap();
-        assert_eq!(covered(&p), [true, true, true, false]);
-        assert_eq!(names(&p)[3], "Thu");
+        assert_eq!(p.days_synced, 3);
+        assert_eq!(p.names[3], "Thu");
     }
 
     #[test]
     fn data_fewer_days_than_four_leaves_the_rest_not_known() {
         let p = page(MONDAY, 2, &[], 0).unwrap();
-        assert_eq!(covered(&p), [true, true, false, false]);
+        assert_eq!(p.days_synced, 2);
     }
 
     #[test]
-    fn data_dated_ahead_leaves_the_first_days_not_known() {
-        let p = page(MONDAY.saturating_add(1), 4, &[], 0).unwrap();
-        assert_eq!(covered(&p), [false, true, true, true]);
-        let p = page(MONDAY.saturating_add(5), 4, &[], 0).unwrap();
-        assert_eq!(covered(&p), [false; 4]);
-    }
-
-    #[test]
-    fn stale_or_no_data_gives_no_page() {
+    fn no_data_or_data_stale_or_dated_ahead_gives_no_page() {
         assert!(page(MONDAY.saturating_add(-2), 4, &[], 0).is_none());
+        assert!(page(MONDAY.saturating_add(1), 4, &[], 0).is_none());
         assert!(view(None, None, None, &UTC, at(0, 10, 0), ROOM, LINE).is_none());
     }
 
@@ -781,8 +759,8 @@ mod tests {
             LINE,
         )
         .unwrap();
-        assert_eq!(covered(&p), [true, true, true, false]);
-        assert_eq!(names(&p)[2], "Thu");
+        assert_eq!(p.days_synced, 3);
+        assert_eq!(p.names[2], "Thu");
     }
 
     fn range(events: Vec<Event<'_>>) -> (u8, u8) {
@@ -1009,7 +987,7 @@ mod tests {
             let events = sorted(events);
             let days = 1 + rng.below(4) as u8;
             let unsent = rng.below(3) as u16;
-            let first = MONDAY.saturating_add(rng.below(3) as i64 - 1);
+            let first = MONDAY.saturating_add(-(rng.below(2) as i64));
             let calendar = calendar_in(&zone, first, days, &events, unsent);
             let Some(p) = view(Some(&calendar), None, None, &zone, at(0, 10, 0), ROOM, LINE) else {
                 continue;
@@ -1275,8 +1253,8 @@ mod tests {
         assert_eq!(y(7, 59), None);
         assert_eq!(y(19, 59), Some(715 * 88 / 60));
         assert_eq!(y(20, 0), None);
-        // Today not covered: dated ahead.
-        let calendar = calendar(MONDAY.saturating_add(1), 4, &[], 0);
+        // Today not synced: yesterday's data, of one day.
+        let calendar = calendar(MONDAY.saturating_add(-1), 1, &[], 0);
         let p = view(Some(&calendar), None, None, &UTC, at(0, 10, 0), ROOM, LINE).unwrap();
         assert_eq!(p.now_y(), None);
     }
@@ -1441,7 +1419,7 @@ mod tests {
             let h = p.hours.height();
             for c in 0..COLUMNS {
                 let Some(day) = p.day(c) else {
-                    assert!(!p.columns[c].covered);
+                    assert!(c >= p.days_synced);
                     continue;
                 };
                 let again = page_in(&zone, &events, now);
@@ -1474,12 +1452,8 @@ mod tests {
 
     /// What the page shows: its boxes, now line and column names.
     #[allow(clippy::type_complexity)]
-    fn look<'a>(p: &Page<'a>) -> (Vec<Option<Day<'a>>>, Option<u16>, [Column<'a>; COLUMNS]) {
-        (
-            (0..COLUMNS).map(|c| p.day(c)).collect(),
-            p.now_y(),
-            p.columns,
-        )
+    fn look<'a>(p: &Page<'a>) -> (Vec<Option<Day<'a>>>, Option<u16>, [&'a str; COLUMNS]) {
+        ((0..COLUMNS).map(|c| p.day(c)).collect(), p.now_y(), p.names)
     }
 
     #[test]

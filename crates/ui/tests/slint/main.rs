@@ -2,6 +2,7 @@ mod battery;
 mod battery_empty;
 mod buttons;
 mod calendar;
+mod calendar_page;
 mod checkbox;
 mod clock;
 mod controls;
@@ -194,6 +195,12 @@ fn sized(view: ui::View, size: (u16, u16)) -> (Surface, ui::App) {
 /// Box k of a `sized-*` view: the boxes are in a column, 48 apart.
 fn cell(size: (u16, u16), k: u16) -> Rect {
     Rect::new(MARGIN, MARGIN + k * (size.1 + 48), size.0, size.1)
+}
+
+/// The ink of `p` inside `r`, in `p`'s px.
+fn ink_in(p: &Image, r: Rect) -> Option<Rect> {
+    let ink = p.crop(r).ink()?;
+    Some(Rect::new(r.x + ink.x, r.y + ink.y, ink.w, ink.h))
 }
 
 /// The ink in `b`, relative to it. An error when there is ink within 9 px outside `b`.
@@ -961,6 +968,42 @@ fn main() {
             Case::new(
                 "weekday_turns_in_other_languages_are_one_gc16",
                 runner::weekday_turns_in_other_languages_are_one_gc16,
+            ),
+            Case::new(
+                "close_is_the_pages_only_control_and_is_where_page_puts_it",
+                calendar_page::close_is_the_pages_only_control_and_is_where_page_puts_it,
+            ),
+            Case::new(
+                "the_names_sit_in_their_columns_in_the_header",
+                calendar_page::the_names_sit_in_their_columns_in_the_header,
+            ),
+            Case::new(
+                "the_last_name_stops_before_closes_tap_area",
+                calendar_page::the_last_name_stops_before_closes_tap_area,
+            ),
+            Case::new(
+                "the_hour_rules_are_exact_faint_grey_rows",
+                calendar_page::the_hour_rules_are_exact_faint_grey_rows,
+            ),
+            Case::new(
+                "an_hour_label_is_centred_on_its_rule_in_its_column_for_every_hour_format",
+                calendar_page::an_hour_label_is_centred_on_its_rule_in_its_column_for_every_hour_format,
+            ),
+            Case::new(
+                "the_hour_labels_follow_the_locale_s_format_and_digits",
+                calendar_page::the_hour_labels_follow_the_locale_s_format_and_digits,
+            ),
+            Case::new(
+                "a_day_the_calendar_does_not_have_keeps_its_name_and_shows_cloud_off",
+                calendar_page::a_day_the_calendar_does_not_have_keeps_its_name_and_shows_cloud_off,
+            ),
+            Case::new(
+                "ink_is_only_where_the_view_says",
+                calendar_page::ink_is_only_where_the_view_says,
+            ),
+            Case::new(
+                "a_new_day_name_changes_only_its_header",
+                calendar_page::a_new_day_name_changes_only_its_header,
             ),
             Case::new(
                 "midnight_and_its_cleanup_are_one_gc16_over_the_digits_and_the_names",

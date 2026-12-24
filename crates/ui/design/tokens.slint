@@ -15,6 +15,10 @@ export global Palette {
     out property <color> fill: #fff;
     // The battery mark's light grey: approved for that mark and nothing else.
     out property <color> battery: #aaa;
+    // A faint rule.
+    out property <color> track: #ddd;
+    // Quieter text.
+    out property <color> muted: #666;
 }
 
 export global Space {
@@ -152,6 +156,40 @@ export global PageFrame {
     out property <length> close-reach-left: Space.s / 2;
     // Header controls reach the screen edge outward, half the gap to a neighbour elsewhere.
     out property <length> below: (self.content-y - Grid.margin - Size.header / 2 - Size.control / 2) / 2;
+}
+
+// Where the calendar page puts its parts, in px from the screen's top left. The page has no title:
+// the day names head it, and Close is where `Page` puts it.
+export global CalendarPagePlace {
+    // The hour column, as wide as the widest two digits need with room to spare, and the strip
+    // after it for the now line's block.
+    out property <length> hours-x: Grid.margin;
+    out property <length> hours-width: 48px;
+    out property <length> strip-width: 32px;
+    // A label's right edge, inside the column.
+    out property <length> hours-right: self.hours-x + self.hours-width - 4px;
+    // The day columns: four of `day-width`, `day-gap` apart, from `days-x` to the right margin.
+    out property <length> days-x: self.hours-x + self.hours-width + self.strip-width;
+    out property <length> day-width: 420px;
+    out property <length> day-gap: Space.s;
+    pure public function day-x(column: int) -> length {
+        return self.days-x + column * (self.day-width + self.day-gap);
+    }
+    // Where the day names are: a Body box in the header, centred on Close's middle.
+    out property <length> header-y: PageFrame.middle - Type.body.box-height / 2;
+    // The last name stops this far before Close's tap area.
+    out property <length> name-end: PageFrame.close-x(Screen.width) - PageFrame.close-reach-left - Space.s;
+    // The all-day band's two rows.
+    out property <length> band-y: Grid.margin + Size.header;
+    out property <length> band-row: Size.row;
+    out property <int> band-rows: 2;
+    // The grid's bottom is the bottom margin, and it is as tall as what lies between the band and
+    // the bottom margin, less a gap of `grid-gap`: 1088 px.
+    out property <length> grid-bottom: Screen.height - Grid.margin;
+    out property <length> grid-gap: 12px;
+    out property <length> grid-room: self.grid-bottom - self.band-y - self.band-rows * self.band-row - self.grid-gap;
+    // A line of text in a box of the grid: no hour is shorter.
+    out property <length> line: 44px;
 }
 
 // Where the weather widget puts its parts in its slot, in px from the slot's left. The slot is

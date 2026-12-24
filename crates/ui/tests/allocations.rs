@@ -139,6 +139,20 @@ fn the_weather_widget_keeps_a_view_without_allocating() {
     assert_eq!(calls(), before);
 }
 
+/// A calendar of `days` days from `date`, with the counts its events give in `zone`.
+fn calendar<'a>(date: Date, days: u8, zone: TimeZone, events: &'a [Event<'a>]) -> Calendar<'a> {
+    let mut calendar = Calendar {
+        date,
+        days,
+        event_counts: [0; DAYS_MAX],
+        events: Events::from(events),
+    };
+    for i in 0..usize::from(days) {
+        calendar.event_counts[i] = calendar.day_events(i, zone).count() as u16;
+    }
+    calendar
+}
+
 #[test]
 fn the_calendar_lists_and_their_wake_up_allocate_nothing() {
     let day = Date(20_800);
@@ -167,15 +181,7 @@ fn the_calendar_lists_and_their_wake_up_allocate_nothing() {
         offset_s: 5 * 3600 + 1800,
         next: None,
     };
-    let mut calendar = Calendar {
-        date: day,
-        days: 2,
-        event_counts: [0; DAYS_MAX],
-        events: Events::from(&list[..]),
-    };
-    for i in 0..2 {
-        calendar.event_counts[i] = calendar.day_events(i, zone).count() as u16;
-    }
+    let calendar = calendar(day, 2, zone, &list);
     let mut out = String::with_capacity(4096);
 
     let before = calls();
@@ -305,4 +311,57 @@ fn the_calendar_widget_keeps_every_state_without_allocating() {
         look(state, at(*date, 12));
     }
     assert_eq!(calls(), before);
+}
+
+#[test]
+fn the_calendar_page_keeps_its_texts_and_looks_again_without_allocating() {
+    use ui::calendar_page::{self, Page};
+    use ui::calendar_screen::Shown;
+
+    let day = Date(20_808);
+    let at = |hour: i64| UtcSeconds(i64::from(day.0) * 86_400 + hour * 3600);
+    let timed = |hour, minutes| Event {
+        when: When::Timed {
+            start: at(hour),
+            duration_min: minutes,
+        },
+        tentative: false,
+        title: "A meeting",
+    };
+    // The timed events widen the hours.
+    let list = [timed(7, 60), timed(9, 30), timed(21, 60)];
+    let tz = TimeZone {
+        offset_s: 0,
+        next: None,
+    };
+    let calendar = calendar(day, 3, tz, &list);
+    let locale = Locale::FALLBACK;
+    // `minute` past 10:00.
+    let look = |minute: i64| -> Page<'_> {
+        calendar_page::view(
+            Some(&calendar),
+            Some(&locale),
+            None,
+            &tz,
+            at(10) + minute * 60,
+            1088,
+            44,
+        )
+        .unwrap()
+    };
+    let mut shown = Shown::new();
+
+    // A first look keeps its texts in the room made at start, so even it needs no more.
+    let page = look(0);
+    let before = calls();
+    assert!(shown.update(&page, Some(&locale)));
+    assert_eq!(calls(), before);
+
+    // The same page, and the same texts a minute later: nothing is kept anew.
+    for minute in [0, 1] {
+        let page = look(minute);
+        let before = calls();
+        assert!(!shown.update(&page, Some(&locale)));
+        assert_eq!(calls(), before);
+    }
 }

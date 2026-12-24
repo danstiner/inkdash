@@ -1,0 +1,73 @@
+// The calendar page: four day names across the header with Close at its end, room for the
+// all-day band under them, then the hour grid. `ui::calendar_screen::Shown` sets
+// `CalendarPageText`, and `CalendarPagePlace` says where each part is. The grid's bottom is fixed
+// and its top follows the hours shown.
+import { CalendarPagePlace as Place, Palette, Size } from "../design/tokens.slint";
+import { Icon } from "../design/icons.slint";
+import { PageClose } from "../design/navigation.slint";
+import { BodyEmphasized, BodyRegular, BodySecondary } from "../design/type.slint";
+
+export global CalendarPageText {
+    // The four days' names.
+    in property <[string]> names;
+    // How many of the columns, from today's, the calendar has.
+    in property <int> days-synced;
+    // The label of each hour shown, from the first; the grid's end rule has none.
+    in property <[string]> hours;
+    in property <length> hour-px;
+}
+
+export component CalendarPage inherits Rectangle {
+    callback closed();
+    property <int> hours: CalendarPageText.hours.length;
+    // The grid's top and its hour rules' width.
+    property <length> grid-top: Place.grid-bottom - root.hours * CalendarPageText.hour-px;
+    property <length> rules-width: Place.day-x(CalendarPageText.days-synced - 1) + Place.day-width - Place.days-x;
+    background: Palette.paper;
+    // Today's name is bold and ink; the days after it are grey. A day the calendar does not
+    // have keeps its name and has a mark where its band starts: no bars, no rules.
+    for name[c] in CalendarPageText.names: Rectangle {
+        if c == 0: BodyEmphasized {
+            x: Place.day-x(c);
+            y: Place.header-y;
+            width: min(Place.day-width, Place.name-end - self.x);
+            elide: true;
+            text: name;
+        }
+        if c != 0: BodyRegular {
+            x: Place.day-x(c);
+            y: Place.header-y;
+            width: min(Place.day-width, Place.name-end - self.x);
+            elide: true;
+            color: Palette.muted;
+            text: name;
+        }
+        if c >= CalendarPageText.days-synced: Icon {
+            x: Place.day-x(c) + (Place.day-width - self.width) / 2;
+            y: Place.band-y;
+            name: "cloud-off";
+        }
+    }
+    PageClose {
+        page-width: root.width;
+        tapped => { root.closed(); }
+    }
+    // The hours and their rules are there when some day has a grid.
+    if CalendarPageText.days-synced > 0: Rectangle {
+        for label[i] in CalendarPageText.hours: BodySecondary {
+            x: Place.hours-x;
+            y: root.grid-top + i * CalendarPageText.hour-px + (Size.rule - self.height) / 2;
+            width: Place.hours-right - Place.hours-x;
+            horizontal-alignment: right;
+            color: Palette.muted;
+            text: label;
+        }
+        for i in root.hours + 1: Rectangle {
+            x: Place.days-x;
+            y: i == root.hours ? Place.grid-bottom - Size.rule : root.grid-top + i * CalendarPageText.hour-px;
+            width: root.rules-width;
+            height: Size.rule;
+            background: Palette.track;
+        }
+    }
+}
