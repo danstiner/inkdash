@@ -14,9 +14,7 @@ use protocol::{TIMERS_MAX, Timer, TimerState, Timers, UtcSeconds};
 
 use crate::strings::{Key, text};
 
-/// The most minutes shown as minutes alone.
 const MINUTES_ONLY_MAX: u32 = 90;
-/// From this many minutes, hours alone are shown.
 const HOURS_ONLY_MIN: u32 = 600;
 
 /// The four places at `now`: each is the timer in that place, or `None`. A timer whose place
@@ -37,7 +35,6 @@ pub fn view<'a>(
     places
 }
 
-/// One timer's place.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Place<'a> {
     /// Names the timer for pause, resume and dismiss.
@@ -106,13 +103,12 @@ fn place<'a>(timer: &Timer, now: UtcSeconds, pack: Option<Strings<'a>>) -> Place
     }
 }
 
-/// The seconds from `now` to `ends`, which is after it; the most a `u32` holds when it is
-/// further off. The wire bounds no timer, and such a timer still shows, so it can be dismissed.
+/// Clamps to `u32::MAX` when `ends` is far off. The wire bounds no timer, and such a timer
+/// still shows, so it can be dismissed.
 fn left_s(ends: UtcSeconds, now: UtcSeconds) -> u32 {
     u32::try_from(ends.0.saturating_sub(now.0)).unwrap_or(u32::MAX)
 }
 
-/// How a time of `minutes` reads.
 pub fn countdown<'a>(minutes: u32, pack: Option<Strings<'a>>) -> Numbers<'a> {
     if minutes <= MINUTES_ONLY_MAX {
         Numbers::of(pack, Key::PackTimerMin, [minutes, 0])
