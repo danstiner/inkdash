@@ -1,6 +1,7 @@
 use std::collections::VecDeque;
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
+use std::sync::atomic::AtomicBool;
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -72,7 +73,7 @@ fn state() -> Vec<u8> {
             }),
         }]),
         locale: None,
-        kitchen: None,
+        timers: None,
     }))
 }
 
@@ -103,6 +104,7 @@ fn report() -> Report {
         app: Id::new([1; 16]),
         locale: Held::Empty,
         using: Using::BuiltIn(Why::NoPack),
+        battery: None,
     }
 }
 
@@ -548,6 +550,7 @@ impl Updates for Rig {
     fn facts(&mut self) -> Facts {
         Facts {
             pending: self.pending,
+            plugged_in: true,
         }
     }
 
@@ -633,6 +636,7 @@ fn owned(message: FromDevice<'_>) -> FromDevice<'static> {
         FromDevice::Want(want) => FromDevice::Want(want),
         FromDevice::Outcome(outcome) => FromDevice::Outcome(outcome),
         FromDevice::Act(act) => FromDevice::Act(act),
+        FromDevice::Refresh => FromDevice::Refresh,
         FromDevice::Log(_) => panic!("the device sent a log"),
     }
 }
@@ -1059,4 +1063,30 @@ fn a_failed_download_clears_the_icon_and_does_not_restart() {
     );
     assert_eq!(rig.tray.0, ["on", "off"]);
     assert_eq!(rig.written, 0);
+}
+
+#[test]
+fn an_ask_to_refresh_is_sent_once() {
+    static ASK: AtomicBool = AtomicBool::new(true);
+    let (listener, port) = listener();
+    let handle = thread::spawn(move || {
+        let (settings, timing) = (settings(port), quick());
+        let stream = plain(&settings, &timing).unwrap();
+        session(
+            stream,
+            &settings,
+            &timing,
+            None,
+            &mut || None,
+            &mut link::Idle,
+            &mut link::Feed::off(),
+            &mut Link::new(4096).with_refresh(&ASK),
+            &mut |_, _| {},
+        )
+    });
+    let (mut ws, _) = accept(&listener);
+    assert_eq!(next(&mut ws, SHORT), Some(FromDevice::Refresh));
+    assert_eq!(next(&mut ws, SHORT), None);
+    ws.close(None).ok();
+    handle.join().unwrap();
 }

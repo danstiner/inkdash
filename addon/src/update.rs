@@ -202,7 +202,7 @@ impl<'a> Session<'a> {
             Ok(Read::Message(FromDevice::Report(report))) => self.reported(report),
             Ok(Read::Message(FromDevice::Want(want))) => self.wanted(want, now),
             Ok(Read::Message(FromDevice::Outcome(outcome))) => self.finished(outcome, now),
-            Ok(Read::Message(FromDevice::Log(_))) => Reply::Nothing,
+            Ok(Read::Message(FromDevice::Log(_) | FromDevice::Refresh)) => Reply::Nothing,
             _ => {
                 log::debug!(
                     "update: {} sent a frame that is not for updates",
@@ -446,6 +446,7 @@ mod tests {
             app,
             locale: Held::Empty,
             using: Using::BuiltIn(protocol::Why::NoPack),
+            battery: None,
         }
     }
 
@@ -585,6 +586,7 @@ mod tests {
             app: NEW,
             locale: Held::Checking,
             using: Using::BuiltIn(protocol::Why::Updating),
+            battery: None,
         }
     }
 

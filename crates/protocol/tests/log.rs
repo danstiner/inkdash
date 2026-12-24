@@ -78,7 +78,7 @@ fn a_logged_round_trips() {
 }
 
 #[test]
-fn the_records_are_walked_in_order() {
+fn the_records_are_walked_in_order_and_the_longest_walks() {
     let lines = [record(2, "boot"), record(4, ""), record(3, "wifi up")].concat();
     let records: Vec<_> = log(&lines).records().collect();
     assert_eq!(
@@ -98,15 +98,13 @@ fn the_records_are_walked_in_order() {
             },
         ]
     );
-}
-
-#[test]
-fn the_longest_record_is_walked() {
-    let text = "x".repeat(255);
-    let lines = record(1, &text);
-    let records: Vec<_> = log(&lines).records().collect();
-    assert_eq!(records.len(), 1);
-    assert_eq!(records[0].text.len(), 255);
+    {
+        let text = "x".repeat(255);
+        let lines = record(1, &text);
+        let records: Vec<_> = log(&lines).records().collect();
+        assert_eq!(records.len(), 1);
+        assert_eq!(records[0].text.len(), 255);
+    }
 }
 
 #[test]

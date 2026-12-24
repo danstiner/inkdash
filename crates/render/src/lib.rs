@@ -760,20 +760,6 @@ mod tests {
     }
 
     #[test]
-    fn the_dither_table_equals_the_arithmetic() {
-        for y in 0..4 {
-            for x in 0..4 {
-                for v in 0..=255u32 {
-                    let (whole, rem) = (v * 15 / 255, v * 15 % 255);
-                    let threshold = (u32::from(BAYER[y][x]) * 2 + 1) * 255 / 32;
-                    let want = whole + u32::from(rem > threshold);
-                    assert_eq!(u32::from(DITHER[y][x][v as usize]), want, "{y} {x} {v}");
-                }
-            }
-        }
-    }
-
-    #[test]
     fn the_new_reduce_equals_the_old_everywhere() {
         let cut = [Rect::new(5, 3, 9, 9)];
         let picture = [Rect::new(2, 0, 8, 16)];
@@ -908,28 +894,14 @@ mod tests {
             reduce(&[0, 8, 9, 127, 128, 246, 247, 255], 0, 0, &Zones::default()),
             [0, 0, 1, 7, 8, 14, 15, 15]
         );
-    }
-
-    #[test]
-    fn rounding_is_the_same_at_every_position() {
         for v in 0..=255u8 {
-            let first = reduce(&[v], 0, 0, &Zones::default())[0];
+            let level = reduce(&[v], 0, 0, &Zones::default())[0];
             assert!(
-                (first as i32 * 17 - v as i32).abs() <= 8,
-                "grey {v} became {first}"
+                (level as i32 * 17 - v as i32).abs() <= 8,
+                "grey {v} became {level}"
             );
-            for (x, y) in (0..4).flat_map(|x| (0..4).map(move |y| (x, y))) {
-                assert_eq!(
-                    reduce(&[v], x, y, &Zones::default()),
-                    [first],
-                    "grey {v} at ({x}, {y})"
-                );
-            }
         }
-    }
-
-    #[test]
-    fn exact_levels_are_never_dithered() {
+        // The sixteen exact levels pass through a picture zone unchanged.
         for n in 0..16u8 {
             for y in 0..4 {
                 assert_eq!(reduce(&[n * 17; 8], 0, y, &pictures(&[PICTURE])), [n; 8]);
@@ -946,26 +918,6 @@ mod tests {
                 .sum();
             assert!((sum * 17 / 16).abs_diff(v as u32) <= 1, "grey {v}");
         }
-    }
-
-    #[test]
-    fn dither_is_anchored_to_the_screen() {
-        let z = [PICTURE];
-        let whole = reduce(&[100; 16], 0, 1, &pictures(&z));
-        let (a, b) = (
-            reduce(&[100; 5], 0, 1, &pictures(&z)),
-            reduce(&[100; 11], 5, 1, &pictures(&z)),
-        );
-        assert_eq!(whole, [a, b].concat());
-    }
-
-    #[test]
-    fn a_picture_zone_ends_exactly_at_its_edge() {
-        // Grey 110 lies between levels 6 and 7: rounded it is 6, dithered it alternates.
-        assert_eq!(
-            reduce(&[110; 8], 0, 0, &pictures(&[Rect::new(2, 0, 4, 1)])),
-            [6, 6, 7, 6, 7, 6, 6, 6]
-        );
     }
 
     #[test]

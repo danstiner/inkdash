@@ -212,11 +212,8 @@ mod tests {
         g.report(1, Some((100, 100)), T);
         assert_eq!(g.report(0, None, T), Some(Event::TwoFingers));
         assert_eq!(g.report(0, None, T), None);
-    }
 
-    #[test]
-    fn two_fingers_on_the_first_report_or_after_a_stray() {
-        let mut g = gestures();
+        // Two on the first report, or after a stray.
         assert_eq!(
             g.report(2, Some((100, 100)), T),
             Some(Event::Down((100, 100)))
@@ -231,40 +228,31 @@ mod tests {
     }
 
     #[test]
-    fn a_swipe_is_named_by_its_longer_axis_on_the_lift() {
+    fn a_drag_is_a_swipe_by_its_longer_axis_or_nothing() {
         let cases = [
-            ((500, 500), (650, 520), Direction::Right),
-            ((500, 500), (350, 480), Direction::Left),
-            ((500, 500), (520, 650), Direction::Down),
-            ((500, 500), (480, 350), Direction::Up),
+            ((500, 500), (650, 520), Event::Swipe(Direction::Right)),
+            ((500, 500), (350, 480), Event::Swipe(Direction::Left)),
+            ((500, 500), (520, 650), Event::Swipe(Direction::Down)),
+            ((500, 500), (480, 350), Event::Swipe(Direction::Up)),
             // Exactly 144 along, just under 72 across.
-            ((500, 500), (644, 571), Direction::Right),
+            ((500, 500), (644, 571), Event::Swipe(Direction::Right)),
+            // 143 along; exactly 72 across; a true diagonal.
+            ((500, 500), (643, 500), Event::Up),
+            ((500, 500), (650, 572), Event::Up),
+            ((500, 500), (650, 650), Event::Up),
         ];
-        for (from, to, dir) in cases {
+        for (from, to, last) in cases {
             let mut g = gestures();
-            assert_eq!(drag(&mut g, from, to).last(), Some(&Event::Swipe(dir)));
+            let events = drag(&mut g, from, to);
+            assert_eq!(events.last(), Some(&last), "{from:?} to {to:?}");
+            // A drag past the slop never taps.
+            assert!(
+                !events.iter().any(|e| matches!(e, Event::Tap(_))),
+                "{from:?} to {to:?}"
+            );
+            if matches!(last, Event::Swipe(_)) {
+                assert_eq!(events[1], Event::Strayed, "{from:?} to {to:?}");
+            }
         }
-    }
-
-    #[test]
-    fn a_short_or_diagonal_drag_is_nothing() {
-        // 143 along; exactly 72 across; a true diagonal.
-        for to in [(643, 500), (650, 572), (650, 650)] {
-            let mut g = gestures();
-            assert_eq!(drag(&mut g, (500, 500), to).last(), Some(&Event::Up));
-        }
-    }
-
-    #[test]
-    fn a_swipe_never_taps() {
-        let mut g = gestures();
-        assert_eq!(
-            drag(&mut g, (500, 500), (700, 500)),
-            [
-                Event::Down((500, 500)),
-                Event::Strayed,
-                Event::Swipe(Direction::Right)
-            ]
-        );
     }
 }

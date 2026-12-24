@@ -43,8 +43,8 @@ pub struct Calendar<'a> {
     pub events: Events<'a>,
 }
 
-/// How many days a calendar covers at most: the three the page shows, today first, and one spare
-/// for a missed contact.
+/// How many days a calendar covers at most: the four the page shows, today first. A day the
+/// data does not reach is shown as not known.
 pub const DAYS_MAX: usize = 4;
 
 /// The most events a calendar carries, over all its days.

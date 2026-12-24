@@ -250,6 +250,34 @@ mod session {
     }
 
     #[test]
+    fn a_refresh_updates_the_subscribed_calendars_at_most_once_a_minute() {
+        let (token, t0) = (Secret::new(TOKEN), Instant::now());
+        let (wall, entities) = (Wall::at(noon()), names(&[FAMILY, WORK]));
+        let clock = || wall.now();
+        let (mut s, config) = signed_in(&token, &entities, &clock, t0);
+        let first: Vec<Value> = config.send.iter().map(|t| json(t)).collect();
+        accept(&mut s, &first, t0);
+        let step = s.refresh_calendars(t0 + secs(1));
+        let update = json(&step.send[0]);
+        let id = update["id"].as_u64().unwrap();
+        assert_eq!(sent(&step), [(id, "call_service".to_string())]);
+        assert_eq!(update["domain"], "homeassistant");
+        assert_eq!(update["service"], "update_entity");
+        assert_eq!(
+            update["service_data"]["entity_id"],
+            serde_json::json!([FAMILY, WORK])
+        );
+        assert!(s.refresh_calendars(t0 + secs(60)).send.is_empty());
+        // The answer waits for the calendars' sources: a late one does not end the connection,
+        // and neither does a refusal.
+        let late = s.tick(t0 + secs(61)).unwrap();
+        assert_eq!(sent(&late), [(id + 1, "ping".to_string())]);
+        let refused = feed(&mut s, "error_result", id, t0 + secs(61)).unwrap();
+        assert!(refused.send.is_empty());
+        assert_eq!(s.refresh_calendars(t0 + secs(61)).send.len(), 1);
+    }
+
+    #[test]
     fn each_calendar_waits_on_its_own() {
         let (token, t0) = (Secret::new(TOKEN), Instant::now());
         let (wall, entities) = (Wall::at(noon()), names(&[FAMILY, WORK]));
@@ -429,6 +457,7 @@ mod client {
             out,
             retry_first: Duration::from_secs(1),
             wall: Box::new(move || start + SignedDuration::try_from(began.elapsed()).unwrap()),
+            refresh: Default::default(),
         };
         let url = fake.url.clone();
         let task = tokio::spawn(async move {
