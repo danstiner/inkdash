@@ -127,6 +127,7 @@ fn hearing_frames_allocates_nothing() {
         running,
         locale: Held::Empty,
         using: Using::BuiltIn(Why::NoPack),
+        battery: None,
     };
     let reported = running.and_then(|r| {
         encode_into(

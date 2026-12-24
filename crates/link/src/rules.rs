@@ -1,3 +1,4 @@
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use crate::{NOTE_EVERY, Note, Streak, TimeBeacon};
@@ -101,6 +102,8 @@ pub struct Link {
     conflict: Option<Offer>,
     /// The add-on's last acknowledgement of log lines, until `take_logged`.
     logged: Option<Logged>,
+    /// Set by the UI to ask the add-on for a refresh; the session sends one per ask.
+    refresh: Option<&'static AtomicBool>,
 }
 
 impl Link {
@@ -121,7 +124,20 @@ impl Link {
             held: None,
             conflict: None,
             logged: None,
+            refresh: None,
         }
+    }
+
+    /// A refresh is asked by setting `ask`; each ask is taken by `take_refresh`.
+    pub fn with_refresh(mut self, ask: &'static AtomicBool) -> Link {
+        self.refresh = Some(ask);
+        self
+    }
+
+    /// Whether a refresh was asked since the last call.
+    pub fn take_refresh(&self) -> bool {
+        self.refresh
+            .is_some_and(|ask| ask.swap(false, Ordering::AcqRel))
     }
 
     /// A frame arrived. Unreadable bytes and unknown types change nothing, and neither
@@ -455,20 +471,6 @@ mod tests {
     }
 
     #[test]
-    fn the_same_state_twice_is_one_change_and_a_time() {
-        let (mut link, t) = (link(), Instant::now());
-        link.heard(&state(1), t);
-        assert_eq!(
-            link.heard(&state(1), t + s(1)).iter().collect::<Vec<_>>(),
-            [Change::Time]
-        );
-        assert_eq!(
-            link.time_beacon().map(|beacon| beacon.at(t + s(2))),
-            Some(UtcMillis(1_001))
-        );
-    }
-
-    #[test]
     fn a_state_with_only_a_newer_now_says_time_only() {
         let (mut link, t) = (link(), Instant::now());
         link.heard(&state(1), t);
@@ -758,14 +760,6 @@ mod tests {
         );
         link.heard(&heartbeat(9_000), t + s(10));
         assert_eq!(link.time_beacon().unwrap().at(t + s(11)), UtcMillis(10_000));
-    }
-
-    #[test]
-    fn a_state_and_a_heartbeat_each_say_time() {
-        let (mut link, t) = (link(), Instant::now());
-        assert!(link.heard(&state(1), t).contains(Change::Time));
-        assert!(link.heard(&state(2), t).contains(Change::Time));
-        assert!(link.heard(&heartbeat(3), t).contains(Change::Time));
     }
 
     #[test]

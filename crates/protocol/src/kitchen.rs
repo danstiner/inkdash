@@ -10,8 +10,8 @@ use minicbor::decode::{self, Decoder};
 use minicbor::encode::{self, Encoder, Write};
 use minicbor::{Decode, Encode};
 
-use crate::cooking::{DURATION_MAX_S, List, RecipeId, STEPS_MAX};
-use crate::state::{has_item, skip_rest};
+use crate::cooking::{DURATION_MAX_S, RecipeId, STEPS_MAX};
+use crate::list::{Fields, List};
 use crate::time::UtcSeconds;
 
 /// The most seconds a running timer may end past the state's time, or a paused one have left:
@@ -132,14 +132,10 @@ impl<C> Encode<C> for Kitchen<'_> {
 
 impl<'b, C> Decode<'b, C> for Kitchen<'b> {
     fn decode(d: &mut Decoder<'b>, _: &mut C) -> Result<Self, decode::Error> {
-        let start = d.position();
-        let len = d.array()?;
-        if !has_item(d, len, 0)? {
-            return Err(decode::Error::message("kitchen is short").at(start));
-        }
-        let timers: List<'b, Timer, TIMERS_MAX> = d.decode()?;
-        skip_rest(d, len, 1)?;
-        let kitchen = Kitchen { timers };
+        let mut f = Fields::open(d, "kitchen is short")?;
+        let start = f.start;
+        let kitchen = Kitchen { timers: f.read(d)? };
+        f.close(d)?;
         if kitchen.timers.is_empty() {
             return Err(decode::Error::message("kitchen has no timers").at(start));
         }
@@ -176,33 +172,17 @@ impl<C> Encode<C> for Timer {
 
 impl<'b, C> Decode<'b, C> for Timer {
     fn decode(d: &mut Decoder<'b>, _: &mut C) -> Result<Self, decode::Error> {
-        let start = d.position();
-        let len = d.array()?;
-        let mut fields = 0;
-        let mut next = |d: &mut Decoder<'b>| -> Result<(), decode::Error> {
-            if !has_item(d, len, fields)? {
-                return Err(decode::Error::message("timer is short").at(start));
-            }
-            fields += 1;
-            Ok(())
+        let mut f = Fields::open(d, "timer is short")?;
+        let start = f.start;
+        let id = f.read(d)?;
+        let place = f.read(d)?;
+        let key = f.read(d)?;
+        let step = f.read(d)?;
+        let state = match f.read::<Option<UtcSeconds>>(d)? {
+            Some(ends) => TimerState::Running { ends },
+            None => TimerState::Paused { left_s: f.read(d)? },
         };
-        next(d)?;
-        let id = d.u16()?;
-        next(d)?;
-        let place = d.u8()?;
-        next(d)?;
-        let key = d.u32()?;
-        next(d)?;
-        let step = d.u8()?;
-        next(d)?;
-        let state = if d.datatype()? == minicbor::data::Type::Null {
-            d.null()?;
-            next(d)?;
-            TimerState::Paused { left_s: d.u32()? }
-        } else {
-            TimerState::Running { ends: d.decode()? }
-        };
-        skip_rest(d, len, fields)?;
+        f.close(d)?;
         let timer = Timer {
             id,
             place,

@@ -78,7 +78,7 @@ fn round_trips(calendar: Calendar<'_>) {
 }
 
 #[test]
-fn events_round_trip() {
+fn events_and_counts_round_trip() {
     let events = [
         all_day(20_431, 1, "Bin day"),
         timed(MIDNIGHT + 9 * 3600, 90, "Dentist"),
@@ -88,27 +88,23 @@ fn events_round_trip() {
     let mut sorted = events;
     sorted.sort();
     round_trips(calendar(&sorted, &[0, 2, 0]));
-}
-
-#[test]
-fn an_empty_title_a_zero_length_event_and_no_events_round_trip() {
-    let events = [timed(MIDNIGHT, 0, ""), timed(MIDNIGHT, 0, "x")];
-    round_trips(calendar(&events, &[0]));
-    round_trips(calendar(&[], &[0, 0, 0, 0]));
-    let events = [all_day(0, 1, "")];
-    round_trips(calendar(&events, &[0]));
-}
-
-#[test]
-fn event_counts_round_trip() {
-    let events = [timed(MIDNIGHT, 60, "A")];
-    // A count may be more than the events sent, and up to 16 bits.
-    let c = calendar(&events, &[1, 300, 0, u16::MAX]);
-    round_trips(c);
-    let bytes = to_vec(c);
-    let got = read(&bytes).unwrap();
-    assert_eq!(got.days, 4);
-    assert_eq!(got.event_counts, [1, 300, 0, u16::MAX]);
+    {
+        let events = [timed(MIDNIGHT, 0, ""), timed(MIDNIGHT, 0, "x")];
+        round_trips(calendar(&events, &[0]));
+        round_trips(calendar(&[], &[0, 0, 0, 0]));
+        let events = [all_day(0, 1, "")];
+        round_trips(calendar(&events, &[0]));
+    }
+    {
+        let events = [timed(MIDNIGHT, 60, "A")];
+        // A count may be more than the events sent, and up to 16 bits.
+        let c = calendar(&events, &[1, 300, 0, u16::MAX]);
+        round_trips(c);
+        let bytes = to_vec(c);
+        let got = read(&bytes).unwrap();
+        assert_eq!(got.days, 4);
+        assert_eq!(got.event_counts, [1, 300, 0, u16::MAX]);
+    }
 }
 
 /// `[2, [date, event_counts, events]]`; an event is `[kind, a, b, title]`.
@@ -145,11 +141,15 @@ fn largest_event() -> Event<'static> {
 }
 
 #[test]
-fn the_largest_event_is_54_bytes() {
+fn the_largest_events_are_54_and_50_bytes_and_fit_a_frame() {
     // The array, the kind, 5 for the start, 5 for the duration, the title and its 2-byte head.
-    assert_eq!(minicbor::to_vec(largest_event()).unwrap().len(), 54);
+    let event_bytes = minicbor::to_vec(largest_event()).unwrap().len();
+    assert_eq!(event_bytes, 54);
     let day = all_day(0xffff, 0xffff, TITLE_40);
     assert_eq!(minicbor::to_vec(day).unwrap().len(), 50);
+    // The largest event, the 4 bytes of the envelope and two 5-byte integers, an id and a time,
+    // fit a frame. That leaves room to send one event alone later.
+    assert!(4 + event_bytes + 5 + 5 <= FRAME_LIMIT);
 }
 
 /// The 80 events of the largest widget: each as large as an event goes, in order.
@@ -174,15 +174,6 @@ fn the_largest_widget() {
     assert_eq!(bytes.len(), 4_341);
     assert_eq!(to_vec(c).len(), 4_343);
     assert_eq!(minicbor::decode::<Calendar>(&bytes).unwrap(), c);
-}
-
-/// The largest event, the 4 bytes of the envelope and two 5-byte integers, an id and a time,
-/// fit a frame. That leaves room to send one event alone later.
-#[test]
-fn the_largest_event_with_an_envelope_and_an_id_and_a_time_fits_a_frame() {
-    let event_bytes = minicbor::to_vec(largest_event()).unwrap().len();
-    assert_eq!(event_bytes, 54);
-    assert!(4 + event_bytes + 5 + 5 <= FRAME_LIMIT);
 }
 
 /// Pairs `(a, b)` with `a` before `b`, one for each step of the order.
@@ -244,8 +235,13 @@ fn the_decoder_takes_each_pair_in_order_and_refuses_it_reversed() {
         let good = unordered(&[a, b]);
         let got = read(&good).unwrap();
         assert_eq!(got.events.iter().collect::<Vec<_>>(), [a, b]);
-        assert!(read(&unordered(&[b, a])).is_err(), "{b:?} then {a:?}");
-        assert!(read(&unordered(&[a, a])).is_err(), "{a:?} twice");
+        for (bad, what) in [([b, a], "then"), ([a, a], "twice")] {
+            let err = read(&unordered(&bad)).unwrap_err();
+            assert!(
+                err.to_string().contains("order"),
+                "{a:?} {b:?} {what}: {err}"
+            );
+        }
         // The encoder refuses what the decoder does.
         assert!(minicbor::to_vec(Widget::Calendar(calendar(&[b, a], &[0]))).is_err());
         assert!(minicbor::to_vec(Widget::Calendar(calendar(&[a, a], &[0]))).is_err());
@@ -286,15 +282,6 @@ fn refused(bytes: &[u8], why: &str) {
 }
 
 #[test]
-fn the_hand_written_calendar_reads() {
-    let bytes = raw(&[0], 1, |e| raw_event(e, 0, 100, 60, "ok"));
-    assert_eq!(
-        minicbor::decode::<Calendar>(&bytes).unwrap().events.len(),
-        1
-    );
-}
-
-#[test]
 fn a_start_past_u32_is_refused() {
     let bytes = raw(&[0], 1, |e| raw_event(e, 0, 1 << 32, 60, "a"));
     assert!(minicbor::decode::<Calendar>(&bytes).is_err());
@@ -323,7 +310,7 @@ fn a_date_past_u16_is_refused() {
 }
 
 #[test]
-fn counts_for_no_days_are_refused_and_more_than_four_are_skipped() {
+fn the_days_and_counts_have_their_limits() {
     refused(&raw(&[], 0, |_| {}), "event counts");
     assert!(minicbor::to_vec(Widget::Calendar(calendar(&[], &[]))).is_err());
     for days in 1..=DAYS_MAX {
@@ -343,32 +330,35 @@ fn counts_for_no_days_are_refused_and_more_than_four_are_skipped() {
         assert_eq!(got.days, 4);
         assert_eq!(got.event_counts, [1, 2, 3, 4]);
     }
-}
-
-#[test]
-fn the_days_on_encode_are_from_1_to_4() {
-    let encode = |days: u8| {
-        let c = Calendar {
-            days,
-            ..calendar(&[], &[0; DAYS_MAX])
+    {
+        assert!(minicbor::decode::<Calendar>(&raw(&[0xffff], 0, |_| {})).is_ok());
+        assert!(minicbor::decode::<Calendar>(&raw(&[0x1_0000], 0, |_| {})).is_err());
+        assert!(minicbor::decode::<Calendar>(&raw(&[1, u64::MAX], 0, |_| {})).is_err());
+    }
+    {
+        let encode = |days: u8| {
+            let c = Calendar {
+                days,
+                ..calendar(&[], &[0; DAYS_MAX])
+            };
+            minicbor::to_vec(Widget::Calendar(c))
         };
-        minicbor::to_vec(Widget::Calendar(c))
-    };
-    assert!(encode(0).is_err());
-    for days in 1..=DAYS_MAX as u8 {
-        assert!(encode(days).is_ok());
+        assert!(encode(0).is_err());
+        for days in 1..=DAYS_MAX as u8 {
+            assert!(encode(days).is_ok());
+        }
+        for days in [5, 6, 255] {
+            assert!(encode(days).is_err());
+        }
+        // Only the first `days` counts are written.
+        let c = Calendar {
+            days: 2,
+            ..calendar(&[], &[1, 2, 3, 4])
+        };
+        let bytes = to_vec(c);
+        let got = read(&bytes).unwrap();
+        assert_eq!((got.days, got.event_counts), (2, [1, 2, 0, 0]));
     }
-    for days in [5, 6, 255] {
-        assert!(encode(days).is_err());
-    }
-    // Only the first `days` counts are written.
-    let c = Calendar {
-        days: 2,
-        ..calendar(&[], &[1, 2, 3, 4])
-    };
-    let bytes = to_vec(c);
-    let got = read(&bytes).unwrap();
-    assert_eq!((got.days, got.event_counts), (2, [1, 2, 0, 0]));
 }
 
 #[test]
@@ -381,13 +371,6 @@ fn an_all_day_event_of_no_days_is_refused() {
     assert!(minicbor::to_vec(Widget::Calendar(calendar(&events, &[0]))).is_err());
     let events = [all_day(100, 1, "a")];
     assert!(minicbor::to_vec(Widget::Calendar(calendar(&events, &[0]))).is_ok());
-}
-
-#[test]
-fn a_count_past_u16_is_refused() {
-    assert!(minicbor::decode::<Calendar>(&raw(&[0xffff], 0, |_| {})).is_ok());
-    assert!(minicbor::decode::<Calendar>(&raw(&[0x1_0000], 0, |_| {})).is_err());
-    assert!(minicbor::decode::<Calendar>(&raw(&[1, u64::MAX], 0, |_| {})).is_err());
 }
 
 #[test]
@@ -420,29 +403,6 @@ fn a_title_of_41_bytes_is_refused() {
     assert!(minicbor::to_vec(Widget::Calendar(calendar(&events, &[0]))).is_ok());
 }
 
-#[test]
-fn two_equal_events_and_events_out_of_order_are_refused() {
-    let two = raw(&[0], 2, |e| {
-        raw_event(e, 0, 5, 1, "a");
-        raw_event(e, 0, 5, 1, "a");
-    });
-    refused(&two, "order");
-    let reversed = raw(&[0], 2, |e| {
-        raw_event(e, 0, 6, 1, "a");
-        raw_event(e, 0, 5, 1, "a");
-    });
-    refused(&reversed, "order");
-    // Only the tentative bit differs: confirmed first.
-    let by_bit = |first: u8, second: u8| {
-        raw(&[0], 2, |e| {
-            raw_event(e, first, 5, 1, "a");
-            raw_event(e, second, 5, 1, "a");
-        })
-    };
-    assert!(minicbor::decode::<Calendar>(&by_bit(0, 2)).is_ok());
-    assert!(minicbor::decode::<Calendar>(&by_bit(2, 0)).is_err());
-}
-
 /// An event written by hand with `items` items after the array head, the first four as `kind`,
 /// `a`, `b` and the title and any more as small integers.
 fn one_event(kind: u64, items: u64) -> Vec<u8> {
@@ -473,7 +433,7 @@ fn first_event(bytes: &[u8]) -> Event<'_> {
 }
 
 #[test]
-fn unknown_kind_bits_are_ignored() {
+fn unknown_kind_bits_and_extra_event_items_are_ignored() {
     let plain = one_event(0, 4);
     let want = first_event(&plain);
     for kind in [4_u64, 8, 128, 252, 256, 1 << 40] {
@@ -484,18 +444,16 @@ fn unknown_kind_bits_are_ignored() {
     assert!(first_event(&bytes).tentative);
     let bytes = one_event(1 | 128, 4);
     assert!(matches!(first_event(&bytes).when, When::AllDay { .. }));
-}
-
-#[test]
-fn extra_event_items_are_skipped() {
-    let plain = one_event(0, 4);
-    let want = first_event(&plain);
-    for items in [5, 6] {
-        let bytes = one_event(0, items);
-        assert_eq!(first_event(&bytes), want);
+    {
+        let plain = one_event(0, 4);
+        let want = first_event(&plain);
+        for items in [5, 6] {
+            let bytes = one_event(0, items);
+            assert_eq!(first_event(&bytes), want);
+        }
+        // An event of three items is short.
+        assert!(minicbor::decode::<Calendar>(&one_event(0, 3)).is_err());
     }
-    // An event of three items is short.
-    assert!(minicbor::decode::<Calendar>(&one_event(0, 3)).is_err());
 }
 
 #[test]
