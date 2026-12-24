@@ -39,6 +39,11 @@
     ("pack_calendar_no_title", "No title"),
     ("pack_calendar_more", "+{} more"),
     ("pack_calendar_until", " until {}"),
+    // The empty-battery screen: its heading, what to do, and when it began, where `{}` is the
+    // time, weekday and date written for the house.
+    ("pack_battery_empty", "Battery empty"),
+    ("pack_battery_plug_in", "Plug in now"),
+    ("pack_battery_since", "Since {}"),
     // A timer's place on the cooking pages: its label, where `{}` is the recipe step's number;
     // the time left, where each `{}` is a number (minutes, then hours and minutes, or hours);
     // and what a finished timer says.

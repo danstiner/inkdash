@@ -50,7 +50,7 @@ fn every_answer_ends_its_pending_and_only_done_keeps_the_mark() {
         (ActResult::Home, false),
         (ActResult::TimedOut, false),
         (ActResult::Unconfirmed, false),
-        (ActResult::Other(9), false),
+        (ActResult::Other, false),
     ];
     for (result, keeps) in cases {
         let mut a = Actions::new(0);
@@ -135,7 +135,7 @@ fn a_write_times_out_at_twenty_seconds_and_a_read_at_forty() {
     let reads = [
         Action::Cookbook { held: None },
         Action::Recipe { id, held: Some(4) },
-        Action::Photo { id, rev: 1 },
+        Action::Photo { id, held: Some(1) },
     ];
     let writes = [
         pause(1),
@@ -146,7 +146,7 @@ fn a_write_times_out_at_twenty_seconds_and_a_read_at_forty() {
             step: 0,
             seconds: 60,
         },
-        Action::Unknown { kind: 77 },
+        Action::Unknown,
     ];
     let step = Duration::from_secs(1);
     for (list, wait) in [(&reads[..], READ_WAIT), (&writes[..], WRITE_WAIT)] {
@@ -221,7 +221,10 @@ fn one_target_has_one_pending_action_until_it_ends() {
             Action::Cookbook { held: None },
             Action::Cookbook { held: Some(1) },
         ),
-        (Action::Photo { id, rev: 1 }, Action::Photo { id, rev: 2 }),
+        (
+            Action::Photo { id, held: Some(1) },
+            Action::Photo { id, held: Some(2) },
+        ),
         (chip, chip),
     ];
     for (first, second) in pairs {
@@ -252,7 +255,7 @@ fn one_target_has_one_pending_action_until_it_ends() {
             id: other,
             held: None,
         },
-        Action::Photo { id, rev: 1 },
+        Action::Photo { id, held: Some(1) },
         Action::Cookbook { held: None },
     ] {
         a.tap(action, None, at(0)).unwrap();

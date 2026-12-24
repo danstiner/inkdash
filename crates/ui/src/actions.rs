@@ -205,7 +205,7 @@ enum Target {
     Photo(RecipeId),
     Chip(u32),
     Timer(u16),
-    Kind(u64),
+    Unknown,
 }
 
 fn target(action: &Action) -> Target {
@@ -215,6 +215,6 @@ fn target(action: &Action) -> Target {
         Action::Photo { id, .. } => Target::Photo(id),
         Action::StartTimer { key, .. } => Target::Chip(key),
         Action::Pause { id } | Action::Resume { id } | Action::Dismiss { id } => Target::Timer(id),
-        Action::Unknown { kind } => Target::Kind(kind),
+        Action::Unknown => Target::Unknown,
     }
 }

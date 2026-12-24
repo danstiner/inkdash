@@ -14,6 +14,8 @@ ci.screen_redraw.scene_walks 1
 ci.screen_redraw.pixels_reduced 2628288
 ci.checkbox_tick.scene_walks 0
 ci.checkbox_tick.part_walks 2
+ci.calendar_now.scene_walks 0
+ci.calendar_now.part_walks 2
 ci.control_looks.scene_walks 0
 ci.control_looks.part_walks 2
 ci.screen_update.pixels_loaded 2628288
@@ -26,9 +28,17 @@ ci.screen_update.model_ms 1024
 # One block a group: `page.<p>` (cold and warm draw, device page turn), `pure`, `load`, `change`,
 # `looks`, and the memory floors. `reduce_us` and `diff_us` are the slowest of their cases; `reduce_cut_us` is the clock's cut path alone.
 # A case whose name ends in `+` is logged, not budgeted.
+device.page.battery-empty.cold_us 383198
+device.page.battery-empty.warm_us 183409
+device.page.battery-empty.turn_ms 1411
+
 device.page.controls.cold_us 1234917
 device.page.controls.warm_us 345964
 device.page.controls.turn_ms 1745
+
+device.page.calendar-page.cold_us 1125012
+device.page.calendar-page.warm_us 392484
+device.page.calendar-page.turn_ms 1952
 
 device.page.dashboard.cold_us 1521242
 device.page.dashboard.warm_us 446460
