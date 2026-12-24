@@ -524,7 +524,7 @@ fn state(slots: Vec<Slot<'_>>) -> DashState<'_> {
         layout: LayoutId::OVERVIEW,
         slots: Slots::from(slots),
         locale: None,
-        kitchen: None,
+        timers: None,
     }
 }
 

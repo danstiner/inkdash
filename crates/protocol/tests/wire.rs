@@ -47,7 +47,7 @@ fn state() -> DashState<'static> {
             widget: Widget::Clock(clock()),
         }]),
         locale: None,
-        kitchen: None,
+        timers: None,
     }
 }
 
@@ -202,7 +202,7 @@ fn an_unknown_field_is_ignored() {
     e.str("widget extra").unwrap();
     e.str("slot extra").unwrap();
     e.null().unwrap(); // locale
-    e.null().unwrap(); // kitchen
+    e.null().unwrap(); // timers
     e.str("state extra").unwrap();
     e.str("message extra").unwrap();
     let read = decode::<ToDevice>(&out).unwrap();

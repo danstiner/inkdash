@@ -55,7 +55,7 @@ fn encoded(n: i64, context: Context) -> Vec<u8> {
         layout: LayoutId(n as u8),
         slots: Slots::from(Vec::new()),
         locale: None,
-        kitchen: None,
+        timers: None,
     };
     encode(&ToDevice::State(state))
 }

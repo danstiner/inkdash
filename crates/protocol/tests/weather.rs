@@ -86,7 +86,7 @@ fn state(widget: Widget<'_>) -> DashState<'_> {
             widget,
         }]),
         locale: None,
-        kitchen: None,
+        timers: None,
     }
 }
 
