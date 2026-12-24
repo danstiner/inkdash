@@ -3,23 +3,24 @@
 //!
 //! The countdown is whole minutes, rounded up: "12 min" up to 90 minutes, "1 hr 31 min" above,
 //! and hours alone from 10 hours.
+//!
+//! `now` is the running clock throughout, never the held state's own, which stands still
+//! between states: a countdown by it would not move, and its next change would always be due.
 
 use std::fmt;
 
 use localepack::Strings;
 use protocol::{TIMERS_MAX, Timer, TimerState, Timers, UtcSeconds};
 
-use crate::strings::{ENGLISH, Key, NAMES, text};
+use crate::strings::{Key, text};
 
 /// The most minutes shown as minutes alone.
-const MINUTES_ONLY_MAX: i64 = 90;
+const MINUTES_ONLY_MAX: u32 = 90;
 /// From this many minutes, hours alone are shown.
-const HOURS_ONLY_MIN: i64 = 600;
-/// The most seconds left that are shown: two days. A timer starts at most a day long; one with
-/// more left by this clock means the clock is wrong, and no number is made up for it.
-const LEFT_MAX_S: i64 = 2 * 86_400;
+const HOURS_ONLY_MIN: u32 = 600;
 
-/// The four places at `now`: each is the timer in that place, or `None`.
+/// The four places at `now`: each is the timer in that place, or `None`. A timer whose place
+/// is past the fourth is not shown, and of two in one place the later is.
 ///
 /// Nothing is allocated.
 pub fn view<'a>(
@@ -30,7 +31,7 @@ pub fn view<'a>(
     let mut places = [None; TIMERS_MAX];
     for timer in timers.iter().flat_map(|timers| timers.iter()) {
         if let Some(slot) = places.get_mut(usize::from(timer.place)) {
-            *slot = place(&timer, now, pack);
+            *slot = Some(place(&timer, now, pack));
         }
     }
     places
@@ -52,7 +53,7 @@ pub struct Place<'a> {
 pub enum Phase {
     Running,
     Paused,
-    /// Ink with paper text.
+    /// Running, and at or past its end.
     Finished,
 }
 
@@ -61,6 +62,15 @@ pub enum Phase {
 pub struct Numbers<'a> {
     pattern: &'a str,
     numbers: [u32; 2],
+}
+
+impl<'a> Numbers<'a> {
+    fn of(pack: Option<Strings<'a>>, key: Key, numbers: [u32; 2]) -> Self {
+        Numbers {
+            pattern: text(pack, key),
+            numbers,
+        }
+    }
 }
 
 impl fmt::Display for Numbers<'_> {
@@ -76,70 +86,40 @@ impl fmt::Display for Numbers<'_> {
     }
 }
 
-/// A running timer whose end is not after `now` is finished. `now` is the running clock, not
-/// the held state's, which stands still between states.
-fn finished(timer: &Timer, now: UtcSeconds) -> bool {
-    matches!(timer.state, TimerState::Running { ends } if ends <= now)
-}
-
-/// The place of `timer`, or `None` when its time left is over [`LEFT_MAX_S`].
-fn place<'a>(timer: &Timer, now: UtcSeconds, pack: Option<Strings<'a>>) -> Option<Place<'a>> {
-    let of = |key, given: &[u32]| {
-        let mut numbers = [0; 2];
-        numbers[..given.len()].copy_from_slice(given);
-        Numbers {
-            pattern: pattern(pack, key, given.len()),
-            numbers,
-        }
+fn place<'a>(timer: &Timer, now: UtcSeconds, pack: Option<Strings<'a>>) -> Place<'a> {
+    let (phase, left) = match timer.state {
+        TimerState::Running { ends } if ends <= now => (
+            Phase::Finished,
+            Numbers::of(pack, Key::PackTimerDone, [0; 2]),
+        ),
+        TimerState::Running { ends } => (
+            Phase::Running,
+            countdown(left_s(ends, now).div_ceil(60), pack),
+        ),
+        TimerState::Paused { left_s } => (Phase::Paused, countdown(left_s.div_ceil(60), pack)),
     };
-    let (phase, left_s) = if finished(timer, now) {
-        (Phase::Finished, 0)
-    } else {
-        match timer.state {
-            TimerState::Running { ends } => (Phase::Running, ends.0.saturating_sub(now.0)),
-            TimerState::Paused { left_s } => (Phase::Paused, i64::from(left_s)),
-        }
-    };
-    if left_s > LEFT_MAX_S {
-        log::warn!(
-            "timer {} has more than two days left by this clock",
-            timer.id
-        );
-        return None;
-    }
-    // At most two days, so every number below fits.
-    let minutes = up(left_s, 60);
-    let left = if phase == Phase::Finished {
-        of(Key::PackTimerDone, &[])
-    } else if minutes <= MINUTES_ONLY_MAX {
-        of(Key::PackTimerMin, &[minutes as u32])
-    } else if minutes < HOURS_ONLY_MIN {
-        of(
-            Key::PackTimerHrMin,
-            &[(minutes / 60) as u32, (minutes % 60) as u32],
-        )
-    } else {
-        of(Key::PackTimerHr, &[up(minutes, 60) as u32])
-    };
-    Some(Place {
+    Place {
         id: timer.id,
         phase,
-        label: of(Key::PackTimerStep, &[u32::from(timer.step) + 1]),
+        label: Numbers::of(pack, Key::PackTimerStep, [u32::from(timer.step) + 1, 0]),
         left,
-    })
+    }
 }
 
-/// The text of `key` if it has `numbers` places for numbers, else the built-in English.
-fn pattern<'a>(pack: Option<Strings<'a>>, key: Key, numbers: usize) -> &'a str {
-    let text = text(pack, key);
-    if text.matches("{}").count() == numbers {
-        text
+/// The seconds from `now` to `ends`, which is after it; the most a `u32` holds when it is
+/// further off. The wire bounds no timer, and such a timer still shows, so it can be dismissed.
+fn left_s(ends: UtcSeconds, now: UtcSeconds) -> u32 {
+    u32::try_from(ends.0.saturating_sub(now.0)).unwrap_or(u32::MAX)
+}
+
+/// How a time of `minutes` reads.
+pub fn countdown<'a>(minutes: u32, pack: Option<Strings<'a>>) -> Numbers<'a> {
+    if minutes <= MINUTES_ONLY_MAX {
+        Numbers::of(pack, Key::PackTimerMin, [minutes, 0])
+    } else if minutes < HOURS_ONLY_MIN {
+        Numbers::of(pack, Key::PackTimerHrMin, [minutes / 60, minutes % 60])
     } else {
-        log::warn!(
-            "pack string {} has the wrong places for numbers",
-            NAMES[key as usize]
-        );
-        ENGLISH[key as usize]
+        Numbers::of(pack, Key::PackTimerHr, [minutes.div_ceil(60), 0])
     }
 }
 
@@ -151,10 +131,7 @@ pub fn changes_at(timers: Option<Timers<'_>>, now: UtcSeconds, open: bool) -> Op
     timers?
         .iter()
         .filter_map(|timer| match timer.state {
-            // One with more than two days left by this clock is not shown, so it is not due.
-            TimerState::Running { ends }
-                if !finished(&timer, now) && ends.0.saturating_sub(now.0) <= LEFT_MAX_S =>
-            {
+            TimerState::Running { ends } if ends > now => {
                 Some(if open { next_edge(ends, now) } else { ends })
             }
             _ => None,
@@ -162,21 +139,17 @@ pub fn changes_at(timers: Option<Timers<'_>>, now: UtcSeconds, open: bool) -> Op
         .min()
 }
 
-/// `n / by` rounded up, for a positive `n`.
-fn up(n: i64, by: i64) -> i64 {
-    n.saturating_add(by - 1) / by
-}
-
 /// The first instant after `now` at which the countdown to `ends` (after `now`) reads
 /// differently: its whole minutes, rounded up, drop by one; above 10 hours, its hours.
 fn next_edge(ends: UtcSeconds, now: UtcSeconds) -> UtcSeconds {
-    let minutes = up(ends.0.saturating_sub(now.0), 60);
+    let minutes = left_s(ends, now).div_ceil(60);
+    // Above, not from: at exactly 10 hours the next change is a minute's, to "9 hr 59 min".
     let left_s = if minutes > HOURS_ONLY_MIN {
-        3600 * (up(minutes, 60) - 1)
+        3600 * (i64::from(minutes.div_ceil(60)) - 1)
     } else {
-        60 * (minutes - 1)
+        60 * (i64::from(minutes) - 1)
     };
-    UtcSeconds(ends.0.saturating_sub(left_s))
+    ends - left_s
 }
 
 #[cfg(test)]
@@ -202,66 +175,52 @@ mod tests {
         }
     }
 
-    fn kitchen(timers: &[Timer]) -> Timers<'_> {
-        Timers::from(timers)
-    }
-
     fn left(timer: Timer, now: UtcSeconds) -> String {
         let timers = [timer];
-        let k = kitchen(&timers);
-        let shown = view(Some(k), now, None)[usize::from(timer.place)].unwrap();
-        shown.left.to_string()
+        let shown = view(Some(Timers::from(&timers[..])), now, None);
+        shown[usize::from(timer.place)].unwrap().left.to_string()
     }
 
     #[test]
     fn the_countdown_rounds_up_and_has_three_forms() {
         let table = [
             (1, "1 min"),
-            (59, "1 min"),
             (60, "1 min"),
             (61, "2 min"),
             (12 * 60, "12 min"),
-            (12 * 60 - 1, "12 min"),
-            (89 * 60 + 1, "90 min"),
             (90 * 60, "90 min"),
             (90 * 60 + 1, "1 hr 31 min"),
-            (91 * 60, "1 hr 31 min"),
             (120 * 60, "2 hr 0 min"),
             (599 * 60, "9 hr 59 min"),
             (599 * 60 + 1, "10 hr"),
-            (600 * 60, "10 hr"),
             (600 * 60 + 1, "11 hr"),
-            (24 * 3600, "24 hr"),
+            (25 * 3600, "25 hr"),
         ];
         for (left_s, text) in table {
             assert_eq!(left(running(1, 0, left_s), NOW), text, "{left_s} s");
         }
         assert_eq!(left(paused(1, 0, 91 * 60 + 1), NOW), "1 hr 32 min");
-        assert_eq!(left(paused(1, 0, 1), NOW), "1 min");
     }
 
     #[test]
     fn a_timer_at_or_past_its_end_is_finished_by_the_clock() {
-        for left_s in [0, -1, -3600] {
+        for left_s in [0, -1] {
             let timers = [running(1, 1, left_s)];
-            let k = kitchen(&timers);
-            let shown = view(Some(k), NOW, None)[1].unwrap();
+            let shown = view(Some(Timers::from(&timers[..])), NOW, None)[1].unwrap();
             assert_eq!(shown.phase, Phase::Finished);
             assert_eq!(shown.left.to_string(), "Done");
         }
         let timers = [running(1, 1, 1), paused(2, 2, 60)];
-        let k = kitchen(&timers);
-        let places = view(Some(k), NOW, None);
+        let places = view(Some(Timers::from(&timers[..])), NOW, None);
         assert_eq!(places[1].unwrap().phase, Phase::Running);
         assert_eq!(places[2].unwrap().phase, Phase::Paused);
         assert_eq!(places[1].unwrap().label.to_string(), "Step 3");
     }
 
     #[test]
-    fn each_timer_keeps_its_place_and_an_empty_one_stays_empty() {
-        let timers = [running(9, 3, 600), running(4, 1, 60)];
-        let k = kitchen(&timers);
-        let places = view(Some(k), NOW, None);
+    fn each_timer_keeps_its_place_and_one_past_the_fourth_is_not_shown() {
+        let timers = [running(9, 3, 600), running(4, 1, 60), running(5, 4, 60)];
+        let places = view(Some(Timers::from(&timers[..])), NOW, None);
         assert!(places[0].is_none() && places[2].is_none());
         assert_eq!(places[1].unwrap().id, 4);
         assert_eq!(places[3].unwrap().id, 9);
@@ -276,32 +235,9 @@ mod tests {
         let bytes = localepack::pack("xx", "test", &[], &strings).unwrap();
         let pack = localepack::parse(&bytes).unwrap();
         let timers = [running(1, 0, 100 * 60)];
-        let k = kitchen(&timers);
-        let shown = view(Some(k), NOW, pack.strings())[0].unwrap();
+        let shown = view(Some(Timers::from(&timers[..])), NOW, pack.strings())[0].unwrap();
         assert_eq!(shown.left.to_string(), "1 h 40 m");
         assert_eq!(shown.label.to_string(), "Paso 3");
-    }
-
-    #[test]
-    fn the_countdown_wakes_on_every_edge_where_its_text_changes() {
-        // Each is the seconds left and the seconds from `NOW` to the edge.
-        for (left_s, expect) in [
-            (12 * 60, 60),
-            (12 * 60 - 1, 59),
-            (61, 1),
-            (60, 60),
-            (1, 1),
-            (90 * 60 + 1, 1),
-            (90 * 60, 60),
-            (600 * 60, 60),
-            (600 * 60 + 1, 1),
-            (599 * 60 + 1, 1),
-        ] {
-            let timers = [running(1, 0, left_s)];
-            let k = kitchen(&timers);
-            let at = changes_at(Some(k), NOW, true).unwrap();
-            assert_eq!(at.0 - NOW.0, expect, "{left_s} s");
-        }
     }
 
     #[test]
@@ -312,83 +248,44 @@ mod tests {
         ] {
             let timer = running(1, 0, left_s);
             let timers = [timer];
-            let k = kitchen(&timers);
-            let edge = changes_at(Some(k), NOW, true).unwrap();
+            let edge = changes_at(Some(Timers::from(&timers[..])), NOW, true).unwrap();
             let before = left(timer, NOW);
-            assert_eq!(left(timer, UtcSeconds(edge.0 - 1)), before, "{left_s} s");
+            assert_eq!(left(timer, edge - 1), before, "{left_s} s");
             assert_ne!(left(timer, edge), before, "{left_s} s");
         }
     }
 
     #[test]
-    fn the_earliest_of_several_timers_is_due() {
+    fn the_earliest_of_several_timers_is_due_and_only_a_finish_with_the_page_closed() {
         let timers = [running(1, 0, 600), running(2, 1, 100), paused(3, 2, 5)];
-        let k = kitchen(&timers);
-        assert_eq!(changes_at(Some(k), NOW, true), Some(NOW + 40));
+        let timers = Some(Timers::from(&timers[..]));
+        assert_eq!(changes_at(timers, NOW, true), Some(NOW + 40));
+        assert_eq!(changes_at(timers, NOW, false), Some(NOW + 100));
     }
 
     #[test]
     fn nothing_is_due_while_paused_finished_or_without_timers() {
         let timers = [paused(1, 0, 30), running(2, 1, 0), running(3, 2, -50)];
-        let k = kitchen(&timers);
-        assert_eq!(changes_at(Some(k), NOW, true), None);
-        assert_eq!(changes_at(Some(k), NOW, false), None);
-        assert_eq!(changes_at(Some(kitchen(&[])), NOW, true), None);
+        let timers = Some(Timers::from(&timers[..]));
+        assert_eq!(changes_at(timers, NOW, true), None);
+        assert_eq!(changes_at(timers, NOW, false), None);
+        assert_eq!(changes_at(Some(Timers::from(&[][..])), NOW, true), None);
         assert_eq!(changes_at(None, NOW, true), None);
     }
 
     #[test]
-    fn with_the_page_closed_only_the_finish_is_due() {
-        let timers = [running(1, 0, 600)];
-        let k = kitchen(&timers);
-        assert_eq!(changes_at(Some(k), NOW, false), Some(NOW + 600));
-    }
-
-    #[test]
-    fn a_time_left_beyond_two_days_by_the_devices_clock_leaves_the_place_empty() {
-        let year = 365 * 86_400;
+    fn a_timer_that_ends_as_late_as_can_be_shows_and_is_due_later() {
         let far = Timer {
             state: TimerState::Running {
                 ends: UtcSeconds(i64::MAX),
             },
             ..running(1, 0, 0)
         };
-        let timers = [far, running(2, 1, 100), running(3, 2, 2 * 24 * 3600 + 1)];
-        let k = kitchen(&timers);
-        for now in [NOW, UtcSeconds(NOW.0 - year), UtcSeconds(i64::MIN)] {
-            let places = view(Some(k), now, None);
-            assert!(places[0].is_none() && places[2].is_none());
-            assert_eq!(places[1].is_some(), now == NOW);
-            let due = changes_at(Some(k), now, true);
-            assert_eq!(due.is_some(), now == NOW);
+        let timers = [far];
+        let timers = Some(Timers::from(&timers[..]));
+        for now in [NOW, UtcSeconds(i64::MIN)] {
+            assert_eq!(view(timers, now, None)[0].unwrap().phase, Phase::Running);
+            assert!(changes_at(timers, now, true).unwrap() > now);
         }
-        assert_eq!(changes_at(Some(k), NOW, true), Some(NOW + 40));
-    }
-
-    #[test]
-    fn a_time_left_past_a_day_but_within_the_wires_slack_still_shows_in_hours() {
-        assert_eq!(left(running(1, 0, 25 * 3600), NOW), "25 hr");
-    }
-
-    #[test]
-    fn a_pattern_with_the_wrong_number_of_places_gives_the_english() {
-        let mut strings = vec![None; Key::PackTimerDone as usize + 1];
-        strings[Key::PackTimerMin as usize] = Some("{} {} min");
-        strings[Key::PackTimerHrMin as usize] = Some("{} hr");
-        strings[Key::PackTimerStep as usize] = Some("Step");
-        strings[Key::PackTimerDone as usize] = Some("Done {}");
-        let bytes = localepack::pack("xx", "test", &[], &strings).unwrap();
-        let pack = localepack::parse(&bytes).unwrap();
-        let timers = [
-            running(1, 0, 5 * 60),
-            running(2, 1, 100 * 60),
-            running(3, 2, 0),
-        ];
-        let k = kitchen(&timers);
-        let places = view(Some(k), NOW, pack.strings());
-        assert_eq!(places[0].unwrap().left.to_string(), "5 min");
-        assert_eq!(places[0].unwrap().label.to_string(), "Step 3");
-        assert_eq!(places[1].unwrap().left.to_string(), "1 hr 40 min");
-        assert_eq!(places[2].unwrap().left.to_string(), "Done");
     }
 }

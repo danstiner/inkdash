@@ -1,6 +1,6 @@
 //! Building the weather view, writing its numbers into a buffer with room, and keeping them
-//! in the widget, building the calendar's lists and their wake-up, and keeping the lists in
-//! the calendar widgets, allocate nothing.
+//! in the widget, building the calendar's lists and their wake-up, keeping the lists in the
+//! calendar widgets, and building the timers' places and their wake-up, allocate nothing.
 //!
 //! The count is per thread, so a neighbouring test or the harness is not counted.
 
