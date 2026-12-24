@@ -353,6 +353,10 @@ mod tests {
                 .to_string()
                 .starts_with("app 0707070707070707 0.1.0-test")
         );
+        // A release without packs is allowed.
+        let release = read(&dir("app-only", &[("app.bin", app())])).unwrap();
+        assert!(release.packs.is_empty());
+        assert!(release.to_string().ends_with("packs: none"));
     }
 
     #[test]
@@ -363,14 +367,16 @@ mod tests {
                 ("app.bin", app()),
                 ("locale-de.pack", pack("fr")),
                 ("locale-en.pack", vec![0; 10]),
+                ("locale-x.pack", pack("x")),
                 ("notes.txt", Vec::new()),
             ],
         );
         let problems = read(&path).unwrap_err();
-        assert_eq!(problems.len(), 3, "{problems:?}");
+        assert_eq!(problems.len(), 4, "{problems:?}");
         assert!(problems[0].starts_with("locale-de.pack: "));
         assert!(problems[1].starts_with("locale-en.pack: "));
-        assert_eq!(problems[2], "notes.txt: not part of a release");
+        assert!(problems[2].contains("not a locale"), "{problems:?}");
+        assert_eq!(problems[3], "notes.txt: not part of a release");
     }
 
     #[test]
@@ -380,6 +386,10 @@ mod tests {
         assert_eq!(problems.len(), 2, "{problems:?}");
         assert!(problems[0].starts_with("locale-en.pack: "));
         assert_eq!(problems[1], "app.bin: missing");
+        // Without packs the app is missing alone, and a directory that is not there is an error.
+        let only_packs = dir("no-app", &[("locale-en.pack", pack("en"))]);
+        assert_eq!(read(&only_packs).unwrap_err(), ["app.bin: missing"]);
+        assert!(read(&only_packs.join("absent")).is_err());
     }
 
     #[test]
@@ -403,34 +413,5 @@ mod tests {
             same_locale(&packs),
             ["locale-pt-br.pack: the same locale as locale-pt-BR.pack"]
         );
-    }
-
-    #[test]
-    fn a_tag_that_is_not_a_locale_is_listed_with_the_rest() {
-        let path = dir(
-            "not-locale",
-            &[
-                ("app.bin", app()),
-                ("locale-x.pack", pack("x")),
-                ("locale-de.pack", pack("fr")),
-            ],
-        );
-        let problems = read(&path).unwrap_err();
-        assert_eq!(problems.len(), 2, "{problems:?}");
-        assert!(problems[1].contains("not a locale"), "{problems:?}");
-    }
-
-    #[test]
-    fn a_release_needs_its_app_and_a_directory() {
-        let only_packs = dir("no-app", &[("locale-en.pack", pack("en"))]);
-        assert_eq!(read(&only_packs).unwrap_err(), ["app.bin: missing"]);
-        assert!(read(&only_packs.join("absent")).is_err());
-    }
-
-    #[test]
-    fn a_release_without_packs_is_allowed() {
-        let release = read(&dir("app-only", &[("app.bin", app())])).unwrap();
-        assert!(release.packs.is_empty());
-        assert!(release.to_string().ends_with("packs: none"));
     }
 }

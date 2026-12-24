@@ -2,9 +2,11 @@
 // with its rows. `ui::calendar_widget::Shown` sets `CalendarText`: for each slot, the texts of
 // the two days and their rows. `CalendarPlace` says where the parts are. A slot with nothing
 // to show draws nothing.
-import { CalendarPlace, Space, Size, Type } from "../design/tokens.slint";
-import { Body, BodyLarge, BodyRegular, BodySecondary } from "../design/type.slint";
+import { CalendarPlace, Palette, Reach, Space, Size, Type } from "../design/tokens.slint";
+import { Body, BodyLarge, BodyRegular, BodySecondary, Label } from "../design/type.slint";
 import { SectionLabel } from "../design/text.slint";
+import { Hit } from "../design/controls.slint";
+import { PageEvents } from "../design/navigation.slint";
 
 // One day's texts, and how many rows it has. A part that is not `shown` takes no room: the day itself, its "+N more" line
 // and its quote. An empty day's quote and its author take the place of the rows.
@@ -69,16 +71,26 @@ component EventRow inherits Rectangle {
     }
 }
 
-// A day: its label, then its rows and the "+N more" line under them, or its quote.
+// A section label that is a control. Its drawn box is the label's row, which shows the press by
+// turning to ink; its tap box is larger by `reach`.
+component ActionLabel inherits SectionLabel {
+    in property <Reach> reach;
+    callback tapped();
+    background: touch.pressed ? Palette.ink : Palette.paper;
+    ink: touch.pressed ? Palette.paper : Palette.ink;
+    touch := Hit {
+        reach: root.reach;
+        box-width: root.width;
+        box-height: root.height;
+        enabled: root.visible;
+        clicked => { root.tapped(); }
+    }
+}
+
+// A day under its label: its rows and the "+N more" line under them, or its quote.
 component Day inherits Rectangle {
     in property <CalendarDay> day;
     in property <[CalendarRow]> rows;
-    if root.day.shown: SectionLabel {
-        x: 0;
-        y: 0;
-        width: parent.width;
-        text: root.day.label;
-    }
     for event[index] in root.rows: EventRow {
         x: 0;
         y: (1 + index) * Size.row;
@@ -114,6 +126,8 @@ component Day inherits Rectangle {
 export component Calendar inherits Rectangle {
     // The slot's number: whose texts these are.
     in property <int> slot;
+    // The reach the slot gives its controls.
+    in property <Reach> reach;
     property <CalendarDay> today: CalendarText.today[root.slot];
     property <CalendarDay> tomorrow: CalendarText.tomorrow[root.slot];
     // Where TOMORROW starts: under TODAY's label and its rows with their "+N more" line, or its
@@ -133,5 +147,26 @@ export component Calendar inherits Rectangle {
         width: parent.width - 2 * CalendarPlace.inset;
         day: root.tomorrow;
         rows: CalendarText.tomorrow-rows[root.slot];
+    }
+    // The slot's one control, which opens its calendar page: its tap box is the whole slot, as
+    // far as the slot's reach goes.
+    if root.today.shown: ActionLabel {
+        x: CalendarPlace.inset;
+        y: 0;
+        width: parent.width - 2 * CalendarPlace.inset;
+        text: root.today.label;
+        reach: {
+            left: CalendarPlace.inset + root.reach.left,
+            top: root.reach.top,
+            right: CalendarPlace.inset + root.reach.right,
+            bottom: root.height - Size.row + root.reach.bottom,
+        };
+        tapped => { PageEvents.open-calendar(root.slot); }
+    }
+    if root.tomorrow.shown: SectionLabel {
+        x: CalendarPlace.inset;
+        y: root.tomorrow-y;
+        width: parent.width - 2 * CalendarPlace.inset;
+        text: root.tomorrow.label;
     }
 }

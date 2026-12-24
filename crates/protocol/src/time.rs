@@ -66,7 +66,7 @@ impl TimeZone {
     }
 
     /// The offset in force in the second `at`, in seconds to add to UTC.
-    fn offset_s_at(&self, at: UtcSeconds) -> i64 {
+    pub fn offset_s_at(&self, at: UtcSeconds) -> i64 {
         match self.next {
             Some(change) if at >= change.at => i64::from(change.offset_s),
             _ => i64::from(self.offset_s),

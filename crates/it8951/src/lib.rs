@@ -236,6 +236,12 @@ where
         &mut self.spi
     }
 
+    /// The controller's chip select, ready and reset pins, for a caller that parks them while
+    /// the controller is unpowered.
+    pub fn pins(&mut self) -> (&mut CS, &mut RDY, &mut RST) {
+        (&mut self.cs, &mut self.rdy, &mut self.rst)
+    }
+
     /// For a panel mounted mirrored left to right: an area's x is counted from the other
     /// edge. What a load sends is not reordered, so its words run the controller's way.
     pub fn mirror_x(mut self, on: bool) -> Self {

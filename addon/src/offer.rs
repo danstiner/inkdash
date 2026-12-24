@@ -249,6 +249,7 @@ mod tests {
             app: APP,
             locale: held(EN, "en"),
             using: Using::Pack,
+            battery: None,
         }
     }
 

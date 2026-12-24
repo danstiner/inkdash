@@ -209,7 +209,10 @@ fn run(addon: &mut Addon, target: &mut Memory, size: usize) -> Pulled {
         addon,
         target,
         &offer(size),
-        Facts { pending: false },
+        Facts {
+            pending: false,
+            plugged_in: true,
+        },
         &Pace::default(),
         &mut |_| {},
     )
@@ -228,7 +231,10 @@ fn a_pending_app_does_not_start_a_pull_of_an_app_or_a_pack() {
                 kind,
                 ..offer(SIZE)
             },
-            Facts { pending: true },
+            Facts {
+                pending: true,
+                plugged_in: true,
+            },
             &Pace::default(),
             &mut |_| {},
         );
@@ -488,7 +494,10 @@ fn other_frames_do_not_extend_the_wait() {
         &mut addon,
         &mut target,
         &offer(200),
-        Facts { pending: false },
+        Facts {
+            pending: false,
+            plugged_in: true,
+        },
         &Pace::default(),
         &mut |_| heard += 1,
     );
@@ -520,7 +529,10 @@ fn frames_between_chunks_go_to_the_caller() {
         &mut addon,
         &mut target,
         &offer(img.len()),
-        Facts { pending: false },
+        Facts {
+            pending: false,
+            plugged_in: true,
+        },
         &Pace::default(),
         &mut |f| seen.push(f.to_vec()),
     );
@@ -593,7 +605,10 @@ fn a_chunk_that_does_not_decode_fails_at_once() {
             &mut addon,
             &mut target,
             &offer(100),
-            Facts { pending: false },
+            Facts {
+                pending: false,
+                plugged_in: true,
+            },
             &Pace::default(),
             &mut |_| heard += 1,
         );
@@ -776,7 +791,10 @@ fn partition(sectors: usize, steps: usize) -> link::PackTarget<Partition> {
 }
 
 fn facts() -> Facts {
-    Facts { pending: false }
+    Facts {
+        pending: false,
+        plugged_in: true,
+    }
 }
 
 #[test]
