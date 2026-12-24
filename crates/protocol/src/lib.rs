@@ -7,6 +7,7 @@ mod build;
 pub mod calendar;
 /// Public as a module: its `Recipe` and `Entry` are the cook pages', not the dashboard's.
 pub mod cooking;
+mod list;
 mod locale;
 mod log;
 mod secret;
@@ -18,6 +19,7 @@ pub mod weather;
 mod wire;
 
 pub use build::{BUILD_MAX, Build};
+pub use list::{Item, List};
 pub use locale::{ClockFormat, HourFormat, Locale, Period, Periods, TimeFormat, write_time};
 pub use log::{LOG_MAX, Log, Logged, Record, Records};
 pub use secret::Secret;
