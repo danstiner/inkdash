@@ -30,8 +30,8 @@ pub struct Shown {
     names: Rows<(), SharedString>,
     hours: Rows<(), SharedString>,
     hour_px: u16,
-    /// The first and last column that has its day, or -1 for none.
-    days: (i32, i32),
+    /// How many columns, from today's, have their day.
+    covered: usize,
     /// Where a row's text is written before it is compared with the one kept.
     scratch: String,
     /// What was kept has not reached the app yet.
@@ -47,7 +47,7 @@ impl Shown {
             names: Rows::new(COLUMNS),
             hours: Rows::new(HOURS_MAX),
             hour_px: 0,
-            days: (-1, -1),
+            covered: 0,
             scratch: String::with_capacity(ROOM),
             dirty: false,
             installed: false,
@@ -63,20 +63,15 @@ impl Shown {
         let digits = locale.and_then(|l| l.digits.as_ref());
         let mut changed = self
             .names
-            .keep(&page.columns, scratch, |text, c| text.push_str(c.name));
+            .keep(page.names, scratch, |text, name| text.push_str(name));
         changed |= self
             .hours
             .keep(page.hours.first..page.hours.end, scratch, |text, hour| {
                 // Writing to a String cannot fail.
                 let _ = format.write(text, hour.into(), digits);
             });
-        let covered = |c: &usize| page.columns[*c].covered;
-        let days = (
-            (0..COLUMNS).find(covered).map_or(-1, |c| c as i32),
-            (0..COLUMNS).rev().find(covered).map_or(-1, |c| c as i32),
-        );
-        changed |= (self.hour_px, self.days) != (page.hours.px, days);
-        (self.hour_px, self.days) = (page.hours.px, days);
+        changed |= (self.hour_px, self.covered) != (page.hours.px, page.covered);
+        (self.hour_px, self.covered) = (page.hours.px, page.covered);
         self.dirty |= changed;
         changed
     }
@@ -97,8 +92,7 @@ impl Shown {
         self.names.apply(shared);
         self.hours.apply(shared);
         text.set_hour_px(f32::from(self.hour_px));
-        text.set_day_first(self.days.0);
-        text.set_day_last(self.days.1);
+        text.set_covered(self.covered as i32);
         self.dirty = false;
     }
 }
