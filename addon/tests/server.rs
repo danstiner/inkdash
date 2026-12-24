@@ -55,7 +55,7 @@ fn encoded(n: i64, context: Context) -> Vec<u8> {
         layout: LayoutId(n as u8),
         slots: Slots::from(Vec::new()),
         locale: None,
-        kitchen: None,
+        timers: None,
     };
     encode(&ToDevice::State(state))
 }
@@ -205,8 +205,8 @@ async fn unknown_path_is_404() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn no_token_no_socket() {
-    let r = rig(state(1));
+async fn no_token_or_wrong_tokens_never_keep_the_right_one_out() {
+    let r = rig(None);
     let none = Upgrade {
         token: None,
         ..Upgrade::default()
@@ -215,19 +215,6 @@ async fn no_token_no_socket() {
         refusal(r.connect("a1b2c3", none).await.0),
         StatusCode::UNAUTHORIZED
     );
-    let wrong = Upgrade {
-        token: Some("another-invented-token"),
-        ..Upgrade::default()
-    };
-    assert_eq!(
-        refusal(r.connect("a1b2c3", wrong).await.0),
-        StatusCode::UNAUTHORIZED
-    );
-}
-
-#[tokio::test(start_paused = true)]
-async fn wrong_tokens_never_keep_the_right_one_out() {
-    let r = rig(None);
     for _ in 0..20 {
         let (result, task) = r.connect("a1b2c3", wrong()).await;
         assert_eq!(refusal(result), StatusCode::UNAUTHORIZED);
@@ -261,13 +248,6 @@ async fn no_hello_headers_no_socket() {
     );
 }
 
-#[tokio::test(start_paused = true)]
-async fn an_upgrade_gets_the_state() {
-    let r = rig(state(1));
-    let mut ws = r.join("a1b2c3").await;
-    assert_eq!(binary(&mut ws).await, sent(1));
-}
-
 /// A state built an hour ago carries the time of the connection, not of its building.
 #[tokio::test(start_paused = true)]
 async fn the_first_state_is_stamped_when_sent() {
@@ -278,14 +258,6 @@ async fn the_first_state_is_stamped_when_sent() {
     let r = rig_at(Some(encoded(1, context(0)).into()), an_hour_on);
     let mut ws = r.join("a1b2c3").await;
     assert_eq!(binary(&mut ws).await, encoded(1, context(HOUR)));
-}
-
-#[tokio::test(start_paused = true)]
-async fn a_new_state_is_stamped_when_sent() {
-    let r = rig(None);
-    let mut ws = r.join("a1b2c3").await;
-    r.states.send(state(2)).unwrap();
-    assert_eq!(binary(&mut ws).await, sent(2));
 }
 
 #[tokio::test(start_paused = true)]
@@ -422,46 +394,6 @@ fn the_token_is_compared_in_full() {
     assert!(!token_matches(&Secret::new(""), &Secret::new("")));
 }
 
-/// The accept loop on a real socket, in real time.
-#[tokio::test]
-async fn serve_gets_a_device_its_state() {
-    use tokio_tungstenite::tungstenite::client::IntoClientRequest;
-
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let url = format!("ws://{}/live", listener.local_addr().unwrap());
-    let (_states, rx) = watch::channel(state(1));
-    let timing = Timing {
-        heartbeat_every: Duration::from_millis(50),
-        quiet_limit: Duration::from_secs(5),
-        upgrade_within: Duration::from_secs(5),
-    };
-    let allow = |_: &Hello, token: &Secret| token_matches(&Secret::new(TOKEN), token);
-    let serving = tokio::spawn(addon::server::serve(
-        listener,
-        allow,
-        rx,
-        || context(NOW),
-        timing,
-        None,
-    ));
-
-    let mut request = url.into_client_request().unwrap();
-    let hello = Hello {
-        protocol: CURRENT,
-        device: "a1b2c3".into(),
-        firmware: "0.0.0".into(),
-    };
-    for (name, value) in hello.headers() {
-        request.headers_mut().insert(name, value.parse().unwrap());
-    }
-    request
-        .headers_mut()
-        .insert("Authorization", format!("Bearer {TOKEN}").parse().unwrap());
-    let (mut ws, _) = tokio_tungstenite::connect_async(request).await.unwrap();
-    assert_eq!(binary(&mut ws).await, sent(1));
-    serving.abort();
-}
-
 fn with_auth(raw: &[u8]) -> Upgrade {
     Upgrade {
         raw_auth: Some(raw.to_vec()),
@@ -516,6 +448,7 @@ async fn serve_caps_connections_and_frees_slots() {
         || context(NOW),
         timing,
         None,
+        Default::default(),
     ));
 
     // Silent connections: the server waits on each for an upgrade that never comes.

@@ -39,13 +39,16 @@
     ("pack_calendar_no_title", "No title"),
     ("pack_calendar_more", "+{} more"),
     ("pack_calendar_until", " until {}"),
-    // The Cook button's word, then the cooking pages' failure row, one for each kind of failure:
-    // the cookbook, a recipe, a timer, and an action this build has no words for.
+    // The empty-battery screen: its heading, what to do, and when it began, where `{}` is the
+    // time, weekday and date written for the house.
+    ("pack_battery_empty", "Battery empty"),
+    ("pack_battery_plug_in", "Plug in now"),
+    ("pack_battery_since", "Since {}"),
+    // The Cook button's word, then the cooking pages' failure row: the cookbook or a recipe
+    // did not come.
     ("cook", "Cook"),
     ("pack_cook_cookbook_failed", "Cookbook failed"),
     ("pack_cook_recipe_failed", "Recipe failed"),
-    ("pack_cook_timer_failed", "Timer failed"),
-    ("pack_cook_not_done", "Not done"),
     // A timer's place on the cooking pages: its label, where `{}` is the recipe step's number;
     // the time left, where each `{}` is a number (minutes, then hours and minutes, or hours);
     // and what a finished timer says.

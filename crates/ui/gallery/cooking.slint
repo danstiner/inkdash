@@ -1,5 +1,5 @@
 // The cooking frame with a title and, in its main area, a ruled box the size of the area.
-import { CookingPlace, Palette, Size } from "../design/tokens.slint";
+import { Palette, Size } from "../design/tokens.slint";
 import { CookingFrame } from "../screens/cooking.slint";
 
 // The title, empty for the stand-in, and whether Back shows.
@@ -13,8 +13,6 @@ export component CookingPage inherits Rectangle {
         went-back => { root.tapped("back"); }
         closed => { root.tapped("close"); }
         Rectangle {
-            width: CookingPlace.main-width;
-            height: CookingPlace.failure-y + Size.row - CookingPlace.weekday-y;
             border-width: Size.rule;
             border-color: Palette.rule;
         }

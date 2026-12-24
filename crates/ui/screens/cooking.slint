@@ -1,38 +1,13 @@
-// The frame the cooking pages share: Back and Close in the header's corners, the title between
-// them, the side column with the time, the weekday and date and, at its foot, the failure row,
-// and the main area (grid columns 0 to 8) for the page's children. `Cooking` says the texts.
-import { CookingPlace, Grid, Palette, Screen, Size, Space } from "../design/tokens.slint";
+// The frame the cooking pages share: Back, the title and Close in the header, the main area
+// (grid columns 0 to 8) for the page's children, and the side column (9 to 11) with the clock's
+// time, weekday and date and, at its foot, the failure row.
+import { CookingPlace as Place, Grid, PageFrame, Palette, Size, Space, Type } from "../design/tokens.slint";
 import { IconButton } from "../design/controls.slint";
-import { CloseButton } from "../design/navigation.slint";
+import { PageClose } from "../design/navigation.slint";
 import { Cut } from "../design/cut.slint";
 import { BodySecondary, Headline } from "../design/type.slint";
+import { ClockText } from "../widgets/clock.slint";
 import { Cooking, FailureRow } from "../widgets/cook.slint";
-
-// The time in Headline, as the dashboard's clock has it: one block as wide as the widest hours,
-// the separator and the widest minutes, so it never moves, with the hours ending where the
-// separator starts. The digits sit in a Cut, so a minute is black and white.
-component Time inherits Rectangle {
-    property <length> hours-width: hours-probe.preferred-width;
-    property <length> block-end: self.hours-width + rest-probe.preferred-width;
-    hours-probe := Headline { visible: false; text: Cooking.widest-hours; }
-    rest-probe := Headline { visible: false; text: Cooking.separator + Cooking.widest-minutes; }
-    if Cooking.hours != "": Cut {
-        x: 0;
-        y: 0;
-        width: root.block-end + Space.s;
-        height: root.height;
-    }
-    Headline {
-        x: root.hours-width - self.preferred-width;
-        y: 0;
-        text: Cooking.hours;
-    }
-    Headline {
-        x: root.hours-width;
-        y: 0;
-        text: Cooking.separator + Cooking.minutes;
-    }
-}
 
 export component CookingFrame inherits Rectangle {
     in property <string> title;
@@ -40,68 +15,66 @@ export component CookingFrame inherits Rectangle {
     in property <bool> back: true;
     callback went-back();
     callback closed();
-    // The header's controls reach the gap under them, and the screen's edge outward.
-    property <length> below: (CookingPlace.weekday-y - root.middle - Size.control / 2) / 2;
-    property <length> middle: Grid.margin + Size.header / 2;
-    property <length> title-x: root.back ? Grid.margin + Size.control + Space.s : Grid.margin;
-    width: Screen.width;
-    height: Screen.height;
     background: Palette.paper;
+    // A chevron alone, where the design's Back has a word: a recipe's name needs the room.
     if root.back: IconButton {
         x: Grid.margin;
-        y: root.middle - self.height / 2;
+        y: PageFrame.middle - self.height / 2;
         width: Size.control;
         height: Size.control;
         icon: "chevron-left";
-        reach: { left: self.x, top: self.y, right: Space.s / 2, bottom: root.below };
+        reach: { left: self.x, top: self.y, right: Space.s / 2, bottom: PageFrame.below };
         tapped => { root.went-back(); }
     }
     Headline {
         elide: true;
-        x: root.title-x;
-        y: root.middle - self.height / 2;
-        width: CookingPlace.main-width + Grid.margin - self.x;
+        x: root.back ? Grid.margin + Size.control + Space.s : Grid.margin;
+        y: PageFrame.middle - self.height / 2;
+        width: Grid.margin + Place.main-width - self.x;
         text: root.title;
     }
-    Time {
-        x: CookingPlace.side-x;
+    // The time sits in a Cut, so a minute is black and white. Nothing is beside it, so it is
+    // one text from the column's left and not the dashboard clock's fixed block.
+    if ClockText.hours != "": Cut {
+        x: Place.side-x;
         y: Grid.margin;
+        width: Place.time-width;
         height: Size.header;
-        width: CookingPlace.side-width;
+    }
+    Headline {
+        x: Place.side-x;
+        y: PageFrame.middle - self.height / 2;
+        text: ClockText.hours + ClockText.rest;
     }
     BodySecondary {
         elide: true;
-        x: CookingPlace.side-x;
-        y: CookingPlace.weekday-y;
-        width: CookingPlace.side-width;
-        text: Cooking.weekday;
+        x: Place.side-x;
+        y: PageFrame.content-y;
+        width: Place.side-width;
+        text: ClockText.weekday;
     }
     BodySecondary {
         elide: true;
-        x: CookingPlace.side-x;
-        y: CookingPlace.date-y;
-        width: CookingPlace.side-width;
-        text: Cooking.date;
+        x: Place.side-x;
+        y: PageFrame.content-y + Type.body-secondary.line-pitch;
+        width: Place.side-width;
+        text: ClockText.date;
     }
-    CloseButton {
-        x: root.width - Grid.margin + (Size.control - Size.icon) / 2 - Size.control;
-        y: root.middle - self.height / 2;
-        width: Size.control;
-        height: Size.control;
-        reach: { left: Space.s / 2, top: self.y, right: root.width - self.x - self.width, bottom: root.below };
+    PageClose {
+        page-width: root.width;
         tapped => { root.closed(); }
     }
     if Cooking.failure != "": FailureRow {
-        x: CookingPlace.side-x;
-        y: CookingPlace.failure-y;
-        width: CookingPlace.side-width;
+        x: Place.side-x;
+        y: root.height - Grid.margin - self.height;
+        width: Place.side-width;
         text: Cooking.failure;
     }
     Rectangle {
         x: Grid.margin;
-        y: CookingPlace.weekday-y;
-        width: CookingPlace.main-width;
-        height: CookingPlace.failure-y + Size.row - self.y;
+        y: PageFrame.content-y;
+        width: Place.main-width;
+        height: root.height - Grid.margin - self.y;
         @children
     }
 }

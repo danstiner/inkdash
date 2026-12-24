@@ -324,6 +324,13 @@ mod tests {
         let v = view_at(&f, &EST, utc(2026, 12, 11, 5, 0)).unwrap();
         assert_eq!(v.today.high.to_string(), "11°");
         assert_eq!(v.rows[0].unwrap().weekday, "Sat");
+        // The 9th ends at 05:00Z on the 10th: the second before it is still the 9th.
+        let f = forecast(dec(9), &days(4), None);
+        let midnight = utc(2026, 12, 10, 5, 0);
+        let before = view_at(&f, &EST, midnight - 1).unwrap();
+        let after = view_at(&f, &EST, midnight).unwrap();
+        assert_eq!(before.today.high.to_string(), "10°");
+        assert_eq!(after.today.high.to_string(), "11°");
     }
 
     #[test]
@@ -374,17 +381,6 @@ mod tests {
         // A forecast with nothing in any day shows nothing.
         let f = forecast(dec(9), &[], None);
         assert_eq!(view_at(&f, &EST, utc(2026, 12, 9, 16, 0)), None);
-    }
-
-    #[test]
-    fn midnight_moves_today_along() {
-        let f = forecast(dec(9), &days(4), None);
-        // The 9th ends at 05:00Z on the 10th.
-        let midnight = utc(2026, 12, 10, 5, 0);
-        let before = view_at(&f, &EST, midnight - 1).unwrap();
-        let after = view_at(&f, &EST, midnight).unwrap();
-        assert_eq!(before.today.high.to_string(), "10°");
-        assert_eq!(after.today.high.to_string(), "11°");
     }
 
     /// The clocks go back at 06:00Z on Sunday 2026-11-01. The days are named from the date,

@@ -129,7 +129,7 @@ pub fn run(board: &mut Board, io: &Io, declared: u16) -> anyhow::Result<()> {
         }
         // The next boot takes the next threshold: the run flag is set since the entry.
         esp_idf_svc::hal::delay::FreeRtos::delay_ms(200);
-        esp_idf_svc::hal::reset::restart();
+        crate::net::restart();
     }
     log::info!(
         "bench [setup]: {declared} C declared, {PURE_RUNS} runs of each pure case, {LOAD_RUNS} of each load"
@@ -767,7 +767,7 @@ fn raw_for((x, y): (u16, u16)) -> (u16, u16) {
 }
 
 /// The product loop's own work, on the runner: a page change with its looks, then a press and
-/// a release with the tap's change, on the first page with a control.
+/// a release with the tap's change, on the controls page's first control.
 fn runner_phases(board: &mut Board, io: &Io, declared: u16) -> anyhow::Result<()> {
     let mut dev = Device::new(board, io, declared);
     dev.clear()?;
@@ -795,13 +795,16 @@ fn runner_phases(board: &mut Board, io: &Io, declared: u16) -> anyhow::Result<()
         if turn == 0 {
             alloc::mark("page's looks");
         }
+        if page.view() != ui::View::Controls {
+            continue;
+        }
         if let Some(control) = ui::controls(runner.next()).first() {
             pressed = Some(control.tap);
             break;
         }
     }
     let Some(tap) = pressed else {
-        log::warn!("allocs: no page has a control; no press measured");
+        log::warn!("allocs: the controls page has no control; no press measured");
         runner.next().hide()?;
         return Ok(());
     };

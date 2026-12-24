@@ -11,11 +11,13 @@ use crate::{Error, MEASURE_MS, finish, start};
 /// Time between readings, and the wait after a failed one.
 pub const EVERY: Duration = Duration::from_secs(60);
 
-/// Where the sensor is: waiting for its time, or measuring since a time. Times are since any
-/// fixed start.
+/// Where the sensor is: waiting for its time, waiting out a failure until a time, or measuring
+/// since a time. Times are since any fixed start.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Schedule {
     Idle(Duration),
+    /// After a failure: an ask does not cut this wait short.
+    Backoff(Duration),
     Measuring(Duration),
 }
 
@@ -38,21 +40,26 @@ impl Schedule {
     /// When the sensor next needs the bus.
     pub fn deadline(self) -> Duration {
         match self {
-            Schedule::Idle(at) => at,
+            Schedule::Idle(at) | Schedule::Backoff(at) => at,
             Schedule::Measuring(since) => since + Duration::from_millis(MEASURE_MS.into()),
         }
     }
 
-    /// Moves on when the sensor's time has come, or at once when `asked` for a reading.
+    /// Moves on when the sensor's time has come, or at once when `asked` for a reading, except
+    /// in a backoff: the reading then starts when the backoff ends, ask or not.
     pub fn step<B: I2c>(self, bus: &mut B, now: Duration, asked: bool) -> (Self, Step<B::Error>) {
         match self {
             Schedule::Idle(at) if asked || now >= at => match start(bus) {
                 Ok(()) => (Schedule::Measuring(now), Step::Started),
-                Err(e) => (Schedule::Idle(now + EVERY), Step::Failed(e)),
+                Err(e) => (Schedule::Backoff(now + EVERY), Step::Failed(e)),
+            },
+            Schedule::Backoff(at) if now >= at => match start(bus) {
+                Ok(()) => (Schedule::Measuring(now), Step::Started),
+                Err(e) => (Schedule::Backoff(now + EVERY), Step::Failed(e)),
             },
             Schedule::Measuring(_) if now >= self.deadline() => match finish(bus) {
                 Ok(c) => (Schedule::Idle(now + EVERY), Step::Reading(c)),
-                Err(e) => (Schedule::Idle(now + EVERY), Step::Failed(e)),
+                Err(e) => (Schedule::Backoff(now + EVERY), Step::Failed(e)),
             },
             _ => (self, Step::Waiting),
         }
@@ -108,7 +115,7 @@ mod tests {
     }
 
     #[test]
-    fn a_reading_is_one_transaction_a_step() {
+    fn a_reading_is_one_transaction_a_step_and_an_ask_starts_one_early() {
         let mut bus = Bus {
             transactions: 0,
             broken: false,
@@ -124,14 +131,22 @@ mod tests {
         assert!(matches!(did, Step::Reading(c) if (c - 25.0).abs() < 0.01));
         assert_eq!(n, 1);
         assert_eq!(s, Schedule::Idle(ms(10) + EVERY));
-        let (_, did, n) = step(s, &mut bus, ms(5_000), false);
+        let (s, did, n) = step(s, &mut bus, ms(5_000), false);
         assert_eq!((did, n), (Step::Waiting, 0));
+        // An ask starts the next reading before its time, in one transaction.
+        let (s, did, n) = step(s, &mut bus, ms(5_000), true);
+        assert_eq!((did, n), (Step::Started, 1));
+        assert_eq!(s, Schedule::Measuring(ms(5_000)));
     }
 
     #[test]
     fn a_step_never_makes_two_transactions() {
         // Whatever the state, the time or the ask.
-        let states = [Schedule::Idle(ms(100)), Schedule::Measuring(ms(100))];
+        let states = [
+            Schedule::Idle(ms(100)),
+            Schedule::Backoff(ms(100)),
+            Schedule::Measuring(ms(100)),
+        ];
         for broken in [false, true] {
             for s in states {
                 for now in [0, 99, 100, 109, 110, 100_000] {
@@ -149,17 +164,6 @@ mod tests {
     }
 
     #[test]
-    fn an_ask_reads_now() {
-        let mut bus = Bus {
-            transactions: 0,
-            broken: false,
-        };
-        let (s, did, _) = step(Schedule::Idle(ms(60_000)), &mut bus, ms(1), true);
-        assert_eq!(did, Step::Started);
-        assert_eq!(s, Schedule::Measuring(ms(1)));
-    }
-
-    #[test]
     fn a_failure_leaves_the_sensor_until_its_next_turn() {
         let mut bus = Bus {
             transactions: 0,
@@ -167,9 +171,41 @@ mod tests {
         };
         let (s, did, n) = step(Schedule::new(ms(0)), &mut bus, ms(0), false);
         assert!(matches!(did, Step::Failed(_)));
-        assert_eq!((s, n), (Schedule::Idle(EVERY), 1));
+        assert_eq!((s, n), (Schedule::Backoff(EVERY), 1));
         let (s, did, _) = step(Schedule::Measuring(ms(0)), &mut bus, ms(10), false);
         assert!(matches!(did, Step::Failed(_)));
-        assert_eq!(s, Schedule::Idle(ms(10) + EVERY));
+        assert_eq!(s, Schedule::Backoff(ms(10) + EVERY));
+    }
+
+    #[test]
+    fn an_ask_during_a_backoff_waits_for_its_end_and_then_starts_a_reading() {
+        let mut bus = Bus {
+            transactions: 0,
+            broken: true,
+        };
+        let (s, _, _) = step(Schedule::new(ms(0)), &mut bus, ms(0), false);
+        bus.broken = false;
+        // Asked at any time before the end: no transaction, same deadline.
+        for now in [1, 30_000, EVERY.as_millis() as u64 - 1] {
+            let (next, did, n) = step(s, &mut bus, ms(now), true);
+            assert_eq!((next, did, n), (s, Step::Waiting, 0), "at {now} ms");
+        }
+        // At the end the reading starts, asked or not, in one transaction.
+        for asked in [false, true] {
+            let (next, did, n) = step(s, &mut bus, EVERY, asked);
+            assert_eq!((did, n), (Step::Started, 1));
+            assert_eq!(next, Schedule::Measuring(EVERY));
+        }
+    }
+
+    #[test]
+    fn a_failed_start_after_a_backoff_begins_another() {
+        let mut bus = Bus {
+            transactions: 0,
+            broken: true,
+        };
+        let (s, did, n) = step(Schedule::Backoff(EVERY), &mut bus, EVERY, false);
+        assert!(matches!(did, Step::Failed(_)));
+        assert_eq!((s, n), (Schedule::Backoff(EVERY + EVERY), 1));
     }
 }
