@@ -343,7 +343,12 @@ fn the_calendar_page_keeps_its_texts_and_looks_again_without_allocating() {
         all_day(0, "Two"),
         all_day(1, "Ski trip?"),
         timed(7, 60),
+        timed(9, 45),
         timed(9, 30),
+        timed(9, 30),
+        timed(9, 30),
+        // Ends at 10:20, so it turns past in the loop below.
+        timed(10, 20),
         timed(21, 60),
     ];
     let tz = TimeZone {
@@ -378,6 +383,15 @@ fn the_calendar_page_keeps_its_texts_and_looks_again_without_allocating() {
         let page = look(minute);
         let before = calls();
         assert!(!shown.update(&page, Some(&locale)));
+        assert_eq!(calls(), before);
+    }
+
+    // A 5-minute mark moves the now line, and an event that ends turns grey: the boxes and the
+    // line are kept anew in their room, with nothing allocated.
+    for minute in [5, 15, 25, 35] {
+        let page = look(minute);
+        let before = calls();
+        assert!(shown.update(&page, Some(&locale)));
         assert_eq!(calls(), before);
     }
 }

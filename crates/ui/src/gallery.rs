@@ -47,18 +47,18 @@ pub fn show_with(app: &App, view: View, sample: &mut Sample) {
         }
         View::CalendarPage => {
             app.set_view(view);
-            show_calendar_page(app, sample);
+            show_calendar_page(app, sample, SAMPLE_MINUTE);
         }
         _ => show(app, view),
     }
 }
 
-/// Gives `app` the calendar page's sample: four days from the sample home's first, at its
-/// 09:41, with a busy day each.
-fn show_calendar_page(app: &App, sample: &mut Sample) {
+/// Gives `app` the calendar page's sample: four days from the sample home's first, at
+/// `minute` of the first, with a busy day each.
+pub fn show_calendar_page(app: &App, sample: &mut Sample, minute: i64) {
     let calendar = sample_calendar(4, &PAGE_EVENTS);
     let locale = sample.home.locale.as_ref();
-    let now = UtcSeconds(SAMPLE_MINUTE * 60);
+    let now = UtcSeconds(minute * 60);
     let (room, line) = calendar_screen::room_and_line(app);
     let page = calendar_page::view(Some(&calendar), locale, None, &SAMPLE_ZONE, now, room, line)
         .expect("the sample calendar is fresh");
@@ -67,8 +67,9 @@ fn show_calendar_page(app: &App, sample: &mut Sample) {
 }
 
 /// The sample page's events, in the order of the wire: all-day ones across the days, three on
-/// the first day, three at once on the second morning, and one that runs into the next day.
-static PAGE_EVENTS: [Planned<'static>; 24] = {
+/// the first day (eight timed events there: two past at 09:41, one of them a 5-minute one),
+/// three at once on the second morning, and one that runs into the next day.
+static PAGE_EVENTS: [Planned<'static>; 25] = {
     use crate::dashboard::sample_event::{all_day, timed};
     [
         all_day(0, 1, false, "Garden club"),
@@ -79,6 +80,7 @@ static PAGE_EVENTS: [Planned<'static>; 24] = {
         all_day(2, 2, true, "Ski trip?"),
         all_day(3, 1, false, "Marathon"),
         timed(0, 8, 30, 30, false, "Standup"),
+        timed(0, 9, 0, 5, false, "Check-in"),
         timed(0, 10, 15, 45, false, "Dentist"),
         timed(0, 10, 15, 30, false, "Swim lesson"),
         timed(0, 12, 45, 60, false, "Lunch with Marta"),

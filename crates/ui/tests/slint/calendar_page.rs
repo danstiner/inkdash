@@ -6,7 +6,7 @@ use protocol::calendar::{Event as Planned, When};
 use protocol::{ClockFormat, Date, HourFormat, Locale, TimeFormat, TimeZone, UtcSeconds};
 use render::{Rect, Surface};
 use slint::{ComponentHandle, Model};
-use ui::calendar_page::{self, Hours, Page};
+use ui::calendar_page::{self, Body, Hours, Page};
 use ui::calendar_screen::{self, Shown};
 use ui::{CalendarPageText, View};
 
@@ -29,6 +29,16 @@ const DAY_WIDTH: u16 = 420;
 const NAME_END: u16 = 1732;
 const BAND_Y: u16 = 160;
 const BAND_ROW: u16 = 56;
+/// A lane's width and the step to the second lane; a box stops `BOX_GAP` short of its end and
+/// has a bar `BOX_BAR` wide down its left.
+const LANE_WIDTH: u16 = 206;
+const LANE_STEP: u16 = 214;
+const BOX_GAP: u16 = 4;
+const BOX_BAR: u16 = 3;
+/// The now line's strip: its block, `NOW_BLOCK` wide, then the line to the end of today's column.
+const NOW_X: u16 = 84;
+const NOW_WIDTH: u16 = 448;
+const NOW_BLOCK: u16 = 24;
 
 fn day_x(column: u16) -> u16 {
     DAYS_X + 436 * column
@@ -69,11 +79,14 @@ fn all_day(day: i64, days: u16, title: &'static str) -> Planned<'static> {
     }
 }
 
-/// A calendar to show, from Monday: how many days it has, its events and the locale.
+/// A calendar to show, from Monday: how many days it has, its events, the locale and the
+/// instant, which is 10:00 on Monday unless said.
+#[derive(Clone)]
 struct Spec {
     days: u8,
     events: Vec<Planned<'static>>,
     locale: Option<Locale<'static>>,
+    now: UtcSeconds,
 }
 
 impl Spec {
@@ -82,8 +95,50 @@ impl Spec {
             days: 4,
             events,
             locale: None,
+            now: at(0, 10, 0),
         }
     }
+}
+
+/// A box the view placed.
+struct Boxed {
+    rect: Rect,
+    past: bool,
+    more: bool,
+    title: String,
+}
+
+/// Every box of every column of `page`.
+fn boxes(page: &Page<'_>) -> Vec<Boxed> {
+    let boxed = |c: usize| {
+        let blocks = page.day(c).into_iter().flat_map(|d| d.blocks().to_vec());
+        blocks.map(move |b| Boxed {
+            rect: Rect::new(
+                day_x(c as u16) + u16::from(b.lane) * LANE_STEP,
+                GRID_BOTTOM - page.hours.height() + b.top,
+                if b.half { LANE_WIDTH } else { DAY_WIDTH },
+                b.bottom - b.top - BOX_GAP,
+            ),
+            past: b.past,
+            more: matches!(b.body, Body::More(_)),
+            title: match b.body {
+                Body::Event(e) => e.title.to_string(),
+                Body::More(m) => m.to_string(),
+            },
+        })
+    };
+    (0..4).flat_map(boxed).collect()
+}
+
+fn boxed<'a>(boxes: &'a [Boxed], title: &str) -> Result<&'a Boxed, String> {
+    let found = boxes.iter().find(|b| b.title == title);
+    found.ok_or_else(|| format!("no box {title}"))
+}
+
+/// The strip the now line and its block are in, if there is a line.
+fn now_strip(page: &Page<'_>) -> Option<Rect> {
+    let y = GRID_BOTTOM - page.hours.height() + page.now_y()?;
+    Some(Rect::new(NOW_X, y - 6, NOW_WIDTH, 12))
 }
 
 /// The box of a bar across `columns` in `row`.
@@ -114,7 +169,7 @@ impl Rig {
         }
     }
 
-    /// Shows `spec` at 10:00 on Monday. Returns whether anything was kept anew, and the page,
+    /// Shows `spec` at its instant. Returns whether anything was kept anew, and the page,
     /// for the checks to hold the render to.
     fn set(&mut self, spec: &Spec) -> (bool, Page<'static>) {
         let mut events = spec.events.clone();
@@ -123,16 +178,8 @@ impl Rig {
         let calendar = calendar(spec.days, MONDAY.0, kept(events));
         let locale = spec.locale.map(|l| &*Box::leak(Box::new(l)));
         let (room, line) = calendar_screen::room_and_line(&self.app);
-        let page = calendar_page::view(
-            Some(&calendar),
-            locale,
-            None,
-            &UTC,
-            at(0, 10, 0),
-            room,
-            line,
-        )
-        .expect("the calendar is fresh");
+        let page = calendar_page::view(Some(&calendar), locale, None, &UTC, spec.now, room, line)
+            .expect("the calendar is fresh");
         let changed = self.shown.update(&page, locale);
         self.shown.apply(&self.app);
         (changed, page)
@@ -190,6 +237,9 @@ fn format(hours: HourFormat) -> Locale<'static> {
 const FAINT: u8 = 180;
 const QUIET: u8 = 60;
 const INK: u8 = 30;
+/// The greys of a box's fill and of an ended event's bar and title.
+const GROUND: u8 = 238;
+const MUTED: u8 = 102;
 
 pub fn close_is_the_pages_only_control_and_is_where_page_puts_it() -> Result<(), String> {
     let (_surface, app) = show(View::CalendarPage);
@@ -251,15 +301,16 @@ pub fn the_hour_rules_are_exact_faint_grey_rows() -> Result<(), String> {
         let (page, p) = looked(&spec);
         let hours = page.hours;
         eq((hours.first, hours.end, hours.px), want)?;
-        let rule = p.at(u32::from(DAYS_X), u32::from(rule_y(&hours, 0)));
+        // The last column has no event, so its rows are rules and nothing else.
+        let rule = p.at(u32::from(day_x(3)), u32::from(rule_y(&hours, 0)));
         eq((rule < 255, rule > FAINT), (true, true))?;
-        // From above the first rule to the screen's bottom, right of the labels' column.
+        // From above the first rule to the screen's bottom.
         let top = GRID_BOTTOM - hours.height() - 4;
         let mut rows = Vec::new();
         for y in top..1404 {
             // A row is a rule when its whole span is the rule's grey, and has nothing at all
             // otherwise.
-            let row = p.crop(Rect::new(DAYS_X, y, 1728, 1));
+            let row = p.crop(Rect::new(day_x(3), y, DAY_WIDTH, 1));
             if row.grey.iter().all(|&g| g == rule) {
                 rows.push(y);
             } else {
@@ -456,7 +507,13 @@ pub fn a_day_the_calendar_does_not_have_keeps_its_name_and_shows_cloud_off() -> 
 }
 
 pub fn ink_is_only_where_the_view_says() -> Result<(), String> {
-    let (page, p) = looked(&busy());
+    [busy(), lanes()]
+        .iter()
+        .try_for_each(ink_is_only_where_said)
+}
+
+fn ink_is_only_where_said(spec: &Spec) -> Result<(), String> {
+    let (page, p) = looked(spec);
     let hours = page.hours;
     let mut allowed = vec![CLOSE];
     for c in 0..4 {
@@ -481,6 +538,8 @@ pub fn ink_is_only_where_the_view_says() -> Result<(), String> {
     for i in 0..=hours.count() {
         allowed.push(Rect::new(DAYS_X, rule_y(&hours, i), 1728, 2));
     }
+    allowed.extend(boxes(&page).iter().map(|b| b.rect));
+    allowed.extend(now_strip(&page));
     for i in 0..hours.count() {
         let top = rule_y(&hours, i) + 1 - 28;
         allowed.push(Rect::new(HOURS_X, top, HOURS_RIGHT - HOURS_X, 56));
@@ -527,5 +586,168 @@ pub fn a_new_day_name_changes_only_its_header() -> Result<(), String> {
     eq(
         Rect::new(day_x(2), 56, 1732 - day_x(2), 80).holds(changed),
         true,
+    )
+}
+
+/// A day of every kind of box, at 10:00: two side by side, a third at the same time, one that
+/// has ended, a short one, and a cut at midnight each way, with a ring on a tentative one.
+fn lanes() -> Spec {
+    Spec::new(vec![
+        timed(at(0, 8, 30), 30, "Standup"),
+        timed(at(0, 9, 0), 5, "Check-in"),
+        timed(at(0, 10, 15), 45, "Dentist"),
+        timed(at(0, 10, 15), 30, "Swim lesson"),
+        timed(at(0, 10, 20), 30, "A third at once"),
+        tentative(timed(at(0, 14, 30), 60, "Coffee with Jo")),
+        timed(at(0, 16, 30), 150, "A long afternoon of the garden club"),
+        timed(at(0, 22, 0), 750, "Night shift"),
+        timed(at(1, 9, 0), 60, "Design review"),
+        timed(at(1, 11, 0), 60, "Interview"),
+        timed(at(1, 11, 0), 60, "Team sync"),
+        timed(at(1, 11, 15), 30, "Call with Ines"),
+    ])
+}
+
+pub fn a_box_has_its_bar_its_fill_and_its_title_inside() -> Result<(), String> {
+    let (page, p) = looked(&lanes());
+    let boxes = boxes(&page);
+    // Two lanes in the first column, the third event at once counted, the day's cut ends.
+    eq(boxes.iter().any(|b| b.more), true)?;
+    eq(boxes.len(), 11)?;
+    for b in boxes.iter().filter(|b| !b.more) {
+        let r = b.rect;
+        let at = |x: u16, y: u16| p.at(u32::from(x), u32::from(y));
+        // The title, after the bar, stops short of the right edge by its inset.
+        let title = p.crop(Rect::new(r.x + BOX_BAR, r.y, r.w - BOX_BAR, r.h));
+        let ink = title.darker(200).ok_or("no title")?;
+        eq(
+            (&b.title, ink.right() + 8 <= title.width as u16),
+            (&b.title, true),
+        )?;
+        eq((&b.title, ink.bottom() <= r.h), (&b.title, true))?;
+        // The bar is down the whole left side, ink or the quiet grey of an ended event.
+        let tone = at(r.x, r.y);
+        eq((&b.title, tone == 0 || tone == MUTED), (&b.title, true))?;
+        for y in r.y..r.bottom() {
+            let bar: Vec<_> = (0..BOX_BAR).map(|d| at(r.x + d, y)).collect();
+            eq(
+                (&b.title, bar),
+                (&b.title, vec![tone; usize::from(BOX_BAR)]),
+            )?;
+        }
+        let fill = (
+            at(r.x + BOX_BAR, r.y + 1),
+            at(r.right() - 1, r.bottom() - 1),
+        );
+        eq((&b.title, fill), (&b.title, (GROUND, GROUND)))?;
+    }
+    Ok(())
+}
+
+pub fn a_box_wraps_its_title_only_when_it_is_tall_enough() -> Result<(), String> {
+    let (page, p) = looked(&lanes());
+    let boxes = boxes(&page);
+    let long = boxed(&boxes, "A long afternoon of the garden club")?;
+    let short = boxed(&boxes, "Dentist")?;
+    // A tall box has two lines of ink; a short one has one.
+    let lines = |b: &Boxed| {
+        let inside = p.crop(Rect::new(b.rect.x + 12, b.rect.y, b.rect.w - 12, b.rect.h));
+        inside.darker(128).map(|i| i.h)
+    };
+    eq(long.rect.h >= 100, true)?;
+    eq(lines(long).is_some_and(|h| h > 48), true)?;
+    eq(lines(short).is_some_and(|h| h <= 48), true)
+}
+
+pub fn the_marks_are_before_the_title() -> Result<(), String> {
+    let (page, p) = looked(&lanes());
+    let boxes = boxes(&page);
+    let mark = |title: &str| -> Result<Rect, String> {
+        let b = boxed(&boxes, title)?;
+        // The first 24 px after the bar and its inset of 12 px.
+        let first = p.crop(Rect::new(b.rect.x + BOX_BAR + 12, b.rect.y, 24, b.rect.h));
+        first.darker(128).ok_or_else(|| "no mark".into())
+    };
+    for title in ["Coffee with Jo", "Night shift"] {
+        let m = mark(title)?;
+        eq((title, m.w <= 24, m.h <= 24), (title, true, true))?;
+    }
+    // A plain event has no mark: its title starts at the inset.
+    let plain = boxed(&boxes, "Dentist")?;
+    let r = Rect::new(
+        plain.rect.x + BOX_BAR,
+        plain.rect.y,
+        plain.rect.w - BOX_BAR,
+        plain.rect.h,
+    );
+    let ink = p.crop(r).darker(128).ok_or("no title")?;
+    eq(ink.x >= 12, true)
+}
+
+pub fn a_past_event_s_bar_and_title_are_grey() -> Result<(), String> {
+    let (page, p) = looked(&lanes());
+    let boxes = boxes(&page);
+    let past: Vec<_> = boxes.iter().filter(|b| b.past).collect();
+    let titles: Vec<_> = past.iter().map(|b| b.title.as_str()).collect();
+    eq(titles, vec!["Standup", "Check-in"])?;
+    for b in &past {
+        let ink = p.crop(b.rect);
+        // Nothing in it is darker than the quiet grey, the bar is that grey, and the title
+        // reaches it.
+        let darkest = *ink.grey.iter().min().ok_or("empty")?;
+        eq((&b.title, darkest), (&b.title, MUTED))?;
+        eq((&b.title, ink.at(1, 5)), (&b.title, MUTED))?;
+    }
+    // A box that has not ended has ink black.
+    for b in boxes.iter().filter(|b| !b.past && !b.more) {
+        eq(
+            (&b.title, p.crop(b.rect).grey.iter().min().copied()),
+            (&b.title, Some(0)),
+        )?;
+    }
+    Ok(())
+}
+
+/// The area of the screen that showing `spec` at `from`, then at `to`, changed, and the two
+/// pages.
+fn moved(
+    spec: &Spec,
+    from: UtcSeconds,
+    to: UtcSeconds,
+) -> Result<(Rect, Page<'static>, Page<'static>), String> {
+    let mut rig = Rig::new();
+    let (_, before) = rig.set(&Spec {
+        now: from,
+        ..spec.clone()
+    });
+    let first = rig.image();
+    let (changed, after) = rig.set(&Spec {
+        now: to,
+        ..spec.clone()
+    });
+    eq(changed, true)?;
+    let rect = rig.image().changed_from(&first).ok_or("nothing moved")?;
+    Ok((rect, before, after))
+}
+
+pub fn a_moved_now_line_changes_only_its_strip() -> Result<(), String> {
+    let spec = Spec::new(vec![timed(at(0, 14, 0), 60, "Later")]);
+    let (rect, before, after) = moved(&spec, at(0, 10, 20), at(0, 10, 25))?;
+    let strip = |page: &Page<'_>| now_strip(page).ok_or("no line");
+    let (a, b) = (strip(&before)?, strip(&after)?);
+    eq(a != b, true)?;
+    // The rows of the two positions.
+    let top = a.y.min(b.y);
+    let both = Rect::new(NOW_X, top, NOW_WIDTH, a.bottom().max(b.bottom()) - top);
+    eq((rect, both.holds(rect)), (rect, true))
+}
+
+pub fn a_line_under_a_box_moves_only_its_block() -> Result<(), String> {
+    // A box covers the line from 10:15 to 10:45: only the block in the strip changes.
+    let spec = Spec::new(vec![timed(at(0, 10, 15), 30, "Dentist")]);
+    let (rect, ..) = moved(&spec, at(0, 10, 20), at(0, 10, 25))?;
+    eq(
+        (rect.x >= NOW_X, rect.right() <= NOW_X + NOW_BLOCK),
+        (true, true),
     )
 }

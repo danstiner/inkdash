@@ -1022,6 +1022,30 @@ fn main() {
                 calendar_page::a_new_day_name_changes_only_its_header,
             ),
             Case::new(
+                "a_box_has_its_bar_its_fill_and_its_title_inside",
+                calendar_page::a_box_has_its_bar_its_fill_and_its_title_inside,
+            ),
+            Case::new(
+                "a_box_wraps_its_title_only_when_it_is_tall_enough",
+                calendar_page::a_box_wraps_its_title_only_when_it_is_tall_enough,
+            ),
+            Case::new(
+                "the_marks_are_before_the_title",
+                calendar_page::the_marks_are_before_the_title,
+            ),
+            Case::new(
+                "a_past_event_s_bar_and_title_are_grey",
+                calendar_page::a_past_event_s_bar_and_title_are_grey,
+            ),
+            Case::new(
+                "a_moved_now_line_changes_only_its_strip",
+                calendar_page::a_moved_now_line_changes_only_its_strip,
+            ),
+            Case::new(
+                "a_line_under_a_box_moves_only_its_block",
+                calendar_page::a_line_under_a_box_moves_only_its_block,
+            ),
+            Case::new(
                 "midnight_and_its_cleanup_are_one_gc16_over_the_digits_and_the_names",
                 runner::midnight_and_its_cleanup_are_one_gc16_over_the_digits_and_the_names,
             ),
