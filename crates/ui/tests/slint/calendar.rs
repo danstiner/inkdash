@@ -3,8 +3,8 @@
 
 use golden::{Image, eq};
 use protocol::calendar::{Calendar, DAYS_MAX, Event, Events, When};
-use protocol::overview::{BOTTOM_1, MIDDLE_1};
-use protocol::{DashState, Date, Slot, SlotId, TimeZone, UtcSeconds, Widget};
+use protocol::overview::{BOTTOM_1, MIDDLE_1, MIDDLE_2};
+use protocol::{DashState, Date, Slot, SlotId, TimeZone, UtcMillis, UtcSeconds, Widget};
 use render::{E1003, Rect, Surface};
 use slint::{ComponentHandle, Model};
 use ui::View;
@@ -438,4 +438,162 @@ pub fn a_day_that_gains_and_loses_rows_updates_only_the_slot() -> Result<(), Str
         }
     }
     Ok(())
+}
+
+/// The sample home with calendars in the middle row's first two slots.
+fn two_calendars() -> DashState<'static> {
+    let mut home = ui::dashboard::sample_state();
+    let slot = |id| Slot {
+        id,
+        widget: Widget::Calendar(calendar(1, 0, many(3))),
+    };
+    home.slots = vec![slot(MIDDLE_1), slot(MIDDLE_2)].into();
+    home
+}
+
+/// Each calendar slot is one control: its drawn box is the label's row, and a tap anywhere in
+/// the slot asks for that slot's page, once. No tap box overlaps another, and a slot with no
+/// calendar to show has no control.
+pub fn a_calendar_widget_is_one_control_over_its_slot() -> Result<(), String> {
+    let mut board = board(MIDDLE_1);
+    board.say(&two_calendars(), 9 * 60);
+    let asked = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+    let log = asked.clone();
+    board
+        .app
+        .global::<ui::PageEvents>()
+        .on_open_calendar(move |slot| log.borrow_mut().push(slot));
+    let places = slots(&board.app);
+    let controls = ui::controls(&board.app);
+    eq(controls.len(), 2)?;
+    let inset = board.inset();
+    for ((control, place), slot) in controls.iter().zip(&places[2..4]).zip(2..) {
+        eq(
+            control.drawn,
+            Rect::new(place.x + inset, place.y, place.w - 2 * inset, ROW),
+        )?;
+        // The label, the middle of the slot, and its last pixel.
+        for (x, y) in [
+            (place.x + 40, place.y + 20),
+            (place.x + place.w / 2, place.y + place.h / 2),
+            (place.right() - 2, place.bottom() - 2),
+        ] {
+            asked.borrow_mut().clear();
+            board.surface.tap(x, y);
+            eq((x, y, asked.borrow().clone()), (x, y, vec![slot]))?;
+        }
+    }
+    eq(controls[0].tap.intersects(&controls[1].tap), false)?;
+    // The clock's slot, above, has no control.
+    asked.borrow_mut().clear();
+    board.surface.tap(places[0].x + 40, places[0].y + 40);
+    eq(asked.borrow().clone(), vec![])?;
+    // A calendar with nothing to show (no state) has no control.
+    eq(ui::controls(&self::board(MIDDLE_1).app).len(), 0)
+}
+
+/// A tap on a calendar widget opens its page and a tap on Close closes it. The open page looks
+/// again for a new state or at its own time, and closes after an idle hour or when its slot has
+/// no calendar left; nothing opens without a clock or a calendar.
+pub fn an_open_page_follows_taps_the_state_the_clock_and_the_idle_hour() -> Result<(), String> {
+    use std::time::{Duration, Instant};
+    use ui::navigation::{Draw, IDLE_CLOSE, Navigation};
+    let mut board = board(MIDDLE_1);
+    let home = two_calendars();
+    let mut bare = two_calendars();
+    bare.slots = Vec::new().into();
+    let nine = 9 * 60;
+    board.say(&home, nine);
+    let dashboard = page(&board.surface);
+    let mut navigation = Navigation::new(&board.app);
+    let open = |app: &ui::App, slot| app.global::<ui::PageEvents>().invoke_open_calendar(slot);
+    let at = |minute: i64| Some(UtcSeconds(minute * 60));
+    let start = Instant::now();
+    let s = |seconds| start + Duration::from_secs(seconds);
+    let centre = |r: Rect| (r.x + r.w / 2, r.y + r.h / 2);
+
+    open(&board.app, 2);
+    eq(
+        navigation.step(Some(&home), None, s(0), None, false),
+        Draw::Dashboard,
+    )?;
+    // The clock's slot.
+    open(&board.app, 0);
+    eq(
+        navigation.step(Some(&home), at(nine), s(0), None, false),
+        Draw::Dashboard,
+    )?;
+
+    let (x, y) = centre(slots(&board.app)[3]);
+    board.surface.tap(x, y);
+    eq(
+        navigation.step(Some(&home), at(nine), s(0), None, false),
+        Draw::Opened,
+    )?;
+    navigation.show(&board.app);
+    // The now line next moves in five minutes.
+    eq(
+        navigation.wait(Some(UtcMillis(nine * 60_000)), s(0)),
+        Some(Duration::from_secs(300)),
+    )?;
+    eq(
+        navigation.step(Some(&home), at(nine + 4), s(240), None, false),
+        Draw::Same,
+    )?;
+    eq(
+        navigation.step(Some(&home), at(nine + 5), s(300), None, false),
+        Draw::Changed,
+    )?;
+    eq(
+        navigation.step(Some(&home), at(nine + 5), s(300), None, true),
+        Draw::Same,
+    )?;
+    // Close is the page's only control.
+    let controls = ui::controls(&board.app);
+    eq(controls.len(), 1)?;
+    let (x, y) = centre(controls[0].drawn);
+    board.surface.tap(x, y);
+    eq(
+        navigation.step(Some(&home), at(nine + 5), s(300), None, false),
+        Draw::Closed,
+    )?;
+    eq(navigation.wait(None, s(300)), None)?;
+    // The dashboard comes back as it was.
+    board.app.set_view(View::Dashboard);
+    board.say(&home, nine);
+    eq(page(&board.surface) == dashboard, true)?;
+
+    open(&board.app, 2);
+    eq(
+        navigation.step(Some(&home), at(nine), s(400), None, false),
+        Draw::Opened,
+    )?;
+    eq(
+        navigation.step(Some(&bare), at(nine), s(400), None, true),
+        Draw::Closed,
+    )?;
+
+    open(&board.app, 2);
+    eq(
+        navigation.step(Some(&home), at(nine), s(400), None, false),
+        Draw::Opened,
+    )?;
+    navigation.touched(s(500));
+    eq(
+        navigation.wait(None, s(600)),
+        Some(IDLE_CLOSE - Duration::from_secs(100)),
+    )?;
+    let idle = 500 + IDLE_CLOSE.as_secs();
+    eq(
+        navigation.step(Some(&home), at(nine), s(idle - 1), None, false),
+        Draw::Same,
+    )?;
+    eq(
+        navigation.step(Some(&home), at(nine), s(idle), None, false),
+        Draw::Closed,
+    )?;
+    eq(
+        navigation.step(Some(&home), at(nine), s(idle), None, false),
+        Draw::Dashboard,
+    )
 }

@@ -8,15 +8,21 @@
 //! While the battery is low and unplugged (`Io::low_battery`) the empty-battery screen replaces
 //! the dashboard and holds still: `Live` takes the add-on's posts but draws nothing and waits for
 //! nothing of the clock, until the battery is no longer low and the dashboard is drawn again.
+//!
+//! A tap on a calendar widget opens its page over the dashboard. While it is open the loop wakes
+//! for the earlier of the page's next change by itself and its idle close, and the dashboard
+//! draws nothing; closing draws the dashboard again, whole.
 
 use std::time::{Duration, Instant};
 
 use protocol::{Date, UtcMillis, UtcSeconds};
 use render::{Cleanup, Event, Runner};
+use ui::View;
 use ui::battery_empty::{self, Hold, Turn};
 use ui::calendar_widget::Shown as Calendars;
 use ui::clock::Widest;
 use ui::dashboard::{self, ClockText, Seen};
+use ui::navigation::{Draw, Navigation};
 use ui::slots::Layout;
 use ui::weather_widget::Shown;
 
@@ -53,9 +59,6 @@ impl Page {
 /// Runs when the app is made.
 pub fn started(_: &ui::App) {}
 
-/// Runs for each event the runner hands over, before the page turns for it.
-pub fn event(_: Page, _: Event) {}
-
 /// Runs after the page turned and was drawn.
 pub fn turned(_: Page) {}
 
@@ -90,6 +93,8 @@ pub struct Live {
     looked: Option<UtcSeconds>,
     /// The local day of the last cleanup, or of the first look.
     cleaned: Option<Date>,
+    /// The page open over the dashboard.
+    navigation: Navigation,
 }
 
 impl Live {
@@ -97,6 +102,7 @@ impl Live {
         let widest = Widest::new(runner.next().measure_clock_digits());
         let weather = Shown::new();
         let calendars = Calendars::new(runner.next(), fonts::strings());
+        let navigation = Navigation::new(runner.next());
         Live {
             held: Update::new(),
             stated: false,
@@ -113,7 +119,14 @@ impl Live {
             due: None,
             looked: None,
             cleaned: None,
+            navigation,
         }
+    }
+
+    /// Runs for each event the runner hands over, before the page turns for it: a touch, so
+    /// the open page, if any, is not idle.
+    pub fn event(&mut self, _: Page, _: Event) {
+        self.navigation.touched(Instant::now());
     }
 
     /// Draws what a post or the time has changed since the last call. The clock is read once,
@@ -139,17 +152,16 @@ impl Live {
             updating,
             battery,
         };
-        let view = runner.next().get_view();
-        let turn = self.hold.look(
-            io.low_battery(),
-            view,
-            &seen,
-            fonts::strings(),
-            Instant::now(),
-        );
-        let restoring = match turn {
+        let at = Instant::now();
+        let turn = self
+            .hold
+            .look(io.low_battery(), &seen, fonts::strings(), at);
+        // The dashboard is to be drawn whole: another screen was over it.
+        let mut restoring = match turn {
             Turn::Enter => {
                 log::info!("battery empty: screen on");
+                // It replaces an open page too, and the dashboard comes back.
+                self.navigation.close();
                 runner.controller().refresh_temperature();
                 let since = self.hold.since();
                 runner.redraw(|app| battery_empty::show(app, fonts::strings(), since));
@@ -161,9 +173,9 @@ impl Live {
                 runner.change(|app| battery_empty::show_since(app, since));
                 return;
             }
-            Turn::Leave { back } => {
+            Turn::Leave => {
                 log::info!("battery empty: screen off");
-                Some(back)
+                true
             }
             Turn::Restart => sleep::leave(),
             Turn::Same if self.hold.showing() => {
@@ -175,13 +187,40 @@ impl Live {
                 }
                 return;
             }
-            Turn::Same => None,
+            Turn::Same => false,
         };
+        let draw = self.navigation.step(
+            state.as_ref(),
+            now.map(UtcMillis::seconds),
+            at,
+            fonts::strings(),
+            posted,
+        );
+        match draw {
+            Draw::Dashboard => {}
+            Draw::Closed => {
+                log::debug!("page: closed");
+                restoring = true;
+            }
+            Draw::Same => return,
+            Draw::Opened | Draw::Changed => {
+                let navigation = &mut self.navigation;
+                let t = Instant::now();
+                runner.controller().refresh_temperature();
+                if draw == Draw::Opened {
+                    crate::redraw(runner, |app| navigation.show(app));
+                } else {
+                    runner.change(|app| navigation.show(app));
+                }
+                log::debug!("page: render {} ms", t.elapsed().as_millis());
+                return;
+            }
+        }
         let marked =
             offline != self.offline || updating != self.updating || battery != self.battery;
         let timed = self.stated
             && dashboard::needs_draw(self.due, self.looked, now.map(UtcMillis::seconds));
-        if !posted && !timed && !marked && restoring.is_none() {
+        if !posted && !timed && !marked && !restoring {
             return;
         }
         let layout = Layout::of(state.as_ref());
@@ -199,8 +238,7 @@ impl Live {
         let calendar = self
             .calendars
             .update(&seen, &layout, &|text| runner.next().body_width(text));
-        if text == self.drawn && !marked && !weather && !relaid && !calendar && restoring.is_none()
-        {
+        if text == self.drawn && !marked && !weather && !relaid && !calendar && !restoring {
             if posted {
                 log::debug!("state: unchanged");
             }
@@ -210,8 +248,7 @@ impl Live {
         // A new local day, by the clock alone: the labels come and go with the add-on.
         let today = dashboard::local_date(&seen);
         // A whole-screen draw after the empty screen cleans what a cleanup would.
-        let midnight =
-            restoring.is_none() && today.is_some_and(|d| dashboard::cleanup_due(d, self.cleaned));
+        let midnight = !restoring && today.is_some_and(|d| dashboard::cleanup_due(d, self.cleaned));
         self.cleaned = self.cleaned.max(today);
         self.drawn = text;
         if layout.refused != self.layout.refused {
@@ -245,19 +282,22 @@ impl Live {
         let (widest, shown, calendars) = (&mut self.widest, &mut self.weather, &mut self.calendars);
         let t = Instant::now();
         let draw = |app: &ui::App| {
-            if let Some(back) = restoring {
-                app.set_view(back);
+            if restoring {
+                app.set_view(View::Dashboard);
             }
             dashboard::show(app, &seen, widest, shown, calendars);
         };
-        match restoring {
-            Some(_) => runner.redraw(draw),
-            None => runner.change(draw),
+        if restoring {
+            crate::redraw(runner, draw);
+        } else {
+            runner.change(draw);
         }
         let ms = t.elapsed().as_millis();
         // One render serves every cause, and each says so: a state that clears the mark and a
         // tick that coincides with it show up as separate lines.
-        if posted {
+        if restoring {
+            log::debug!("dashboard: render {ms} ms, whole");
+        } else if posted {
             log::debug!("state update: render {ms} ms");
         } else if changed {
             log::debug!("time {}: render {ms} ms", self.drawn.time);
@@ -288,7 +328,8 @@ impl Live {
     /// How long the loop may wait with nothing to do: until the dashboard next changes by
     /// itself, by the clock as it is now, and while the empty-battery screen shows, until a
     /// wake. A change that is due waits no time, and with none due the wait ends only with a
-    /// wake. It is never longer than `IDLE`.
+    /// wake. It is never longer than `IDLE`. While a page is open, the earlier of its next
+    /// change and its idle close.
     pub fn wait(&self) -> Duration {
         // The screen's refresh is waited for, so that the controller goes off once it is done.
         if self.hold.settling() {
@@ -297,7 +338,11 @@ impl Live {
         if self.hold.showing() {
             return IDLE;
         }
-        match (self.due, clock::now()) {
+        let now = clock::now();
+        if let Some(wait) = self.navigation.wait(now, Instant::now()) {
+            return wait.min(IDLE);
+        }
+        match (self.due, now) {
             (Some(due), Some(now)) => dashboard::wait_until(due, now).min(IDLE),
             _ => IDLE,
         }
