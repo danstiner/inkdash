@@ -1,4 +1,4 @@
-//! The page open over the dashboard: what opens and closes it, and what to draw of it.
+//! Which page is open over the dashboard: what opens and closes it, and what to draw of it.
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -22,16 +22,16 @@ enum Ask {
     Close,
 }
 
-/// What [`Over::step`] asks the caller to draw.
+/// What [`Navigation::step`] asks the caller to draw.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Draw {
     /// No page is open: the dashboard, as usual.
     Dashboard,
     /// The page closed: the dashboard, whole.
     Closed,
-    /// The page opened: the page, whole ([`Over::show`]).
+    /// The page opened: the page, whole ([`Navigation::show`]).
     Opened,
-    /// The open page changed ([`Over::show`]).
+    /// The open page changed ([`Navigation::show`]).
     Changed,
     /// The open page is as it was: nothing.
     Same,
@@ -44,7 +44,7 @@ pub enum Draw {
 /// Whether the page is open belongs to the device alone and is never sent, so a restart shows
 /// the dashboard. The idle hour is counted on the monotonic clock: a step of the wall clock can
 /// neither close the page nor keep it open.
-pub struct Over {
+pub struct Navigation {
     /// The slot whose page is open, and when it was last touched.
     open: Option<(usize, Instant)>,
     /// What a tap asked, left by the app's callbacks for the next step.
@@ -57,16 +57,16 @@ pub struct Over {
     looked: Option<UtcSeconds>,
 }
 
-impl Over {
+impl Navigation {
     /// No page open. Listens to `app`'s `PageEvents`.
-    pub fn new(app: &App) -> Over {
+    pub fn new(app: &App) -> Navigation {
         let asked = Rc::new(Cell::new(None));
         let events = app.global::<PageEvents>();
         let open = Rc::clone(&asked);
         events.on_open_calendar(move |slot| open.set(usize::try_from(slot).ok().map(Ask::Open)));
         let close = Rc::clone(&asked);
         events.on_close(move || close.set(Some(Ask::Close)));
-        Over {
+        Navigation {
             open: None,
             asked,
             calendar: Shown::new(),
