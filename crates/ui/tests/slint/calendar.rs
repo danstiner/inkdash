@@ -4,7 +4,7 @@
 use golden::{Image, eq};
 use protocol::calendar::{Calendar, DAYS_MAX, Event, Events, When};
 use protocol::overview::{BOTTOM_1, MIDDLE_1, MIDDLE_2};
-use protocol::{DashState, Date, Slot, SlotId, TimeZone, UtcSeconds, Widget};
+use protocol::{DashState, Date, Slot, SlotId, TimeZone, UtcMillis, UtcSeconds, Widget};
 use render::{E1003, Rect, Surface};
 use slint::{ComponentHandle, Model};
 use ui::View;
@@ -529,4 +529,82 @@ pub fn a_tap_on_a_calendar_widget_asks_for_its_page() -> Result<(), String> {
     let bare = self::board(MIDDLE_1);
     bare.app.global::<ui::PageEvents>().set_armed(true);
     eq(ui::controls(&bare.app).len(), 0)
+}
+
+/// An open page looks again for a new state or at its own time, and closes after an idle hour
+/// or when its slot has no calendar left; nothing opens without a clock or a calendar.
+pub fn an_open_page_follows_the_state_the_clock_and_the_idle_hour() -> Result<(), String> {
+    use std::time::Duration;
+    use ui::pages::{Draw, IDLE_CLOSE, Over, PageKind};
+    let (_surface, app) = show(View::Dashboard);
+    let home = two_calendars();
+    let mut bare = two_calendars();
+    bare.slots = Vec::new().into();
+    let mut over = Over::new(&app);
+    let open = |slot| app.global::<ui::PageEvents>().invoke_open_calendar(slot);
+    let at = |minute: i64| Some(UtcSeconds(minute * 60));
+    let s = Duration::from_secs;
+    let nine = 9 * 60;
+
+    open(2);
+    eq(
+        over.step(Some(&home), None, s(0), None, false),
+        Draw::Dashboard,
+    )?;
+    // The clock's slot.
+    open(0);
+    eq(
+        over.step(Some(&home), at(nine), s(0), None, false),
+        Draw::Dashboard,
+    )?;
+    open(3);
+    eq(
+        over.step(Some(&home), at(nine), s(0), None, false),
+        Draw::Opened,
+    )?;
+    eq(over.page(), Some(PageKind::Calendar { slot: 3 }))?;
+    // The now line next moves in five minutes.
+    eq(
+        over.wait(Some(UtcMillis(nine * 60_000)), s(0)),
+        Some(s(300)),
+    )?;
+    eq(
+        over.step(Some(&home), at(nine + 4), s(240), None, false),
+        Draw::Same,
+    )?;
+    eq(
+        over.step(Some(&home), at(nine + 5), s(300), None, false),
+        Draw::Changed,
+    )?;
+    eq(
+        over.step(Some(&home), at(nine + 5), s(300), None, true),
+        Draw::Same,
+    )?;
+    eq(
+        over.step(Some(&bare), at(nine + 5), s(300), None, true),
+        Draw::Closed,
+    )?;
+    eq(over.page(), None)?;
+    eq(over.wait(None, s(300)), None)?;
+
+    open(2);
+    eq(
+        over.step(Some(&home), at(nine), s(400), None, false),
+        Draw::Opened,
+    )?;
+    over.touched(s(500));
+    eq(over.wait(None, s(600)), Some(IDLE_CLOSE - s(100)))?;
+    let idle = s(500) + IDLE_CLOSE;
+    eq(
+        over.step(Some(&home), at(nine), idle - s(1), None, false),
+        Draw::Same,
+    )?;
+    eq(
+        over.step(Some(&home), at(nine), idle, None, false),
+        Draw::Closed,
+    )?;
+    eq(
+        over.step(Some(&home), at(nine), idle, None, false),
+        Draw::Dashboard,
+    )
 }

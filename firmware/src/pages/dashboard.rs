@@ -13,22 +13,18 @@
 //! for the earlier of the page's next change by itself and its idle close, and the dashboard
 //! draws nothing; closing draws the dashboard again, whole.
 
-use std::cell::Cell;
-use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use protocol::{Date, UtcMillis, UtcSeconds};
 use render::{Cleanup, Event, Runner};
-use slint::ComponentHandle;
+use ui::View;
 use ui::battery_empty::{self, Hold, Turn};
-use ui::calendar_screen::{self, Shown as CalendarPage};
 use ui::calendar_widget::Shown as Calendars;
 use ui::clock::Widest;
 use ui::dashboard::{self, ClockText, Seen};
-use ui::pages::{self, IDLE_CLOSE, PageKind, Pages};
+use ui::pages::{Draw, Over};
 use ui::slots::Layout;
 use ui::weather_widget::Shown;
-use ui::{PageEvents, View};
 
 use crate::clock;
 use crate::device::Device;
@@ -69,13 +65,6 @@ pub fn event(_: Page, _: Event) {}
 /// Runs after the page turned and was drawn.
 pub fn turned(_: Page) {}
 
-/// What a tap asked of the pages, left by the app's callbacks for the next `poll`.
-#[derive(Clone, Copy)]
-enum Ask {
-    OpenCalendar(usize),
-    Close,
-}
-
 /// The UI thread's side: the update it shows, and what is on the panel of it.
 pub struct Live {
     held: Update,
@@ -107,16 +96,9 @@ pub struct Live {
     looked: Option<UtcSeconds>,
     /// The local day of the last cleanup, or of the first look.
     cleaned: Option<Date>,
-    /// The open page, by the monotonic clock of `started`.
-    pages: Pages,
+    /// The page open over the dashboard, by the monotonic clock of `started`.
+    over: Over,
     started: Instant,
-    asked: Rc<Cell<Option<Ask>>>,
-    /// The calendar page's texts, the ones on the panel while it is open.
-    page: CalendarPage,
-    /// When the open page next changes by itself, and the instant of its last look, both as of
-    /// that look.
-    page_due: Option<UtcSeconds>,
-    page_looked: Option<UtcSeconds>,
 }
 
 impl Live {
@@ -124,15 +106,7 @@ impl Live {
         let widest = Widest::new(runner.next().measure_clock_digits());
         let weather = Shown::new();
         let calendars = Calendars::new(runner.next(), fonts::strings());
-        let asked = Rc::new(Cell::new(None));
-        let events = runner.next().global::<PageEvents>();
-        let open = Rc::clone(&asked);
-        events.on_open_calendar(move |slot| {
-            open.set(usize::try_from(slot).ok().map(Ask::OpenCalendar));
-        });
-        let close = Rc::clone(&asked);
-        events.on_close(move || close.set(Some(Ask::Close)));
-        events.set_armed(true);
+        let over = Over::new(runner.next());
         Live {
             held: Update::new(),
             stated: false,
@@ -149,18 +123,14 @@ impl Live {
             due: None,
             looked: None,
             cleaned: None,
-            pages: Pages::new(IDLE_CLOSE),
+            over,
             started: Instant::now(),
-            asked,
-            page: CalendarPage::new(),
-            page_due: None,
-            page_looked: None,
         }
     }
 
     /// A touch: the open page, if any, is not idle.
     pub fn touched(&mut self) {
-        self.pages.touched(self.started.elapsed());
+        self.over.touched(self.started.elapsed());
     }
 
     /// Draws what a post or the time has changed since the last call. The clock is read once,
@@ -174,81 +144,10 @@ impl Live {
             std::mem::swap(&mut self.held, &mut self.spare);
             self.stated = self.held.state().is_some();
         }
-        // A tap is served by this poll or dropped.
-        let asked = self.asked.take();
         // Read after the take: a post that ends the mark has cleared it already.
         let offline = io.offline();
         let updating = io.updating();
         let battery = io.mark();
-        let mut restoring = {
-            let state = self.held.state();
-            let seen = Seen {
-                state: state.as_ref(),
-                now,
-                offline,
-                updating,
-                battery,
-            };
-            // The empty-battery screen replaces an open page too, and the dashboard comes back.
-            let turn = self.hold.look(
-                io.low_battery(),
-                View::Dashboard,
-                &seen,
-                fonts::strings(),
-                Instant::now(),
-            );
-            match turn {
-                Turn::Enter => {
-                    log::info!("battery empty: screen on");
-                    self.pages.close();
-                    runner.controller().refresh_temperature();
-                    let since = self.hold.since();
-                    runner.redraw(|app| battery_empty::show(app, fonts::strings(), since));
-                    return;
-                }
-                Turn::Since => {
-                    log::debug!("battery empty: time known");
-                    let since = self.hold.since().unwrap_or_default();
-                    runner.change(|app| battery_empty::show_since(app, since));
-                    return;
-                }
-                Turn::Leave { back } => {
-                    log::info!("battery empty: screen off");
-                    Some(back)
-                }
-                Turn::Restart => sleep::leave(),
-                Turn::Same if self.hold.showing() => {
-                    // A pending app keeps the radio and controller on until confirmed: without
-                    // contact the watcher rolls it back.
-                    let confirmed = !ota::awaits_confirmation();
-                    if self.hold.settled(confirmed && runner.settled()) {
-                        sleep::enter(runner);
-                    }
-                    return;
-                }
-                Turn::Same => None,
-            }
-        };
-        let mono = self.started.elapsed();
-        match asked {
-            Some(Ask::OpenCalendar(slot)) => self.open_calendar(runner, slot, now, mono),
-            Some(Ask::Close) if self.pages.page().is_some() => {
-                self.pages.close();
-                restoring = Some(View::Dashboard);
-            }
-            _ => {}
-        }
-        if self.pages.tick(mono) {
-            log::debug!("page: closed after {IDLE_CLOSE:?} untouched");
-            restoring = Some(View::Dashboard);
-        }
-        if let Some(PageKind::Calendar { slot }) = self.pages.page() {
-            self.poll_page(runner, slot, now, posted);
-            if self.pages.page().is_some() {
-                return;
-            }
-            restoring = Some(View::Dashboard);
-        }
         let state = self.held.state();
         let seen = Seen {
             state: state.as_ref(),
@@ -257,6 +156,72 @@ impl Live {
             updating,
             battery,
         };
+        // The empty-battery screen replaces an open page too, and the dashboard comes back.
+        let turn = self.hold.look(
+            io.low_battery(),
+            View::Dashboard,
+            &seen,
+            fonts::strings(),
+            Instant::now(),
+        );
+        let mut restoring = match turn {
+            Turn::Enter => {
+                log::info!("battery empty: screen on");
+                self.over.close();
+                runner.controller().refresh_temperature();
+                let since = self.hold.since();
+                runner.redraw(|app| battery_empty::show(app, fonts::strings(), since));
+                return;
+            }
+            Turn::Since => {
+                log::debug!("battery empty: time known");
+                let since = self.hold.since().unwrap_or_default();
+                runner.change(|app| battery_empty::show_since(app, since));
+                return;
+            }
+            Turn::Leave { back } => {
+                log::info!("battery empty: screen off");
+                Some(back)
+            }
+            Turn::Restart => sleep::leave(),
+            Turn::Same if self.hold.showing() => {
+                // A pending app keeps the radio and controller on until confirmed: without
+                // contact the watcher rolls it back.
+                let confirmed = !ota::awaits_confirmation();
+                if self.hold.settled(confirmed && runner.settled()) {
+                    sleep::enter(runner);
+                }
+                return;
+            }
+            Turn::Same => None,
+        };
+        let draw = self.over.step(
+            state.as_ref(),
+            now.map(UtcMillis::seconds),
+            self.started.elapsed(),
+            fonts::strings(),
+            posted,
+        );
+        match draw {
+            Draw::Dashboard => {}
+            Draw::Closed => {
+                log::debug!("page: closed");
+                restoring = Some(View::Dashboard);
+            }
+            Draw::Same => return,
+            Draw::Opened | Draw::Changed => {
+                let over = &mut self.over;
+                let t = Instant::now();
+                runner.controller().refresh_temperature();
+                if draw == Draw::Opened {
+                    redraw(runner, |app| over.show(app));
+                } else {
+                    runner.change(|app| over.show(app));
+                }
+                log::debug!("page: render {} ms", t.elapsed().as_millis());
+                return;
+            }
+        }
         let marked =
             offline != self.offline || updating != self.updating || battery != self.battery;
         let timed = self.stated
@@ -362,82 +327,6 @@ impl Live {
         }
     }
 
-    /// Opens the calendar page of `slot`, drawn whole, when the state holds a calendar there
-    /// that the page may show and the clock is set; otherwise nothing happens.
-    fn open_calendar(
-        &mut self,
-        runner: &mut Runner<ui::App, Device>,
-        slot: usize,
-        now: Option<UtcMillis>,
-        mono: Duration,
-    ) {
-        let (Some(now), None) = (now, self.pages.page()) else {
-            return;
-        };
-        let size = calendar_screen::room_and_line(runner.next());
-        let Some(state) = self.held.state() else {
-            return;
-        };
-        let Some(look) = self
-            .page
-            .look(&state, slot, now.seconds(), fonts::strings(), size)
-        else {
-            return;
-        };
-        self.pages.open(PageKind::Calendar { slot }, mono);
-        self.page_due = Some(look.due);
-        self.page_looked = Some(now.seconds());
-        let page = &mut self.page;
-        let t = Instant::now();
-        runner.controller().refresh_temperature();
-        redraw(runner, |app| {
-            app.set_view(View::CalendarPage);
-            page.apply(app);
-        });
-        log::debug!(
-            "calendar page {slot}: render {} ms",
-            t.elapsed().as_millis()
-        );
-    }
-
-    /// Draws what the open calendar page of `slot` says now, when the state was posted or the
-    /// page's own time came, and closes the page when its slot has no calendar to show.
-    fn poll_page(
-        &mut self,
-        runner: &mut Runner<ui::App, Device>,
-        slot: usize,
-        now: Option<UtcMillis>,
-        posted: bool,
-    ) {
-        let at = now.map(UtcMillis::seconds);
-        // As the dashboard's: the page looks again when its time comes or the clock was set
-        // back from the last look.
-        if !posted && !dashboard::needs_draw(self.page_due, self.page_looked, at) {
-            return;
-        }
-        let size = calendar_screen::room_and_line(runner.next());
-        let look = at
-            .zip(self.held.state())
-            .and_then(|(at, state)| self.page.look(&state, slot, at, fonts::strings(), size));
-        let Some(look) = look else {
-            log::debug!("calendar page {slot}: nothing to show, closed");
-            self.pages.close();
-            return;
-        };
-        self.page_due = Some(look.due);
-        self.page_looked = at;
-        if look.changed {
-            let page = &mut self.page;
-            let t = Instant::now();
-            runner.controller().refresh_temperature();
-            runner.change(|app| page.apply(app));
-            log::debug!(
-                "calendar page {slot}: render {} ms",
-                t.elapsed().as_millis()
-            );
-        }
-    }
-
     /// Whether a page turn may be drawn. The dashboard has no other page.
     pub fn draws(&self) -> bool {
         true
@@ -456,18 +345,11 @@ impl Live {
         if self.hold.showing() {
             return IDLE;
         }
-        if self.pages.page().is_some() {
-            let close_in = self
-                .pages
-                .closes_at()
-                .map(|at| at.saturating_sub(self.started.elapsed()));
-            let change_in = self
-                .page_due
-                .zip(clock::now())
-                .map(|(due, now)| dashboard::wait_until(due, now));
-            return pages::next_wake(change_in, close_in).map_or(IDLE, |(_, wait)| wait.min(IDLE));
+        let now = clock::now();
+        if let Some(wait) = self.over.wait(now, self.started.elapsed()) {
+            return wait.min(IDLE);
         }
-        match (self.due, clock::now()) {
+        match (self.due, now) {
             (Some(due), Some(now)) => dashboard::wait_until(due, now).min(IDLE),
             _ => IDLE,
         }

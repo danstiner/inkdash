@@ -1,6 +1,15 @@
-//! Which full-screen page is open over the dashboard, and when it closes.
+//! Which full-screen page is open over the dashboard, when it closes, and what to draw of it.
 
+use std::cell::Cell;
+use std::rc::Rc;
 use std::time::Duration;
+
+use localepack::Strings;
+use protocol::{DashState, UtcMillis, UtcSeconds};
+use slint::ComponentHandle;
+
+use crate::calendar_screen::{self, Shown};
+use crate::{App, PageEvents, View, calendar_page, dashboard, slots};
 
 /// How long an open page may go untouched before it closes.
 pub const IDLE_CLOSE: Duration = Duration::from_secs(60 * 60);
@@ -77,27 +86,163 @@ pub enum PageKind {
     Calendar { slot: usize },
 }
 
-/// What ends a wait of the open page.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Wake {
-    /// The page looks different because time passed.
-    Change,
-    /// The page has been idle for as long as it may.
+/// What a tap asked of the pages.
+#[derive(Clone, Copy)]
+enum Ask {
+    Open(PageKind),
     Close,
 }
 
-/// The first of the page's two reasons to wake and how long from now it is, each given as the
-/// time left to it (none when it has no time). A change and a close that fall together close:
-/// the page that is about to close is not drawn again.
-pub fn next_wake(
-    change_in: Option<Duration>,
-    close_in: Option<Duration>,
-) -> Option<(Wake, Duration)> {
-    match (change_in, close_in) {
-        (Some(change), Some(close)) if change < close => Some((Wake::Change, change)),
-        (_, Some(close)) => Some((Wake::Close, close)),
-        (Some(change), None) => Some((Wake::Change, change)),
-        (None, None) => None,
+/// What [`Over::step`] asks the caller to draw.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Draw {
+    /// No page is open: the dashboard, as usual.
+    Dashboard,
+    /// A page closed: the dashboard, whole.
+    Closed,
+    /// A page opened: the page, whole ([`Over::show`]).
+    Opened,
+    /// The open page changed ([`Over::show`]).
+    Changed,
+    /// The open page is as it was: nothing.
+    Same,
+}
+
+/// The page over the dashboard, as one app's taps open and close it: a tap on a calendar widget
+/// opens that slot's calendar page, and the page's Close, an idle hour, or a slot that no longer
+/// holds a calendar the page may show closes it.
+pub struct Over {
+    pages: Pages,
+    /// What a tap asked, left by the app's callbacks for the next step.
+    asked: Rc<Cell<Option<Ask>>>,
+    calendar: Shown,
+    /// The calendar page's room and line, from the app's tokens.
+    size: (u16, u16),
+    /// When the open page next changes by itself, and the instant of its last look.
+    due: Option<UtcSeconds>,
+    looked: Option<UtcSeconds>,
+}
+
+impl Over {
+    /// No page open. Listens to `app`'s `PageEvents` and arms the controls that ask them.
+    pub fn new(app: &App) -> Over {
+        let asked = Rc::new(Cell::new(None));
+        let events = app.global::<PageEvents>();
+        let open = Rc::clone(&asked);
+        events.on_open_calendar(move |slot| {
+            let slot = usize::try_from(slot).ok();
+            open.set(slot.map(|slot| Ask::Open(PageKind::Calendar { slot })));
+        });
+        let close = Rc::clone(&asked);
+        events.on_close(move || close.set(Some(Ask::Close)));
+        events.set_armed(true);
+        Over {
+            pages: Pages::new(IDLE_CLOSE),
+            asked,
+            calendar: Shown::new(),
+            size: calendar_screen::room_and_line(app),
+            due: None,
+            looked: None,
+        }
+    }
+
+    /// The open page, if any.
+    pub fn page(&self) -> Option<PageKind> {
+        self.pages.page()
+    }
+
+    /// A touch at monotonic time `mono`: the open page is not idle.
+    pub fn touched(&mut self, mono: Duration) {
+        self.pages.touched(mono);
+    }
+
+    /// Closes the open page and drops what a tap asked: another screen takes its place.
+    pub fn close(&mut self) {
+        self.pages.close();
+        self.asked.set(None);
+    }
+
+    /// Serves what a tap asked since the last step and says what to draw at `now`, for `state`
+    /// as `pack` words it. `posted` says the state is new since the last step: an open page
+    /// looks again then, and otherwise only when its own time has come.
+    ///
+    /// A page opens only with a clock and a calendar it may show.
+    pub fn step(
+        &mut self,
+        state: Option<&DashState<'_>>,
+        now: Option<UtcSeconds>,
+        mono: Duration,
+        pack: Option<Strings<'_>>,
+        posted: bool,
+    ) -> Draw {
+        let was_open = self.pages.page().is_some();
+        match self.asked.take() {
+            Some(Ask::Open(kind)) if !was_open => {
+                if self.look(kind, state, now, pack).is_some() {
+                    self.pages.open(kind, mono);
+                    return Draw::Opened;
+                }
+            }
+            Some(Ask::Close) => self.pages.close(),
+            _ => {}
+        }
+        self.pages.tick(mono);
+        let Some(kind) = self.pages.page() else {
+            return if was_open {
+                Draw::Closed
+            } else {
+                Draw::Dashboard
+            };
+        };
+        if !posted && !dashboard::needs_draw(self.due, self.looked, now) {
+            return Draw::Same;
+        }
+        match self.look(kind, state, now, pack) {
+            Some(true) => Draw::Changed,
+            Some(false) => Draw::Same,
+            None => {
+                self.pages.close();
+                Draw::Closed
+            }
+        }
+    }
+
+    /// Keeps what the page `kind` shows at `now` and when it next changes. Returns whether its
+    /// texts changed, or none, keeping nothing, when there is no clock or no calendar in its
+    /// slot that the page may show.
+    fn look(
+        &mut self,
+        kind: PageKind,
+        state: Option<&DashState<'_>>,
+        now: Option<UtcSeconds>,
+        pack: Option<Strings<'_>>,
+    ) -> Option<bool> {
+        let PageKind::Calendar { slot } = kind;
+        let (state, now) = state.zip(now)?;
+        let calendar = slots::calendar(state, slot)?;
+        let locale = state.locale.as_ref();
+        let zone = &state.context.tz;
+        let (room, line) = self.size;
+        let page = calendar_page::view(Some(&calendar), locale, pack, zone, now, room, line)?;
+        (self.due, self.looked) = (Some(page.changes_at()), Some(now));
+        Some(self.calendar.update(&page, locale))
+    }
+
+    /// Makes `app` show the open page as the last step kept it.
+    pub fn show(&mut self, app: &App) {
+        app.set_view(View::CalendarPage);
+        self.calendar.apply(app);
+    }
+
+    /// How long until the open page next changes by itself or closes for being idle, whichever
+    /// is first; none when no page is open.
+    pub fn wait(&self, now: Option<UtcMillis>, mono: Duration) -> Option<Duration> {
+        let close_in = self.pages.closes_at()?.saturating_sub(mono);
+        let change_in = self
+            .due
+            .zip(now)
+            .map(|(due, now)| dashboard::wait_until(due, now));
+        Some(change_in.map_or(close_in, |change_in| change_in.min(close_in)))
     }
 }
 
@@ -212,25 +357,5 @@ mod tests {
         assert_eq!(pages.closes_at(), Some(Duration::MAX));
         // It closes at the time `closes_at` names, even when that time is the largest there is.
         assert!(pages.tick(Duration::MAX));
-    }
-
-    #[test]
-    fn the_earlier_wake_wins_and_a_tie_closes() {
-        // (change in, close in, the wake)
-        for (change, close, wake) in [
-            (Some(s(5)), Some(s(9)), Some((Wake::Change, s(5)))),
-            (Some(s(9)), Some(s(5)), Some((Wake::Close, s(5)))),
-            (Some(s(5)), Some(s(5)), Some((Wake::Close, s(5)))),
-            (
-                Some(Duration::ZERO),
-                Some(s(5)),
-                Some((Wake::Change, Duration::ZERO)),
-            ),
-            (None, Some(s(5)), Some((Wake::Close, s(5)))),
-            (Some(s(5)), None, Some((Wake::Change, s(5)))),
-            (None, None, None),
-        ] {
-            assert_eq!(next_wake(change, close), wake, "{change:?} {close:?}");
-        }
     }
 }

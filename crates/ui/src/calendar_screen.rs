@@ -5,13 +5,11 @@
 use std::fmt::Write as _;
 use std::rc::Rc;
 
-use localepack::Strings;
-use protocol::{ClockFormat, DashState, Locale, UtcSeconds};
+use protocol::{ClockFormat, Locale};
 use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
 
 use crate::App;
-use crate::calendar_page::{self, BARS_MAX, BLOCKS_MAX, Body, COLUMNS, Page};
-use crate::slots;
+use crate::calendar_page::{BARS_MAX, BLOCKS_MAX, Body, COLUMNS, Page};
 use crate::{CalendarPageBar, CalendarPageBlock, CalendarPagePlace, CalendarPageText};
 
 /// The bytes made at start for a name, a title, a count and an hour. A longer text grows its
@@ -29,15 +27,6 @@ const BOXES_MAX: usize = COLUMNS * BLOCKS_MAX;
 pub fn room_and_line(app: &App) -> (u16, u16) {
     let place = app.global::<CalendarPagePlace>();
     (place.get_grid_room() as u16, place.get_line() as u16)
-}
-
-/// What [`Shown::look`] saw.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Look {
-    /// The texts differ from the ones kept before.
-    pub changed: bool,
-    /// When the page next looks different by itself.
-    pub due: UtcSeconds,
 }
 
 /// What the calendar page shows now, for one app.
@@ -76,35 +65,6 @@ impl Shown {
             dirty: false,
             installed: false,
         }
-    }
-
-    /// Keeps what the page of the calendar in `slot` shows at `now`, for a device whose
-    /// grid has `room` px and lines of `line` px (see [`room_and_line`]). Returns `None`, and
-    /// keeps nothing, when the slot holds no calendar the page may show: the page is then to
-    /// close. Otherwise, whether anything changed, and when the page next changes by itself.
-    pub fn look(
-        &mut self,
-        state: &DashState<'_>,
-        slot: usize,
-        now: UtcSeconds,
-        pack: Option<Strings<'_>>,
-        (room, line): (u16, u16),
-    ) -> Option<Look> {
-        let calendar = slots::calendar(state, slot)?;
-        let locale = state.locale.as_ref();
-        let page = calendar_page::view(
-            Some(&calendar),
-            locale,
-            pack,
-            &state.context.tz,
-            now,
-            room,
-            line,
-        )?;
-        Some(Look {
-            changed: self.update(&page, locale),
-            due: page.changes_at(),
-        })
     }
 
     /// Keeps what `page` shows, the hours written as `locale` writes the clock's. Returns

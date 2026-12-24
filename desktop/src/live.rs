@@ -7,11 +7,9 @@
 //! calendar widget it opens the calendar page, and on the page's Close it goes back to the
 //! dashboard.
 
-use std::cell::Cell;
 use std::io::{self, BufRead};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
-use std::rc::Rc;
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -25,13 +23,12 @@ use protocol::{
 };
 use render::{E1003, Surface, Zones};
 use slint::ComponentHandle;
-use ui::calendar_screen::{self, Shown as CalendarPage};
+use ui::View;
 use ui::calendar_widget::Shown as Calendars;
 use ui::clock::Widest;
 use ui::dashboard::{self, Seen};
-use ui::pages::{IDLE_CLOSE, PageKind, Pages};
+use ui::pages::{Draw, Over};
 use ui::weather_widget::Shown;
-use ui::{PageEvents, View};
 
 /// The port the add-on listens on.
 const DEFAULT_PORT: u16 = 8766;
@@ -296,17 +293,9 @@ struct Window {
     widest: Widest,
     weather: Shown,
     calendars: Calendars,
-    pages: Pages,
+    /// The page open over the dashboard, by the monotonic clock of `started`.
+    over: Over,
     started: Instant,
-    asked: Rc<Cell<Option<Ask>>>,
-    page: CalendarPage,
-}
-
-/// What a click asked of the pages.
-#[derive(Clone, Copy)]
-enum Ask {
-    OpenCalendar(usize),
-    Close,
 }
 
 impl Window {
@@ -317,25 +306,15 @@ impl Window {
         let widest = Widest::new(app.measure_clock_digits());
         // The calendar words are the built-in English ones.
         let calendars = Calendars::new(&app, None);
-        let asked = Rc::new(Cell::new(None));
-        let events = app.global::<PageEvents>();
-        events.set_armed(true);
-        let open = Rc::clone(&asked);
-        events.on_open_calendar(move |slot| {
-            open.set(usize::try_from(slot).ok().map(Ask::OpenCalendar));
-        });
-        let close = Rc::clone(&asked);
-        events.on_close(move || close.set(Some(Ask::Close)));
+        let over = Over::new(&app);
         Window {
             surface,
             app,
             widest,
             weather: Shown::new(),
             calendars,
-            pages: Pages::new(IDLE_CLOSE),
+            over,
             started: Instant::now(),
-            asked,
-            page: CalendarPage::new(),
         }
     }
 
@@ -343,7 +322,7 @@ impl Window {
     fn click(&mut self, x: u16, y: u16) {
         self.surface.press(x, y);
         self.surface.release(x, y);
-        self.pages.touched(self.started.elapsed());
+        self.over.touched(self.started.elapsed());
     }
 
     /// The dashboard for the state frame `bytes` at `now`, with the offline mark when `offline`;
@@ -359,8 +338,12 @@ impl Window {
             updating: false,
             battery: None,
         };
-        self.page_for(&state, now);
-        if self.pages.page().is_none() {
+        let mono = self.started.elapsed();
+        // Every render looks at the open page again.
+        let draw = self
+            .over
+            .step(Some(&state), Some(now.seconds()), mono, None, true);
+        if matches!(draw, Draw::Dashboard | Draw::Closed) {
             self.app.set_view(View::Dashboard);
             dashboard::show(
                 &self.app,
@@ -369,6 +352,8 @@ impl Window {
                 &mut self.weather,
                 &mut self.calendars,
             );
+        } else {
+            self.over.show(&self.app);
         }
         let cut = ui::cuts(&self.app);
         let frame = self.surface.render(&Zones {
@@ -376,34 +361,6 @@ impl Window {
             cut: &cut,
         });
         Some(Image::of(&frame))
-    }
-
-    /// Opens or closes the calendar page as clicks asked, closes it when it has been idle for
-    /// an hour or its slot has no calendar to show, and sets what an open page shows at `now`.
-    fn page_for(&mut self, state: &protocol::DashState<'_>, now: UtcMillis) {
-        let mono = self.started.elapsed();
-        match self.asked.take() {
-            Some(Ask::OpenCalendar(slot)) if self.pages.page().is_none() => {
-                self.pages.open(PageKind::Calendar { slot }, mono);
-            }
-            Some(Ask::Close) => self.pages.close(),
-            _ => {}
-        }
-        self.pages.tick(mono);
-        let Some(PageKind::Calendar { slot }) = self.pages.page() else {
-            return;
-        };
-        let size = calendar_screen::room_and_line(&self.app);
-        if self
-            .page
-            .look(state, slot, now.seconds(), None, size)
-            .is_some()
-        {
-            self.app.set_view(View::CalendarPage);
-            self.page.apply(&self.app);
-        } else {
-            self.pages.close();
-        }
     }
 }
 
@@ -568,6 +525,7 @@ mod tests {
     use protocol::encode;
 
     use super::*;
+    use ui::pages::PageKind;
 
     fn strings(args: &[&str]) -> Vec<String> {
         args.iter().map(|a| a.to_string()).collect()
@@ -657,7 +615,7 @@ mod tests {
         let (x, y) = centre(controls[0].drawn);
         window.click(x, y);
         let page = window.render(&bytes, false, now).unwrap();
-        assert_eq!(window.pages.page(), Some(PageKind::Calendar { slot: 2 }));
+        assert_eq!(window.over.page(), Some(PageKind::Calendar { slot: 2 }));
         assert!(page != dashboard);
 
         // Close is the page's only control.
@@ -666,7 +624,7 @@ mod tests {
         let (x, y) = centre(controls[0].drawn);
         window.click(x, y);
         let back = window.render(&bytes, false, now).unwrap();
-        assert_eq!(window.pages.page(), None);
+        assert_eq!(window.over.page(), None);
         assert!(back == dashboard);
     }
 
