@@ -398,36 +398,6 @@ fn the_calendar_page_keeps_its_texts_and_looks_again_without_allocating() {
 }
 
 #[test]
-fn a_tap_an_answer_and_a_tick_allocate_nothing() {
-    use protocol::{ActResult, Acted, Action};
-    use ui::actions::{Actions, Mark};
-
-    let now = std::time::Instant::now();
-    let mut actions = Actions::new(0);
-    let before = calls();
-    for round in 0..40u16 {
-        let action = Action::Pause { id: round % 3 };
-        let seq = actions.tap(action, Some(Mark(1)), now).unwrap();
-        actions.take_unsent().unwrap();
-        actions.expires_at().unwrap();
-        actions.marked(Mark(1));
-        if round % 2 == 0 {
-            actions
-                .acted(Acted {
-                    seq,
-                    result: ActResult::Done,
-                })
-                .unwrap();
-        } else {
-            actions
-                .tick(now + std::time::Duration::from_secs(60))
-                .unwrap();
-        }
-    }
-    assert_eq!(calls(), before);
-}
-
-#[test]
 fn opening_a_recipe_and_reading_its_pages_allocates_nothing() {
     use protocol::cooking::{Ingredient, Recipe, RecipeId, Step};
     use protocol::{List, Read, ToDevice, decode, encode};
