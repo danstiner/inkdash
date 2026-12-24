@@ -64,6 +64,7 @@ async fn a_devices_report_is_logged_at_info() {
         },
         TIMING,
         None,
+        Default::default(),
     ));
 
     let sha: [u8; 32] = std::array::from_fn(|i| i as u8 + 1);
