@@ -176,8 +176,8 @@ impl Shown {
         text.set_now(self.now_y.is_some());
         text.set_now_y(f32::from(self.now_y.unwrap_or(0)));
         text.set_hour_px(f32::from(self.hour_px));
-        text.set_days_from(self.days.0);
-        text.set_days_to(self.days.1);
+        text.set_day_first(self.days.0);
+        text.set_day_last(self.days.1);
         self.dirty = false;
     }
 }
