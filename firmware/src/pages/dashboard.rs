@@ -22,7 +22,7 @@ use ui::battery_empty::{self, Hold, Turn};
 use ui::calendar_widget::Shown as Calendars;
 use ui::clock::Widest;
 use ui::dashboard::{self, ClockText, Seen};
-use ui::pages::{Draw, Over};
+use ui::navigation::{Draw, Navigation};
 use ui::slots::Layout;
 use ui::weather_widget::Shown;
 
@@ -94,7 +94,7 @@ pub struct Live {
     /// The local day of the last cleanup, or of the first look.
     cleaned: Option<Date>,
     /// The page open over the dashboard.
-    over: Over,
+    navigation: Navigation,
 }
 
 impl Live {
@@ -102,7 +102,7 @@ impl Live {
         let widest = Widest::new(runner.next().measure_clock_digits());
         let weather = Shown::new();
         let calendars = Calendars::new(runner.next(), fonts::strings());
-        let over = Over::new(runner.next());
+        let navigation = Navigation::new(runner.next());
         Live {
             held: Update::new(),
             stated: false,
@@ -119,14 +119,14 @@ impl Live {
             due: None,
             looked: None,
             cleaned: None,
-            over,
+            navigation,
         }
     }
 
     /// Runs for each event the runner hands over, before the page turns for it: a touch, so
     /// the open page, if any, is not idle.
     pub fn event(&mut self, _: Page, _: Event) {
-        self.over.touched(Instant::now());
+        self.navigation.touched(Instant::now());
     }
 
     /// Draws what a post or the time has changed since the last call. The clock is read once,
@@ -161,7 +161,7 @@ impl Live {
             Turn::Enter => {
                 log::info!("battery empty: screen on");
                 // It replaces an open page too, and the dashboard comes back.
-                self.over.close();
+                self.navigation.close();
                 runner.controller().refresh_temperature();
                 let since = self.hold.since();
                 runner.redraw(|app| battery_empty::show(app, fonts::strings(), since));
@@ -189,7 +189,7 @@ impl Live {
             }
             Turn::Same => false,
         };
-        let draw = self.over.step(
+        let draw = self.navigation.step(
             state.as_ref(),
             now.map(UtcMillis::seconds),
             at,
@@ -204,13 +204,13 @@ impl Live {
             }
             Draw::Same => return,
             Draw::Opened | Draw::Changed => {
-                let over = &mut self.over;
+                let navigation = &mut self.navigation;
                 let t = Instant::now();
                 runner.controller().refresh_temperature();
                 if draw == Draw::Opened {
-                    crate::redraw(runner, |app| over.show(app));
+                    crate::redraw(runner, |app| navigation.show(app));
                 } else {
-                    runner.change(|app| over.show(app));
+                    runner.change(|app| navigation.show(app));
                 }
                 log::debug!("page: render {} ms", t.elapsed().as_millis());
                 return;
@@ -339,7 +339,7 @@ impl Live {
             return IDLE;
         }
         let now = clock::now();
-        if let Some(wait) = self.over.wait(now, Instant::now()) {
+        if let Some(wait) = self.navigation.wait(now, Instant::now()) {
             return wait.min(IDLE);
         }
         match (self.due, now) {

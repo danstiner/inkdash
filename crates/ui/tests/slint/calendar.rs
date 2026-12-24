@@ -497,7 +497,7 @@ pub fn a_calendar_widget_is_one_control_over_its_slot() -> Result<(), String> {
 /// no calendar left; nothing opens without a clock or a calendar.
 pub fn an_open_page_follows_taps_the_state_the_clock_and_the_idle_hour() -> Result<(), String> {
     use std::time::{Duration, Instant};
-    use ui::pages::{Draw, IDLE_CLOSE, Over};
+    use ui::navigation::{Draw, IDLE_CLOSE, Navigation};
     let mut board = board(MIDDLE_1);
     let home = two_calendars();
     let mut bare = two_calendars();
@@ -505,7 +505,7 @@ pub fn an_open_page_follows_taps_the_state_the_clock_and_the_idle_hour() -> Resu
     let nine = 9 * 60;
     board.say(&home, nine);
     let dashboard = page(&board.surface);
-    let mut over = Over::new(&board.app);
+    let mut navigation = Navigation::new(&board.app);
     let open = |app: &ui::App, slot| app.global::<ui::PageEvents>().invoke_open_calendar(slot);
     let at = |minute: i64| Some(UtcSeconds(minute * 60));
     let start = Instant::now();
@@ -514,38 +514,38 @@ pub fn an_open_page_follows_taps_the_state_the_clock_and_the_idle_hour() -> Resu
 
     open(&board.app, 2);
     eq(
-        over.step(Some(&home), None, s(0), None, false),
+        navigation.step(Some(&home), None, s(0), None, false),
         Draw::Dashboard,
     )?;
     // The clock's slot.
     open(&board.app, 0);
     eq(
-        over.step(Some(&home), at(nine), s(0), None, false),
+        navigation.step(Some(&home), at(nine), s(0), None, false),
         Draw::Dashboard,
     )?;
 
     let (x, y) = centre(slots(&board.app)[3]);
     board.surface.tap(x, y);
     eq(
-        over.step(Some(&home), at(nine), s(0), None, false),
+        navigation.step(Some(&home), at(nine), s(0), None, false),
         Draw::Opened,
     )?;
-    over.show(&board.app);
+    navigation.show(&board.app);
     // The now line next moves in five minutes.
     eq(
-        over.wait(Some(UtcMillis(nine * 60_000)), s(0)),
+        navigation.wait(Some(UtcMillis(nine * 60_000)), s(0)),
         Some(Duration::from_secs(300)),
     )?;
     eq(
-        over.step(Some(&home), at(nine + 4), s(240), None, false),
+        navigation.step(Some(&home), at(nine + 4), s(240), None, false),
         Draw::Same,
     )?;
     eq(
-        over.step(Some(&home), at(nine + 5), s(300), None, false),
+        navigation.step(Some(&home), at(nine + 5), s(300), None, false),
         Draw::Changed,
     )?;
     eq(
-        over.step(Some(&home), at(nine + 5), s(300), None, true),
+        navigation.step(Some(&home), at(nine + 5), s(300), None, true),
         Draw::Same,
     )?;
     // Close is the page's only control.
@@ -554,10 +554,10 @@ pub fn an_open_page_follows_taps_the_state_the_clock_and_the_idle_hour() -> Resu
     let (x, y) = centre(controls[0].drawn);
     board.surface.tap(x, y);
     eq(
-        over.step(Some(&home), at(nine + 5), s(300), None, false),
+        navigation.step(Some(&home), at(nine + 5), s(300), None, false),
         Draw::Closed,
     )?;
-    eq(over.wait(None, s(300)), None)?;
+    eq(navigation.wait(None, s(300)), None)?;
     // The dashboard comes back as it was.
     board.app.set_view(View::Dashboard);
     board.say(&home, nine);
@@ -565,35 +565,35 @@ pub fn an_open_page_follows_taps_the_state_the_clock_and_the_idle_hour() -> Resu
 
     open(&board.app, 2);
     eq(
-        over.step(Some(&home), at(nine), s(400), None, false),
+        navigation.step(Some(&home), at(nine), s(400), None, false),
         Draw::Opened,
     )?;
     eq(
-        over.step(Some(&bare), at(nine), s(400), None, true),
+        navigation.step(Some(&bare), at(nine), s(400), None, true),
         Draw::Closed,
     )?;
 
     open(&board.app, 2);
     eq(
-        over.step(Some(&home), at(nine), s(400), None, false),
+        navigation.step(Some(&home), at(nine), s(400), None, false),
         Draw::Opened,
     )?;
-    over.touched(s(500));
+    navigation.touched(s(500));
     eq(
-        over.wait(None, s(600)),
+        navigation.wait(None, s(600)),
         Some(IDLE_CLOSE - Duration::from_secs(100)),
     )?;
     let idle = 500 + IDLE_CLOSE.as_secs();
     eq(
-        over.step(Some(&home), at(nine), s(idle - 1), None, false),
+        navigation.step(Some(&home), at(nine), s(idle - 1), None, false),
         Draw::Same,
     )?;
     eq(
-        over.step(Some(&home), at(nine), s(idle), None, false),
+        navigation.step(Some(&home), at(nine), s(idle), None, false),
         Draw::Closed,
     )?;
     eq(
-        over.step(Some(&home), at(nine), s(idle), None, false),
+        navigation.step(Some(&home), at(nine), s(idle), None, false),
         Draw::Dashboard,
     )
 }

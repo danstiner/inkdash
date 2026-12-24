@@ -71,11 +71,11 @@ component EventRow inherits Rectangle {
     }
 }
 
-// TODAY's label as a control: a tap opens the calendar page. Its drawn box is the label's row,
-// which shows the press by turning to ink; its tap box is larger by `reach`.
-component OpenLabel inherits SectionLabel {
-    in property <int> slot;
+// A section label that is a control. Its drawn box is the label's row, which shows the press by
+// turning to ink; its tap box is larger by `reach`.
+component ActionLabel inherits SectionLabel {
     in property <Reach> reach;
+    callback tapped();
     background: touch.pressed ? Palette.ink : Palette.paper;
     ink: touch.pressed ? Palette.paper : Palette.ink;
     touch := Hit {
@@ -83,7 +83,7 @@ component OpenLabel inherits SectionLabel {
         box-width: root.width;
         box-height: root.height;
         enabled: root.visible;
-        clicked => { PageEvents.open-calendar(root.slot); }
+        clicked => { root.tapped(); }
     }
 }
 
@@ -148,19 +148,20 @@ export component Calendar inherits Rectangle {
         day: root.tomorrow;
         rows: CalendarText.tomorrow-rows[root.slot];
     }
-    // The slot's one control: its tap box is the whole slot, as far as the slot's reach goes.
-    if root.today.shown: OpenLabel {
+    // The slot's one control, which opens its calendar page: its tap box is the whole slot, as
+    // far as the slot's reach goes.
+    if root.today.shown: ActionLabel {
         x: CalendarPlace.inset;
         y: 0;
         width: parent.width - 2 * CalendarPlace.inset;
         text: root.today.label;
-        slot: root.slot;
         reach: {
             left: CalendarPlace.inset + root.reach.left,
             top: root.reach.top,
             right: CalendarPlace.inset + root.reach.right,
             bottom: root.height - Size.row + root.reach.bottom,
         };
+        tapped => { PageEvents.open-calendar(root.slot); }
     }
     if root.tomorrow.shown: SectionLabel {
         x: CalendarPlace.inset;
