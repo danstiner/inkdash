@@ -31,7 +31,7 @@ pub struct Shown {
     hours: Rows<(), SharedString>,
     hour_px: u16,
     /// How many columns, from today's, have their day.
-    covered: usize,
+    days_synced: usize,
     /// Where a row's text is written before it is compared with the one kept.
     scratch: String,
     /// What was kept has not reached the app yet.
@@ -47,7 +47,7 @@ impl Shown {
             names: Rows::new(COLUMNS),
             hours: Rows::new(HOURS_MAX),
             hour_px: 0,
-            covered: 0,
+            days_synced: 0,
             scratch: String::with_capacity(ROOM),
             dirty: false,
             installed: false,
@@ -70,8 +70,8 @@ impl Shown {
                 // Writing to a String cannot fail.
                 let _ = format.write(text, hour.into(), digits);
             });
-        changed |= (self.hour_px, self.covered) != (page.hours.px, page.covered);
-        (self.hour_px, self.covered) = (page.hours.px, page.covered);
+        changed |= (self.hour_px, self.days_synced) != (page.hours.px, page.days_synced);
+        (self.hour_px, self.days_synced) = (page.hours.px, page.days_synced);
         self.dirty |= changed;
         changed
     }
@@ -92,7 +92,7 @@ impl Shown {
         self.names.apply(shared);
         self.hours.apply(shared);
         text.set_hour_px(f32::from(self.hour_px));
-        text.set_covered(self.covered as i32);
+        text.set_days_synced(self.days_synced as i32);
         self.dirty = false;
     }
 }

@@ -345,7 +345,7 @@ pub fn a_day_the_calendar_does_not_have_keeps_its_name_and_shows_cloud_off() -> 
         ])
     };
     let (page, p) = looked(&spec);
-    eq(page.covered, 3)?;
+    eq(page.days_synced, 3)?;
     // The name stays.
     eq(
         ink_in(&p, Rect::new(day_x(3), 32, 300, 128)).is_some(),

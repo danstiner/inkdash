@@ -11,7 +11,7 @@ export global CalendarPageText {
     // The four days' names.
     in property <[string]> names;
     // How many of the columns, from today's, the calendar has.
-    in property <int> covered;
+    in property <int> days-synced;
     // The label of each hour shown, from the first; the grid's end rule has none.
     in property <[string]> hours;
     in property <length> hour-px;
@@ -22,7 +22,7 @@ export component CalendarPage inherits Rectangle {
     property <int> hours: CalendarPageText.hours.length;
     // The grid's top and its hour rules' width.
     property <length> grid-top: Place.grid-bottom - root.hours * CalendarPageText.hour-px;
-    property <length> rules-width: Place.day-x(CalendarPageText.covered - 1) + Place.day-width - Place.days-x;
+    property <length> rules-width: Place.day-x(CalendarPageText.days-synced - 1) + Place.day-width - Place.days-x;
     background: Palette.paper;
     // Today's name is bold and ink; the days after it are grey. A day the calendar does not
     // have keeps its name and has a mark where its band starts: no bars, no rules.
@@ -42,7 +42,7 @@ export component CalendarPage inherits Rectangle {
             color: Palette.muted;
             text: name;
         }
-        if c >= CalendarPageText.covered: Icon {
+        if c >= CalendarPageText.days-synced: Icon {
             x: Place.day-x(c) + (Place.day-width - self.width) / 2;
             y: Place.band-y;
             name: "cloud-off";
@@ -53,7 +53,7 @@ export component CalendarPage inherits Rectangle {
         tapped => { root.closed(); }
     }
     // The hours and their rules are there when some day has a grid.
-    if CalendarPageText.covered > 0: Rectangle {
+    if CalendarPageText.days-synced > 0: Rectangle {
         for label[i] in CalendarPageText.hours: BodySecondary {
             x: Place.hours-x;
             y: root.grid-top + i * CalendarPageText.hour-px + (Size.rule - self.height) / 2;

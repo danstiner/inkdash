@@ -47,7 +47,7 @@ pub fn view<'a>(
             1 => text(pack, Key::PackCalendarTomorrow),
             _ => locale.weekdays[(today.weekday() + c) % 7],
         }),
-        covered: usize::from(calendar.days)
+        days_synced: usize::from(calendar.days)
             .saturating_sub(shift)
             .min(COLUMNS),
         hours: Hours::fitted(days.hour_range(), room),
@@ -70,7 +70,7 @@ pub struct Page<'a> {
     pub names: [&'a str; COLUMNS],
     /// How many of the columns, from today's, the calendar has. The page says the rest are
     /// not known.
-    pub covered: usize,
+    pub days_synced: usize,
     pub hours: Hours,
     pub band: Band<'a>,
     days: Days<'a>,
@@ -153,7 +153,7 @@ impl<'a> Page<'a> {
 
     /// The local minute of the day at the latest 5-minute mark, if today's column is known.
     fn mark_minute(&self) -> Option<u16> {
-        (self.covered > 0).then(|| {
+        (self.days_synced > 0).then(|| {
             self.days
                 .zone
                 .minute_of_day_at(mark_at(&self.days.zone, self.now))
@@ -717,21 +717,21 @@ mod tests {
     fn the_columns_are_the_four_days_from_today() {
         let p = page(MONDAY, 4, &[], 0).unwrap();
         assert_eq!(p.names, ["Today", "Tomorrow", "Wed", "Thu"]);
-        assert_eq!(p.covered, 4);
+        assert_eq!(p.days_synced, 4);
     }
 
     #[test]
     fn data_a_day_old_leaves_the_fourth_day_not_known() {
         let yesterday = MONDAY.saturating_add(-1);
         let p = page(yesterday, 4, &[], 0).unwrap();
-        assert_eq!(p.covered, 3);
+        assert_eq!(p.days_synced, 3);
         assert_eq!(p.names[3], "Thu");
     }
 
     #[test]
     fn data_fewer_days_than_four_leaves_the_rest_not_known() {
         let p = page(MONDAY, 2, &[], 0).unwrap();
-        assert_eq!(p.covered, 2);
+        assert_eq!(p.days_synced, 2);
     }
 
     #[test]
@@ -759,7 +759,7 @@ mod tests {
             LINE,
         )
         .unwrap();
-        assert_eq!(p.covered, 3);
+        assert_eq!(p.days_synced, 3);
         assert_eq!(p.names[2], "Thu");
     }
 
@@ -1253,7 +1253,7 @@ mod tests {
         assert_eq!(y(7, 59), None);
         assert_eq!(y(19, 59), Some(715 * 88 / 60));
         assert_eq!(y(20, 0), None);
-        // Today not covered: yesterday's data, of one day.
+        // Today not synced: yesterday's data, of one day.
         let calendar = calendar(MONDAY.saturating_add(-1), 1, &[], 0);
         let p = view(Some(&calendar), None, None, &UTC, at(0, 10, 0), ROOM, LINE).unwrap();
         assert_eq!(p.now_y(), None);
@@ -1419,7 +1419,7 @@ mod tests {
             let h = p.hours.height();
             for c in 0..COLUMNS {
                 let Some(day) = p.day(c) else {
-                    assert!(c >= p.covered);
+                    assert!(c >= p.days_synced);
                     continue;
                 };
                 let again = page_in(&zone, &events, now);
