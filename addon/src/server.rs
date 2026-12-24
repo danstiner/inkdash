@@ -18,7 +18,7 @@ use protocol::{
 };
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::TcpListener;
-use tokio::sync::{Semaphore, watch};
+use tokio::sync::{Notify, Semaphore, watch};
 use tokio::time::{
     Instant, MissedTickBehavior, interval_at, sleep, sleep_until, timeout, timeout_at,
 };
@@ -157,6 +157,8 @@ pub struct Server<A, C> {
     refusals: Refusals,
     offering: Option<Offering>,
     logs: DeviceLogs,
+    /// Notified when a device asks for the calendars to be read now.
+    refresh: Arc<Notify>,
 }
 
 impl<A, C> Server<A, C>
@@ -174,6 +176,7 @@ where
             refusals: Refusals::default(),
             offering: None,
             logs: DeviceLogs::default(),
+            refresh: Arc::default(),
         }
     }
 
@@ -333,6 +336,10 @@ where
                                         return;
                                     }
                                 }
+                                Ok(Read::Message(FromDevice::Refresh)) => {
+                                    log::debug!("server: {} asked for a refresh", hello.device);
+                                    self.refresh.notify_one();
+                                }
                                 _ => log::debug!("server: {} sent a binary frame", hello.device),
                             }
                             let reply = session
@@ -395,6 +402,7 @@ pub async fn serve<A, C>(
     context: C,
     timing: Timing,
     offering: Option<Offering>,
+    refresh: Arc<Notify>,
 ) -> Infallible
 where
     A: Fn(&Hello, &Secret) -> bool + Send + Sync + 'static,
@@ -404,6 +412,7 @@ where
     if let Some(offering) = offering {
         server = server.offering(offering);
     }
+    server.refresh = refresh;
     let server = Arc::new(server);
     let slots = Arc::new(Semaphore::new(MAX_CONNECTIONS));
     let started = Instant::now();

@@ -423,6 +423,15 @@ fn failed(failures: &mut u32, failing: &mut Streak, what: &str, e: &EspError) {
     }
 }
 
+/// Set when the UI opens the calendar page, taken by the link thread to send one `Refresh`.
+static REFRESH: AtomicBool = AtomicBool::new(false);
+
+/// Asks the add-on to read the calendars now. With the link down the ask waits for the next
+/// connection.
+pub fn ask_refresh() {
+    REFRESH.store(true, Ordering::Release);
+}
+
 /// The link thread: runs `link::run` against the settings' address, logs what changes and
 /// drops it. A connect waits while the network is down or the radio is off.
 fn hold(settings: &Settings, handle: &Handle, updates: impl link::Updates) -> ! {
@@ -533,7 +542,7 @@ fn hold(settings: &Settings, handle: &Handle, updates: impl link::Updates) -> ! 
         // the feed is to ride on the add-on's frames (`Mode::Riding`), so the log wakes nothing.
         link::Feed::new(kept_log::Source::default(), link::Mode::Eager),
         sink,
-        Link::new(STATE_BYTES),
+        Link::new(STATE_BYTES).with_refresh(&REFRESH),
     )
 }
 

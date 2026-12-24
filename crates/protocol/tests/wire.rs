@@ -1,8 +1,8 @@
 use minicbor::Encoder;
 use protocol::{
-    CURRENT, Clock, ClockFormat, Context, DashState, Day, Hello, LayoutId, Locale, Period, Periods,
-    Read, Secret, Slot, SlotId, Slots, TimeFormat, TimeZone, TimeZoneChange, ToDevice, UtcMillis,
-    UtcSeconds, Version, Widget, decode, encode, overview,
+    CURRENT, Clock, ClockFormat, Context, DashState, Day, FromDevice, Hello, LayoutId, Locale,
+    Period, Periods, Read, Secret, Slot, SlotId, Slots, TimeFormat, TimeZone, TimeZoneChange,
+    ToDevice, UtcMillis, UtcSeconds, Version, Widget, decode, encode, overview,
 };
 
 const FIXTURE: &[u8] = include_bytes!("fixtures/state-v1.cbor");
@@ -626,4 +626,23 @@ fn malformed_periods_fail_the_state_like_a_bad_clock() {
             "{periods:02x?}"
         );
     }
+}
+
+#[test]
+fn a_refresh_request_is_pinned_and_round_trips() {
+    let bytes = encode(&FromDevice::Refresh);
+    // Type 5 (4 is the act message of another change), then an empty map.
+    assert_eq!(bytes, [0x84, 1, 0, 5, 0xa0]);
+    assert_eq!(
+        decode::<FromDevice>(&bytes).unwrap(),
+        Read::Message(FromDevice::Refresh)
+    );
+    // A later build may give it a body.
+    let with_field = envelope(CURRENT.major, 1, 5, |e| {
+        e.map(1).unwrap().u8(0).unwrap().u8(7).unwrap();
+    });
+    assert_eq!(
+        decode::<FromDevice>(&with_field).unwrap(),
+        Read::Message(FromDevice::Refresh)
+    );
 }
