@@ -41,7 +41,7 @@ pub struct Shown {
     /// The now line's px below the grid's top, if today has one.
     now_y: Option<u16>,
     /// How many columns, from today's, have their day.
-    covered: usize,
+    days_synced: usize,
     /// Where a row's text is written before it is compared with the one kept.
     scratch: String,
     /// What was kept has not reached the app yet.
@@ -61,7 +61,7 @@ impl Shown {
             more: Rows::new(COLUMNS),
             boxes: Rows::new(BOXES_MAX),
             now_y: None,
-            covered: 0,
+            days_synced: 0,
             scratch: String::with_capacity(ROOM),
             dirty: false,
             installed: false,
@@ -121,9 +121,9 @@ impl Shown {
                 past: block.past && !more,
             }
         });
-        let new = (page.hours.px, page.covered, page.now_y());
-        changed |= (self.hour_px, self.covered, self.now_y) != new;
-        (self.hour_px, self.covered, self.now_y) = new;
+        let new = (page.hours.px, page.days_synced, page.now_y());
+        changed |= (self.hour_px, self.days_synced, self.now_y) != new;
+        (self.hour_px, self.days_synced, self.now_y) = new;
         self.dirty |= changed;
         changed
     }
@@ -171,7 +171,7 @@ impl Shown {
         text.set_now(self.now_y.is_some());
         text.set_now_y(f32::from(self.now_y.unwrap_or(0)));
         text.set_hour_px(f32::from(self.hour_px));
-        text.set_covered(self.covered as i32);
+        text.set_days_synced(self.days_synced as i32);
         self.dirty = false;
     }
 }
