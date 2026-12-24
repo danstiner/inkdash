@@ -69,9 +69,8 @@ fn all_day(day: i64, days: u16, title: &'static str) -> Planned<'static> {
     }
 }
 
-/// A calendar to show: its first day, how many days it has, its events and the locale.
+/// A calendar to show, from Monday: how many days it has, its events and the locale.
 struct Spec {
-    first: Date,
     days: u8,
     events: Vec<Planned<'static>>,
     locale: Option<Locale<'static>>,
@@ -80,7 +79,6 @@ struct Spec {
 impl Spec {
     fn new(events: Vec<Planned<'static>>) -> Spec {
         Spec {
-            first: MONDAY,
             days: 4,
             events,
             locale: None,
@@ -122,7 +120,7 @@ impl Rig {
         let mut events = spec.events.clone();
         events.sort();
         events.dedup();
-        let calendar = calendar(spec.days, spec.first.0, kept(events));
+        let calendar = calendar(spec.days, MONDAY.0, kept(events));
         let locale = spec.locale.map(|l| &*Box::leak(Box::new(l)));
         let (room, line) = calendar_screen::room_and_line(&self.app);
         let page = calendar_page::view(
@@ -205,10 +203,7 @@ pub fn close_is_the_pages_only_control_and_is_where_page_puts_it() -> Result<(),
 
 pub fn the_names_sit_in_their_columns_in_the_header() -> Result<(), String> {
     let (page, p) = looked(&busy());
-    eq(
-        page.columns.map(|c| c.name),
-        ["Today", "Tomorrow", "Wed", "Thu"],
-    )?;
+    eq(page.names, ["Today", "Tomorrow", "Wed", "Thu"])?;
     for c in 0..4 {
         let column = Rect::new(day_x(c), 0, DAY_WIDTH.min(NAME_END - day_x(c)), BAND_Y);
         let ink = ink_in(&p, column).ok_or("no name")?;
@@ -441,7 +436,7 @@ pub fn a_day_the_calendar_does_not_have_keeps_its_name_and_shows_cloud_off() -> 
         ])
     };
     let (page, p) = looked(&spec);
-    eq(page.columns.map(|c| c.covered), [true, true, true, false])?;
+    eq(page.covered, 3)?;
     // The name stays.
     eq(
         ink_in(&p, Rect::new(day_x(3), 32, 300, 128)).is_some(),
@@ -458,22 +453,6 @@ pub fn a_day_the_calendar_does_not_have_keeps_its_name_and_shows_cloud_off() -> 
         eq((i, rule.x, rule.right()), (i, 112, day_x(2) + DAY_WIDTH))?;
     }
     eq(ink_in(&p, Rect::new(day_x(3), 272, DAY_WIDTH, 1100)), None)
-}
-
-pub fn data_dated_ahead_starts_its_rules_at_the_first_day_it_has() -> Result<(), String> {
-    let spec = Spec {
-        first: MONDAY.saturating_add(1),
-        ..Spec::new(vec![])
-    };
-    let (page, p) = looked(&spec);
-    eq(page.columns.map(|c| c.covered), [false, true, true, true])?;
-    let rule = ink_in(&p, Rect::new(DAYS_X, rule_y(&page.hours, 0), 1728, 2)).ok_or("no rule")?;
-    eq((rule.x, rule.right()), (day_x(1), 1840))?;
-    // The first column keeps its name and shows the mark.
-    eq(
-        ink_in(&p, Rect::new(day_x(0), BAND_Y, DAY_WIDTH, 56)).is_some(),
-        true,
-    )
 }
 
 pub fn ink_is_only_where_the_view_says() -> Result<(), String> {

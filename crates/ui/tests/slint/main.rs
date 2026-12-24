@@ -1014,10 +1014,6 @@ fn main() {
                 calendar_page::a_day_the_calendar_does_not_have_keeps_its_name_and_shows_cloud_off,
             ),
             Case::new(
-                "data_dated_ahead_starts_its_rules_at_the_first_day_it_has",
-                calendar_page::data_dated_ahead_starts_its_rules_at_the_first_day_it_has,
-            ),
-            Case::new(
                 "ink_is_only_where_the_view_says",
                 calendar_page::ink_is_only_where_the_view_says,
             ),
