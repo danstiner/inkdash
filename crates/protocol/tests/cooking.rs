@@ -4,7 +4,7 @@
 
 use minicbor::Encoder;
 use protocol::cooking::*;
-use protocol::{Date, EncodeError, Error, List, Read, ToDevice, decode, encode, encode_into};
+use protocol::{EncodeError, Error, List, Read, ToDevice, decode, encode, encode_into};
 
 const ID: RecipeId = RecipeId([7; 16]);
 
@@ -55,12 +55,8 @@ impl Style {
 /// A cookbook's sizes. `Default` is a valid, small one.
 #[derive(Clone)]
 struct Cb {
-    days: usize,
-    meals: usize,
-    meal_name: usize,
     categories: usize,
     category: usize,
-    day_more: u16,
     more_categories: u16,
     entries: usize,
     entry_name: usize,
@@ -71,12 +67,8 @@ struct Cb {
 impl Default for Cb {
     fn default() -> Self {
         Cb {
-            days: 2,
-            meals: 2,
-            meal_name: 10,
             categories: 3,
             category: 8,
-            day_more: 2,
             more_categories: 1,
             entries: 4,
             entry_name: 12,
@@ -89,12 +81,8 @@ impl Default for Cb {
 impl Cb {
     fn largest() -> Self {
         Cb {
-            days: PLANNED_DAYS,
-            meals: PLANNED_MAX,
-            meal_name: NAME_MAX,
             categories: CATEGORIES_MAX,
             category: CATEGORY_MAX,
-            day_more: u16::MAX,
             more_categories: u16::MAX,
             entries: RECIPES_MAX,
             entry_name: NAME_MAX,
@@ -106,28 +94,8 @@ impl Cb {
     fn raw(&self, s: Style) -> Vec<u8> {
         let mut out = vec![0x84, 1, 0, 6];
         let mut e = Encoder::new(&mut out);
-        s.open(&mut e, 8);
-        e.i32(19_000)
-            .unwrap()
-            .u32(u32::MAX)
-            .unwrap()
-            .bool(true)
-            .unwrap();
-        s.list(&mut e, self.days);
-        for _ in 0..self.days {
-            s.open(&mut e, 2);
-            s.list(&mut e, self.meals);
-            for _ in 0..self.meals {
-                s.open(&mut e, 2);
-                e.bytes(&vec![7; self.id_len]).unwrap();
-                e.str(&"m".repeat(self.meal_name)).unwrap();
-                s.close(&mut e);
-            }
-            s.end_list(&mut e);
-            e.u16(self.day_more).unwrap();
-            s.close(&mut e);
-        }
-        s.end_list(&mut e);
+        s.open(&mut e, 6);
+        e.u32(u32::MAX).unwrap().bool(true).unwrap();
         s.list(&mut e, self.categories);
         for _ in 0..self.categories {
             e.str(&"c".repeat(self.category)).unwrap();
@@ -150,22 +118,8 @@ impl Cb {
 
     /// The same cookbook as a value, which cannot have a wrong id length.
     fn with<R>(&self, f: impl FnOnce(&Cookbook) -> R) -> R {
-        let meal_name = "m".repeat(self.meal_name);
         let category = "c".repeat(self.category);
         let entry_name = "r".repeat(self.entry_name);
-        let meals: Vec<_> = (0..self.meals)
-            .map(|_| Planned {
-                id: ID,
-                name: &meal_name,
-            })
-            .collect();
-        let days = vec![
-            Day {
-                meals: List::from(&meals[..]),
-                more: self.day_more
-            };
-            self.days
-        ];
         let categories: Vec<_> = (0..self.categories).map(|_| Category(&category)).collect();
         let entries: Vec<_> = (0..self.entries)
             .map(|_| Entry {
@@ -175,10 +129,8 @@ impl Cb {
             })
             .collect();
         f(&Cookbook {
-            date: Date(19_000),
             rev: u32::MAX,
             partial: true,
-            planned: List::from(&days[..]),
             categories: List::from(&categories[..]),
             more_categories: self.more_categories,
             recipes: List::from(&entries[..]),
@@ -314,20 +266,6 @@ fn write(message: &ToDevice) -> Result<Vec<u8>, EncodeError> {
 
 #[test]
 fn a_small_cookbook_is_these_bytes_and_reads_back() {
-    let planned = [Planned {
-        id: ID,
-        name: "Soup",
-    }];
-    let days = [
-        Day {
-            meals: List::from(&planned[..]),
-            more: 0,
-        },
-        Day {
-            meals: List::from(&[][..]),
-            more: 3,
-        },
-    ];
     let categories = [Category("Mains")];
     let entries = [Entry {
         id: ID,
@@ -335,10 +273,8 @@ fn a_small_cookbook_is_these_bytes_and_reads_back() {
         categories: 1,
     }];
     let cookbook = Cookbook {
-        date: Date(3),
         rev: 1,
         partial: false,
-        planned: List::from(&days[..]),
         categories: List::from(&categories[..]),
         more_categories: 2,
         recipes: List::from(&entries[..]),
@@ -347,9 +283,7 @@ fn a_small_cookbook_is_these_bytes_and_reads_back() {
     let message = ToDevice::Cookbook(cookbook);
     let item = [&[0x50][..], &[7; 16], &[0x64], b"Soup"].concat();
     let expected = [
-        &[0x84, 1, 0, 6, 0x88, 3, 1, 0xf4, 0x82, 0x82, 0x81, 0x82][..],
-        &item,
-        &[0, 0x82, 0x80, 3, 0x81, 0x65],
+        &[0x84, 1, 0, 6, 0x86, 1, 0xf4, 0x81, 0x65][..],
         b"Mains",
         &[2, 0x81, 0x83],
         &item,
@@ -407,17 +341,13 @@ fn a_small_recipe_is_these_bytes_and_reads_back() {
 #[test]
 fn the_largest_cookbook_is_this_many_bytes_and_reads_back() {
     let bytes = Cb::largest().with(|c| write(&ToDevice::Cookbook(*c)).unwrap());
-    assert_eq!(bytes.len(), 39_588);
+    assert_eq!(bytes.len(), 38_486);
     assert!(bytes.len() <= 40 * 1024);
     assert_eq!(bytes, Cb::largest().raw(Style::default()));
     let ToDevice::Cookbook(c) = read(&bytes).unwrap() else {
         panic!("not a cookbook")
     };
-    assert_eq!(
-        (c.planned.len(), c.categories.len(), c.recipes.len()),
-        (2, 32, 512)
-    );
-    assert_eq!(c.planned.iter().next().unwrap().meals.len(), 8);
+    assert_eq!((c.categories.len(), c.recipes.len()), (32, 512));
     assert_eq!(c.recipes.iter().last().unwrap().name.len(), NAME_MAX);
 }
 
@@ -438,10 +368,7 @@ fn the_largest_recipe_is_this_many_bytes_and_reads_back() {
 #[test]
 fn every_cookbook_bound_holds_at_the_bound_and_is_refused_one_past_it_both_ways() {
     type Set = fn(&mut Cb, usize);
-    let bounds: [(&str, Set, usize); 7] = [
-        ("days", |c, n| c.days = n, PLANNED_DAYS),
-        ("meals in a day", |c, n| c.meals = n, PLANNED_MAX),
-        ("planned name", |c, n| c.meal_name = n, NAME_MAX),
+    let bounds: [(&str, Set, usize); 4] = [
         ("categories", |c, n| c.categories = n, CATEGORIES_MAX),
         ("category name", |c, n| c.category = n, CATEGORY_MAX),
         ("recipes", |c, n| c.entries = n, RECIPES_MAX),
@@ -562,8 +489,8 @@ fn later_fields_and_arrays_of_no_set_length_read_as_the_plain_message() {
 #[test]
 fn a_cookbook_or_recipe_short_of_a_field_is_refused() {
     for bytes in [
-        // Four of the cookbook's eight fields.
-        vec![0x84, 1, 0, 6, 0x84, 3, 1, 0xf4, 0x80],
+        // Three of the cookbook's six fields.
+        vec![0x84, 1, 0, 6, 0x83, 1, 0xf4, 0x80],
         // One of the recipe's eight.
         [&[0x84, 1, 0, 7, 0x81, 0x50][..], &[7; 16]].concat(),
     ] {
@@ -615,11 +542,6 @@ fn a_list_counts_itself_however_it_was_sent() {
         let ToDevice::Cookbook(c) = read(&bytes).unwrap() else {
             panic!("not a cookbook")
         };
-        assert_eq!(
-            (c.categories.len(), c.recipes.len(), c.planned.len()),
-            (3, 4, 2)
-        );
-        let meals: Vec<_> = c.planned.iter().map(|day| day.meals.len()).collect();
-        assert_eq!(meals, [2, 2]);
+        assert_eq!((c.categories.len(), c.recipes.len()), (3, 4));
     }
 }
