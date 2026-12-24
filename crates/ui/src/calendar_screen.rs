@@ -123,8 +123,8 @@ impl Shown {
                 row: row.into(),
             });
         text.set_hour_px(f32::from(self.hour_px));
-        text.set_days_from(self.days.0);
-        text.set_days_to(self.days.1);
+        text.set_day_first(self.days.0);
+        text.set_day_last(self.days.1);
         self.dirty = false;
     }
 }
