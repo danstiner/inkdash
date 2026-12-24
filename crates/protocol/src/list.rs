@@ -159,12 +159,21 @@ impl Fields {
     }
 
     /// Before reading the next item: an error when the array has none.
-    pub(crate) fn next(&mut self, d: &mut Decoder<'_>) -> Result<(), decode::Error> {
+    fn next(&mut self, d: &mut Decoder<'_>) -> Result<(), decode::Error> {
         if !has_item(d, self.len, self.read)? {
             return Err(decode::Error::message(self.short).at(self.start));
         }
         self.read += 1;
         Ok(())
+    }
+
+    /// The next item, which the array must have.
+    pub(crate) fn read<'b, T: Decode<'b, ()>>(
+        &mut self,
+        d: &mut Decoder<'b>,
+    ) -> Result<T, decode::Error> {
+        self.next(d)?;
+        d.decode()
     }
 
     /// After the last known item: skips those a later minor added.

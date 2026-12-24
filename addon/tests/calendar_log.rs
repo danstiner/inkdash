@@ -65,6 +65,7 @@ async fn no_line_holds_a_title_or_an_entity_id() {
         out,
         retry_first: Duration::from_millis(200),
         wall: Box::new(move || start + SignedDuration::try_from(began.elapsed()).unwrap()),
+        refresh: Default::default(),
     };
     let url = fake.url.clone();
     tokio::spawn(async move {

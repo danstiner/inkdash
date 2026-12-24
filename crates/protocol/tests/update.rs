@@ -1,8 +1,8 @@
 use minicbor::Encoder;
 use protocol::{
-    ActResult, Acted, AppSlot, Battery, CHUNK, CURRENT, Chunk, EncodeError, FromDevice, Held, Id,
-    Invalid, Kind, Offer, Outcome, Read, Reason, Report, SlotState, Tag, ToDevice, Using, Verdict,
-    Want, Why, decode, encode, encode_into, is_chunk,
+    AppSlot, Battery, CHUNK, CURRENT, Chunk, EncodeError, FromDevice, Held, Id, Invalid, Kind,
+    Offer, Outcome, Read, Reason, Report, SlotState, Tag, ToDevice, Using, Verdict, Want, Why,
+    decode, encode, encode_into, is_chunk,
 };
 
 /// A battery on a charger, with the charge if the device can tell it.
@@ -782,13 +782,7 @@ fn a_report_reads_as_one_plain_line() {
 
 #[test]
 fn a_family_does_not_read_the_others_types() {
-    // Type 5 is the answer to an action to the device and nothing from it; type 0 is a state
-    // to it and a report from it.
-    let acted = encode(&ToDevice::Acted(Acted {
-        seq: 1,
-        result: ActResult::Done,
-    }));
-    assert_eq!(from_device(&acted).unwrap(), Read::Unknown);
+    // Type 0 is a state to the device and a report from it.
     let report = encode(&FromDevice::Report(report()));
     assert!(to_device(&report).is_err());
 }

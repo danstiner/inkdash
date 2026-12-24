@@ -447,6 +447,7 @@ async fn serve_caps_connections_and_frees_slots() {
         || context(NOW),
         timing,
         None,
+        Default::default(),
     ));
 
     // Silent connections: the server waits on each for an upgrade that never comes.

@@ -208,6 +208,9 @@ impl Live {
                 let t = Instant::now();
                 runner.controller().refresh_temperature();
                 if draw == Draw::Opened {
+                    // Once per open: the page shows what is held now, and a changed state
+                    // redraws it.
+                    crate::net::ask_refresh();
                     crate::redraw(runner, |app| navigation.show(app));
                 } else {
                     runner.change(|app| navigation.show(app));
