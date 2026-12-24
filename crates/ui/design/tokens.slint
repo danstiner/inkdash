@@ -212,7 +212,7 @@ export global CalendarPagePlace {
     out property <length> now-line: 4px;
     out property <length> now-block-width: 24px;
     out property <length> now-block-height: 12px;
-    out property <length> now-block-x: self.hours-x + self.hours-width + 4px;
+    out property <length> now-block-x: self.hours-x + self.hours-width + (self.strip-width - self.now-block-width) / 2;
 }
 
 // Where the weather widget puts its parts in its slot, in px from the slot's left. The slot is

@@ -47,18 +47,18 @@ pub fn show_with(app: &App, view: View, sample: &mut Sample) {
         }
         View::CalendarPage => {
             app.set_view(view);
-            show_calendar_page(app, sample);
+            show_calendar_page(app, sample, SAMPLE_MINUTE);
         }
         _ => show(app, view),
     }
 }
 
-/// Gives `app` the calendar page's sample: four days from the sample home's first, at its
-/// 09:41, with a busy day each.
-fn show_calendar_page(app: &App, sample: &mut Sample) {
+/// Gives `app` the calendar page's sample: four days from the sample home's first, at
+/// `minute` of the first, with a busy day each.
+pub fn show_calendar_page(app: &App, sample: &mut Sample, minute: i64) {
     let calendar = sample_calendar(4, &PAGE_EVENTS);
     let locale = sample.home.locale.as_ref();
-    let now = UtcSeconds(SAMPLE_MINUTE * 60);
+    let now = UtcSeconds(minute * 60);
     let (room, line) = calendar_screen::room_and_line(app);
     let page = calendar_page::view(Some(&calendar), locale, None, &SAMPLE_ZONE, now, room, line)
         .expect("the sample calendar is fresh");

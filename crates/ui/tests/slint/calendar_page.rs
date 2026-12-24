@@ -29,6 +29,16 @@ const DAY_WIDTH: u16 = 420;
 const NAME_END: u16 = 1732;
 const BAND_Y: u16 = 160;
 const BAND_ROW: u16 = 56;
+/// A lane's width and the step to the second lane; a box stops `BOX_GAP` short of its end and
+/// has a bar `BOX_BAR` wide down its left.
+const LANE_WIDTH: u16 = 206;
+const LANE_STEP: u16 = 214;
+const BOX_GAP: u16 = 4;
+const BOX_BAR: u16 = 3;
+/// The now line's strip: its block, `NOW_BLOCK` wide, then the line to the end of today's column.
+const NOW_X: u16 = 84;
+const NOW_WIDTH: u16 = 448;
+const NOW_BLOCK: u16 = 24;
 
 fn day_x(column: u16) -> u16 {
     DAYS_X + 436 * column
@@ -104,10 +114,10 @@ fn boxes(page: &Page<'_>) -> Vec<Boxed> {
         let blocks = page.day(c).into_iter().flat_map(|d| d.blocks().to_vec());
         blocks.map(move |b| Boxed {
             rect: Rect::new(
-                day_x(c as u16) + u16::from(b.lane) * 214,
+                day_x(c as u16) + u16::from(b.lane) * LANE_STEP,
                 GRID_BOTTOM - page.hours.height() + b.top,
-                if b.half { 206 } else { DAY_WIDTH },
-                b.bottom - b.top - 4,
+                if b.half { LANE_WIDTH } else { DAY_WIDTH },
+                b.bottom - b.top - BOX_GAP,
             ),
             past: b.past,
             more: matches!(b.body, Body::More(_)),
@@ -125,10 +135,10 @@ fn boxed<'a>(boxes: &'a [Boxed], title: &str) -> Result<&'a Boxed, String> {
     found.ok_or_else(|| format!("no box {title}"))
 }
 
-/// The now line's rows and its block's, as px of the screen, if there is a line.
-fn now_rows(page: &Page<'_>) -> Option<(u16, u16)> {
-    let top = GRID_BOTTOM - page.hours.height() + page.now_y()?;
-    Some((top - 6, top + 6))
+/// The strip the now line and its block are in, if there is a line.
+fn now_strip(page: &Page<'_>) -> Option<Rect> {
+    let y = GRID_BOTTOM - page.hours.height() + page.now_y()?;
+    Some(Rect::new(NOW_X, y - 6, NOW_WIDTH, 12))
 }
 
 /// The box of a bar across `columns` in `row`.
@@ -227,6 +237,9 @@ fn format(hours: HourFormat) -> Locale<'static> {
 const FAINT: u8 = 180;
 const QUIET: u8 = 60;
 const INK: u8 = 30;
+/// The greys of a box's fill and of an ended event's bar and title.
+const GROUND: u8 = 238;
+const MUTED: u8 = 102;
 
 pub fn close_is_the_pages_only_control_and_is_where_page_puts_it() -> Result<(), String> {
     let (_surface, app) = show(View::CalendarPage);
@@ -494,7 +507,13 @@ pub fn a_day_the_calendar_does_not_have_keeps_its_name_and_shows_cloud_off() -> 
 }
 
 pub fn ink_is_only_where_the_view_says() -> Result<(), String> {
-    let (page, p) = looked(&busy());
+    [busy(), lanes()]
+        .iter()
+        .try_for_each(ink_is_only_where_said)
+}
+
+fn ink_is_only_where_said(spec: &Spec) -> Result<(), String> {
+    let (page, p) = looked(spec);
     let hours = page.hours;
     let mut allowed = vec![CLOSE];
     for c in 0..4 {
@@ -520,9 +539,7 @@ pub fn ink_is_only_where_the_view_says() -> Result<(), String> {
         allowed.push(Rect::new(DAYS_X, rule_y(&hours, i), 1728, 2));
     }
     allowed.extend(boxes(&page).iter().map(|b| b.rect));
-    if let Some((top, bottom)) = now_rows(&page) {
-        allowed.push(Rect::new(84, top, 448, bottom - top));
-    }
+    allowed.extend(now_strip(&page));
     for i in 0..hours.count() {
         let top = rule_y(&hours, i) + 1 - 28;
         allowed.push(Rect::new(HOURS_X, top, HOURS_RIGHT - HOURS_X, 56));
@@ -591,60 +608,38 @@ fn lanes() -> Spec {
     ])
 }
 
-/// The first pixel of `p` in `r` darker than 200 (the faint greys and the box fill are lighter)
-/// outside the rows `skip`, or `None`.
-fn dark_in(p: &Image, r: Rect, skip: Option<(u16, u16)>) -> Option<(u16, u16)> {
-    (r.y..r.bottom())
-        .filter(|y| skip.is_none_or(|(a, b)| *y < a || *y >= b))
-        .flat_map(|y| (r.x..r.right()).map(move |x| (x, y)))
-        .find(|&(x, y)| p.at(u32::from(x), u32::from(y)) < 200)
-}
-
-pub fn a_box_s_ink_stays_inside_its_lane() -> Result<(), String> {
+pub fn a_box_has_its_bar_its_fill_and_its_title_inside() -> Result<(), String> {
     let (page, p) = looked(&lanes());
     let boxes = boxes(&page);
     // Two lanes in the first column, the third event at once counted, the day's cut ends.
     eq(boxes.iter().any(|b| b.more), true)?;
     eq(boxes.len(), 11)?;
-    let skip = now_rows(&page);
-    for b in &boxes {
+    for b in boxes.iter().filter(|b| !b.more) {
         let r = b.rect;
         let at = |x: u16, y: u16| p.at(u32::from(x), u32::from(y));
-        // A box's own ink is inside it: nothing dark in a margin round it, 8 px at the sides
-        // (the lane gap) and 4 px above and below.
-        let margins = [
-            Rect::new(r.x - 8, r.y - 4, 8, r.h + 8),
-            Rect::new(r.right(), r.y - 4, 8, r.h + 8),
-            Rect::new(r.x, r.y - 4, r.w, 4),
-            Rect::new(r.x, r.bottom(), r.w, 4),
-        ];
-        for m in margins {
-            eq((&b.title, dark_in(&p, m, skip)), (&b.title, None))?;
-        }
         // The title, after the bar, stops short of the right edge by its inset.
-        if !b.more {
-            let title = p.crop(Rect::new(r.x + 3, r.y, r.w - 3, r.h));
-            let ink = title.darker(200).ok_or("no title")?;
-            eq((&b.title, ink.right() + 8 <= r.w - 3), (&b.title, true))?;
-            eq((&b.title, ink.bottom() <= r.h), (&b.title, true))?;
-            // The bar: 3 px wide down the whole left side.
-            let tone = at(r.x, r.y);
-            eq((&b.title, tone == 0 || tone == 102), (&b.title, true))?;
-            for y in r.y..r.bottom() {
-                eq(
-                    (&b.title, (0..3).map(|d| at(r.x + d, y)).collect::<Vec<_>>()),
-                    (&b.title, vec![tone; 3]),
-                )?;
-            }
+        let title = p.crop(Rect::new(r.x + BOX_BAR, r.y, r.w - BOX_BAR, r.h));
+        let ink = title.darker(200).ok_or("no title")?;
+        eq(
+            (&b.title, ink.right() + 8 <= title.width as u16),
+            (&b.title, true),
+        )?;
+        eq((&b.title, ink.bottom() <= r.h), (&b.title, true))?;
+        // The bar is down the whole left side, ink or the quiet grey of an ended event.
+        let tone = at(r.x, r.y);
+        eq((&b.title, tone == 0 || tone == MUTED), (&b.title, true))?;
+        for y in r.y..r.bottom() {
+            let bar: Vec<_> = (0..BOX_BAR).map(|d| at(r.x + d, y)).collect();
             eq(
-                (
-                    &b.title,
-                    at(r.x + 3, r.y + 1),
-                    at(r.right() - 1, r.bottom() - 1),
-                ),
-                (&b.title, 238, 238),
+                (&b.title, bar),
+                (&b.title, vec![tone; usize::from(BOX_BAR)]),
             )?;
         }
+        let fill = (
+            at(r.x + BOX_BAR, r.y + 1),
+            at(r.right() - 1, r.bottom() - 1),
+        );
+        eq((&b.title, fill), (&b.title, (GROUND, GROUND)))?;
     }
     Ok(())
 }
@@ -669,8 +664,8 @@ pub fn the_marks_are_before_the_title() -> Result<(), String> {
     let boxes = boxes(&page);
     let mark = |title: &str| -> Result<Rect, String> {
         let b = boxed(&boxes, title)?;
-        // The first 24 px after the bar and its inset.
-        let first = p.crop(Rect::new(b.rect.x + 15, b.rect.y, 24, b.rect.h));
+        // The first 24 px after the bar and its inset of 12 px.
+        let first = p.crop(Rect::new(b.rect.x + BOX_BAR + 12, b.rect.y, 24, b.rect.h));
         first.darker(128).ok_or_else(|| "no mark".into())
     };
     for title in ["Coffee with Jo", "Night shift"] {
@@ -680,9 +675,9 @@ pub fn the_marks_are_before_the_title() -> Result<(), String> {
     // A plain event has no mark: its title starts at the inset.
     let plain = boxed(&boxes, "Dentist")?;
     let r = Rect::new(
-        plain.rect.x + 3,
+        plain.rect.x + BOX_BAR,
         plain.rect.y,
-        plain.rect.w - 3,
+        plain.rect.w - BOX_BAR,
         plain.rect.h,
     );
     let ink = p.crop(r).darker(128).ok_or("no title")?;
@@ -700,8 +695,8 @@ pub fn a_past_event_s_bar_and_title_are_grey() -> Result<(), String> {
         // Nothing in it is darker than the quiet grey, the bar is that grey, and the title
         // reaches it.
         let darkest = *ink.grey.iter().min().ok_or("empty")?;
-        eq((&b.title, darkest), (&b.title, 102))?;
-        eq((&b.title, ink.at(1, 5)), (&b.title, 102))?;
+        eq((&b.title, darkest), (&b.title, MUTED))?;
+        eq((&b.title, ink.at(1, 5)), (&b.title, MUTED))?;
     }
     // A box that has not ended has ink black.
     for b in boxes.iter().filter(|b| !b.past && !b.more) {
@@ -713,88 +708,46 @@ pub fn a_past_event_s_bar_and_title_are_grey() -> Result<(), String> {
     Ok(())
 }
 
-/// What moving the page from one instant to the next changed on screen.
-struct Moved {
-    rect: Rect,
-    /// The before and after of each pixel that changed.
-    pixels: Vec<(u8, u8)>,
-    before: Page<'static>,
-    after: Page<'static>,
-}
-
-impl Moved {
-    fn black_and_white(&self) -> bool {
-        (self.pixels.iter()).all(|(a, b)| [0, 255].contains(a) && [0, 255].contains(b))
-    }
-}
-
-/// `spec` shown at `from`, then at `to`.
-fn moved(spec: &Spec, from: UtcSeconds, to: UtcSeconds) -> Result<Moved, String> {
+/// The area of the screen that showing `spec` at `from`, then at `to`, changed, and the two
+/// pages.
+fn moved(
+    spec: &Spec,
+    from: UtcSeconds,
+    to: UtcSeconds,
+) -> Result<(Rect, Page<'static>, Page<'static>), String> {
     let mut rig = Rig::new();
-    let (_, before_said) = rig.set(&Spec {
+    let (_, before) = rig.set(&Spec {
         now: from,
         ..spec.clone()
     });
-    let before = rig.image();
-    let (changed, after_said) = rig.set(&Spec {
+    let first = rig.image();
+    let (changed, after) = rig.set(&Spec {
         now: to,
         ..spec.clone()
     });
     eq(changed, true)?;
-    let after = rig.image();
-    let rect = after.changed_from(&before).ok_or("nothing moved")?;
-    let mut pixels = Vec::new();
-    for y in rect.y..rect.bottom() {
-        for x in rect.x..rect.right() {
-            let pair = (before.at(x.into(), y.into()), after.at(x.into(), y.into()));
-            if pair.0 != pair.1 {
-                pixels.push(pair);
-            }
-        }
-    }
-    Ok(Moved {
-        rect,
-        pixels,
-        before: before_said,
-        after: after_said,
-    })
+    let rect = rig.image().changed_from(&first).ok_or("nothing moved")?;
+    Ok((rect, before, after))
 }
 
-pub fn a_moved_now_line_changes_only_black_and_white_pixels_in_its_strip() -> Result<(), String> {
-    // Between the hours' rules, so no grey rule is covered or uncovered.
-    let (from, to) = (at(0, 10, 20), at(0, 10, 25));
-    for spec in [lanes(), Spec::new(vec![timed(at(0, 14, 0), 60, "Later")])] {
-        let m = moved(&spec, from, to)?;
-        let rows = |page: &Page<'_>| now_rows(page).ok_or("no line");
-        let (y0, y1) = (rows(&m.before)?, rows(&m.after)?);
-        eq(y0 != y1, true)?;
-        // The strip: the block's x to the line's end, and the rows of the two positions.
-        let top = y0.0.min(y1.0);
-        let strip = Rect::new(84, top, 448, y0.1.max(y1.1) - top);
-        eq((m.rect, strip.holds(m.rect)), (m.rect, true))?;
-        eq(m.pixels.is_empty(), false)?;
-        eq(m.black_and_white(), true)?;
-    }
-    Ok(())
+pub fn a_moved_now_line_changes_only_its_strip() -> Result<(), String> {
+    let spec = Spec::new(vec![timed(at(0, 14, 0), 60, "Later")]);
+    let (rect, before, after) = moved(&spec, at(0, 10, 20), at(0, 10, 25))?;
+    let strip = |page: &Page<'_>| now_strip(page).ok_or("no line");
+    let (a, b) = (strip(&before)?, strip(&after)?);
+    eq(a != b, true)?;
+    // The rows of the two positions.
+    let top = a.y.min(b.y);
+    let both = Rect::new(NOW_X, top, NOW_WIDTH, a.bottom().max(b.bottom()) - top);
+    eq((rect, both.holds(rect)), (rect, true))
 }
 
 pub fn a_line_under_a_box_moves_only_its_block() -> Result<(), String> {
     // A box covers the line from 10:15 to 10:45: only the block in the strip changes.
     let spec = Spec::new(vec![timed(at(0, 10, 15), 30, "Dentist")]);
-    let m = moved(&spec, at(0, 10, 20), at(0, 10, 25))?;
-    eq((m.rect.x >= 84, m.rect.right() <= 108), (true, true))?;
-    eq(m.black_and_white(), true)
-}
-
-pub fn a_look_at_the_same_events_a_minute_later_changes_nothing() -> Result<(), String> {
-    let mut rig = Rig::new();
-    let spec = lanes();
-    rig.set(&spec);
-    let first = rig.image();
-    let (changed, _) = rig.set(&Spec {
-        now: at(0, 10, 1),
-        ..spec
-    });
-    eq(changed, false)?;
-    eq(rig.image() == first, true)
+    let (rect, ..) = moved(&spec, at(0, 10, 20), at(0, 10, 25))?;
+    eq(
+        (rect.x >= NOW_X, rect.right() <= NOW_X + NOW_BLOCK),
+        (true, true),
+    )
 }

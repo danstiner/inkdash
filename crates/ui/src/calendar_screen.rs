@@ -34,10 +34,9 @@ pub struct Shown {
     names: Rows<(), SharedString>,
     hours: Rows<(), SharedString>,
     hour_px: u16,
-    /// A bar's fields are whether it is tentative, its first and last column, and its row.
-    bars: Rows<(bool, (u8, u8), u8), CalendarPageBar>,
+    bars: Rows<CalendarPageBar, CalendarPageBar>,
     more: Rows<(), SharedString>,
-    boxes: Rows<Boxed, CalendarPageBlock>,
+    boxes: Rows<CalendarPageBlock, CalendarPageBlock>,
     /// The now line's px below the grid's top, if today has one.
     now_y: Option<u16>,
     /// How many columns, from today's, have their day.
@@ -86,7 +85,13 @@ impl Shown {
             });
         changed |= self.bars.keep(page.band.bars(), scratch, |text, bar| {
             text.push_str(bar.title);
-            (bar.tentative, bar.columns, bar.row)
+            CalendarPageBar {
+                tentative: bar.tentative,
+                from: bar.columns.0.into(),
+                to: bar.columns.1.into(),
+                row: bar.row.into(),
+                ..Default::default()
+            }
         });
         changed |= self.more.keep(page.band.more, scratch, |text, more| {
             if let Some(more) = more {
@@ -97,29 +102,29 @@ impl Shown {
             .filter_map(|c| Some((c, page.day(c)?)))
             .flat_map(|(c, day)| (0..day.blocks().len()).map(move |i| (c, day.blocks()[i])));
         changed |= self.boxes.keep(boxes, scratch, |text, (column, block)| {
-            let (more, tentative, up, down) = match block.body {
+            let mut row = CalendarPageBlock {
+                column: column as i32,
+                top: block.top.into(),
+                bottom: block.bottom.into(),
+                lane: block.lane.into(),
+                half: block.half,
+                ..Default::default()
+            };
+            match block.body {
+                // Only an event has marks, and only an event draws anything from `past`.
                 Body::Event(e) => {
                     text.push_str(e.title);
-                    (false, e.tentative, e.from_before, e.past_midnight)
+                    row.tentative = e.tentative;
+                    row.up = e.from_before;
+                    row.down = e.past_midnight;
+                    row.past = block.past;
                 }
                 Body::More(m) => {
                     let _ = write!(text, "{m}");
-                    (true, false, false, false)
+                    row.more = true;
                 }
-            };
-            Boxed {
-                column: column as u8,
-                top: block.top,
-                bottom: block.bottom,
-                lane: block.lane,
-                half: block.half,
-                more,
-                tentative,
-                up,
-                down,
-                // A "+N more" draws nothing from `past`.
-                past: block.past && !more,
             }
+            row
         });
         let new = (page.hours.px, page.days_synced, page.now_y());
         changed |= (self.hour_px, self.days_synced, self.now_y) != new;
@@ -143,30 +148,17 @@ impl Shown {
         if !self.dirty {
             return;
         }
-        let shared = |text: &str, ()| SharedString::from(text);
+        let shared = |text: &str, _: &()| SharedString::from(text);
         self.names.apply(shared);
         self.hours.apply(shared);
         self.more.apply(shared);
-        self.bars
-            .apply(|title, (tentative, (from, to), row)| CalendarPageBar {
-                title: title.into(),
-                tentative,
-                from: from.into(),
-                to: to.into(),
-                row: row.into(),
-            });
-        self.boxes.apply(|title, b| CalendarPageBlock {
+        self.bars.apply(|title, bar| CalendarPageBar {
             title: title.into(),
-            column: b.column.into(),
-            top: b.top.into(),
-            bottom: b.bottom.into(),
-            lane: b.lane.into(),
-            half: b.half,
-            more: b.more,
-            tentative: b.tentative,
-            up: b.up,
-            down: b.down,
-            past: b.past,
+            ..bar.clone()
+        });
+        self.boxes.apply(|title, block| CalendarPageBlock {
+            title: title.into(),
+            ..block.clone()
         });
         text.set_now(self.now_y.is_some());
         text.set_now_y(f32::from(self.now_y.unwrap_or(0)));
@@ -182,23 +174,8 @@ impl Default for Shown {
     }
 }
 
-/// The fields of a box of the grid: its column, where it is below the grid's top, its lane, and
-/// its marks.
-#[derive(Clone, Copy, Default, PartialEq)]
-struct Boxed {
-    column: u8,
-    top: u16,
-    bottom: u16,
-    lane: u8,
-    half: bool,
-    more: bool,
-    tentative: bool,
-    up: bool,
-    down: bool,
-    past: bool,
-}
-
-/// A row kept: its text, its other fields, and whether the model has yet to be given it.
+/// A row kept: its text, its other fields, and whether the model has yet to be given it. The
+/// fields are the model's row with its text left empty, or `()` for a row that is only text.
 struct Row<T> {
     text: String,
     fields: T,
@@ -212,7 +189,7 @@ struct Rows<T, M> {
     model: Rc<VecModel<M>>,
 }
 
-impl<T: Copy + PartialEq + Default, M: Clone + 'static> Rows<T, M> {
+impl<T: PartialEq + Default, M: Clone + 'static> Rows<T, M> {
     /// Room for `cap` rows, none shown.
     fn new(cap: usize) -> Self {
         let row = || Row {
@@ -260,13 +237,13 @@ impl<T: Copy + PartialEq + Default, M: Clone + 'static> Rows<T, M> {
 
     /// Makes the model hold the rows kept: a stale row is set where it stays, a new one is
     /// pushed, and the model's rows past the end are removed.
-    fn apply(&mut self, slint: impl Fn(&str, T) -> M) {
+    fn apply(&mut self, slint: impl Fn(&str, &T) -> M) {
         let given = self.model.row_count();
         for (at, row) in self.rows[..self.len].iter_mut().enumerate() {
             if at >= given {
-                self.model.push(slint(&row.text, row.fields));
+                self.model.push(slint(&row.text, &row.fields));
             } else if row.stale {
-                self.model.set_row_data(at, slint(&row.text, row.fields));
+                self.model.set_row_data(at, slint(&row.text, &row.fields));
             }
             row.stale = false;
         }

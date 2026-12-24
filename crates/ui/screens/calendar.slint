@@ -79,62 +79,53 @@ component Bar inherits Rectangle {
 
 // An event's box: grey with a thin ink bar down its left, no outline, and the title after the
 // marks. An ended event's bar and title are grey. A "+N more" is plain text at its top on paper,
-// which, like a box, hides the rules and the now line behind it.
+// with no bar and no marks, which, like a box, hides the rules and the now line behind it.
 component Box inherits Rectangle {
     in property <CalendarPageBlock> block;
-    in property <length> grid-top;
     property <length> step: Place.mark + Space.xs;
     property <length> marks-x: Place.box-bar + Place.box-inset;
-    property <length> up-x: root.marks-x + (root.block.tentative ? 1 : 0) * root.step;
-    property <length> down-x: root.up-x + (root.block.up ? 1 : 0) * root.step;
-    property <length> text-x: root.down-x + (root.block.down ? 1 : 0) * root.step;
+    // The title starts after the marks the box has.
+    property <length> text-x: root.marks-x + ((root.block.tentative ? 1 : 0) + (root.block.up ? 1 : 0) + (root.block.down ? 1 : 0)) * root.step;
     // A mark sits in the first line.
     property <length> mark-y: (Place.line - Place.box-gap - Place.mark) / 2;
     property <bool> wraps: self.height >= Place.box-wrap;
-    property <int> lines: max(1, floor(self.height / Type.body-regular.line-pitch));
+    property <int> lines: floor(self.height / Type.body-regular.line-pitch);
     property <color> tone: root.block.past ? Palette.muted : Palette.ink;
-    x: Place.day-x(root.block.column) + (root.block.lane == 1 ? Place.lane-width + Place.lane-gap : 0);
-    y: root.grid-top + root.block.top;
+    x: Place.day-x(root.block.column) + root.block.lane * (Place.lane-width + Place.lane-gap);
+    y: root.block.top;
     width: root.block.half ? Place.lane-width : Place.day-width;
     height: root.block.bottom - root.block.top - Place.box-gap;
     background: root.block.more ? Palette.paper : Palette.ground;
-    if root.block.more: BodySecondary {
-        x: Place.bar-inset;
-        y: (Place.line - Place.box-gap - self.height) / 2;
-        width: parent.width - Place.bar-inset - Place.box-inset-right;
-        elide: true;
-        text: root.block.title;
-    }
-    if !root.block.more: Rectangle {
+    Rectangle {
         x: 0;
-        width: Place.box-bar;
+        width: root.block.more ? 0 : Place.box-bar;
         background: root.tone;
     }
-    if !root.block.more && root.block.tentative: Icon {
+    if root.block.tentative: Icon {
         x: root.marks-x;
         y: root.mark-y;
         name: "circle";
         size: Place.mark;
         ink: root.tone;
     }
-    if !root.block.more && root.block.up: Icon {
-        x: root.up-x;
+    if root.block.up: Icon {
+        x: root.marks-x + (root.block.tentative ? root.step : 0);
         y: root.mark-y;
         name: "chevron-up";
         size: Place.mark;
         ink: root.tone;
     }
-    if !root.block.more && root.block.down: Icon {
-        x: root.down-x;
+    if root.block.down: Icon {
+        x: root.text-x - root.step;
         y: root.mark-y;
         name: "chevron-down";
         size: Place.mark;
         ink: root.tone;
     }
-    if !root.block.more: BodyRegular {
-        x: root.text-x;
+    BodyRegular {
+        x: root.block.more ? Place.bar-inset : root.text-x;
         y: (Place.line - Place.box-gap - Type.body-regular.box-height) / 2;
-        width: parent.width - root.text-x - Place.box-inset-right;
+        width: parent.width - self.x - Place.box-inset-right;
         height: root.wraps ? root.lines * Type.body-regular.line-pitch : Type.body-regular.box-height;
         wrap: root.wraps ? TextWrap.word-wrap : TextWrap.no-wrap;
         elide: true;
@@ -206,22 +197,26 @@ export component CalendarPage inherits Rectangle {
             background: Palette.track;
         }
     }
-    // The now line and its block in the strip, over the rules and under the boxes.
-    if CalendarPageText.now: Rectangle {
-        Rectangle {
-            x: Place.day-x(0);
-            y: root.grid-top + CalendarPageText.now-y - Place.now-line / 2;
-            width: Place.day-width;
-            height: Place.now-line;
-            background: Palette.ink;
+    // What is placed from the grid's top: the now line and its block in the strip, over the
+    // rules, and the boxes over them.
+    Rectangle {
+        y: root.grid-top;
+        if CalendarPageText.now: Rectangle {
+            Rectangle {
+                x: Place.day-x(0);
+                y: CalendarPageText.now-y - Place.now-line / 2;
+                width: Place.day-width;
+                height: Place.now-line;
+                background: Palette.ink;
+            }
+            Rectangle {
+                x: Place.now-block-x;
+                y: CalendarPageText.now-y - Place.now-block-height / 2;
+                width: Place.now-block-width;
+                height: Place.now-block-height;
+                background: Palette.ink;
+            }
         }
-        Rectangle {
-            x: Place.now-block-x;
-            y: root.grid-top + CalendarPageText.now-y - Place.now-block-height / 2;
-            width: Place.now-block-width;
-            height: Place.now-block-height;
-            background: Palette.ink;
-        }
+        for block in CalendarPageText.blocks: Box { block: block; }
     }
-    for block in CalendarPageText.blocks: Box { block: block; grid-top: root.grid-top; }
 }

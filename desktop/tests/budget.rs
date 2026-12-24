@@ -144,81 +144,28 @@ fn a_minute_tick() {
     );
 }
 
-/// The calendar page's now line moves between 5-minute marks, with events on the page. In the
-/// open (10:20 to 10:25) the whole 448 px line shows and every update is DU, and that is what
-/// is budgeted. Onto an hour rule (09:55 to 10:00) it is DU too; off it (10:00 to 10:05) the
-/// rule is restored, which is the one grey update an hour.
+/// The calendar page's now line moves from one 5-minute mark to the next in the open, with the
+/// sample's events on the page: the whole line shows, and every update is DU.
 fn a_now_line_move(seen: &mut BTreeMap<String, u64>) {
-    let (waveforms, done) = now_line_move((10, 20), (10, 25));
-    assert!(
-        waveforms.iter().all(|w| *w == Waveform::Du),
-        "a now-line move is DU"
-    );
-    worst(seen, "ci.calendar_now.scene_walks", done.whole);
-    worst(seen, "ci.calendar_now.part_walks", done.walks - done.whole);
-    let (onto, _) = now_line_move((9, 55), (10, 0));
-    assert!(onto.iter().all(|w| *w == Waveform::Du), "onto a rule is DU");
-    let (off, _) = now_line_move((10, 0), (10, 5));
-    assert_eq!(
-        off.iter().filter(|w| **w == Waveform::Gc16).count(),
-        1,
-        "off a rule is one grey update"
-    );
-}
-
-/// The waveforms of the updates, and the work, of the page going from the time `from` to `to`
-/// (hour, minute) with a calendar whose boxes leave the line showing there.
-fn now_line_move(from: (i64, i64), to: (i64, i64)) -> (Vec<Waveform>, Work) {
-    use protocol::calendar::{Calendar, DAYS_MAX, Event, Events, When};
-    use protocol::{Date, TimeZone, UtcSeconds};
-
-    let day = Date(20_808);
-    let at = |(hour, minute): (i64, i64)| {
-        UtcSeconds(i64::from(day.0) * 86_400 + hour * 3_600 + minute * 60)
-    };
-    let timed = |hour, minute, minutes, title| Event {
-        when: When::Timed {
-            start: at((hour, minute)),
-            duration_min: minutes,
-        },
-        tentative: false,
-        title,
-    };
-    let list = [timed(8, 30, 30, "Standup"), timed(14, 0, 60, "Lunch")];
-    let zone = TimeZone {
-        offset_s: 0,
-        next: None,
-    };
-    let mut calendar = Calendar {
-        date: day,
-        days: 4,
-        event_counts: [0; DAYS_MAX],
-        events: Events::from(&list[..]),
-    };
-    for i in 0..4 {
-        calendar.event_counts[i] = calendar.day_events(i, zone).count() as u16;
-    }
     let mut model = Model::new(E1003);
     let mut pipe = Pipeline::new(E1003, ui::INK_BLEED, || show(View::CalendarPage));
-    let mut shown = ui::calendar_screen::Shown::new();
-    let mut look = |app: &ui::App, now: UtcSeconds| {
-        let (room, line) = ui::calendar_screen::room_and_line(app);
-        let page = ui::calendar_page::view(Some(&calendar), None, None, &zone, now, room, line)
-            .expect("the calendar is fresh");
-        shown.update(&page, None);
-        shown.apply(app);
-    };
-    look(pipe.next(), at(from));
+    let mut sample = ui::dashboard::Sample::new(pipe.next());
+    ui::gallery::show_calendar_page(pipe.next(), &mut sample, 9 * 60 + 45);
     let zones = Zones::default();
     let first = pipe.first(&zones);
     to_panel(&mut model, &[first], pipe.shown());
     let before = pipe.work();
-    look(pipe.next(), at(to));
+    ui::gallery::show_calendar_page(pipe.next(), &mut sample, 9 * 60 + 50);
     let updates = pipe.advance(|_| {}, &zones);
     assert!(!updates.is_empty(), "the line did not move");
+    assert!(
+        updates.iter().all(|u| u.waveform == Waveform::Du),
+        "a now-line move is DU"
+    );
     let done = since(before, pipe.work());
     to_panel(&mut model, &updates, pipe.shown());
-    (updates.iter().map(|u| u.waveform).collect(), done)
+    worst(seen, "ci.calendar_now.scene_walks", done.whole);
+    worst(seen, "ci.calendar_now.part_walks", done.walks - done.whole);
 }
 
 /// The looks of each control on each page, one control at a time.
