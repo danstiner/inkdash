@@ -504,25 +504,21 @@ pub fn an_open_page_follows_taps_the_state_the_clock_and_the_idle_hour() -> Resu
     bare.slots = Vec::new().into();
     let nine = 9 * 60;
     board.say(&home, nine);
+    let dashboard = page(&board.surface);
     let mut over = Over::new(&board.app);
-    let open = |slot| {
-        board
-            .app
-            .global::<ui::PageEvents>()
-            .invoke_open_calendar(slot)
-    };
+    let open = |app: &ui::App, slot| app.global::<ui::PageEvents>().invoke_open_calendar(slot);
     let at = |minute: i64| Some(UtcSeconds(minute * 60));
     let start = Instant::now();
     let s = |seconds| start + Duration::from_secs(seconds);
     let centre = |r: Rect| (r.x + r.w / 2, r.y + r.h / 2);
 
-    open(2);
+    open(&board.app, 2);
     eq(
         over.step(Some(&home), None, s(0), None, false),
         Draw::Dashboard,
     )?;
     // The clock's slot.
-    open(0);
+    open(&board.app, 0);
     eq(
         over.step(Some(&home), at(nine), s(0), None, false),
         Draw::Dashboard,
@@ -562,8 +558,12 @@ pub fn an_open_page_follows_taps_the_state_the_clock_and_the_idle_hour() -> Resu
         Draw::Closed,
     )?;
     eq(over.wait(None, s(300)), None)?;
+    // The dashboard comes back as it was.
+    board.app.set_view(View::Dashboard);
+    board.say(&home, nine);
+    eq(page(&board.surface) == dashboard, true)?;
 
-    open(2);
+    open(&board.app, 2);
     eq(
         over.step(Some(&home), at(nine), s(400), None, false),
         Draw::Opened,
@@ -573,7 +573,7 @@ pub fn an_open_page_follows_taps_the_state_the_clock_and_the_idle_hour() -> Resu
         Draw::Closed,
     )?;
 
-    open(2);
+    open(&board.app, 2);
     eq(
         over.step(Some(&home), at(nine), s(400), None, false),
         Draw::Opened,
