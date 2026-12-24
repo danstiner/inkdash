@@ -1,7 +1,6 @@
 //! The cookbook and a recipe: what the cook pages show, as the add-on shaped them.
 //!
-//! Each is one message, sent only in answer to the device's request. The device keeps no
-//! cookbook: it asks for one each time the picker opens. Every list and text has a
+//! Each is one message, sent only in answer to the device's request. Every list and text has a
 //! bound, checked on read and on encode. Lists are read in place ([`List`]): they allocate
 //! nothing. Arrays may have no set length, and a reader skips items after the last it knows,
 //! which a later minor may add.
@@ -52,12 +51,14 @@ pub const DURATION_MAX_S: u32 = 24 * 60 * 60;
 
 /// The recipes to browse and the meals planned, with what was left out.
 ///
-/// Encoded as `[date, partial, planned, categories, more_categories, recipes, more]`.
+/// Encoded as `[date, rev, partial, planned, categories, more_categories, recipes, more]`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Cookbook<'a> {
     /// The house's date. The first day of `planned` is that day, the second the next, so the device shows
     /// today's by its own clock.
     pub date: Date,
+    /// A hash of the shaped bytes, so a device that holds this one can be told so.
+    pub rev: u32,
     /// The home may have more recipes than it was asked for.
     pub partial: bool,
     /// Each day's meals, at most two days: breakfast, lunch, dinner, then the rest.
@@ -107,7 +108,6 @@ pub struct Category<'a>(pub &'a str);
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Recipe<'a> {
     pub id: RecipeId,
-    /// A hash of the shaped bytes, so a device that holds this one can be told so.
     pub rev: u32,
     /// At most [`TITLE_MAX`] bytes.
     pub name: &'a str,
@@ -219,6 +219,7 @@ record!(
     "cookbook is short",
     [
         date,
+        rev,
         partial,
         planned,
         categories,
