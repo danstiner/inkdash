@@ -11,6 +11,7 @@
 mod fake_ha;
 mod fixtures;
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, channel};
 use std::sync::{Arc, Mutex, Once};
 use std::time::Duration;
@@ -117,6 +118,8 @@ fn quiet_lines() -> Vec<String> {
 struct Rig {
     fake: Fake,
     states: Arc<Mutex<Receiver<State>>>,
+    /// Set to have the device ask for a refresh.
+    refresh: &'static AtomicBool,
 }
 
 impl Rig {
@@ -190,6 +193,8 @@ async fn run(
         offering: None,
     }));
     let (tx, rx) = channel();
+    // One per rig: the tests of this file run at once.
+    let refresh: &'static AtomicBool = Box::leak(Box::default());
     std::thread::spawn(move || {
         let settings = link::Settings {
             host: addr.ip().to_string(),
@@ -199,7 +204,11 @@ async fn run(
             device: "test".into(),
             firmware: "0.0.0".into(),
         };
-        let timing = link::Timing::default();
+        // A short read, so a refresh request leaves within it.
+        let timing = link::Timing {
+            read: Duration::from_millis(20),
+            ..link::Timing::default()
+        };
         let stream = link::plain(&settings, &timing).unwrap();
         let mut sink = |change: Change, link: &Link| {
             if change != Change::State {
@@ -251,13 +260,14 @@ async fn run(
             &mut || None,
             &mut link::Idle,
             &mut link::Feed::off(),
-            &mut Link::new(8 * 1024),
+            &mut Link::new(8 * 1024).with_refresh(refresh),
             &mut sink,
         );
     });
     Rig {
         fake,
         states: Arc::new(Mutex::new(rx)),
+        refresh,
     }
 }
 
@@ -382,6 +392,33 @@ async fn a_changed_calendar_pushes_the_whole_state_at_most_once_in_30_s() {
         .collect();
     assert_eq!(pushes.len(), 2, "{lines:#?}");
     assert!(pushes[0].contains("1 of 2 widgets changed"), "{pushes:?}");
+}
+
+#[tokio::test]
+async fn a_refresh_request_has_home_assistant_update_each_followed_calendar_once() {
+    let rig = run(two_widgets(), berlin().await, clock(START)).await;
+    rig.first().await;
+    rig.refresh.store(true, Ordering::Release);
+    let updates = || {
+        let seen = rig.fake.seen.lock().unwrap();
+        let updates = seen.iter().filter(|m| m["type"] == "call_service");
+        updates.cloned().collect::<Vec<_>>()
+    };
+    let began = std::time::Instant::now();
+    while updates().is_empty() && began.elapsed() < REAL_WAIT {
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    // What Home Assistant then reads reaches the device as any calendar event does.
+    assert!(rig.next(QUIET).await.is_none());
+    let updates = updates();
+    assert_eq!(updates.len(), 1);
+    assert_eq!(updates[0]["domain"], "homeassistant");
+    assert_eq!(updates[0]["service"], "update_entity");
+    assert_eq!(
+        updates[0]["service_data"]["entity_id"],
+        serde_json::json!([FAMILY, WORK, GARDEN])
+    );
+    quiet_lines();
 }
 
 #[tokio::test]

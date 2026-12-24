@@ -93,7 +93,8 @@ pub fn log_event_task_stack() {
     if task.is_null() {
         return;
     }
-    // SAFETY: `task` is a live task's handle, and the event loop task is never deleted.
+    // SAFETY: `task` is a live task's handle, and the event loop task is never deleted: the
+    // Wi-Fi thread keeps the loop once it has taken it.
     let free = unsafe { sys::uxTaskGetStackHighWaterMark(task) } as usize;
     let size = sys::CONFIG_ESP_SYSTEM_EVENT_TASK_STACK_SIZE as usize;
     log::info!(
