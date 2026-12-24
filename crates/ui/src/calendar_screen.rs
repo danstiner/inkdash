@@ -103,11 +103,10 @@ impl Default for Shown {
     }
 }
 
-/// A row kept: its text, the rest of what it shows, and whether the model has yet to be given
-/// it.
+/// A row kept: its text, its other fields, and whether the model has yet to be given it.
 struct Row<T> {
     text: String,
-    rest: T,
+    fields: T,
     stale: bool,
 }
 
@@ -123,7 +122,7 @@ impl<T: Copy + PartialEq + Default, M: Clone + 'static> Rows<T, M> {
     fn new(cap: usize) -> Self {
         let row = || Row {
             text: String::with_capacity(ROOM),
-            rest: T::default(),
+            fields: T::default(),
             stale: false,
         };
         Rows {
@@ -134,7 +133,7 @@ impl<T: Copy + PartialEq + Default, M: Clone + 'static> Rows<T, M> {
     }
 
     /// Keeps a row for each of `items`: `write` writes the row's text into `scratch` and
-    /// returns its rest. Returns whether the rows differ from the ones kept.
+    /// returns its other fields. Returns whether the rows differ from the ones kept.
     fn keep<I>(
         &mut self,
         items: impl IntoIterator<Item = I>,
@@ -149,11 +148,11 @@ impl<T: Copy + PartialEq + Default, M: Clone + 'static> Rows<T, M> {
                 break;
             };
             scratch.clear();
-            let rest = write(scratch, item);
-            if row.text != *scratch || row.rest != rest {
+            let fields = write(scratch, item);
+            if row.text != *scratch || row.fields != fields {
                 row.text.clear();
                 row.text.push_str(scratch);
-                row.rest = rest;
+                row.fields = fields;
                 row.stale = true;
                 changed = true;
             }
@@ -170,9 +169,9 @@ impl<T: Copy + PartialEq + Default, M: Clone + 'static> Rows<T, M> {
         let given = self.model.row_count();
         for (at, row) in self.rows[..self.len].iter_mut().enumerate() {
             if at >= given {
-                self.model.push(slint(&row.text, row.rest));
+                self.model.push(slint(&row.text, row.fields));
             } else if row.stale {
-                self.model.set_row_data(at, slint(&row.text, row.rest));
+                self.model.set_row_data(at, slint(&row.text, row.fields));
             }
             row.stale = false;
         }
