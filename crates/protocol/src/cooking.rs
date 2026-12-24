@@ -10,7 +10,6 @@ use minicbor::encode::{self, Encoder, Write};
 use minicbor::{Decode, Encode};
 
 use crate::list::{Fields, List};
-use crate::time::Date;
 
 /// A recipe's id: the 16 bytes of its UUID. The add-on leaves out, and counts, a recipe whose id
 /// is no UUID.
@@ -18,17 +17,13 @@ use crate::time::Date;
 #[cbor(transparent)]
 pub struct RecipeId(#[cbor(n(0), with = "minicbor::bytes")] pub [u8; 16]);
 
-/// The days the plan covers: the house's date and the next.
-pub const PLANNED_DAYS: usize = 2;
-/// The most meals one planned day lists.
-pub const PLANNED_MAX: usize = 8;
 /// The most categories, one bit each in an [`Entry`]'s set.
 pub const CATEGORIES_MAX: usize = 32;
 /// The longest category name, in bytes.
 pub const CATEGORY_MAX: usize = 32;
 /// The most recipes a cookbook lists.
 pub const RECIPES_MAX: usize = 512;
-/// The longest name of a listed or planned recipe, in bytes.
+/// The longest name of a listed recipe, in bytes.
 pub const NAME_MAX: usize = 48;
 /// The longest name of the recipe itself, and its meta line, in bytes.
 pub const TITLE_MAX: usize = 64;
@@ -49,34 +44,21 @@ pub const DURATION_MIN_S: u32 = 60;
 /// The longest timer, in seconds: a day.
 pub const DURATION_MAX_S: u32 = 24 * 60 * 60;
 
-/// The recipes to browse and the meals planned, with what was left out.
+/// The recipes to browse, with what was left out.
 ///
-/// Encoded as `[date, rev, partial, planned, categories, more_categories, recipes, more]`.
+/// Encoded as `[rev, partial, categories, more_categories, recipes, more]`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Cookbook<'a> {
-    /// The house's date. The first day of `planned` is that day, the second the next, so the device shows
-    /// today's by its own clock.
-    pub date: Date,
     /// A hash of the shaped bytes, so a device that holds this one can be told so.
     pub rev: u32,
     /// The home may have more recipes than it was asked for.
     pub partial: bool,
-    /// Each day's meals, at most two days: breakfast, lunch, dinner, then the rest.
-    pub planned: List<'a, Day<'a>, PLANNED_DAYS>,
     pub categories: List<'a, Category<'a>, CATEGORIES_MAX>,
     /// The categories left out by the cap.
     pub more_categories: u16,
     /// In the order they are shown, A to Z. Each names the categories it is in by bit.
     pub recipes: List<'a, Entry<'a>, RECIPES_MAX>,
     /// The recipes left out by a cap or an id that is no UUID.
-    pub more: u16,
-}
-
-/// One day of the plan: `[meals, more]`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Day<'a> {
-    pub meals: List<'a, Planned<'a>, PLANNED_MAX>,
-    /// The meals left out by the cap.
     pub more: u16,
 }
 
@@ -88,14 +70,6 @@ pub struct Entry<'a> {
     pub name: &'a str,
     /// Bit *i* is set when the recipe is in category *i*.
     pub categories: u32,
-}
-
-/// One planned meal: `[id, name]`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Planned<'a> {
-    pub id: RecipeId,
-    /// At most [`NAME_MAX`] bytes.
-    pub name: &'a str,
 }
 
 /// A category's name: at most [`CATEGORY_MAX`] bytes.
@@ -214,21 +188,10 @@ macro_rules! record {
 record!(
     Cookbook,
     "cookbook is short",
-    [
-        date,
-        rev,
-        partial,
-        planned,
-        categories,
-        more_categories,
-        recipes,
-        more
-    ],
+    [rev, partial, categories, more_categories, recipes, more],
     []
 );
-record!(Day, "day is short", [meals, more], []);
 record!(Entry, "entry is short", [id, name, categories], [name: NAME_MAX]);
-record!(Planned, "planned meal is short", [id, name], [name: NAME_MAX]);
 record!(
     Recipe,
     "recipe is short",
