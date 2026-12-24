@@ -1,11 +1,20 @@
-// The calendar page: four day names across the header with Close at its end, room for the
-// all-day band under them, then the hour grid. `ui::calendar_screen::Shown` sets
-// `CalendarPageText`, and `CalendarPagePlace` says where each part is. The grid's bottom is fixed
-// and its top follows the hours shown.
-import { CalendarPagePlace as Place, Palette, Size } from "../design/tokens.slint";
+// The calendar page: four day names across the header with Close at its end, the all-day band
+// under them, then the hour grid. `ui::calendar_screen::Shown` sets `CalendarPageText`, and
+// `CalendarPagePlace` says where each part is. The grid's bottom is fixed and its top follows the
+// hours shown.
+import { CalendarPagePlace as Place, Palette, Size, Space } from "../design/tokens.slint";
 import { Icon } from "../design/icons.slint";
 import { PageClose } from "../design/navigation.slint";
 import { BodyEmphasized, BodyRegular, BodySecondary } from "../design/type.slint";
+
+// A bar of the all-day band across the columns `from` to `to`, in `row` 0 or 1.
+export struct CalendarPageBar {
+    title: string,
+    tentative: bool,
+    from: int,
+    to: int,
+    row: int,
+}
 
 export global CalendarPageText {
     // The four days' names.
@@ -15,6 +24,32 @@ export global CalendarPageText {
     // The label of each hour shown, from the first; the grid's end rule has none.
     in property <[string]> hours;
     in property <length> hour-px;
+    in property <[CalendarPageBar]> bars;
+    // Each column's "+N more" under its bars, empty for none.
+    in property <[string]> more;
+}
+
+component Bar inherits Rectangle {
+    in property <CalendarPageBar> bar;
+    property <length> text-x: Place.bar-inset + (root.bar.tentative ? Place.mark + Space.xs : 0);
+    x: Place.day-x(root.bar.from);
+    y: Place.band-y + root.bar.row * Place.band-row + (Place.band-row - Place.bar-height) / 2;
+    width: Place.day-x(root.bar.to) + Place.day-width - self.x;
+    height: Place.bar-height;
+    background: Palette.ground;
+    if root.bar.tentative: Icon {
+        x: Place.bar-inset;
+        y: (parent.height - self.height) / 2;
+        name: "circle";
+        size: Place.mark;
+    }
+    BodyRegular {
+        x: root.text-x;
+        y: (parent.height - self.height) / 2;
+        width: parent.width - root.text-x - Place.bar-inset;
+        elide: true;
+        text: root.bar.title;
+    }
 }
 
 export component CalendarPage inherits Rectangle {
@@ -51,6 +86,16 @@ export component CalendarPage inherits Rectangle {
     PageClose {
         page-width: root.width;
         tapped => { root.closed(); }
+    }
+    for bar in CalendarPageText.bars: Bar { bar: bar; }
+    for more[c] in CalendarPageText.more: Rectangle {
+        if more != "": BodySecondary {
+            x: Place.day-x(c) + Place.bar-inset;
+            y: Place.band-y + Place.band-row;
+            width: Place.day-width - 2 * Place.bar-inset;
+            elide: true;
+            text: more;
+        }
     }
     // The hours and their rules are there when some day has a grid.
     if CalendarPageText.days-synced > 0: Rectangle {

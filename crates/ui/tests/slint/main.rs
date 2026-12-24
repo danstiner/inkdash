@@ -994,6 +994,22 @@ fn main() {
                 calendar_page::the_hour_labels_follow_the_locale_s_format_and_digits,
             ),
             Case::new(
+                "the_band_draws_each_bar_in_its_box",
+                calendar_page::the_band_draws_each_bar_in_its_box,
+            ),
+            Case::new(
+                "a_long_title_stays_inside_its_bar",
+                calendar_page::a_long_title_stays_inside_its_bar,
+            ),
+            Case::new(
+                "a_tentative_bar_has_a_ring_before_its_title",
+                calendar_page::a_tentative_bar_has_a_ring_before_its_title,
+            ),
+            Case::new(
+                "a_day_with_more_events_shows_its_count_in_the_second_row",
+                calendar_page::a_day_with_more_events_shows_its_count_in_the_second_row,
+            ),
+            Case::new(
                 "a_day_the_calendar_does_not_have_keeps_its_name_and_shows_cloud_off",
                 calendar_page::a_day_the_calendar_does_not_have_keeps_its_name_and_shows_cloud_off,
             ),

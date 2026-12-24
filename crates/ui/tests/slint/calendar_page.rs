@@ -1,5 +1,5 @@
 //! View::CalendarPage, rendered from `calendar_page::view` through `calendar_screen::Shown`:
-//! ink only where the view says, the header, the hour grid and Close. No golden.
+//! ink only where the view says, the header, the band, the hour grid and Close. No golden.
 
 use golden::{Image, eq};
 use protocol::calendar::{Event as Planned, When};
@@ -28,6 +28,7 @@ const DAYS_X: u16 = 112;
 const DAY_WIDTH: u16 = 420;
 const NAME_END: u16 = 1732;
 const BAND_Y: u16 = 160;
+const BAND_ROW: u16 = 56;
 
 fn day_x(column: u16) -> u16 {
     DAYS_X + 436 * column
@@ -83,6 +84,17 @@ impl Spec {
             locale: None,
         }
     }
+}
+
+/// The box of a bar across `columns` in `row`.
+fn bar_box((from, to): (u8, u8), row: u8) -> Rect {
+    let (from, to, row) = (u16::from(from), u16::from(to), u16::from(row));
+    Rect::new(
+        day_x(from),
+        BAND_Y + row * BAND_ROW + 4,
+        day_x(to) + DAY_WIDTH - day_x(from),
+        48,
+    )
 }
 
 /// The page on screen and the texts that feed it.
@@ -336,6 +348,85 @@ pub fn the_hour_labels_follow_the_locale_s_format_and_digits() -> Result<(), Str
     eq(lettered.as_str(), "ai aj ba bb bc bd be bf bg bh bi bj")
 }
 
+pub fn the_band_draws_each_bar_in_its_box() -> Result<(), String> {
+    let (page, p) = looked(&busy());
+    let bars: Vec<_> = page.band.bars().collect();
+    eq(bars.len(), 4)?;
+    for bar in &bars {
+        let title = bar.title;
+        let b = bar_box(bar.columns, bar.row);
+        let image = p.crop(b);
+        // A filled box, no outline: one grey at its corners and edges, paper just outside, and
+        // the title inside it, darker.
+        let ground = image.at(0, 0);
+        eq((title, ground < 255, ground > FAINT), (title, true, true))?;
+        let at = |x: u16, y: u16| image.at(x.into(), y.into());
+        eq(
+            (
+                title,
+                at(b.w - 1, 0),
+                at(0, b.h - 1),
+                at(b.w - 1, b.h - 1),
+                at(b.w / 2, 0),
+            ),
+            (title, ground, ground, ground, ground),
+        )?;
+        eq(p.at(u32::from(b.x) - 1, u32::from(b.y) + 20), 255)?;
+        eq(p.at(u32::from(b.right()), u32::from(b.y) + 20), 255)?;
+        let inside = image.darker(ground).ok_or("no title")?;
+        eq(
+            (title, inside.x >= 10, inside.right() + 10 <= b.w),
+            (title, true, true),
+        )?;
+    }
+    // A bar across two days is one box across both.
+    eq(bars.iter().any(|b| b.columns == (1, 2)), true)
+}
+
+pub fn a_long_title_stays_inside_its_bar() -> Result<(), String> {
+    let long = "Annual general meeting of the neighbourhood garden allotment society";
+    let (_, p) = looked(&Spec::new(vec![all_day(0, 1, long)]));
+    let b = bar_box((0, 0), 0);
+    let inside = p.crop(b).darker(128).ok_or("no title")?;
+    // Elided: it fills the box to the text's inset on the right, 12 px, and not past it.
+    eq(
+        (inside.right() <= b.w - 8, inside.right() + 40 > b.w),
+        (true, true),
+    )
+}
+
+pub fn a_tentative_bar_has_a_ring_before_its_title() -> Result<(), String> {
+    let (_, p) = looked(&Spec::new(vec![
+        tentative(all_day(0, 1, "Ski trip?")),
+        all_day(1, 1, "Ski trip?"),
+    ]));
+    let b = bar_box((0, 0), 0);
+    // A ring: ink all round its 22 px, and the bar's grey in the middle.
+    let ring = p.crop(Rect::new(b.x + 12, b.y + 12, 24, 24));
+    let ink = ring.darker(128).ok_or("no ring")?;
+    eq((ink.w, ink.h), (22, 22))?;
+    eq(ring.at(12, 12) > FAINT, true)?;
+    // The title follows it, 32 px later than a plain bar's: the 24 px mark and 8 px.
+    let end = |b: Rect| p.crop(b).darker(128).map(|i| i32::from(i.right()));
+    let plain = bar_box((1, 1), 0);
+    eq(end(b).zip(end(plain)).map(|(a, b)| a - b), Some(32))
+}
+
+pub fn a_day_with_more_events_shows_its_count_in_the_second_row() -> Result<(), String> {
+    let (page, p) = looked(&busy());
+    eq(
+        page.band.more[0].map(|m| m.to_string()),
+        Some("+2 more".to_string()),
+    )?;
+    // Inset like a bar's text, in the second row.
+    let row = Rect::new(day_x(0), BAND_Y + BAND_ROW, DAY_WIDTH, BAND_ROW);
+    let ink = ink_in(&p, row).ok_or("no count")?;
+    eq(
+        (ink.x >= row.x + 12, ink.right() <= row.right() - 12),
+        (true, true),
+    )
+}
+
 pub fn a_day_the_calendar_does_not_have_keeps_its_name_and_shows_cloud_off() -> Result<(), String> {
     let spec = Spec {
         days: 3,
@@ -375,6 +466,17 @@ pub fn ink_is_only_where_the_view_says() -> Result<(), String> {
             DAY_WIDTH.min(NAME_END - day_x(c)),
             56,
         ));
+        if page.band.more[usize::from(c)].is_some() {
+            allowed.push(Rect::new(
+                day_x(c) + 12,
+                BAND_Y + BAND_ROW,
+                DAY_WIDTH - 24,
+                BAND_ROW,
+            ));
+        }
+    }
+    for bar in page.band.bars() {
+        allowed.push(bar_box(bar.columns, bar.row));
     }
     for i in 0..=hours.count() {
         allowed.push(Rect::new(DAYS_X, rule_y(&hours, i), 1728, 2));

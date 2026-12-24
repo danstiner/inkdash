@@ -15,6 +15,8 @@ export global Palette {
     out property <color> fill: #fff;
     // The battery mark's light grey: approved for that mark and nothing else.
     out property <color> battery: #aaa;
+    // A light fill for a box.
+    out property <color> ground: #eee;
     // A faint rule.
     out property <color> track: #ddd;
     // Quieter text.
@@ -179,10 +181,14 @@ export global CalendarPagePlace {
     out property <length> header-y: PageFrame.middle - Type.body.box-height / 2;
     // The last name stops this far before Close's tap area.
     out property <length> name-end: PageFrame.close-x(Screen.width) - PageFrame.close-reach-left - Space.s;
-    // The all-day band's two rows.
+    // The all-day band's two rows, a bar a little shorter than its row.
     out property <length> band-y: Grid.margin + Size.header;
     out property <length> band-row: Size.row;
     out property <int> band-rows: 2;
+    out property <length> bar-height: 48px;
+    out property <length> bar-inset: 12px;
+    // The mark before a tentative title.
+    out property <length> mark: Size.status;
     // The grid's bottom is the bottom margin, and it is as tall as what lies between the band and
     // the bottom margin, less a gap of `grid-gap`: 1088 px.
     out property <length> grid-bottom: Screen.height - Grid.margin;

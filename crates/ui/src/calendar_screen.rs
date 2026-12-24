@@ -2,16 +2,17 @@
 //! changes nothing sets nothing and allocates nothing. Where each part is drawn is
 //! `CalendarPagePlace` of design/tokens.slint.
 
+use std::fmt::Write as _;
 use std::rc::Rc;
 
 use protocol::{ClockFormat, Locale};
 use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
 
 use crate::App;
-use crate::calendar_page::{COLUMNS, Page};
-use crate::{CalendarPagePlace, CalendarPageText};
+use crate::calendar_page::{BARS_MAX, COLUMNS, Page};
+use crate::{CalendarPageBar, CalendarPagePlace, CalendarPageText};
 
-/// The bytes made at start for a name and an hour. A longer text grows its
+/// The bytes made at start for a name, a title, a count and an hour. A longer text grows its
 /// buffer once.
 const ROOM: usize = 64;
 
@@ -30,6 +31,9 @@ pub struct Shown {
     names: Rows<(), SharedString>,
     hours: Rows<(), SharedString>,
     hour_px: u16,
+    /// A bar's fields are whether it is tentative, its first and last column, and its row.
+    bars: Rows<(bool, (u8, u8), u8), CalendarPageBar>,
+    more: Rows<(), SharedString>,
     /// How many columns, from today's, have their day.
     days_synced: usize,
     /// Where a row's text is written before it is compared with the one kept.
@@ -47,6 +51,8 @@ impl Shown {
             names: Rows::new(COLUMNS),
             hours: Rows::new(HOURS_MAX),
             hour_px: 0,
+            bars: Rows::new(BARS_MAX),
+            more: Rows::new(COLUMNS),
             days_synced: 0,
             scratch: String::with_capacity(ROOM),
             dirty: false,
@@ -70,6 +76,15 @@ impl Shown {
                 // Writing to a String cannot fail.
                 let _ = format.write(text, hour.into(), digits);
             });
+        changed |= self.bars.keep(page.band.bars(), scratch, |text, bar| {
+            text.push_str(bar.title);
+            (bar.tentative, bar.columns, bar.row)
+        });
+        changed |= self.more.keep(page.band.more, scratch, |text, more| {
+            if let Some(more) = more {
+                let _ = write!(text, "{more}");
+            }
+        });
         changed |= (self.hour_px, self.days_synced) != (page.hours.px, page.days_synced);
         (self.hour_px, self.days_synced) = (page.hours.px, page.days_synced);
         self.dirty |= changed;
@@ -83,6 +98,8 @@ impl Shown {
         if !self.installed {
             text.set_names(ModelRc::from(self.names.model.clone()));
             text.set_hours(ModelRc::from(self.hours.model.clone()));
+            text.set_bars(ModelRc::from(self.bars.model.clone()));
+            text.set_more(ModelRc::from(self.more.model.clone()));
             self.installed = true;
         }
         if !self.dirty {
@@ -91,6 +108,15 @@ impl Shown {
         let shared = |text: &str, ()| SharedString::from(text);
         self.names.apply(shared);
         self.hours.apply(shared);
+        self.more.apply(shared);
+        self.bars
+            .apply(|title, (tentative, (from, to), row)| CalendarPageBar {
+                title: title.into(),
+                tentative,
+                from: from.into(),
+                to: to.into(),
+                row: row.into(),
+            });
         text.set_hour_px(f32::from(self.hour_px));
         text.set_days_synced(self.days_synced as i32);
         self.dirty = false;

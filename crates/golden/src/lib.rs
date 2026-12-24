@@ -80,6 +80,11 @@ impl Image {
         self.bounds(|x, y| self.at(x, y) < 255)
     }
 
+    /// Bounds of every pixel darker than `below`.
+    pub fn darker(&self, below: u8) -> Option<Rect> {
+        self.bounds(|x, y| self.at(x, y) < below)
+    }
+
     /// `r` cropped to its ink: what is drawn there, wherever it sits.
     pub fn drawing(&self, r: Rect) -> Option<Image> {
         let area = self.crop(r);

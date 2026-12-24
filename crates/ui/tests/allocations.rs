@@ -328,8 +328,24 @@ fn the_calendar_page_keeps_its_texts_and_looks_again_without_allocating() {
         tentative: false,
         title: "A meeting",
     };
-    // The timed events widen the hours.
-    let list = [timed(7, 60), timed(9, 30), timed(21, 60)];
+    let all_day = |n: i32, title| Event {
+        when: When::AllDay {
+            date: day.saturating_add(i64::from(n)),
+            days: 1,
+        },
+        tentative: n == 1,
+        title,
+    };
+    // Three all-day events on the first day make a count; the timed ones widen the hours.
+    let list = [
+        all_day(0, "One"),
+        all_day(0, "Three"),
+        all_day(0, "Two"),
+        all_day(1, "Ski trip?"),
+        timed(7, 60),
+        timed(9, 30),
+        timed(21, 60),
+    ];
     let tz = TimeZone {
         offset_s: 0,
         next: None,
