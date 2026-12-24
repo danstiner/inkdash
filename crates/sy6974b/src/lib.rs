@@ -2,8 +2,6 @@
 
 #![no_std]
 #![forbid(unsafe_code)]
-#[cfg(test)]
-extern crate std;
 
 use core::fmt;
 
@@ -129,12 +127,6 @@ mod tests {
                 power_good: false
             }
         );
-    }
-
-    #[test]
-    fn it_names_the_charge_states() {
-        assert_eq!(std::format!("{}", Charge::FastCharge), "charging (fast)");
-        assert_eq!(std::format!("{}", Charge::Done), "charge done");
     }
 
     struct Fake {

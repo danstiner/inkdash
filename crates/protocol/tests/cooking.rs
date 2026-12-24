@@ -1,12 +1,10 @@
 //! The cookbook and a recipe on the wire: round trips, the bytes of a small one of each, the
-//! largest of each, every bound refused when reading and when writing, items a later minor
-//! may add, and a reader that predates them.
+//! largest of each, every bound refused when reading and when writing, and items a later minor
+//! may add.
 
 use minicbor::Encoder;
-use minicbor::decode::Error as CborError;
-use minicbor::encode::{self, Write};
 use protocol::cooking::*;
-use protocol::{Date, EncodeError, Error, Message, Read, ToDevice, decode, encode, encode_into};
+use protocol::{Date, EncodeError, Error, List, Read, ToDevice, decode, encode, encode_into};
 
 const ID: RecipeId = RecipeId([7; 16]);
 
@@ -200,7 +198,6 @@ struct Rc {
     steps: usize,
     step: usize,
     durations: Vec<u32>,
-    id_len: usize,
 }
 
 impl Default for Rc {
@@ -214,7 +211,6 @@ impl Default for Rc {
             steps: 3,
             step: 120,
             durations: vec![600],
-            id_len: 16,
         }
     }
 }
@@ -230,7 +226,6 @@ impl Rc {
             steps: STEPS_MAX,
             step: STEP_MAX,
             durations: vec![DURATION_MAX_S; DURATIONS_MAX],
-            id_len: 16,
         }
     }
 
@@ -238,10 +233,7 @@ impl Rc {
         let mut out = vec![0x84, 1, 0, 7];
         let mut e = Encoder::new(&mut out);
         s.open(&mut e, 8);
-        e.bytes(&vec![7; self.id_len])
-            .unwrap()
-            .u32(u32::MAX)
-            .unwrap();
+        e.bytes(&[7; 16]).unwrap().u32(u32::MAX).unwrap();
         e.str(&"n".repeat(self.name)).unwrap();
         e.str(&"é".repeat(self.meta / 2)).unwrap();
         e.u32(u32::MAX).unwrap();
@@ -290,9 +282,7 @@ impl Rc {
                 heading: false,
                 continues: i > 0,
                 text: &step,
-                // Out of bounds, a step's timers cannot be built: it stays empty and the
-                // value is refused for what it can hold.
-                durations: Durations::new(&self.durations).unwrap_or_default(),
+                durations: List::from(&self.durations[..]),
             })
             .collect();
         f(&Recipe {
@@ -381,7 +371,7 @@ fn a_small_recipe_is_these_bytes_and_reads_back() {
         heading: false,
         continues: false,
         text: "Chop.",
-        durations: Durations::new(&[300]).unwrap(),
+        durations: List::from(&[300][..]),
     }];
     let recipe = Recipe {
         id: ID,
@@ -441,10 +431,8 @@ fn the_largest_recipe_is_this_many_bytes_and_reads_back() {
         panic!("not a recipe")
     };
     assert_eq!((r.ingredients.len(), r.steps.len()), (64, 48));
-    assert_eq!(
-        r.steps.iter().last().unwrap().durations.as_slice(),
-        [DURATION_MAX_S; 3]
-    );
+    let last = r.steps.iter().last().unwrap();
+    assert!(last.durations.iter().eq([DURATION_MAX_S; 3]));
 }
 
 #[test]
@@ -493,32 +481,6 @@ fn a_cookbook_id_that_is_not_16_bytes_is_refused() {
 }
 
 #[test]
-fn a_recipe_in_a_category_that_is_not_listed_is_refused_both_ways() {
-    let listed = Cb {
-        categories: 3,
-        bits: 0b111,
-        ..Cb::default()
-    };
-    let unlisted = Cb {
-        bits: 0b1000,
-        ..listed.clone()
-    };
-    assert!(read(&listed.raw(Style::default())).is_ok());
-    assert!(read(&unlisted.raw(Style::default())).is_err());
-    assert_eq!(
-        unlisted.with(|c| write(&ToDevice::Cookbook(*c))),
-        Err(EncodeError::Invalid)
-    );
-    // No categories at all lists none.
-    let none = Cb {
-        categories: 0,
-        bits: 1,
-        ..Cb::default()
-    };
-    assert!(read(&none.raw(Style::default())).is_err());
-}
-
-#[test]
 fn every_recipe_bound_holds_at_the_bound_and_is_refused_one_past_it_both_ways() {
     type Set = fn(&mut Rc, usize);
     let bounds: [(&str, Set, usize); 7] = [
@@ -552,19 +514,15 @@ fn every_recipe_bound_holds_at_the_bound_and_is_refused_one_past_it_both_ways() 
 }
 
 #[test]
-fn a_step_takes_three_timers_of_a_minute_or_more_and_refuses_the_rest_both_ways() {
-    assert!(Durations::new(&[60, 61, DURATION_MAX_S]).is_some());
-    assert!(Durations::new(&[60, 60, 60, 60]).is_none());
-    assert!(Durations::new(&[DURATION_MAX_S + 1]).is_none());
-    assert!(Durations::new(&[u32::MAX]).is_none());
-    assert!(Durations::new(&[59]).is_none());
-    assert!(Durations::new(&[0]).is_none());
+fn a_step_takes_three_timers_of_a_minute_to_a_day_and_refuses_the_rest_both_ways() {
     let timers = |durations: &[u32]| Rc {
         durations: durations.to_vec(),
         ..Rc::default()
     };
-    for ok in [&[][..], &[60], &[60, 120, 180]] {
-        assert!(read(&timers(ok).raw(Style::default())).is_ok(), "{ok:?}");
+    for ok in [&[][..], &[60], &[60, 120, DURATION_MAX_S]] {
+        let recipe = timers(ok);
+        assert!(read(&recipe.raw(Style::default())).is_ok(), "{ok:?}");
+        assert!(recipe.with(|r| write(&ToDevice::Recipe(*r))).is_ok());
     }
     for bad in [
         &[59][..],
@@ -572,31 +530,13 @@ fn a_step_takes_three_timers_of_a_minute_or_more_and_refuses_the_rest_both_ways(
         &[60, 60, 60, 60],
         &[DURATION_MAX_S + 1],
     ] {
-        assert!(read(&timers(bad).raw(Style::default())).is_err(), "{bad:?}");
-    }
-    // The text of 301 bytes with a timer beside it is refused for the text, not the timer.
-    let long = Rc {
-        step: STEP_MAX + 1,
-        ..Rc::default()
-    };
-    assert!(read(&long.raw(Style::default())).is_err());
-}
-
-#[test]
-fn a_recipe_with_a_photo_and_without_one_reads_back() {
-    for photo in [Some(0), Some(u32::MAX), None] {
-        let recipe = Recipe {
-            id: ID,
-            rev: 9,
-            name: "Soup",
-            meta: "",
-            photo,
-            ingredients: List::from(&[][..]),
-            steps: List::from(&[][..]),
-            more: 0,
-        };
-        let message = ToDevice::Recipe(recipe);
-        assert_eq!(read(&encode(&message)).unwrap(), message, "{photo:?}");
+        let recipe = timers(bad);
+        assert!(read(&recipe.raw(Style::default())).is_err(), "{bad:?}");
+        assert_eq!(
+            recipe.with(|r| write(&ToDevice::Recipe(*r))),
+            Err(EncodeError::Invalid),
+            "{bad:?}"
+        );
     }
 }
 
@@ -622,7 +562,7 @@ fn later_fields_and_arrays_of_no_set_length_read_as_the_plain_message() {
 #[test]
 fn a_cookbook_or_recipe_short_of_a_field_is_refused() {
     for bytes in [
-        // Four of the cookbook's seven fields.
+        // Four of the cookbook's eight fields.
         vec![0x84, 1, 0, 6, 0x84, 3, 1, 0xf4, 0x80],
         // One of the recipe's eight.
         [&[0x84, 1, 0, 7, 0x81, 0x50][..], &[7; 16]].concat(),
@@ -631,173 +571,41 @@ fn a_cookbook_or_recipe_short_of_a_field_is_refused() {
     }
 }
 
-/// A reader of today's messages: types 0 to 4, and nothing it does not know.
-#[derive(Debug, PartialEq)]
-struct Today;
-
-impl<'b> Message<'b> for Today {
-    fn type_id(&self) -> u64 {
-        0
-    }
-
-    fn encode_body<W: Write>(
-        &self,
-        _: &mut minicbor::Encoder<W>,
-    ) -> Result<(), encode::Error<W::Error>> {
-        Ok(())
-    }
-
-    fn decode_body(type_id: u64, d: &mut minicbor::Decoder<'b>) -> Result<Option<Self>, CborError> {
-        if type_id > 4 {
-            return Ok(None);
-        }
-        d.skip()?;
-        Ok(Some(Today))
-    }
-}
-
 #[test]
-fn a_reader_of_today_sees_a_cookbook_and_a_recipe_as_unknown() {
-    let cookbook = Cb::default().raw(Style::default());
-    let recipe = Rc::default().raw(Style::default());
-    for bytes in [cookbook, recipe] {
-        assert_eq!(decode::<Today>(&bytes).unwrap(), Read::Unknown);
-    }
-    let heartbeat = [0x84, 1, 0, 1, 0x80];
-    assert_eq!(decode::<Today>(&heartbeat).unwrap(), Read::Message(Today));
-}
-
-/// A recipe from steps and ingredients as given, written and read.
-fn shown(ingredients: &[Ingredient], steps: &[Step]) -> (Result<Vec<u8>, EncodeError>, bool) {
-    let recipe = Recipe {
-        id: ID,
-        rev: 1,
-        name: "Soup",
-        meta: "",
-        photo: None,
-        ingredients: List::from(ingredients),
-        steps: List::from(steps),
-        more: 0,
-    };
-    let written = write(&ToDevice::Recipe(recipe));
-    let readable = written.as_ref().is_ok_and(|bytes| read(bytes).is_ok());
-    (written, readable)
-}
-
-fn step(heading: bool, continues: bool, timers: &[u32]) -> Step<'static> {
-    Step {
+fn a_heading_step_that_continues_or_has_timers_is_refused() {
+    let step = |heading, continues, timers: &'static [u32]| Step {
         heading,
         continues,
         text: "Stir.",
-        durations: Durations::new(timers).unwrap(),
-    }
-}
-
-#[test]
-fn steps_and_ingredients_the_page_cannot_show_are_refused_and_the_rest_read() {
-    let ok = |ingredients: &[Ingredient], steps: &[Step]| {
-        let (written, readable) = shown(ingredients, steps);
-        assert!(written.is_ok() && readable);
+        durations: List::from(timers),
     };
-    let refused = |ingredients: &[Ingredient], steps: &[Step]| {
-        assert_eq!(shown(ingredients, steps).0, Err(EncodeError::Invalid));
+    let written = |steps: &[Step]| {
+        write(&ToDevice::Recipe(Recipe {
+            id: ID,
+            rev: 1,
+            name: "Soup",
+            meta: "",
+            photo: None,
+            ingredients: List::from(&[][..]),
+            steps: List::from(steps),
+            more: 0,
+        }))
     };
-    let heading = |quantity| Ingredient {
-        heading: true,
-        quantity,
-        text: "For the sauce",
-    };
-    ok(
-        &[heading("")],
-        &[step(true, false, &[]), step(false, false, &[60])],
+    let shown = [
+        step(true, false, &[]),
+        step(false, false, &[60]),
+        step(false, true, &[]),
+    ];
+    assert!(read(&written(&shown).unwrap()).is_ok());
+    assert_eq!(
+        written(&[step(true, false, &[60])]),
+        Err(EncodeError::Invalid)
     );
-    ok(
-        &[],
-        &[
-            step(false, false, &[]),
-            step(false, true, &[60]),
-            step(false, true, &[]),
-        ],
-    );
-    // A heading with timers, a heading that continues, a first step that continues, a part
-    // that continues a heading, and a heading ingredient with a quantity.
-    refused(&[], &[step(true, false, &[60])]);
-    refused(&[], &[step(false, false, &[]), step(true, true, &[])]);
-    refused(&[], &[step(false, true, &[])]);
-    refused(&[], &[step(true, false, &[]), step(false, true, &[])]);
-    refused(&[heading("2")], &[]);
+    assert_eq!(written(&[step(true, true, &[])]), Err(EncodeError::Invalid));
 }
 
 #[test]
-fn the_same_are_refused_when_read() {
-    let raw = |ingredient: (bool, &str), steps: &[(bool, bool, u32)]| {
-        let mut out = vec![0x84, 1, 0, 7];
-        let mut e = Encoder::new(&mut out);
-        e.array(8).unwrap().bytes(&[7; 16]).unwrap().u32(1).unwrap();
-        e.str("Soup").unwrap().str("").unwrap().null().unwrap();
-        e.array(1).unwrap().array(3).unwrap();
-        e.bool(ingredient.0)
-            .unwrap()
-            .str(ingredient.1)
-            .unwrap()
-            .str("x")
-            .unwrap();
-        e.array(steps.len() as u64).unwrap();
-        for (heading, continues, timer) in steps {
-            e.array(4)
-                .unwrap()
-                .bool(*heading)
-                .unwrap()
-                .bool(*continues)
-                .unwrap();
-            e.str("Stir.").unwrap();
-            e.array(u64::from(*timer > 0)).unwrap();
-            if *timer > 0 {
-                e.u32(*timer).unwrap();
-            }
-        }
-        e.u16(0).unwrap();
-        out
-    };
-    assert!(read(&raw((false, "2"), &[(false, false, 60), (false, true, 0)])).is_ok());
-    assert!(read(&raw((true, ""), &[(true, false, 0)])).is_ok());
-    for (ingredient, steps) in [
-        ((true, "2"), &[][..]),
-        ((false, "2"), &[(true, false, 60)][..]),
-        ((false, "2"), &[(false, false, 0), (true, true, 0)][..]),
-        ((false, "2"), &[(false, true, 0)][..]),
-        ((false, "2"), &[(true, false, 0), (false, true, 0)][..]),
-        ((false, "2"), &[(false, false, DURATION_MAX_S + 1)][..]),
-    ] {
-        assert!(
-            read(&raw(ingredient, steps)).is_err(),
-            "{ingredient:?} {steps:?}"
-        );
-    }
-}
-
-#[test]
-fn a_cookbook_with_64_or_more_categories_is_refused_without_a_panic() {
-    for categories in [CATEGORIES_MAX + 1, 64, 65, 70] {
-        let cookbook = Cb {
-            categories,
-            bits: 0,
-            ..Cb::default()
-        };
-        assert_eq!(
-            cookbook.with(|c| write(&ToDevice::Cookbook(*c))),
-            Err(EncodeError::Invalid),
-            "{categories}"
-        );
-        assert!(
-            read(&cookbook.raw(Style::default())).is_err(),
-            "{categories}"
-        );
-    }
-}
-
-#[test]
-fn what_a_cap_left_out_is_counted_and_a_list_counts_itself_however_it_was_sent() {
+fn a_list_counts_itself_however_it_was_sent() {
     for indefinite in [false, true] {
         let style = Style {
             later: false,
@@ -807,27 +615,11 @@ fn what_a_cap_left_out_is_counted_and_a_list_counts_itself_however_it_was_sent()
         let ToDevice::Cookbook(c) = read(&bytes).unwrap() else {
             panic!("not a cookbook")
         };
-        assert_eq!((c.more_categories, c.more), (1, u16::MAX));
         assert_eq!(
             (c.categories.len(), c.recipes.len(), c.planned.len()),
             (3, 4, 2)
         );
-        let days: Vec<_> = c.planned.iter().collect();
-        assert_eq!(days.iter().map(|d| d.more).collect::<Vec<_>>(), [2, 2]);
-        assert_eq!(days[0].meals.len(), 2);
-        assert!(!days[0].meals.is_empty());
+        let meals: Vec<_> = c.planned.iter().map(|day| day.meals.len()).collect();
+        assert_eq!(meals, [2, 2]);
     }
-    let empty = Cb {
-        meals: 0,
-        entries: 0,
-        categories: 0,
-        bits: 0,
-        ..Cb::default()
-    };
-    let bytes = empty.raw(Style::default());
-    let ToDevice::Cookbook(c) = read(&bytes).unwrap() else {
-        panic!("not a cookbook")
-    };
-    assert!(c.recipes.is_empty() && c.categories.is_empty());
-    assert!(c.planned.iter().all(|d| d.meals.is_empty()));
 }

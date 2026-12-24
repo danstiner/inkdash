@@ -154,6 +154,12 @@ pub struct More<'a> {
     pub count: usize,
 }
 
+impl<'a> More<'a> {
+    pub(crate) fn new(pattern: &'a str, count: usize) -> Self {
+        More { pattern, count }
+    }
+}
+
 impl fmt::Display for More<'_> {
     fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
         for (i, part) in self.pattern.split("{}").enumerate() {
@@ -200,7 +206,7 @@ pub fn changes_at(
 }
 
 /// The calendar, unless it is absent or stale at `now`.
-fn fresh<'a>(
+pub(crate) fn fresh<'a>(
     calendar: Option<&Calendar<'a>>,
     zone: &TimeZone,
     now: UtcSeconds,

@@ -253,7 +253,10 @@ impl Updates for Taking {
     type Target = Self;
 
     fn facts(&mut self) -> Facts {
-        Facts { pending: false }
+        Facts {
+            pending: false,
+            plugged_in: true,
+        }
     }
 
     fn parts(&mut self) -> link::Parts<'_, Self> {

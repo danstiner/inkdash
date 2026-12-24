@@ -23,7 +23,7 @@ impl Time {
         let minute = minute % MINUTES_PER_DAY;
         let mut hours = String::new();
         // Writing to a String cannot fail.
-        let _ = clock.hours.write(&mut hours, minute / 60);
+        let _ = clock.hours.write(&mut hours, minute / 60, None);
         Time {
             hours,
             separator: clock.separator.to_owned(),
@@ -51,7 +51,7 @@ fn hours_of(format: HourFormat) -> impl Iterator<Item = String> {
     (0..24).map(move |hour| {
         let mut text = String::new();
         // Writing to a String cannot fail.
-        let _ = format.write(&mut text, hour);
+        let _ = format.write(&mut text, hour, None);
         text
     })
 }

@@ -10,7 +10,8 @@ use minicbor::decode::{self, Decoder};
 use minicbor::encode::{self, Encoder, Write};
 use minicbor::{Decode, Encode};
 
-use crate::cooking::{DURATION_MAX_S, DURATION_MIN_S, Fields, RecipeId};
+use crate::cooking::{DURATION_MAX_S, DURATION_MIN_S, RecipeId};
+use crate::list::Fields;
 
 // Kind 0 is kept for the todo list's tick.
 const K_COOKBOOK: u64 = 1;

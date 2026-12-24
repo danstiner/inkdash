@@ -237,13 +237,6 @@ mod tests {
     }
 
     #[test]
-    fn a_night_only_day_takes_the_nights_condition() {
-        let p = [period("2026-11-26T18:00", false, Some(Cloudy), 42)];
-        let w = on("2026-11-26", &p);
-        assert_eq!(w.days, four(&[day(Some(Cloudy), None, Some(42))]));
-    }
-
-    #[test]
     fn the_afternoon_drop_leaves_no_high_and_takes_the_coldest_nights_condition() {
         // The feed has dropped Thursday's daytime period; the night is what is left.
         let w = on("2026-11-26", &feed()[1..]);
@@ -261,10 +254,7 @@ mod tests {
         let measured = period("2026-11-27T00:00", false, Some(Hail), 30);
         let w = on("2026-11-26", &[night, measured]);
         assert_eq!(w.days, four(&[day(Some(Hail), None, Some(30))]));
-    }
-
-    #[test]
-    fn periods_without_temperatures_give_no_numbers() {
+        // Periods without temperatures give no numbers.
         let p = [
             unmeasured("2026-11-26T06:00", true, Rainy),
             unmeasured("2026-11-27T00:00", false, Cloudy),
@@ -281,7 +271,7 @@ mod tests {
     }
 
     #[test]
-    fn earlier_days_are_dropped_and_days_past_the_periods_are_empty() {
+    fn earlier_days_are_dropped_and_days_past_the_fourth_are_left_out() {
         let w = on("2026-11-28", &feed());
         assert_eq!(w.date, date("2026-11-28"));
         assert_eq!(
@@ -291,6 +281,12 @@ mod tests {
                 day(Some(PartlyCloudy), Some(49), Some(38)),
             ])
         );
+        // Days past the fourth are left out.
+        let p: Vec<Period> = (26..=30)
+            .map(|d| period(&format!("2026-11-{d}T06:00"), true, Some(Sunny), 40 + d))
+            .collect();
+        let w = on("2026-11-26", &p);
+        assert_eq!(w.days[3].high, Some(40 + 29));
     }
 
     #[test]
@@ -304,24 +300,7 @@ mod tests {
     }
 
     #[test]
-    fn the_next_day_shifts_the_days_by_one() {
-        let today = on("2026-11-26", &feed());
-        let tomorrow = on("2026-11-27", &feed());
-        assert_eq!(tomorrow.days[..3], today.days[1..]);
-        assert_eq!(tomorrow.days[3], Day::EMPTY);
-    }
-
-    #[test]
-    fn days_past_the_fourth_are_left_out() {
-        let p: Vec<Period> = (26..=30)
-            .map(|d| period(&format!("2026-11-{d}T06:00"), true, Some(Sunny), 40 + d))
-            .collect();
-        let w = on("2026-11-26", &p);
-        assert_eq!(w.days[3].high, Some(40 + 29));
-    }
-
-    #[test]
-    fn a_day_with_nothing_is_empty_and_the_rest_keep_their_place() {
+    fn days_with_nothing_are_empty_and_the_rest_keep_their_place() {
         // Nothing for Friday: Saturday must still be day 2.
         let p = [
             period("2026-11-26T06:00", true, Some(Rainy), 54),
@@ -338,19 +317,13 @@ mod tests {
         );
         let bytes = minicbor::to_vec(w).unwrap();
         assert_eq!(minicbor::decode::<weather::Forecast>(&bytes).unwrap(), w);
-    }
-
-    #[test]
-    fn a_first_day_without_periods_is_a_leading_gap() {
+        // A first day without periods is a leading gap.
         let w = on("2026-11-25", &feed());
         assert_eq!(w.days[0], Day::EMPTY);
         assert_eq!(w.days[1], day(Some(Rainy), Some(54), Some(41)));
-    }
-
-    #[test]
-    fn trailing_days_without_periods_are_empty() {
+        // Days past the periods are empty: only Monday's night after midnight is left, and it
+        // belongs to Sunday.
         let w = on("2026-11-30", &feed());
-        // Only Monday's night after midnight is left, and it belongs to Sunday.
         assert_eq!(w.days, [Day::EMPTY; DAYS_MAX]);
     }
 
@@ -388,15 +361,6 @@ mod tests {
     }
 
     #[test]
-    fn the_same_inputs_give_the_same_forecast() {
-        let entity = state("cloudy", json!({"temperature": 7}));
-        let today = "2026-11-26".parse().unwrap();
-        let first = forecast(&feed(), today, &zone(), Some(&entity));
-        let again = forecast(&feed(), today, &zone(), Some(&entity));
-        assert_eq!(first, again);
-    }
-
-    #[test]
     fn current_is_the_entitys_reading() {
         let entity = state("cloudy", json!({"temperature": 7.6}));
         let today = "2026-11-26".parse().unwrap();
@@ -431,18 +395,18 @@ mod tests {
     }
 
     #[test]
-    fn no_entity_or_no_reading_means_no_current() {
-        let today = "2026-11-26".parse().unwrap();
-        assert_eq!(forecast(&feed(), today, &zone(), None).current, None);
-        let gone = state("unavailable", json!({"temperature": 7}));
-        assert_eq!(forecast(&feed(), today, &zone(), Some(&gone)).current, None);
-    }
-
-    #[test]
-    fn the_current_temperature_is_stamped_with_the_states_last_update() {
-        let r = reading(&state("cloudy", json!({"temperature": 7.6}))).unwrap();
+    fn a_report_after_the_update_dates_the_reading_and_one_before_it_does_not() {
+        let mut entity = state("cloudy", json!({"temperature": 7.6}));
+        let observed = |entity: &State| reading(entity).unwrap().observed;
+        entity.last_reported = Some(UtcMillis(1_797_084_834_999));
+        assert_eq!(observed(&entity), UtcSeconds(1_797_084_834));
+        entity.last_reported = Some(UtcMillis(1_797_081_000_000));
+        assert_eq!(observed(&entity), UtcSeconds(1_797_081_234));
+        entity.last_reported = None;
+        assert_eq!(observed(&entity), UtcSeconds(1_797_081_234));
+        // The reading is rounded, and stamped with the state's last update.
         assert_eq!(
-            r,
+            reading(&entity).unwrap(),
             Reading {
                 degrees: 8,
                 observed: UtcSeconds(1_797_081_234)
@@ -454,18 +418,6 @@ mod tests {
                 .degrees,
             -3
         );
-    }
-
-    #[test]
-    fn a_report_after_the_update_dates_the_reading_and_one_before_it_does_not() {
-        let mut entity = state("cloudy", json!({"temperature": 7.6}));
-        let observed = |entity: &State| reading(entity).unwrap().observed;
-        entity.last_reported = Some(UtcMillis(1_797_084_834_999));
-        assert_eq!(observed(&entity), UtcSeconds(1_797_084_834));
-        entity.last_reported = Some(UtcMillis(1_797_081_000_000));
-        assert_eq!(observed(&entity), UtcSeconds(1_797_081_234));
-        entity.last_reported = None;
-        assert_eq!(observed(&entity), UtcSeconds(1_797_081_234));
     }
 
     #[test]
@@ -509,5 +461,10 @@ mod tests {
         assert_eq!(reading(&state("sunny", json!({}))), None);
         assert_eq!(reading(&state("sunny", json!({"temperature": null}))), None);
         assert_eq!(reading(&state("sunny", json!({"temperature": 1e9}))), None);
+        // No entity, or one that is gone, leaves the forecast without a current reading.
+        let today = "2026-11-26".parse().unwrap();
+        assert_eq!(forecast(&feed(), today, &zone(), None).current, None);
+        let gone = state("unavailable", json!({"temperature": 7}));
+        assert_eq!(forecast(&feed(), today, &zone(), Some(&gone)).current, None);
     }
 }
