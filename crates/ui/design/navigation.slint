@@ -8,9 +8,6 @@ import { Body, Headline } from "type.slint";
 
 // What a control asks of the app's pages: Rust opens the page, and closes it.
 export global PageEvents {
-    // Set by whoever handles the callbacks; until then the controls that ask are inert: they
-    // are not listed and show no press.
-    in property <bool> armed: false;
     callback open-calendar(slot: int);
     callback close();
 }

@@ -18,8 +18,6 @@ pub struct Hold {
 
 #[derive(Debug)]
 struct Shown {
-    /// The view it replaced, which comes back when it is left.
-    back: View,
     /// When it began, by the monotonic clock.
     entered: Instant,
     /// When it began, by the clock: none if the clock was not set yet.
@@ -40,8 +38,8 @@ pub enum Turn {
     Enter,
     /// The time the battery ran out, now known: `show_since` with `Hold::since`.
     Since,
-    /// The whole screen, now showing the view that the screen replaced.
-    Leave { back: View },
+    /// The whole screen, now showing the dashboard again.
+    Leave,
     /// Nothing: the screen is to be left with the controller and the radio off, and a restart
     /// brings them back. The hold stays as it is.
     Restart,
@@ -82,20 +80,12 @@ impl Hold {
     /// Does not enter while `seen.updating`: an update runs to its end, and the screen turns the
     /// radio off. The since time is the entry's, even if the clock or zone arrives later, and is
     /// fixed once written.
-    pub fn look(
-        &mut self,
-        low: bool,
-        view: View,
-        seen: &Seen,
-        pack: Option<Strings<'_>>,
-        at: Instant,
-    ) -> Turn {
+    pub fn look(&mut self, low: bool, seen: &Seen, pack: Option<Strings<'_>>, at: Instant) -> Turn {
         let Some(shown) = &mut self.shown else {
             if !low || seen.updating {
                 return Turn::Same;
             }
             let mut shown = Shown {
-                back: view,
                 entered: at,
                 began: seen.now,
                 since: None,
@@ -109,9 +99,8 @@ impl Hold {
             if shown.down {
                 return Turn::Restart;
             }
-            let back = shown.back;
             self.shown = None;
-            return Turn::Leave { back };
+            return Turn::Leave;
         }
         // With the controller off nothing can be drawn: the time stays as it was.
         if shown.since.is_some() || shown.down {
@@ -248,43 +237,24 @@ mod tests {
             ..seen(Some(&home), Some(NIGHT))
         };
         for s in [0, 60, 3600] {
-            assert_eq!(
-                hold.look(true, View::Dashboard, &updating, None, after(t, s)),
-                Turn::Same
-            );
+            assert_eq!(hold.look(true, &updating, None, after(t, s)), Turn::Same);
             assert!(!hold.showing());
         }
         let idle = seen(Some(&home), Some(NIGHT));
-        assert_eq!(
-            hold.look(true, View::Dashboard, &idle, None, after(t, 3700)),
-            Turn::Enter
-        );
+        assert_eq!(hold.look(true, &idle, None, after(t, 3700)), Turn::Enter);
         assert!(hold.showing());
     }
 
     #[test]
-    fn it_enters_and_leaves_with_the_view_that_was_showing() {
+    fn it_enters_when_low_and_leaves_when_not() {
         let (mut hold, t) = (Hold::new(), Instant::now());
         let home = dashboard::sample_state();
         let seen = seen(Some(&home), Some(NIGHT));
-        assert_eq!(
-            hold.look(false, View::Dashboard, &seen, None, t),
-            Turn::Same
-        );
+        assert_eq!(hold.look(false, &seen, None, t), Turn::Same);
         assert!(!hold.showing());
-        assert_eq!(
-            hold.look(true, View::Dashboard, &seen, None, t),
-            Turn::Enter
-        );
+        assert_eq!(hold.look(true, &seen, None, t), Turn::Enter);
         assert!(hold.showing());
-        // The view on the app is now the screen, which `back` does not take.
-        let now = View::BatteryEmpty;
-        assert_eq!(
-            hold.look(false, now, &seen, None, after(t, 5)),
-            Turn::Leave {
-                back: View::Dashboard
-            }
-        );
+        assert_eq!(hold.look(false, &seen, None, after(t, 5)), Turn::Leave);
         assert!(!hold.showing());
         assert_eq!(hold.since(), None);
     }
@@ -293,16 +263,13 @@ mod tests {
     fn the_time_is_fixed_at_the_entry() {
         let (mut hold, t) = (Hold::new(), Instant::now());
         let home = dashboard::sample_state();
-        hold.look(true, View::Dashboard, &at_seen(&home, NIGHT.0), None, t);
+        hold.look(true, &at_seen(&home, NIGHT.0), None, t);
         let first = hold.since().map(str::to_owned);
         assert_eq!(first.as_deref(), Some("Since 11:15 pm Thu 1 January"));
         for minutes in [1, 61, 600] {
             let now = NIGHT.0 + minutes * 60_000;
             let at = after(t, minutes as u64 * 60);
-            assert_eq!(
-                hold.look(true, View::BatteryEmpty, &at_seen(&home, now), None, at),
-                Turn::Same
-            );
+            assert_eq!(hold.look(true, &at_seen(&home, now), None, at), Turn::Same);
             assert_eq!(hold.since(), first.as_deref());
         }
     }
@@ -316,25 +283,16 @@ mod tests {
         let (mut hold, t) = (Hold::new(), Instant::now());
         let home = dashboard::sample_state();
         let blind = seen(None, Some(NIGHT));
-        assert_eq!(
-            hold.look(true, View::Dashboard, &blind, None, t),
-            Turn::Enter
-        );
+        assert_eq!(hold.look(true, &blind, None, t), Turn::Enter);
         assert_eq!(hold.since(), None);
-        assert_eq!(
-            hold.look(true, View::BatteryEmpty, &blind, None, after(t, 30)),
-            Turn::Same
-        );
+        assert_eq!(hold.look(true, &blind, None, after(t, 30)), Turn::Same);
         // The state comes 90 s later: the time is the entry's, not the look's.
         let known = at_seen(&home, NIGHT.0 + 90_000);
-        assert_eq!(
-            hold.look(true, View::BatteryEmpty, &known, None, after(t, 90)),
-            Turn::Since
-        );
+        assert_eq!(hold.look(true, &known, None, after(t, 90)), Turn::Since);
         assert_eq!(hold.since(), Some("Since 11:15 pm Thu 1 January"));
         let later = at_seen(&home, NIGHT.0 + 3 * HOUR);
         assert_eq!(
-            hold.look(true, View::BatteryEmpty, &later, None, after(t, 3 * 3600)),
+            hold.look(true, &later, None, after(t, 3 * 3600)),
             Turn::Same
         );
     }
@@ -344,17 +302,11 @@ mod tests {
         let (mut hold, t) = (Hold::new(), Instant::now());
         let home = dashboard::sample_state();
         let unset = seen(Some(&home), None);
-        assert_eq!(
-            hold.look(true, View::Dashboard, &unset, None, t),
-            Turn::Enter
-        );
+        assert_eq!(hold.look(true, &unset, None, t), Turn::Enter);
         assert_eq!(hold.since(), None);
         // Set to 11:45 pm half an hour on.
         let set = at_seen(&home, NIGHT.0 + 30 * 60_000);
-        assert_eq!(
-            hold.look(true, View::BatteryEmpty, &set, None, after(t, 1800)),
-            Turn::Since
-        );
+        assert_eq!(hold.look(true, &set, None, after(t, 1800)), Turn::Since);
         assert_eq!(hold.since(), Some("Since 11:15 pm Thu 1 January"));
     }
 
@@ -362,7 +314,7 @@ mod tests {
     fn nothing_but_the_battery_changes_a_held_screen() {
         let (mut hold, t) = (Hold::new(), Instant::now());
         let home = dashboard::sample_state();
-        hold.look(true, View::Dashboard, &at_seen(&home, NIGHT.0), None, t);
+        hold.look(true, &at_seen(&home, NIGHT.0), None, t);
         // A new state, a minute, the marks coming and going.
         let mut other = dashboard::sample_state();
         other.context.tz.offset_s = 7_200;
@@ -377,10 +329,7 @@ mod tests {
         ];
         for (i, seen) in changes.iter().enumerate() {
             let at = after(t, 60 * (i as u64 + 1));
-            assert_eq!(
-                hold.look(true, View::BatteryEmpty, seen, None, at),
-                Turn::Same
-            );
+            assert_eq!(hold.look(true, seen, None, at), Turn::Same);
         }
         assert_eq!(hold.since(), Some("Since 11:15 pm Thu 1 January"));
     }
@@ -391,7 +340,7 @@ mod tests {
         let home = dashboard::sample_state();
         let seen = at_seen(&home, NIGHT.0);
         assert!(!hold.settled(true));
-        hold.look(true, View::Dashboard, &seen, None, t);
+        hold.look(true, &seen, None, t);
         assert!(hold.settling());
         assert!(!hold.settled(false));
         assert!(hold.settled(true));
@@ -400,7 +349,7 @@ mod tests {
         assert!(hold.showing());
         // Leaving then takes a restart, asked for at each look.
         for s in [600, 601] {
-            let turn = hold.look(false, View::BatteryEmpty, &seen, None, after(t, s));
+            let turn = hold.look(false, &seen, None, after(t, s));
             assert_eq!(turn, Turn::Restart);
         }
     }
@@ -410,13 +359,10 @@ mod tests {
         let (mut hold, t) = (Hold::new(), Instant::now());
         let home = dashboard::sample_state();
         // No zone at the entry; the controller goes off before it is known.
-        hold.look(true, View::Dashboard, &seen(None, Some(NIGHT)), None, t);
+        hold.look(true, &seen(None, Some(NIGHT)), None, t);
         assert!(hold.settled(true));
         let known = at_seen(&home, NIGHT.0 + 90_000);
-        assert_eq!(
-            hold.look(true, View::BatteryEmpty, &known, None, after(t, 90)),
-            Turn::Same
-        );
+        assert_eq!(hold.look(true, &known, None, after(t, 90)), Turn::Same);
         assert_eq!(hold.since(), None);
     }
 }

@@ -104,14 +104,6 @@ pub fn started(app: &ui::App) {
     app.on_tapped(|name| log::info!("tap hit button {name}"));
 }
 
-/// Runs for each event the runner hands over, before the page turns for it: a tap on the
-/// touch-sizes page is logged by the target it hit.
-pub fn event(page: Page, event: Event) {
-    if let (Event::Tap((x, y)), Page::TouchSizes) = (event, page) {
-        log_tap(x, y);
-    }
-}
-
 /// Runs after the page turned and was drawn: the touch-sizes page says how to use it.
 pub fn turned(page: Page) {
     if page == Page::PowerDemo {
@@ -246,8 +238,13 @@ impl Live {
         matches!(self.demo, Demo::Off)
     }
 
-    /// There are no pages to leave idle.
-    pub fn touched(&mut self) {}
+    /// Runs for each event the runner hands over, before the page turns for it: a tap on the
+    /// touch-sizes page is logged by the target it hit.
+    pub fn event(&mut self, page: Page, event: Event) {
+        if let (Event::Tap((x, y)), Page::TouchSizes) = (event, page) {
+            log_tap(x, y);
+        }
+    }
 
     /// How long the loop may wait with nothing to do.
     pub fn wait(&self) -> Duration {

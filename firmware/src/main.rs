@@ -355,6 +355,15 @@ fn init_panel(board: &mut board::Board) {
 
 /// Whether a page change is followed by a second GC16 to clear ghosts: `--features clear-ghost`.
 const CLEAR_GHOST: bool = cfg!(feature = "clear-ghost");
+
+/// Draws the whole screen, clearing its ghosts if the build does.
+fn redraw(runner: &mut Runner<ui::App, Device>, change: impl FnOnce(&ui::App)) {
+    if CLEAR_GHOST {
+        runner.redraw_clearing(change);
+    } else {
+        runner.redraw(change);
+    }
+}
 /// Failed steps in a row that still send the whole screen again.
 const REFRESHES: u32 = 3;
 /// The presses the running median covers.
@@ -468,18 +477,13 @@ fn serve(board: &mut board::Board, io: &io::Io, declared: u16) -> anyhow::Result
             looks.settled(&runner);
         }
         if let Some(event) = step.event.filter(|_| live.draws()) {
-            live.touched();
-            pages::event(page, event);
+            live.event(page, event);
             let from = page.name();
             if page.turn(event) {
                 let t = Instant::now();
                 let before = runner.looks();
                 runner.controller().refresh_temperature();
-                if CLEAR_GHOST {
-                    runner.redraw_clearing(|app| page.apply(app));
-                } else {
-                    runner.redraw(|app| page.apply(app));
-                }
+                redraw(&mut runner, |app| page.apply(app));
                 looks.page(before, page.name());
                 looks.turn(from, t);
                 // Rendered by Slint and streamed to the controller, so the two overlap.

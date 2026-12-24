@@ -451,63 +451,27 @@ fn two_calendars() -> DashState<'static> {
     home
 }
 
-/// Each calendar slot is one control: its drawn box is the label's row, its tap box is the
-/// whole slot out to the slot's reach, and no tap box overlaps another.
+/// Each calendar slot is one control: its drawn box is the label's row, and a tap anywhere in
+/// the slot asks for that slot's page, once. No tap box overlaps another, and a slot with no
+/// calendar to show has no control.
 pub fn a_calendar_widget_is_one_control_over_its_slot() -> Result<(), String> {
-    let mut board = board(MIDDLE_1);
-    board.say(&two_calendars(), 9 * 60);
-    // Inert until something handles it, as in the gallery.
-    eq(ui::controls(&board.app).len(), 0)?;
-    board.app.global::<ui::PageEvents>().set_armed(true);
-    let places = slots(&board.app);
-    let controls = ui::controls(&board.app);
-    eq(controls.len(), 2)?;
-    let grid = board.app.global::<ui::Grid>();
-    let (gutter, gap) = (grid.get_gutter() / 2.0, grid.get_block_gap() / 2.0);
-    for (control, place) in controls.iter().zip(&places[2..4]) {
-        // The label's row, inside the slot's inset.
-        let inset = board.inset();
-        eq(
-            control.drawn,
-            Rect::new(place.x + inset, place.y, place.w - 2 * inset, ROW),
-        )?;
-        // The slot, grown by the reach toward a neighbour: half the gutter or half the gap.
-        let tap = control.tap;
-        eq(
-            (tap.x <= place.x, tap.right() >= place.right()),
-            (true, true),
-        )?;
-        eq(
-            (tap.y <= place.y, tap.bottom() >= place.bottom()),
-            (true, true),
-        )?;
-        eq(
-            (
-                f32::from(place.x - tap.x) <= gutter.max(grid.get_margin()),
-                f32::from(tap.right() - place.right()) <= gutter.max(grid.get_margin()),
-                f32::from(place.y - tap.y) <= gap.max(grid.get_margin()),
-                f32::from(tap.bottom() - place.bottom()) <= gap.max(grid.get_margin()),
-            ),
-            (true, true, true, true),
-        )?;
-    }
-    eq(controls[0].tap.intersects(&controls[1].tap), false)
-}
-
-/// A tap anywhere in a calendar's slot asks for that slot's page, once; a tap outside it asks
-/// for none. A slot with no calendar to show has no control.
-pub fn a_tap_on_a_calendar_widget_asks_for_its_page() -> Result<(), String> {
     let mut board = board(MIDDLE_1);
     board.say(&two_calendars(), 9 * 60);
     let asked = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
     let log = asked.clone();
-    board.app.global::<ui::PageEvents>().set_armed(true);
     board
         .app
         .global::<ui::PageEvents>()
         .on_open_calendar(move |slot| log.borrow_mut().push(slot));
     let places = slots(&board.app);
-    for (slot, place) in [(2, places[2]), (3, places[3])] {
+    let controls = ui::controls(&board.app);
+    eq(controls.len(), 2)?;
+    let inset = board.inset();
+    for ((control, place), slot) in controls.iter().zip(&places[2..4]).zip(2..) {
+        eq(
+            control.drawn,
+            Rect::new(place.x + inset, place.y, place.w - 2 * inset, ROW),
+        )?;
         // The label, the middle of the slot, and its last pixel.
         for (x, y) in [
             (place.x + 40, place.y + 20),
@@ -515,36 +479,42 @@ pub fn a_tap_on_a_calendar_widget_asks_for_its_page() -> Result<(), String> {
             (place.right() - 2, place.bottom() - 2),
         ] {
             asked.borrow_mut().clear();
-            board.surface.press(x, y);
-            board.surface.release(x, y);
+            board.surface.tap(x, y);
             eq((x, y, asked.borrow().clone()), (x, y, vec![slot]))?;
         }
     }
+    eq(controls[0].tap.intersects(&controls[1].tap), false)?;
     // The clock's slot, above, has no control.
     asked.borrow_mut().clear();
-    board.surface.press(places[0].x + 40, places[0].y + 40);
-    board.surface.release(places[0].x + 40, places[0].y + 40);
+    board.surface.tap(places[0].x + 40, places[0].y + 40);
     eq(asked.borrow().clone(), vec![])?;
     // A calendar with nothing to show (no state) has no control.
-    let bare = self::board(MIDDLE_1);
-    bare.app.global::<ui::PageEvents>().set_armed(true);
-    eq(ui::controls(&bare.app).len(), 0)
+    eq(ui::controls(&self::board(MIDDLE_1).app).len(), 0)
 }
 
-/// An open page looks again for a new state or at its own time, and closes after an idle hour
-/// or when its slot has no calendar left; nothing opens without a clock or a calendar.
-pub fn an_open_page_follows_the_state_the_clock_and_the_idle_hour() -> Result<(), String> {
-    use std::time::Duration;
-    use ui::pages::{Draw, IDLE_CLOSE, Over, PageKind};
-    let (_surface, app) = show(View::Dashboard);
+/// A tap on a calendar widget opens its page and a tap on Close closes it. The open page looks
+/// again for a new state or at its own time, and closes after an idle hour or when its slot has
+/// no calendar left; nothing opens without a clock or a calendar.
+pub fn an_open_page_follows_taps_the_state_the_clock_and_the_idle_hour() -> Result<(), String> {
+    use std::time::{Duration, Instant};
+    use ui::pages::{Draw, IDLE_CLOSE, Over};
+    let mut board = board(MIDDLE_1);
     let home = two_calendars();
     let mut bare = two_calendars();
     bare.slots = Vec::new().into();
-    let mut over = Over::new(&app);
-    let open = |slot| app.global::<ui::PageEvents>().invoke_open_calendar(slot);
-    let at = |minute: i64| Some(UtcSeconds(minute * 60));
-    let s = Duration::from_secs;
     let nine = 9 * 60;
+    board.say(&home, nine);
+    let mut over = Over::new(&board.app);
+    let open = |slot| {
+        board
+            .app
+            .global::<ui::PageEvents>()
+            .invoke_open_calendar(slot)
+    };
+    let at = |minute: i64| Some(UtcSeconds(minute * 60));
+    let start = Instant::now();
+    let s = |seconds| start + Duration::from_secs(seconds);
+    let centre = |r: Rect| (r.x + r.w / 2, r.y + r.h / 2);
 
     open(2);
     eq(
@@ -557,16 +527,18 @@ pub fn an_open_page_follows_the_state_the_clock_and_the_idle_hour() -> Result<()
         over.step(Some(&home), at(nine), s(0), None, false),
         Draw::Dashboard,
     )?;
-    open(3);
+
+    let (x, y) = centre(slots(&board.app)[3]);
+    board.surface.tap(x, y);
     eq(
         over.step(Some(&home), at(nine), s(0), None, false),
         Draw::Opened,
     )?;
-    eq(over.page(), Some(PageKind::Calendar { slot: 3 }))?;
+    over.show(&board.app);
     // The now line next moves in five minutes.
     eq(
         over.wait(Some(UtcMillis(nine * 60_000)), s(0)),
-        Some(s(300)),
+        Some(Duration::from_secs(300)),
     )?;
     eq(
         over.step(Some(&home), at(nine + 4), s(240), None, false),
@@ -580,11 +552,15 @@ pub fn an_open_page_follows_the_state_the_clock_and_the_idle_hour() -> Result<()
         over.step(Some(&home), at(nine + 5), s(300), None, true),
         Draw::Same,
     )?;
+    // Close is the page's only control.
+    let controls = ui::controls(&board.app);
+    eq(controls.len(), 1)?;
+    let (x, y) = centre(controls[0].drawn);
+    board.surface.tap(x, y);
     eq(
-        over.step(Some(&bare), at(nine + 5), s(300), None, true),
+        over.step(Some(&home), at(nine + 5), s(300), None, false),
         Draw::Closed,
     )?;
-    eq(over.page(), None)?;
     eq(over.wait(None, s(300)), None)?;
 
     open(2);
@@ -592,19 +568,32 @@ pub fn an_open_page_follows_the_state_the_clock_and_the_idle_hour() -> Result<()
         over.step(Some(&home), at(nine), s(400), None, false),
         Draw::Opened,
     )?;
-    over.touched(s(500));
-    eq(over.wait(None, s(600)), Some(IDLE_CLOSE - s(100)))?;
-    let idle = s(500) + IDLE_CLOSE;
     eq(
-        over.step(Some(&home), at(nine), idle - s(1), None, false),
+        over.step(Some(&bare), at(nine), s(400), None, true),
+        Draw::Closed,
+    )?;
+
+    open(2);
+    eq(
+        over.step(Some(&home), at(nine), s(400), None, false),
+        Draw::Opened,
+    )?;
+    over.touched(s(500));
+    eq(
+        over.wait(None, s(600)),
+        Some(IDLE_CLOSE - Duration::from_secs(100)),
+    )?;
+    let idle = 500 + IDLE_CLOSE.as_secs();
+    eq(
+        over.step(Some(&home), at(nine), s(idle - 1), None, false),
         Draw::Same,
     )?;
     eq(
-        over.step(Some(&home), at(nine), idle, None, false),
+        over.step(Some(&home), at(nine), s(idle), None, false),
         Draw::Closed,
     )?;
     eq(
-        over.step(Some(&home), at(nine), idle, None, false),
+        over.step(Some(&home), at(nine), s(idle), None, false),
         Draw::Dashboard,
     )
 }

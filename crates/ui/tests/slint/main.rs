@@ -796,12 +796,8 @@ fn main() {
                 calendar::a_calendar_widget_is_one_control_over_its_slot,
             ),
             Case::new(
-                "a_tap_on_a_calendar_widget_asks_for_its_page",
-                calendar::a_tap_on_a_calendar_widget_asks_for_its_page,
-            ),
-            Case::new(
-                "an_open_page_follows_the_state_the_clock_and_the_idle_hour",
-                calendar::an_open_page_follows_the_state_the_clock_and_the_idle_hour,
+                "an_open_page_follows_taps_the_state_the_clock_and_the_idle_hour",
+                calendar::an_open_page_follows_taps_the_state_the_clock_and_the_idle_hour,
             ),
             Case::new(
                 "a_cut_reports_its_box_in_screen_pixels_and_only_while_shown",

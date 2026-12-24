@@ -71,64 +71,26 @@ component EventRow inherits Rectangle {
     }
 }
 
-// TODAY's label as a control: a tap anywhere in the slot opens the calendar page. Its drawn box
-// is the label's row, which shows the press by turning to ink; its tap box is the slot's whole
-// area, as far as the slot's reach goes.
-component OpenLabel inherits Rectangle {
-    in property <string> text;
+// TODAY's label as a control: a tap opens the calendar page. Its drawn box is the label's row,
+// which shows the press by turning to ink; its tap box is larger by `reach`.
+component OpenLabel inherits SectionLabel {
     in property <int> slot;
-    // The reach of the slot, from the slot's own edges.
     in property <Reach> reach;
-    // The slot's height, which the tap box ends on.
-    in property <length> slot-height;
-    height: Size.row;
     background: touch.pressed ? Palette.ink : Palette.paper;
-    Label {
-        x: 0;
-        width: parent.width;
-        height: parent.height;
-        text: Type.label.caps ? root.text.to-uppercase() : root.text;
-        vertical-alignment: center;
-        color: touch.pressed ? Palette.paper : Palette.ink;
-    }
+    ink: touch.pressed ? Palette.paper : Palette.ink;
     touch := Hit {
-        reach: {
-            left: CalendarPlace.inset + root.reach.left,
-            top: root.reach.top,
-            right: CalendarPlace.inset + root.reach.right,
-            bottom: root.slot-height - Size.row + root.reach.bottom,
-        };
+        reach: root.reach;
         box-width: root.width;
         box-height: root.height;
-        enabled: root.visible && PageEvents.armed;
+        enabled: root.visible;
         clicked => { PageEvents.open-calendar(root.slot); }
     }
 }
 
-// A day: its label, then its rows and the "+N more" line under them, or its quote.
+// A day under its label: its rows and the "+N more" line under them, or its quote.
 component Day inherits Rectangle {
     in property <CalendarDay> day;
     in property <[CalendarRow]> rows;
-    // The slot this day is in, and, for TODAY only, the control its label is.
-    in property <int> slot;
-    in property <bool> opens;
-    in property <Reach> reach;
-    in property <length> slot-height;
-    if root.day.shown && root.opens: OpenLabel {
-        x: 0;
-        y: 0;
-        width: parent.width;
-        text: root.day.label;
-        slot: root.slot;
-        reach: root.reach;
-        slot-height: root.slot-height;
-    }
-    if root.day.shown && !root.opens: SectionLabel {
-        x: 0;
-        y: 0;
-        width: parent.width;
-        text: root.day.label;
-    }
     for event[index] in root.rows: EventRow {
         x: 0;
         y: (1 + index) * Size.row;
@@ -178,10 +140,6 @@ export component Calendar inherits Rectangle {
         width: parent.width - 2 * CalendarPlace.inset;
         day: root.today;
         rows: CalendarText.today-rows[root.slot];
-        slot: root.slot;
-        opens: true;
-        reach: root.reach;
-        slot-height: root.height;
     }
     Day {
         x: CalendarPlace.inset;
@@ -189,5 +147,25 @@ export component Calendar inherits Rectangle {
         width: parent.width - 2 * CalendarPlace.inset;
         day: root.tomorrow;
         rows: CalendarText.tomorrow-rows[root.slot];
+    }
+    // The slot's one control: its tap box is the whole slot, as far as the slot's reach goes.
+    if root.today.shown: OpenLabel {
+        x: CalendarPlace.inset;
+        y: 0;
+        width: parent.width - 2 * CalendarPlace.inset;
+        text: root.today.label;
+        slot: root.slot;
+        reach: {
+            left: CalendarPlace.inset + root.reach.left,
+            top: root.reach.top,
+            right: CalendarPlace.inset + root.reach.right,
+            bottom: root.height - Size.row + root.reach.bottom,
+        };
+    }
+    if root.tomorrow.shown: SectionLabel {
+        x: CalendarPlace.inset;
+        y: root.tomorrow-y;
+        width: parent.width - 2 * CalendarPlace.inset;
+        text: root.tomorrow.label;
     }
 }

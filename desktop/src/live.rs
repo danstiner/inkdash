@@ -2,12 +2,8 @@
 //! to a PNG. The client connects as a device does, through the link crate, and draws with the
 //! firmware's UI code and the Mac's clock. It takes no updates. The offline mark follows the
 //! firmware's rule (`link::confirm::offline`) on the failed connection attempts seen here.
-//!
-//! With `--clicks`, a line "x y" on standard input is a click at that pixel of the panel: on a
-//! calendar widget it opens the calendar page, and on the page's Close it goes back to the
-//! dashboard.
 
-use std::io::{self, BufRead};
+use std::io;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
@@ -23,11 +19,9 @@ use protocol::{
 };
 use render::{E1003, Surface, Zones};
 use slint::ComponentHandle;
-use ui::View;
 use ui::calendar_widget::Shown as Calendars;
 use ui::clock::Widest;
 use ui::dashboard::{self, Seen};
-use ui::pages::{Draw, Over};
 use ui::weather_widget::Shown;
 
 /// The port the add-on listens on.
@@ -66,15 +60,6 @@ pub fn run(args: &[String]) -> ExitCode {
     }
     log::info!("takes no updates: every offer waits, no image is transferred");
     let (states, heard) = channel();
-    // Clicks have a channel of their own, so that the link thread's end still ends the client.
-    let clicks = args.clicks.then(|| {
-        let (to, from) = channel();
-        std::thread::Builder::new()
-            .name("clicks".into())
-            .spawn(move || read_clicks(io::stdin().lock(), &to))
-            .expect("the clicks thread starts");
-        from
-    });
     let reach = Arc::new(Reach::new());
     let settings = Settings {
         host: args.host,
@@ -89,7 +74,7 @@ pub fn run(args: &[String]) -> ExitCode {
         .name("link".into())
         .spawn(move || hold(&settings, &states, &link_reach))
         .expect("the link thread starts");
-    match watch(&heard, clicks.as_ref(), &reach, &mut Output::new(args.out)) {
+    match watch(&heard, &reach, &mut Output::new(args.out)) {
         Ok(never) => match never {},
         Err(problem) => {
             eprintln!("desktop: {problem}");
@@ -98,11 +83,7 @@ pub fn run(args: &[String]) -> ExitCode {
     }
 }
 
-const USAGE: &str =
-    "desktop live --host <host> --options <file> [--port <port>] [--out <file>] [--clicks]";
-
-/// How long a wait for a state lasts at most while clicks are read, so a click shows soon.
-const CLICK_POLL: Duration = Duration::from_millis(250);
+const USAGE: &str = "desktop live --host <host> --options <file> [--port <port>] [--out <file>]";
 
 /// What the command line says.
 #[derive(Debug, PartialEq, Eq)]
@@ -112,15 +93,12 @@ struct Args {
     /// The JSON file with the add-on's `device_token`.
     options: PathBuf,
     out: PathBuf,
-    /// Read clicks from standard input.
-    clicks: bool,
 }
 
 impl Args {
     /// The arguments after `live`.
     fn parse(args: &[String]) -> Result<Args, String> {
         let (mut host, mut port, mut options, mut out) = (None, DEFAULT_PORT, None, None);
-        let mut clicks = false;
         let mut args = args.iter();
         while let Some(flag) = args.next() {
             let mut value = || {
@@ -137,7 +115,6 @@ impl Args {
                 }
                 "--options" => options = Some(PathBuf::from(value()?)),
                 "--out" => out = Some(PathBuf::from(value()?)),
-                "--clicks" => clicks = true,
                 other => return Err(format!("unknown argument {other}")),
             }
         }
@@ -146,7 +123,6 @@ impl Args {
             port,
             options: options.ok_or("--options is needed")?,
             out: out.unwrap_or_else(|| PathBuf::from("out/live.png")),
-            clicks,
         })
     }
 }
@@ -174,7 +150,6 @@ fn token_in(text: &str) -> Result<Secret, &'static str> {
 /// most. Returns only with an error.
 fn watch(
     heard: &Receiver<Vec<u8>>,
-    clicks: Option<&Receiver<(u16, u16)>>,
     reach: &Reach,
     output: &mut Output,
 ) -> Result<std::convert::Infallible, String> {
@@ -188,7 +163,6 @@ fn watch(
             Some(_) => dashboard::wait_until(due, now()).min(POLL),
             None => POLL,
         };
-        let wait = clicks.map_or(wait, |_| wait.min(CLICK_POLL));
         let heard = match heard.recv_timeout(wait) {
             Ok(bytes) => Some(bytes),
             Err(RecvTimeoutError::Timeout) => None,
@@ -196,12 +170,8 @@ fn watch(
         };
         let now = now();
         let offline = reach.offline(Instant::now());
-        // A click waits for the next turn when a state came with it.
-        let click = clicks
-            .filter(|_| heard.is_none())
-            .and_then(|c| c.try_recv().ok());
-        let picture = match (heard, click, &state) {
-            (Some(bytes), _, _) => match window.render(&bytes, offline, now) {
+        let picture = match (heard, &state) {
+            (Some(bytes), _) => match window.render(&bytes, offline, now) {
                 Some(image) => {
                     state = Some(bytes);
                     Some((image, Cause::State))
@@ -211,13 +181,7 @@ fn watch(
                     None
                 }
             },
-            (None, Some((x, y)), Some(bytes)) => {
-                window.click(x, y);
-                window
-                    .render(bytes, offline, now)
-                    .map(|image| (image, Cause::Click))
-            }
-            (None, _, Some(bytes)) if offline != shown || now.seconds() >= due => {
+            (None, Some(bytes)) if offline != shown || now.seconds() >= due => {
                 let cause = if offline != shown {
                     Cause::Offline
                 } else {
@@ -227,7 +191,7 @@ fn watch(
                     .render(bytes, offline, now)
                     .map(|image| (image, cause))
             }
-            (None, ..) => None,
+            (None, _) => None,
         };
         if let Some((image, cause)) = picture {
             shown = offline;
@@ -242,23 +206,9 @@ fn watch(
     }
 }
 
-/// Sends each line "x y" of `input` as a click; a line that is not one is skipped.
-fn read_clicks(input: impl BufRead, to: &Sender<(u16, u16)>) {
-    for line in input.lines().map_while(Result::ok) {
-        let mut at = line.split_whitespace().map(str::parse::<u16>);
-        if let (Some(Ok(x)), Some(Ok(y)), None) = (at.next(), at.next(), at.next())
-            && to.send((x, y)).is_err()
-        {
-            return;
-        }
-    }
-}
-
 /// What made a picture.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Cause {
-    /// A click.
-    Click,
     /// The add-on sent a state.
     State,
     /// A new minute began.
@@ -270,7 +220,6 @@ enum Cause {
 impl std::fmt::Display for Cause {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(match self {
-            Cause::Click => "click",
             Cause::State => "state",
             Cause::Minute => "minute",
             Cause::Offline => "offline mark",
@@ -293,9 +242,6 @@ struct Window {
     widest: Widest,
     weather: Shown,
     calendars: Calendars,
-    /// The page open over the dashboard, by the monotonic clock of `started`.
-    over: Over,
-    started: Instant,
 }
 
 impl Window {
@@ -306,23 +252,13 @@ impl Window {
         let widest = Widest::new(app.measure_clock_digits());
         // The calendar words are the built-in English ones.
         let calendars = Calendars::new(&app, None);
-        let over = Over::new(&app);
         Window {
             surface,
             app,
             widest,
             weather: Shown::new(),
             calendars,
-            over,
-            started: Instant::now(),
         }
-    }
-
-    /// A click at (`x`, `y`) of the panel. What it asks shows at the next `render`.
-    fn click(&mut self, x: u16, y: u16) {
-        self.surface.press(x, y);
-        self.surface.release(x, y);
-        self.over.touched(self.started.elapsed());
     }
 
     /// The dashboard for the state frame `bytes` at `now`, with the offline mark when `offline`;
@@ -338,23 +274,13 @@ impl Window {
             updating: false,
             battery: None,
         };
-        let mono = self.started.elapsed();
-        // Every render looks at the open page again.
-        let draw = self
-            .over
-            .step(Some(&state), Some(now.seconds()), mono, None, true);
-        if matches!(draw, Draw::Dashboard | Draw::Closed) {
-            self.app.set_view(View::Dashboard);
-            dashboard::show(
-                &self.app,
-                &seen,
-                &mut self.widest,
-                &mut self.weather,
-                &mut self.calendars,
-            );
-        } else {
-            self.over.show(&self.app);
-        }
+        dashboard::show(
+            &self.app,
+            &seen,
+            &mut self.widest,
+            &mut self.weather,
+            &mut self.calendars,
+        );
         let cut = ui::cuts(&self.app);
         let frame = self.surface.render(&Zones {
             pictures: &[],
@@ -388,7 +314,7 @@ impl Output {
         std::fs::rename(&part, &self.path)?;
         let level = match cause {
             Cause::Minute => log::Level::Trace,
-            Cause::State | Cause::Offline | Cause::Click => log::Level::Info,
+            Cause::State | Cause::Offline => log::Level::Info,
         };
         log::log!(
             level,
@@ -525,7 +451,6 @@ mod tests {
     use protocol::encode;
 
     use super::*;
-    use ui::pages::PageKind;
 
     fn strings(args: &[&str]) -> Vec<String> {
         args.iter().map(|a| a.to_string()).collect()
@@ -546,7 +471,6 @@ mod tests {
                 port: 8766,
                 options: "o.json".into(),
                 out: "out/live.png".into(),
-                clicks: false,
             })
         );
     }
@@ -598,43 +522,6 @@ mod tests {
         let above = render::Rect::new(0, 0, 1872, 1372);
         let gallery = Image::of(&crate::draw(ui::View::Dashboard));
         assert!(image.crop(above) == gallery.crop(above));
-    }
-
-    #[test]
-    fn open_then_close_gives_back_the_dashboard() {
-        assert!(crate::install_fonts());
-        let home = dashboard::sample_state();
-        let bytes = encode(&ToDevice::State(home));
-        let now = UtcMillis(home_now(&bytes) + (9 * 60 + 41) * 60_000);
-        let mut window = Window::new();
-        let dashboard = window.render(&bytes, false, now).unwrap();
-        let centre = |r: render::Rect| (r.x + r.w / 2, r.y + r.h / 2);
-
-        let controls = ui::controls(&window.app);
-        assert_eq!(controls.len(), 1, "{controls:?}");
-        let (x, y) = centre(controls[0].drawn);
-        window.click(x, y);
-        let page = window.render(&bytes, false, now).unwrap();
-        assert_eq!(window.over.page(), Some(PageKind::Calendar { slot: 2 }));
-        assert!(page != dashboard);
-
-        // Close is the page's only control.
-        let controls = ui::controls(&window.app);
-        assert_eq!(controls.len(), 1, "{controls:?}");
-        let (x, y) = centre(controls[0].drawn);
-        window.click(x, y);
-        let back = window.render(&bytes, false, now).unwrap();
-        assert_eq!(window.over.page(), None);
-        assert!(back == dashboard);
-    }
-
-    #[test]
-    fn clicks_are_lines_of_two_pixels() {
-        let (to, from) = channel();
-        read_clicks("10 20\nnope\n1 2 3\n 7   9 \n70000 1\n".as_bytes(), &to);
-        drop(to);
-        let got: Vec<_> = from.iter().collect();
-        assert_eq!(got, [(10, 20), (7, 9)]);
     }
 
     /// The state's own time, the sample's origin.

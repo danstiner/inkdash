@@ -59,9 +59,6 @@ impl Page {
 /// Runs when the app is made.
 pub fn started(_: &ui::App) {}
 
-/// Runs for each event the runner hands over, before the page turns for it.
-pub fn event(_: Page, _: Event) {}
-
 /// Runs after the page turned and was drawn.
 pub fn turned(_: Page) {}
 
@@ -96,9 +93,8 @@ pub struct Live {
     looked: Option<UtcSeconds>,
     /// The local day of the last cleanup, or of the first look.
     cleaned: Option<Date>,
-    /// The page open over the dashboard, by the monotonic clock of `started`.
+    /// The page open over the dashboard.
     over: Over,
-    started: Instant,
 }
 
 impl Live {
@@ -124,13 +120,13 @@ impl Live {
             looked: None,
             cleaned: None,
             over,
-            started: Instant::now(),
         }
     }
 
-    /// A touch: the open page, if any, is not idle.
-    pub fn touched(&mut self) {
-        self.over.touched(self.started.elapsed());
+    /// Runs for each event the runner hands over, before the page turns for it: a touch, so
+    /// the open page, if any, is not idle.
+    pub fn event(&mut self, _: Page, _: Event) {
+        self.over.touched(Instant::now());
     }
 
     /// Draws what a post or the time has changed since the last call. The clock is read once,
@@ -156,17 +152,15 @@ impl Live {
             updating,
             battery,
         };
-        // The empty-battery screen replaces an open page too, and the dashboard comes back.
-        let turn = self.hold.look(
-            io.low_battery(),
-            View::Dashboard,
-            &seen,
-            fonts::strings(),
-            Instant::now(),
-        );
+        let at = Instant::now();
+        let turn = self
+            .hold
+            .look(io.low_battery(), &seen, fonts::strings(), at);
+        // The dashboard is to be drawn whole: another screen was over it.
         let mut restoring = match turn {
             Turn::Enter => {
                 log::info!("battery empty: screen on");
+                // It replaces an open page too, and the dashboard comes back.
                 self.over.close();
                 runner.controller().refresh_temperature();
                 let since = self.hold.since();
@@ -179,9 +173,9 @@ impl Live {
                 runner.change(|app| battery_empty::show_since(app, since));
                 return;
             }
-            Turn::Leave { back } => {
+            Turn::Leave => {
                 log::info!("battery empty: screen off");
-                Some(back)
+                true
             }
             Turn::Restart => sleep::leave(),
             Turn::Same if self.hold.showing() => {
@@ -193,12 +187,12 @@ impl Live {
                 }
                 return;
             }
-            Turn::Same => None,
+            Turn::Same => false,
         };
         let draw = self.over.step(
             state.as_ref(),
             now.map(UtcMillis::seconds),
-            self.started.elapsed(),
+            at,
             fonts::strings(),
             posted,
         );
@@ -206,7 +200,7 @@ impl Live {
             Draw::Dashboard => {}
             Draw::Closed => {
                 log::debug!("page: closed");
-                restoring = Some(View::Dashboard);
+                restoring = true;
             }
             Draw::Same => return,
             Draw::Opened | Draw::Changed => {
@@ -214,7 +208,7 @@ impl Live {
                 let t = Instant::now();
                 runner.controller().refresh_temperature();
                 if draw == Draw::Opened {
-                    redraw(runner, |app| over.show(app));
+                    crate::redraw(runner, |app| over.show(app));
                 } else {
                     runner.change(|app| over.show(app));
                 }
@@ -226,7 +220,7 @@ impl Live {
             offline != self.offline || updating != self.updating || battery != self.battery;
         let timed = self.stated
             && dashboard::needs_draw(self.due, self.looked, now.map(UtcMillis::seconds));
-        if !posted && !timed && !marked && restoring.is_none() {
+        if !posted && !timed && !marked && !restoring {
             return;
         }
         let layout = Layout::of(state.as_ref());
@@ -244,8 +238,7 @@ impl Live {
         let calendar = self
             .calendars
             .update(&seen, &layout, &|text| runner.next().body_width(text));
-        if text == self.drawn && !marked && !weather && !relaid && !calendar && restoring.is_none()
-        {
+        if text == self.drawn && !marked && !weather && !relaid && !calendar && !restoring {
             if posted {
                 log::debug!("state: unchanged");
             }
@@ -255,8 +248,7 @@ impl Live {
         // A new local day, by the clock alone: the labels come and go with the add-on.
         let today = dashboard::local_date(&seen);
         // A whole-screen draw after the empty screen cleans what a cleanup would.
-        let midnight =
-            restoring.is_none() && today.is_some_and(|d| dashboard::cleanup_due(d, self.cleaned));
+        let midnight = !restoring && today.is_some_and(|d| dashboard::cleanup_due(d, self.cleaned));
         self.cleaned = self.cleaned.max(today);
         self.drawn = text;
         if layout.refused != self.layout.refused {
@@ -290,19 +282,20 @@ impl Live {
         let (widest, shown, calendars) = (&mut self.widest, &mut self.weather, &mut self.calendars);
         let t = Instant::now();
         let draw = |app: &ui::App| {
-            if let Some(back) = restoring {
-                app.set_view(back);
+            if restoring {
+                app.set_view(View::Dashboard);
             }
             dashboard::show(app, &seen, widest, shown, calendars);
         };
-        match restoring {
-            Some(_) => redraw(runner, draw),
-            None => runner.change(draw),
+        if restoring {
+            crate::redraw(runner, draw);
+        } else {
+            runner.change(draw);
         }
         let ms = t.elapsed().as_millis();
         // One render serves every cause, and each says so: a state that clears the mark and a
         // tick that coincides with it show up as separate lines.
-        if restoring.is_some() {
+        if restoring {
             log::debug!("dashboard: render {ms} ms, whole");
         } else if posted {
             log::debug!("state update: render {ms} ms");
@@ -346,22 +339,13 @@ impl Live {
             return IDLE;
         }
         let now = clock::now();
-        if let Some(wait) = self.over.wait(now, self.started.elapsed()) {
+        if let Some(wait) = self.over.wait(now, Instant::now()) {
             return wait.min(IDLE);
         }
         match (self.due, now) {
             (Some(due), Some(now)) => dashboard::wait_until(due, now).min(IDLE),
             _ => IDLE,
         }
-    }
-}
-
-/// Draws the whole screen, clearing its ghosts if the build does.
-fn redraw(runner: &mut Runner<ui::App, Device>, change: impl FnOnce(&ui::App)) {
-    if crate::CLEAR_GHOST {
-        runner.redraw_clearing(change);
-    } else {
-        runner.redraw(change);
     }
 }
 
