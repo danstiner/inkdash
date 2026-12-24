@@ -35,8 +35,10 @@ pub struct Act {
 /// What is asked.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Action {
-    /// The cookbook, whole: the device keeps none.
-    Cookbook,
+    /// The cookbook, unless the device already holds this `rev`.
+    Cookbook {
+        held: Option<u32>,
+    },
     /// A recipe, unless the device already holds this `rev`.
     Recipe {
         id: RecipeId,
@@ -76,7 +78,7 @@ impl<C> Encode<C> for Act {
         _: &mut C,
     ) -> Result<(), encode::Error<W::Error>> {
         let (kind, fields) = match self.action {
-            Action::Cookbook => (K_COOKBOOK, 0),
+            Action::Cookbook { .. } => (K_COOKBOOK, 1),
             Action::Recipe { .. } => (K_RECIPE, 2),
             Action::Photo { .. } => (K_PHOTO, 2),
             Action::StartTimer { .. } => (K_START_TIMER, 3),
@@ -87,7 +89,10 @@ impl<C> Encode<C> for Act {
         };
         e.array(2 + fields)?.u16(self.seq)?.u64(kind)?;
         match self.action {
-            Action::Cookbook | Action::Unknown => {}
+            Action::Unknown => {}
+            Action::Cookbook { held } => {
+                e.encode(held)?;
+            }
             Action::Recipe { id, held } | Action::Photo { id, held } => {
                 e.encode(id)?.encode(held)?;
             }
@@ -107,7 +112,7 @@ impl<'b, C> Decode<'b, C> for Act {
         let mut f = Fields::open(d, SHORT)?;
         let seq = f.read(d)?;
         let action = match f.read::<u64>(d)? {
-            K_COOKBOOK => Action::Cookbook,
+            K_COOKBOOK => Action::Cookbook { held: f.read(d)? },
             K_RECIPE => Action::Recipe {
                 id: f.read(d)?,
                 held: f.read(d)?,
@@ -223,7 +228,9 @@ mod tests {
     #[test]
     fn every_action_fits_one_small_frame_and_round_trips() {
         let actions = [
-            Action::Cookbook,
+            Action::Cookbook {
+                held: Some(u32::MAX),
+            },
             Action::Recipe {
                 id: ID,
                 held: Some(u32::MAX),
@@ -267,7 +274,10 @@ mod tests {
         ]
         .concat();
         let cases: [(Action, &[u8]); 7] = [
-            (Action::Cookbook, &[0x82, 0x19, 0x12, 0x34, 0x01]),
+            (
+                Action::Cookbook { held: Some(7) },
+                &[0x83, 0x19, 0x12, 0x34, 0x01, 0x07],
+            ),
             (Action::Recipe { id: ID, held: None }, &recipe),
             (
                 Action::Photo {
@@ -333,9 +343,10 @@ mod tests {
     fn an_action_missing_a_field_is_refused() {
         let head = [0x84, 0x01, 0x00, 0x04];
         let with_id = |len: u8, kind: u8| [&[len, 0x01, kind, 0x50][..], &[0xAB; 16]].concat();
-        let cases: [(&str, Vec<u8>); 6] = [
+        let cases: [(&str, Vec<u8>); 7] = [
             ("empty", vec![0x80]),
             ("no kind", vec![0x81, 0x01]),
+            ("cookbook without held", vec![0x82, 0x01, 0x01]),
             ("pause without id", vec![0x82, 0x01, 0x05]),
             ("recipe without held", with_id(0x83, 0x02)),
             ("photo without held", with_id(0x83, 0x03)),
