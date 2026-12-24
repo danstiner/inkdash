@@ -2,9 +2,10 @@
 //!
 //! Every switch starts with a tap. A page whose data is held opens at once and asks quietly
 //! for a fresh copy. Otherwise the tap waits, the control pressed, and the page opens when
-//! its data arrives, or the control lets go when the ask ends without it, and the failure row
-//! says so until the next touch or page. One switch waits at a time. An answer for a switch that ended changes nothing but the cache, and a fresh copy
-//! of the open page is drawn only if no touch has come since it opened.
+//! its data arrives. When the ask ends without it the control lets go, and the failure row
+//! names the page until the next touch or page, or until its data comes after all. One switch
+//! waits at a time. An answer for a switch that ended changes nothing but the cache, and a
+//! fresh copy of the open page is drawn only if no touch has come since it opened.
 //!
 //! The caller keeps the cache, the control's pressed look and the open page's idle time. It
 //! tells of every touch and every ask that ends, and of a close: also when another page
@@ -81,6 +82,9 @@ impl View {
             self.open(page, rev);
             return Arrival::Opened;
         }
+        if self.failed == Some(page) {
+            self.failed = None;
+        }
         match &mut self.shown {
             Some(shown) if shown.page == page && !shown.touched && shown.rev != rev => {
                 shown.rev = rev;
@@ -140,7 +144,6 @@ impl View {
             touched: false,
         });
         self.kept = None;
-        self.failed = None;
     }
 }
 
@@ -169,7 +172,7 @@ pub enum Arrival {
     Opened,
     /// The open, untouched page is drawn again from the copy.
     Redraw,
-    /// Nothing on the panel changes.
+    /// No page changes.
     Stored,
 }
 

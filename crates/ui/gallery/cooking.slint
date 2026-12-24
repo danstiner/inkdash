@@ -2,13 +2,12 @@
 import { Palette, Size } from "../design/tokens.slint";
 import { CookingFrame } from "../screens/cooking.slint";
 
-// The title, empty for the stand-in, and whether Back shows.
 export component CookingPage inherits Rectangle {
     in property <string> title;
-    in property <bool> back: true;
+    in property <bool> back;
     callback tapped(string);
     CookingFrame {
-        title: root.title == "" ? "What's cooking?" : root.title;
+        title: root.title;
         back: root.back;
         went-back => { root.tapped("back"); }
         closed => { root.tapped("close"); }

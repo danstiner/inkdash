@@ -1,41 +1,21 @@
-// The Cook button for a bottom slot, and the failure row it shares with the cooking pages'
-// frame. `ui::cooking_frame::show` sets `Cooking`.
-import { Reach, Size, Space, Type } from "../design/tokens.slint";
+// The Cook button for a bottom slot. `ui::cooking_frame::show` sets `Cooking`.
+import { Reach, Size, Type } from "../design/tokens.slint";
 import { CircleButton } from "../design/controls.slint";
-import { Icon } from "../design/icons.slint";
 import { PageEvents } from "../design/navigation.slint";
-import { Body, BodySecondary } from "../design/type.slint";
+import { Body } from "../design/type.slint";
+import { OfflineMark } from "status.slint";
 import { Strings } from "strings.slint";
 
 export global Cooking {
-    // The failure row's words; empty when none shows.
+    // What did not come, in words, for the Cook button and the cooking pages' frame; empty
+    // when nothing failed.
     in property <string> failure;
     // The Cook button's page is waiting for its data: the button shows pressed and takes no press.
     in property <bool> pending;
 }
 
-// The failure icon, then its words, as tall as a list row. The icon's middle is on the middle
-// of the words' capitals.
-export component FailureRow inherits Rectangle {
-    in property <string> text;
-    height: Size.row;
-    icon := Icon {
-        x: 0;
-        y: Size.nearest(Type.body-secondary.baseline - label.font-metrics.cap-height / 2 - self.height / 2);
-        name: "cloud-off";
-        size: Size.mark;
-    }
-    label := BodySecondary {
-        elide: true;
-        x: icon.width + Space.xs;
-        y: 0;
-        width: root.width - self.x;
-        text: root.text;
-    }
-}
-
-// A circle with a chef's hat and its word under it; the failure row takes the slot's last row.
-// The tap area is as wide as the slot and reaches down over the word.
+// A circle with a chef's hat and its word under it; a failure takes the slot's last row. The
+// tap box is the whole slot, as far as the slot's reach goes.
 export component Cook inherits Rectangle {
     in property <Reach> reach;
     button := CircleButton {
@@ -46,7 +26,12 @@ export component Cook inherits Rectangle {
         icon: "chef-hat";
         on: Cooking.pending;
         pending: Cooking.pending;
-        reach: { left: self.x, top: root.reach.top, right: self.x, bottom: Type.body.box-height };
+        reach: {
+            left: self.x + root.reach.left,
+            top: root.reach.top,
+            right: self.x + root.reach.right,
+            bottom: root.height - self.height + root.reach.bottom,
+        };
         tapped => { PageEvents.open-cooking(); }
     }
     Body {
@@ -56,9 +41,10 @@ export component Cook inherits Rectangle {
         text: Strings.cook;
         horizontal-alignment: center;
     }
-    if Cooking.failure != "": FailureRow {
-        y: parent.height - self.height;
-        width: parent.width;
-        text: Cooking.failure;
+    if Cooking.failure != "": OfflineMark {
+        x: 0;
+        baseline: root.height - Size.row + Type.body-secondary.baseline;
+        width: root.width;
+        word: Cooking.failure;
     }
 }

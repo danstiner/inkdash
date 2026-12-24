@@ -18,8 +18,7 @@ export component CloseButton inherits IconButton {
     icon: "close";
 }
 
-// The back with a word, as wide as they are unless given a width. The cooking pages' frame has
-// a chevron alone (screens/cooking.slint).
+// The back with a word: a chevron and a word, as wide as they are unless given a width.
 export component BackButton inherits Rectangle {
     in property <string> text;
     in property <Reach> reach;

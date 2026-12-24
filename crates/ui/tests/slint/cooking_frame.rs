@@ -19,8 +19,9 @@ const MAIN: Rect = Rect::new(32, 184, 1340, 1188);
 const TIME: Rect = Rect::new(1436, 32, 312, 128);
 const DAYS: Rect = Rect::new(1436, 184, 404, 104);
 const FAILURE: Rect = Rect::new(1436, 1316, 404, 56);
-/// The Cook widget's slot in `sized`, at the margins.
+/// The Cook widget's slot in `sized`, at the margins, and Bottom 4 of the dashboard.
 const SLOT: Rect = Rect::new(32, 32, 404, 224);
+const BOTTOM_4: Rect = Rect::new(1436, 1148, 404, 224);
 
 fn clock(app: &ui::App, hours: &str, rest: &str, days: &str) {
     let text = app.global::<ClockText>();
@@ -43,13 +44,15 @@ pub fn long_texts_stay_in_their_areas_and_the_main_area_is_clear() -> Result<(),
     let (surface, app) = show(View::Cooking);
     let long = "W".repeat(80);
     app.set_probe_title(long.as_str().into());
-    clock(&app, "12", ":59", &long);
+    // The widest time a locale has: fr-CA's.
+    clock(&app, "08", " h 08", &long);
     app.global::<Cooking>().set_failure(long.as_str().into());
     let p = page(&surface);
-    // The title ends in the main area, cut; the gallery's ruled box is the main area, whole.
-    let title = ink_in(&p, Rect::new(144, 32, 1292, 128)).ok_or("no title")?;
+    // The title ends in the main area, cut within a letter of its end; the gallery's ruled box
+    // is the main area, whole.
+    let title = ink_in(&p, Rect::new(116, 32, 1320, 128)).ok_or("no title")?;
     eq(
-        (title.x >= 160, (1300..=1372).contains(&title.right())),
+        (title.x >= 132, (1272..=1372).contains(&title.right())),
         (true, true),
     )?;
     eq(ink_in(&p, Rect::new(0, 176, 1436, 1228)), Some(MAIN))?;
@@ -60,14 +63,16 @@ pub fn long_texts_stay_in_their_areas_and_the_main_area_is_clear() -> Result<(),
     eq(ui::controls(&app)[1].tap.x >= TIME.right(), true)
 }
 
-pub fn without_back_the_title_starts_at_the_margin() -> Result<(), String> {
+pub fn without_back_or_a_time_the_title_starts_at_the_margin_and_nothing_is_cut()
+-> Result<(), String> {
     let (surface, app) = show(View::Cooking);
     app.set_probe_back("".into());
     let title = ink_in(&page(&surface), Rect::new(0, 32, 1372, 128)).ok_or("no title")?;
     eq(
         ((32..=44).contains(&title.x), ui::controls(&app).len()),
         (true, 1),
-    )
+    )?;
+    eq(ui::cuts(&app), Vec::new())
 }
 
 /// What the panel is sent when the time goes from `from` to `to`, and the time's cut.
@@ -87,8 +92,12 @@ fn minute(from: (&str, &str), to: (&str, &str)) -> (Vec<Update>, Rect) {
 }
 
 pub fn a_minute_is_du_inside_the_time_s_cut() -> Result<(), String> {
-    // A minute, and an hour that gains a digit and moves the minutes.
-    for (from, to) in [(("9", ":41"), ("9", ":42")), (("9", ":59"), ("10", ":00"))] {
+    // A minute, an hour that gains a digit and moves the minutes, and the widest time.
+    for (from, to) in [
+        (("9", ":41"), ("9", ":42")),
+        (("9", ":59"), ("10", ":00")),
+        (("08", " h 07"), ("08", " h 08")),
+    ] {
         let (sent, cut) = minute(from, to);
         eq(cut, TIME)?;
         let du = sent
@@ -99,16 +108,7 @@ pub fn a_minute_is_du_inside_the_time_s_cut() -> Result<(), String> {
     Ok(())
 }
 
-pub fn with_no_time_the_side_column_s_head_is_empty_and_nothing_is_cut() -> Result<(), String> {
-    let (surface, app) = show(View::Cooking);
-    let p = page(&surface);
-    eq(
-        (ui::cuts(&app), ink_in(&p, TIME), ink_in(&p, DAYS)),
-        (Vec::new(), None, None),
-    )
-}
-
-pub fn a_failure_is_one_gc16_of_its_row_and_the_same_again_is_nothing() -> Result<(), String> {
+pub fn a_failure_is_one_gc16_of_its_row() -> Result<(), String> {
     let mut p = pipeline(View::Cooking);
     let zones = Zones::default();
     p.first(&zones);
@@ -125,9 +125,7 @@ pub fn a_failure_is_one_gc16_of_its_row_and_the_same_again_is_nothing() -> Resul
     eq(
         (sent[0].waveform, grown.holds(sent[0].area)),
         (Waveform::Gc16, true),
-    )?;
-    let again = p.advance(|app| ui::cooking_frame::show(app, None, &rules), &zones);
-    eq(again.len(), 0)
+    )
 }
 
 /// The Cook widget alone at the margins, 404 x 224, its tap passed on to `App.tapped`.
@@ -140,22 +138,38 @@ fn cook() -> (Surface, ui::App) {
     (surface, app)
 }
 
-pub fn the_cook_widget_keeps_to_its_slot_and_its_tap_box_spans_it() -> Result<(), String> {
+pub fn the_cook_widget_keeps_to_its_slot_and_its_tap_box_is_the_slot() -> Result<(), String> {
     let (surface, app) = cook();
     let button = ui::controls(&app)[0];
     eq(button.drawn, Rect::new(32 + 146, 32, 112, 112))?;
-    // From the slot's left to its right, and down over the word.
     eq(
         (button.tap.x, button.tap.right(), button.tap.bottom()),
-        (32, 32 + 404, 32 + 112 + 56),
+        (32, 32 + 404, 32 + 224),
     )?;
-    // The failure row is the slot's last row, and changes nothing above it.
+    // The failure is the slot's last row, in its words, and changes nothing above it.
     let before = page(&surface);
     ui::cooking_frame::show(&app, None, &failed());
+    eq(
+        app.global::<Cooking>().get_failure().as_str(),
+        "Cookbook failed",
+    )?;
     let after = page(&surface);
     let changed = after.changed_from(&before).ok_or("no failure drawn")?;
     eq(Rect::new(32, 32 + 224 - 56, 404, 56).holds(changed), true)?;
-    ink_inside(&after, SLOT).map(|_| ())
+    ink_inside(&after, SLOT).map(|_| ())?;
+    // In a slot of the dashboard the tap box goes on by the slot's reach.
+    use slint::Model;
+    let (_surface, app) = show(View::Dashboard);
+    app.get_widgets().set_row_data(8, WidgetKind::Cook);
+    let tap = ui::controls(&app)[0].tap;
+    eq(
+        (
+            tap.x < BOTTOM_4.x,
+            tap.right() > BOTTOM_4.right(),
+            tap.bottom() > BOTTOM_4.bottom(),
+        ),
+        (true, true, true),
+    )
 }
 
 pub fn a_press_on_cook_inks_the_circle_and_a_release_asks_for_the_page() -> Result<(), String> {

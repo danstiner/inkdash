@@ -62,8 +62,8 @@ export component App inherits Window {
     in property <length> probe-height;
     // The page of View.controls' Today list, 1 to 3.
     in-out property <int> today-page: 1;
-    // View.cooking's title; its Back shows unless probe-back is empty.
-    in property <string> probe-title;
+    // View.cooking's title.
+    in property <string> probe-title: "What's cooking?";
     // View.sized-buttons' and -checkbox's state.
     in property <bool> probe-enabled: true;
     in property <bool> probe-pending;

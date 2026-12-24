@@ -7,7 +7,8 @@ import { PageClose } from "../design/navigation.slint";
 import { Cut } from "../design/cut.slint";
 import { BodySecondary, Headline } from "../design/type.slint";
 import { ClockText } from "../widgets/clock.slint";
-import { Cooking, FailureRow } from "../widgets/cook.slint";
+import { Cooking } from "../widgets/cook.slint";
+import { OfflineMark } from "../widgets/status.slint";
 
 export component CookingFrame inherits Rectangle {
     in property <string> title;
@@ -17,8 +18,9 @@ export component CookingFrame inherits Rectangle {
     callback closed();
     background: Palette.paper;
     // A chevron alone, where the design's Back has a word: a recipe's name needs the room.
+    // Like Close's, its icon is on the margin.
     if root.back: IconButton {
-        x: Grid.margin;
+        x: Grid.margin - PageFrame.close-overhang;
         y: PageFrame.middle - self.height / 2;
         width: Size.control;
         height: Size.control;
@@ -28,13 +30,14 @@ export component CookingFrame inherits Rectangle {
     }
     Headline {
         elide: true;
-        x: root.back ? Grid.margin + Size.control + Space.s : Grid.margin;
+        x: root.back ? Grid.margin - PageFrame.close-overhang + Size.control + Space.s : Grid.margin;
         y: PageFrame.middle - self.height / 2;
         width: Grid.margin + Place.main-width - self.x;
         text: root.title;
     }
-    // The time sits in a Cut, so a minute is black and white. Nothing is beside it, so it is
-    // one text from the column's left and not the dashboard clock's fixed block.
+    // The time sits in a Cut, so a minute is black and white, and is clipped to it. Nothing is
+    // beside it, so it is one text from the column's left and not the dashboard clock's fixed
+    // block.
     if ClockText.hours != "": Cut {
         x: Place.side-x;
         y: Grid.margin;
@@ -44,6 +47,7 @@ export component CookingFrame inherits Rectangle {
     Headline {
         x: Place.side-x;
         y: PageFrame.middle - self.height / 2;
+        width: Place.time-width;
         text: ClockText.hours + ClockText.rest;
     }
     BodySecondary {
@@ -64,11 +68,11 @@ export component CookingFrame inherits Rectangle {
         page-width: root.width;
         tapped => { root.closed(); }
     }
-    if Cooking.failure != "": FailureRow {
+    if Cooking.failure != "": OfflineMark {
         x: Place.side-x;
-        y: root.height - Grid.margin - self.height;
+        baseline: root.height - Grid.margin - Size.row + Type.body-secondary.baseline;
         width: Place.side-width;
-        text: Cooking.failure;
+        word: Cooking.failure;
     }
     Rectangle {
         x: Grid.margin;

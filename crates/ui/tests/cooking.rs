@@ -181,8 +181,19 @@ fn the_failure_row_names_the_page_that_did_not_come_until_the_next_touch() {
     assert_eq!(r.view.failed(), Some(R1));
     r.view.touched();
     assert_eq!(r.view.failed(), None);
+    // A close takes it away, and so does the page's copy coming after all.
+    r.tap(R1, None, 1);
+    assert!(r.ended(None));
+    r.view.close();
+    assert_eq!(r.view.failed(), None);
+    r.tap(Page::Picker, None, 2);
+    assert!(r.ended(None));
+    assert_eq!(r.view.arrived(R1, 5), Arrival::Stored);
+    assert_eq!(r.view.failed(), Some(Page::Picker));
+    assert_eq!(r.view.arrived(Page::Picker, 5), Arrival::Stored);
+    assert_eq!(r.view.failed(), None);
     // A quiet ask that fails says nothing: its page is open.
-    r.tap(R2, Some(1), 1);
+    r.tap(R2, Some(1), 3);
     assert!(!r.ended(Some(ActResult::Home)));
     assert_eq!(r.view.failed(), None);
 }

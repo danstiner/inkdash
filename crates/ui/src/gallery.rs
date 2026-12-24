@@ -8,10 +8,9 @@ use slint::{ComponentHandle, ModelRc, VecModel};
 use crate::battery_empty;
 use crate::calendar_page;
 use crate::calendar_screen;
-use crate::cooking::Page;
-use crate::cooking_frame;
 use crate::dashboard::{SAMPLE_MINUTE, SAMPLE_ZONE, Sample, sample_calendar};
-use crate::{App, Cooking, View};
+use crate::strings::{Key, text};
+use crate::{App, ClockText, Cooking, View};
 
 /// The gallery's pages by name. `fit` and the `sized-*` views are test fixtures with no golden,
 /// and so are `battery-empty`, `calendar-page` and `cooking`.
@@ -34,9 +33,8 @@ const SAMPLE_SINCE: &str = "Since 11:15 pm Thu 1 January";
 /// is built for this call. The empty-battery screen shows a sample time.
 pub fn show(app: &App, view: View) {
     match view {
-        View::Dashboard | View::CalendarPage | View::Cooking => {
-            show_with(app, view, &mut Sample::new(app))
-        }
+        View::Dashboard | View::CalendarPage => show_with(app, view, &mut Sample::new(app)),
+        View::Cooking => show_cooking(app),
         View::BatteryEmpty => battery_empty::show(app, None, Some(SAMPLE_SINCE)),
         _ => app.set_view(view),
     }
@@ -54,15 +52,20 @@ pub fn show_with(app: &App, view: View, sample: &mut Sample) {
             app.set_view(view);
             show_calendar_page(app, sample, SAMPLE_MINUTE);
         }
-        // The sample home's time and day, and a failure.
-        View::Cooking => {
-            app.set_view(view);
-            sample.show(app, SAMPLE_MINUTE);
-            let failed = cooking_frame::failure(None, Some(Page::Picker));
-            app.global::<Cooking>().set_failure(failed.into());
-        }
         _ => show(app, view),
     }
+}
+
+/// The cooking frame at the sample home's time, with a failure.
+fn show_cooking(app: &App) {
+    app.set_view(View::Cooking);
+    let clock = app.global::<ClockText>();
+    clock.set_hours("9".into());
+    clock.set_rest(":41".into());
+    clock.set_weekday("Thursday".into());
+    clock.set_date("1 January".into());
+    let failed = text(None, Key::PackCookCookbookFailed);
+    app.global::<Cooking>().set_failure(failed.into());
 }
 
 /// Gives `app` the calendar page's sample: four days from the sample home's first, at
