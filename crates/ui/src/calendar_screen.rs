@@ -35,7 +35,7 @@ pub struct Shown {
     bars: Rows<(bool, (u8, u8), u8), CalendarPageBar>,
     more: Rows<(), SharedString>,
     /// How many columns, from today's, have their day.
-    covered: usize,
+    days_synced: usize,
     /// Where a row's text is written before it is compared with the one kept.
     scratch: String,
     /// What was kept has not reached the app yet.
@@ -53,7 +53,7 @@ impl Shown {
             hour_px: 0,
             bars: Rows::new(BARS_MAX),
             more: Rows::new(COLUMNS),
-            covered: 0,
+            days_synced: 0,
             scratch: String::with_capacity(ROOM),
             dirty: false,
             installed: false,
@@ -85,8 +85,8 @@ impl Shown {
                 let _ = write!(text, "{more}");
             }
         });
-        changed |= (self.hour_px, self.covered) != (page.hours.px, page.covered);
-        (self.hour_px, self.covered) = (page.hours.px, page.covered);
+        changed |= (self.hour_px, self.days_synced) != (page.hours.px, page.days_synced);
+        (self.hour_px, self.days_synced) = (page.hours.px, page.days_synced);
         self.dirty |= changed;
         changed
     }
@@ -118,7 +118,7 @@ impl Shown {
                 row: row.into(),
             });
         text.set_hour_px(f32::from(self.hour_px));
-        text.set_covered(self.covered as i32);
+        text.set_days_synced(self.days_synced as i32);
         self.dirty = false;
     }
 }
