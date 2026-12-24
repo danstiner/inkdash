@@ -6,8 +6,9 @@ import { Body, BodyEmphasized, BodySecondary, Label } from "type.slint";
 export component SectionLabel inherits Rectangle {
     in property <string> text;
     in property <bool> elide: false;
+    in property <brush> ink <=> label.color;
     height: Size.row;
-    Label {
+    label := Label {
         elide: root.elide;
         x: 0;
         width: parent.width;

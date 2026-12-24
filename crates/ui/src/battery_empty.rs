@@ -1,0 +1,368 @@
+//! The empty-battery screen, shown while `battery::low` is true.
+
+use std::time::Instant;
+
+use localepack::Strings;
+use protocol::{Locale, UtcMillis, write_time};
+use slint::ComponentHandle;
+
+use crate::dashboard::{self, Seen};
+use crate::strings::{Key, text};
+use crate::{App, EmptyBattery, View};
+
+/// Whether the screen shows, what it replaced, and when it began.
+#[derive(Debug, Default)]
+pub struct Hold {
+    shown: Option<Shown>,
+}
+
+#[derive(Debug)]
+struct Shown {
+    /// When it began, by the monotonic clock.
+    entered: Instant,
+    /// When it began, by the clock: none if the clock was not set yet.
+    began: Option<UtcMillis>,
+    /// When it began, written for the house. Fixed once made, and none until the house's zone is
+    /// known.
+    since: Option<String>,
+    /// The panel controller and the radio are off (`Hold::settled`).
+    down: bool,
+}
+
+/// What a look at the screen's state asks the caller to draw.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Turn {
+    /// Nothing: the screen holds still, or is not showing.
+    Same,
+    /// The whole screen, now showing the screen (`show` with `Hold::since`).
+    Enter,
+    /// The time the battery ran out, now known: `show_since` with `Hold::since`.
+    Since,
+    /// The whole screen, now showing the dashboard again.
+    Leave,
+    /// Nothing: the screen is to be left with the controller and the radio off, and a restart
+    /// brings them back. The hold stays as it is.
+    Restart,
+}
+
+impl Hold {
+    pub fn new() -> Hold {
+        Hold::default()
+    }
+
+    pub fn showing(&self) -> bool {
+        self.shown.is_some()
+    }
+
+    /// Whether the screen shows and the controller and the radio are not yet off, so that the
+    /// refresh is being waited for.
+    pub fn settling(&self) -> bool {
+        self.shown.as_ref().is_some_and(|s| !s.down)
+    }
+
+    /// Tells the hold whether the panel has finished what it was sent. Says true once, when the
+    /// screen shows and that has finished: the controller and the radio are now to go off.
+    pub fn settled(&mut self, finished: bool) -> bool {
+        match &mut self.shown {
+            Some(shown) if finished && !shown.down => {
+                shown.down = true;
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// When the battery ran out, written for the house, once it can be.
+    pub fn since(&self) -> Option<&str> {
+        self.shown.as_ref()?.since.as_deref()
+    }
+
+    /// Does not enter while `seen.updating`: an update runs to its end, and the screen turns the
+    /// radio off. The since time is the entry's, even if the clock or zone arrives later, and is
+    /// fixed once written.
+    pub fn look(&mut self, low: bool, seen: &Seen, pack: Option<Strings<'_>>, at: Instant) -> Turn {
+        let Some(shown) = &mut self.shown else {
+            if !low || seen.updating {
+                return Turn::Same;
+            }
+            let mut shown = Shown {
+                entered: at,
+                began: seen.now,
+                since: None,
+                down: false,
+            };
+            shown.write_since(seen, pack);
+            self.shown = Some(shown);
+            return Turn::Enter;
+        };
+        if !low {
+            if shown.down {
+                return Turn::Restart;
+            }
+            self.shown = None;
+            return Turn::Leave;
+        }
+        // With the controller off nothing can be drawn: the time stays as it was.
+        if shown.since.is_some() || shown.down {
+            return Turn::Same;
+        }
+        // A clock set after the entry gives the entry's time by how long ago it was.
+        if shown.began.is_none() {
+            let ago = at.saturating_duration_since(shown.entered).as_millis() as i64;
+            shown.began = seen.now.map(|now| UtcMillis(now.0.saturating_sub(ago)));
+        }
+        if shown.write_since(seen, pack) {
+            Turn::Since
+        } else {
+            Turn::Same
+        }
+    }
+}
+
+impl Shown {
+    fn write_since(&mut self, seen: &Seen, pack: Option<Strings<'_>>) -> bool {
+        if self.since.is_some() {
+            return false;
+        }
+        self.since = self.began.and_then(|began| since_text(pack, seen, began));
+        self.since.is_some()
+    }
+}
+
+/// Shows the screen on `app`, with the time it began if it is known. The words are the pack's,
+/// or else English.
+pub fn show(app: &App, pack: Option<Strings<'_>>, since: Option<&str>) {
+    let words = app.global::<EmptyBattery>();
+    words.set_heading(text(pack, Key::PackBatteryEmpty).into());
+    words.set_instruction(text(pack, Key::PackBatteryPlugIn).into());
+    words.set_since(since.unwrap_or("").into());
+    app.set_view(View::BatteryEmpty);
+}
+
+/// Gives the screen the time it began, where it has none yet.
+pub fn show_since(app: &App, since: &str) {
+    app.global::<EmptyBattery>().set_since(since.into());
+}
+
+/// The pack's "Since {}" with `began` in the `{}`: the house's time of day, short weekday and
+/// date, as the locale writes them. The date is the clock's label for that day, and is left out
+/// when the add-on has none for it. None before a state tells the zone.
+pub fn since_text(pack: Option<Strings<'_>>, seen: &Seen, began: UtcMillis) -> Option<String> {
+    let state = seen.state?;
+    let zone = &state.context.tz;
+    let locale = state.locale.as_ref();
+    let at = began.seconds();
+    let mut when = String::new();
+    // Writing to a String cannot fail.
+    let _ = write_time(&mut when, locale, zone.minute_of_day_at(at), None);
+    let names = locale.unwrap_or(&Locale::FALLBACK).weekdays;
+    when.push(' ');
+    when.push_str(names[zone.date_at(at).weekday()]);
+    let then = Seen {
+        now: Some(began),
+        ..*seen
+    };
+    if let Some(day) = dashboard::shown(&then) {
+        when.push(' ');
+        when.push_str(day.date);
+    }
+    let pattern = text(pack, Key::PackBatterySince);
+    // A pattern without `{}` is a malformed pack string: it shows as it is.
+    debug_assert!(pattern.contains("{}"), "the since pattern has no {{}}");
+    Some(pattern.replace("{}", &when))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use super::*;
+    use protocol::DashState;
+
+    const HOUR: i64 = 3_600_000;
+
+    /// The sample home's 11:15 pm of its first day, a Thursday.
+    const NIGHT: UtcMillis = UtcMillis(23 * HOUR + 15 * 60_000);
+
+    fn seen<'a>(state: Option<&'a DashState<'a>>, now: Option<UtcMillis>) -> Seen<'a> {
+        Seen {
+            state,
+            now,
+            ..Seen::default()
+        }
+    }
+
+    fn after(base: Instant, s: u64) -> Instant {
+        base + Duration::from_secs(s)
+    }
+
+    #[test]
+    fn it_writes_the_time_weekday_and_date_for_the_house() {
+        let home = dashboard::sample_state();
+        let said = since_text(None, &seen(Some(&home), Some(NIGHT)), NIGHT);
+        assert_eq!(said.as_deref(), Some("Since 11:15 pm Thu 1 January"));
+    }
+
+    #[test]
+    fn it_leaves_out_the_date_the_add_on_has_no_label_for() {
+        let home = dashboard::sample_state();
+        // Two days on, past tomorrow's label.
+        let late = UtcMillis(NIGHT.0 + 48 * HOUR);
+        let said = since_text(None, &seen(Some(&home), Some(late)), late);
+        assert_eq!(said.as_deref(), Some("Since 11:15 pm Sat"));
+    }
+
+    #[test]
+    fn it_writes_nothing_before_the_zone_is_known() {
+        assert_eq!(since_text(None, &seen(None, Some(NIGHT)), NIGHT), None);
+    }
+
+    #[test]
+    fn it_takes_the_pattern_from_the_pack() {
+        let mut strings: Vec<Option<&str>> = vec![None; Key::PackBatterySince as usize];
+        strings.push(Some("Desde {}"));
+        let bytes = localepack::pack("xx", "test", &[], &strings).unwrap();
+        let pack = localepack::parse(&bytes).unwrap();
+        let home = dashboard::sample_state();
+        let said = since_text(pack.strings(), &seen(Some(&home), Some(NIGHT)), NIGHT);
+        assert_eq!(said.as_deref(), Some("Desde 11:15 pm Thu 1 January"));
+    }
+
+    #[test]
+    fn it_does_not_enter_while_an_update_is_under_way_but_does_once_it_ends() {
+        let (mut hold, t) = (Hold::new(), Instant::now());
+        let home = dashboard::sample_state();
+        let updating = Seen {
+            updating: true,
+            ..seen(Some(&home), Some(NIGHT))
+        };
+        for s in [0, 60, 3600] {
+            assert_eq!(hold.look(true, &updating, None, after(t, s)), Turn::Same);
+            assert!(!hold.showing());
+        }
+        let idle = seen(Some(&home), Some(NIGHT));
+        assert_eq!(hold.look(true, &idle, None, after(t, 3700)), Turn::Enter);
+        assert!(hold.showing());
+    }
+
+    #[test]
+    fn it_enters_when_low_and_leaves_when_not() {
+        let (mut hold, t) = (Hold::new(), Instant::now());
+        let home = dashboard::sample_state();
+        let seen = seen(Some(&home), Some(NIGHT));
+        assert_eq!(hold.look(false, &seen, None, t), Turn::Same);
+        assert!(!hold.showing());
+        assert_eq!(hold.look(true, &seen, None, t), Turn::Enter);
+        assert!(hold.showing());
+        assert_eq!(hold.look(false, &seen, None, after(t, 5)), Turn::Leave);
+        assert!(!hold.showing());
+        assert_eq!(hold.since(), None);
+    }
+
+    #[test]
+    fn the_time_is_fixed_at_the_entry() {
+        let (mut hold, t) = (Hold::new(), Instant::now());
+        let home = dashboard::sample_state();
+        hold.look(true, &at_seen(&home, NIGHT.0), None, t);
+        let first = hold.since().map(str::to_owned);
+        assert_eq!(first.as_deref(), Some("Since 11:15 pm Thu 1 January"));
+        for minutes in [1, 61, 600] {
+            let now = NIGHT.0 + minutes * 60_000;
+            let at = after(t, minutes as u64 * 60);
+            assert_eq!(hold.look(true, &at_seen(&home, now), None, at), Turn::Same);
+            assert_eq!(hold.since(), first.as_deref());
+        }
+    }
+
+    fn at_seen<'a>(home: &'a DashState<'a>, now: i64) -> Seen<'a> {
+        seen(Some(home), Some(UtcMillis(now)))
+    }
+
+    #[test]
+    fn the_time_is_left_out_until_the_zone_is_known_and_then_comes_once() {
+        let (mut hold, t) = (Hold::new(), Instant::now());
+        let home = dashboard::sample_state();
+        let blind = seen(None, Some(NIGHT));
+        assert_eq!(hold.look(true, &blind, None, t), Turn::Enter);
+        assert_eq!(hold.since(), None);
+        assert_eq!(hold.look(true, &blind, None, after(t, 30)), Turn::Same);
+        // The state comes 90 s later: the time is the entry's, not the look's.
+        let known = at_seen(&home, NIGHT.0 + 90_000);
+        assert_eq!(hold.look(true, &known, None, after(t, 90)), Turn::Since);
+        assert_eq!(hold.since(), Some("Since 11:15 pm Thu 1 January"));
+        let later = at_seen(&home, NIGHT.0 + 3 * HOUR);
+        assert_eq!(
+            hold.look(true, &later, None, after(t, 3 * 3600)),
+            Turn::Same
+        );
+    }
+
+    #[test]
+    fn a_clock_set_after_the_entry_still_gives_the_entry_s_time() {
+        let (mut hold, t) = (Hold::new(), Instant::now());
+        let home = dashboard::sample_state();
+        let unset = seen(Some(&home), None);
+        assert_eq!(hold.look(true, &unset, None, t), Turn::Enter);
+        assert_eq!(hold.since(), None);
+        // Set to 11:45 pm half an hour on.
+        let set = at_seen(&home, NIGHT.0 + 30 * 60_000);
+        assert_eq!(hold.look(true, &set, None, after(t, 1800)), Turn::Since);
+        assert_eq!(hold.since(), Some("Since 11:15 pm Thu 1 January"));
+    }
+
+    #[test]
+    fn nothing_but_the_battery_changes_a_held_screen() {
+        let (mut hold, t) = (Hold::new(), Instant::now());
+        let home = dashboard::sample_state();
+        hold.look(true, &at_seen(&home, NIGHT.0), None, t);
+        // A new state, a minute, the marks coming and going.
+        let mut other = dashboard::sample_state();
+        other.context.tz.offset_s = 7_200;
+        let changes = [
+            Seen {
+                offline: true,
+                updating: true,
+                ..at_seen(&other, NIGHT.0 + 60_000)
+            },
+            at_seen(&other, NIGHT.0 + 2 * HOUR),
+            seen(None, None),
+        ];
+        for (i, seen) in changes.iter().enumerate() {
+            let at = after(t, 60 * (i as u64 + 1));
+            assert_eq!(hold.look(true, seen, None, at), Turn::Same);
+        }
+        assert_eq!(hold.since(), Some("Since 11:15 pm Thu 1 January"));
+    }
+
+    #[test]
+    fn the_controller_and_the_radio_go_off_once_the_refresh_is_done() {
+        let (mut hold, t) = (Hold::new(), Instant::now());
+        let home = dashboard::sample_state();
+        let seen = at_seen(&home, NIGHT.0);
+        assert!(!hold.settled(true));
+        hold.look(true, &seen, None, t);
+        assert!(hold.settling());
+        assert!(!hold.settled(false));
+        assert!(hold.settled(true));
+        assert!(!hold.settled(true));
+        assert!(!hold.settling());
+        assert!(hold.showing());
+        // Leaving then takes a restart, asked for at each look.
+        for s in [600, 601] {
+            let turn = hold.look(false, &seen, None, after(t, s));
+            assert_eq!(turn, Turn::Restart);
+        }
+    }
+
+    #[test]
+    fn nothing_is_drawn_once_the_controller_is_off() {
+        let (mut hold, t) = (Hold::new(), Instant::now());
+        let home = dashboard::sample_state();
+        // No zone at the entry; the controller goes off before it is known.
+        hold.look(true, &seen(None, Some(NIGHT)), None, t);
+        assert!(hold.settled(true));
+        let known = at_seen(&home, NIGHT.0 + 90_000);
+        assert_eq!(hold.look(true, &known, None, after(t, 90)), Turn::Same);
+        assert_eq!(hold.since(), None);
+    }
+}

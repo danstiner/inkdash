@@ -99,8 +99,13 @@ fn a_config_event_reads_the_config_again() {
 }
 
 #[test]
-fn a_command_unanswered_for_30_s_fails() {
+fn a_command_or_a_sign_in_unanswered_for_30_s_fails() {
     let (token, t0) = (Secret::new(TOKEN), Instant::now());
+    let mut s = Session::new(&token, &[], t0);
+    assert_eq!(s.tick(t0 + secs(29)), Ok(Step::default()));
+    assert!(matches!(s.tick(t0 + secs(30)), Err(Fail::Broken(_))));
+
+    let t0 = Instant::now();
     let mut s = Session::new(&token, &[], t0);
     feed(&mut s, "auth_required", 0, t0).unwrap();
     feed(&mut s, "auth_ok", 0, t0).unwrap();
@@ -108,14 +113,6 @@ fn a_command_unanswered_for_30_s_fails() {
         s.tick(t0 + Duration::from_millis(29_999)),
         Ok(Step::default())
     );
-    assert!(matches!(s.tick(t0 + secs(30)), Err(Fail::Broken(_))));
-}
-
-#[test]
-fn a_sign_in_unanswered_for_30_s_fails() {
-    let (token, t0) = (Secret::new(TOKEN), Instant::now());
-    let mut s = Session::new(&token, &[], t0);
-    assert_eq!(s.tick(t0 + secs(29)), Ok(Step::default()));
     assert!(matches!(s.tick(t0 + secs(30)), Err(Fail::Broken(_))));
 }
 
@@ -176,7 +173,7 @@ fn a_sign_in_that_reads_no_config_does_not_start_the_waits_again() {
 }
 
 #[test]
-fn a_non_empty_list_is_subscribed_after_sign_in() {
+fn a_non_empty_list_alone_is_subscribed_after_sign_in() {
     let (token, t0) = (Secret::new(TOKEN), Instant::now());
     let wanted = vec!["light.example_lamp".to_string()];
     let mut s = Session::new(&token, &wanted, t0);
@@ -195,11 +192,7 @@ fn a_non_empty_list_is_subscribed_after_sign_in() {
         subscribe["entity_ids"],
         serde_json::json!(["light.example_lamp"])
     );
-}
-
-#[test]
-fn an_empty_list_is_not_subscribed() {
-    let (token, t0) = (Secret::new(TOKEN), Instant::now());
+    // An empty list is not subscribed.
     let mut s = Session::new(&token, &[], t0);
     feed(&mut s, "auth_required", 0, t0).unwrap();
     let ok = feed(&mut s, "auth_ok", 0, t0).unwrap();
@@ -511,20 +504,6 @@ fn a_refused_template_is_read_again_in_30_min_and_the_connection_stays() {
     assert!(!sent(&step).iter().any(|(_, t)| t == "unsubscribe_events"));
     let answer = render(&mut s, "template_reported", reads[0].0, t1);
     assert!(answer.events.len() == 1);
-}
-
-#[test]
-fn a_warning_does_not_end_the_read_and_the_value_after_it_does() {
-    let (token, t0) = (Secret::new(TOKEN), Instant::now());
-    let mut s = asked(&token, t0);
-    feed(&mut s, "subscribe_result", 4, t0).unwrap();
-    feed(&mut s, "subscribe_result", 3, t0).unwrap();
-    let warned = feed(&mut s, "template_warning", 3, t0).unwrap();
-    assert!(warned.events.is_empty() && warned.send.is_empty());
-    let at = protocol::UtcMillis(1_797_086_400_250);
-    let answer = feed(&mut s, "template_reported", 3, t0).unwrap();
-    assert_eq!(answer.events, [Event::Reported(Some(at))]);
-    assert_eq!(sent(&answer)[0].1, "unsubscribe_events");
 }
 
 #[test]

@@ -41,6 +41,10 @@ pub enum FromDevice<'a> {
     Log(Log<'a>),
     /// A request for the add-on to do something.
     Act(Act),
+    /// The device asks the add-on to read its calendars from their sources now, because the
+    /// device is showing them. The answer is a state, sent only if one changed. An add-on that
+    /// does not know the message skips it.
+    Refresh,
 }
 
 const T_STATE: u64 = 0;
@@ -58,6 +62,7 @@ const T_WANT: u64 = 1;
 const T_OUTCOME: u64 = 2;
 const T_LOG: u64 = 3;
 const T_ACT: u64 = 4;
+const T_REFRESH: u64 = 5;
 
 /// What a device says about itself when it connects, as request headers.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -160,10 +165,7 @@ impl<'b> Message<'b> for ToDevice<'b> {
 
     fn encode_body<W: Write>(&self, e: &mut Encoder<W>) -> Result<(), encode::Error<W::Error>> {
         match self {
-            ToDevice::State(state) => {
-                state.check().map_err(encode::Error::message)?;
-                e.encode(state)?
-            }
+            ToDevice::State(state) => e.encode(state)?,
             ToDevice::Heartbeat(context) => e.encode(context)?,
             ToDevice::Offer(offer) => {
                 offer.check().map_err(encode::Error::message)?;
@@ -186,11 +188,7 @@ impl<'b> Message<'b> for ToDevice<'b> {
         d: &mut Decoder<'b>,
     ) -> Result<Option<Self>, minicbor::decode::Error> {
         Ok(Some(match type_id {
-            T_STATE => {
-                let state: DashState = d.decode()?;
-                state.check().map_err(minicbor::decode::Error::message)?;
-                ToDevice::State(state)
-            }
+            T_STATE => ToDevice::State(d.decode()?),
             T_HEARTBEAT => ToDevice::Heartbeat(d.decode()?),
             T_OFFER => {
                 let offer: Offer = d.decode()?;
@@ -219,6 +217,7 @@ impl<'b> Message<'b> for FromDevice<'b> {
             FromDevice::Outcome(_) => T_OUTCOME,
             FromDevice::Log(_) => T_LOG,
             FromDevice::Act(_) => T_ACT,
+            FromDevice::Refresh => T_REFRESH,
         }
     }
 
@@ -235,6 +234,8 @@ impl<'b> Message<'b> for FromDevice<'b> {
                 e.encode(log)?
             }
             FromDevice::Act(act) => e.encode(act)?,
+            // An empty map, so a later field may be added without a new type.
+            FromDevice::Refresh => e.map(0)?,
         };
         Ok(())
     }
@@ -257,6 +258,10 @@ impl<'b> Message<'b> for FromDevice<'b> {
                 FromDevice::Log(log)
             }
             T_ACT => FromDevice::Act(d.decode()?),
+            T_REFRESH => {
+                d.skip()?;
+                FromDevice::Refresh
+            }
             _ => return Ok(None),
         }))
     }
@@ -294,9 +299,7 @@ pub enum EncodeError {
     /// or of more than [`CHUNK`](crate::CHUNK), a `Want` or `Chunk` whose index starts past
     /// `u32`, a `Log` that is empty, over [`LOG_MAX`](crate::LOG_MAX) or not whole records, or
     /// a `State` with a [calendar](crate::calendar::Calendar) out of its bounds, or a
-    /// [cookbook](crate::cooking::Cookbook) or [recipe](crate::cooking::Recipe) out of its
-    /// bounds, or an [`Act`] to start a timer outside a minute to a day, or an [`Act`] or
-    /// [`Acted`] that sends a known kind or result as unknown.
+    /// [cookbook](crate::cooking::Cookbook) or [recipe](crate::cooking::Recipe) out of its bounds.
     Invalid,
 }
 

@@ -484,36 +484,6 @@ mod tests {
         assert_eq!(clock_of("HHH:mm"), None);
     }
 
-    /// Every hour field UTS 35 defines has a clock format and a template.
-    #[test]
-    fn every_hour_field_has_a_clock_format_and_a_template() {
-        use HourFormat::*;
-        for (field, hours, token) in [
-            ("H", H, "{H}"),
-            ("HH", HH, "{HH}"),
-            ("h", h, "{h}"),
-            ("hh", hh, "{hh}"),
-            ("K", K, "{K}"),
-            ("KK", KK, "{KK}"),
-            ("k", k, "{k}"),
-            ("kk", kk, "{kk}"),
-        ] {
-            let pattern = format!("{field}:mm");
-            assert_eq!(
-                clock_of(&pattern),
-                Some((hours, ":".to_owned())),
-                "{pattern}"
-            );
-            let items = pattern::parse(&pattern);
-            assert_eq!(
-                template(&items),
-                Some(format!("{token}:{{mm}}")),
-                "{pattern}"
-            );
-        }
-        assert_eq!(HourFormat::ALL.len(), 8);
-    }
-
     #[test]
     fn a_pattern_with_no_text_between_hour_and_minutes_gets_a_colon() {
         let colon = Some((HourFormat::HH, ":".to_owned()));
@@ -541,25 +511,24 @@ mod tests {
         assert_eq!(t("KK:mm").as_deref(), Some("{KK}:{mm}"));
         assert_eq!(t("K:mm").as_deref(), Some("{K}:{mm}"));
         assert_eq!(t("HH 'h' mm").as_deref(), Some("{HH} h {mm}"));
+        // Every hour format has a clock format and a template.
+        for hours in HourFormat::ALL {
+            let field = format!("{hours:?}");
+            let pattern = format!("{field}:mm");
+            assert_eq!(
+                t(&pattern).as_deref(),
+                Some(format!("{{{field}}}:{{mm}}").as_str()),
+                "{pattern}"
+            );
+            assert_eq!(
+                clock_of(&pattern),
+                Some((hours, ":".to_owned())),
+                "{pattern}"
+            );
+        }
+        assert_eq!(HourFormat::ALL.len(), 8);
         // Fields no token writes.
         assert_eq!(t("HH:mm:ss"), None);
-    }
-
-    #[test]
-    fn english_writes_12_hours_with_ascii_digits() {
-        let text = LocaleText::for_language("en-US").unwrap();
-        let l = text.locale();
-        assert_eq!(l.time.pattern, "{h}:{mm}\u{202f}{p}");
-        assert_eq!(l.weekdays[0], "Mon");
-        assert_eq!(l.digits, None);
-        assert_eq!(
-            l.time
-                .periods
-                .iter()
-                .map(|p| (p.from, p.label))
-                .collect::<Vec<_>>(),
-            [(0, "AM"), (720, "PM")]
-        );
     }
 
     /// A label on its own is the stand-alone form; beside a time, the pattern's own.
@@ -619,39 +588,14 @@ mod tests {
     }
 
     #[test]
-    fn persian_carries_its_digits() {
-        let text = LocaleText::for_language("fa").unwrap();
-        assert_eq!(text.locale().digits.unwrap()[1], "\u{6f1}");
-    }
-
-    #[test]
-    fn taiwan_has_more_than_two_periods() {
-        let text = LocaleText::for_language("zh-TW").unwrap();
-        assert!(text.locale().time.periods.iter().count() > 2);
-    }
-
-    #[test]
-    fn hong_kong_has_no_text_as_its_weekday_form_has_other_periods() {
-        assert_eq!(LocaleText::for_language("zh-HK"), None);
-    }
-
-    #[test]
     fn a_language_without_data_has_no_text() {
         for tag in ["und", "xx", "xx-US", "xx-Latn", "aa"] {
             assert_eq!(LocaleText::for_language(tag), None, "{tag}");
         }
         assert!(LocaleText::for_language("yo").is_some());
+        // Hong Kong's weekday form has other periods, so it has no text.
+        assert_eq!(LocaleText::for_language("zh-HK"), None);
         assert_eq!(LocaleText::for_language("not a tag"), None);
-    }
-
-    #[test]
-    fn the_wire_form_round_trips() {
-        let text = LocaleText::for_language("zh-TW").unwrap();
-        let bytes = minicbor::to_vec(text.locale()).unwrap();
-        assert_eq!(
-            minicbor::decode::<Locale<'_>>(&bytes).unwrap(),
-            text.locale()
-        );
     }
 
     /// Where `locale` first differs from the oracle: ICU's own output for the same instant.

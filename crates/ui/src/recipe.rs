@@ -8,7 +8,6 @@
 use protocol::cooking::{
     DURATIONS_MAX, INGREDIENTS_MAX, Ingredient, Recipe, RecipeId, STEPS_MAX, Step,
 };
-use protocol::timer_key;
 
 /// The breaks of the open recipe, and the numbers of its steps.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -58,15 +57,14 @@ impl Layout {
         self.steps.fit(
             recipe.steps.iter().map(|s| {
                 let mut widths = [0; DURATIONS_MAX];
-                let secs = s.durations.as_slice();
-                for (w, &sec) in widths.iter_mut().zip(secs) {
+                for (w, sec) in widths.iter_mut().zip(s.durations.iter()) {
                     *w = chip_width(sec);
                 }
                 Item {
                     height: step_height(
                         s.heading,
                         step_lines(&s),
-                        chip_rows(&widths[..secs.len()]),
+                        chip_rows(&widths[..s.durations.len()]),
                     ),
                     heading: s.heading,
                     continues: s.continues,
@@ -172,8 +170,7 @@ pub struct Chips {
 impl Chips {
     fn of(step: &Step<'_>, id: RecipeId, index: usize) -> Self {
         let mut chips = [Chip::NONE; DURATIONS_MAX];
-        let secs = step.durations.as_slice();
-        for (chip, &seconds) in chips.iter_mut().zip(secs) {
+        for (chip, seconds) in chips.iter_mut().zip(step.durations.iter()) {
             *chip = Chip {
                 seconds,
                 minutes: seconds.div_ceil(60),
@@ -183,13 +180,28 @@ impl Chips {
         }
         Chips {
             chips,
-            len: secs.len() as u8,
+            len: step.durations.len() as u8,
         }
     }
 
     pub fn as_slice(&self) -> &[Chip] {
         &self.chips[..usize::from(self.len)]
     }
+}
+
+/// The key of the chip that starts a timer: the 32-bit FNV-1a of the recipe's id, the step
+/// and the seconds (big-endian). It names the chip in a `StartTimer` and in the timer the
+/// state then carries, so the page finds the timers its chips started.
+fn timer_key(recipe: RecipeId, step: u8, seconds: u32) -> u32 {
+    let bytes = recipe
+        .0
+        .iter()
+        .copied()
+        .chain([step])
+        .chain(seconds.to_be_bytes());
+    bytes.fold(0x811c_9dc5, |hash, b| {
+        (hash ^ u32::from(b)).wrapping_mul(0x0100_0193)
+    })
 }
 
 /// A duration chip: a timer a tap starts, and the key that finds it among the running ones.
@@ -421,7 +433,7 @@ pub fn step_height(heading: bool, lines: u32, chip_rows: u32) -> u32 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use protocol::cooking::{Durations, List};
+    use protocol::List;
 
     fn items(table: &[(u32, bool, bool)]) -> impl Iterator<Item = Item> + '_ {
         table.iter().map(|&(height, heading, continues)| Item {
@@ -588,12 +600,12 @@ mod tests {
         }
     }
 
-    fn step(text: &'static str, secs: &[u32]) -> Step<'static> {
+    fn step(text: &'static str, secs: &'static [u32]) -> Step<'static> {
         Step {
             heading: false,
             continues: false,
             text,
-            durations: Durations::new(secs).unwrap(),
+            durations: List::from(secs),
         }
     }
 
@@ -639,7 +651,7 @@ mod tests {
     fn a_48_part_recipe_pages_and_numbers_its_steps() {
         let mut steps = [step("Stir.", &[]); STEPS_MAX];
         steps[0].heading = true;
-        steps[1].durations = Durations::new(&[600]).unwrap();
+        steps[1].durations = List::from(&[600][..]);
         steps[2].continues = true;
         let ingredients = [ingredient(false, "1")];
         let recipe = recipe_of(&ingredients, &steps);
@@ -701,5 +713,15 @@ mod tests {
             timer_key(recipe.id, 2, 3600)
         );
         assert_ne!(chips[0].key, chips[1].key);
+    }
+
+    #[test]
+    fn the_timer_key_is_pinned() {
+        // Kept in the add-on's timers across a firmware update, so it must not change.
+        let id = RecipeId([
+            0x12, 0x34, 0x56, 0x78, 0x9a, 0xbc, 0xde, 0xf0, 0x11, 0x22, 0x33, 0x44, 0x55, 0x66,
+            0x77, 0x88,
+        ]);
+        assert_eq!(timer_key(id, 3, 600), 3_592_818_688);
     }
 }
