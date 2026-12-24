@@ -320,33 +320,21 @@ mod tests {
     }
 
     #[test]
-    fn an_image_over_the_slot_is_refused_before_any_erase() {
-        let mut t = target(|_| {});
-        assert_eq!(
-            t.begin(&offer(Kind::App, 1001)),
-            Err(Begin::Refused(Reason::TooLarge))
-        );
-        assert!(t.spare.calls.is_empty());
-        assert_eq!(t.begin(&offer(Kind::App, 1000)), Ok(()));
-    }
-
-    #[test]
-    fn a_pack_is_unsupported() {
-        let mut t = target(|_| {});
-        assert_eq!(
-            t.begin(&offer(Kind::Locale, 10)),
-            Err(Begin::Refused(Reason::Unsupported))
-        );
-        assert!(t.spare.calls.is_empty());
-    }
-
-    #[test]
-    fn the_running_app_is_refused_before_any_erase() {
-        let mut t = target(|_| {});
+    fn an_offer_that_cannot_be_taken_is_refused_before_any_erase() {
         let mut here = offer(Kind::App, 10);
         here.id = Id::new([9; 16]);
-        assert_eq!(t.begin(&here), Err(Begin::Refused(Reason::AlreadyHere)));
-        assert!(t.spare.calls.is_empty());
+        let cases = [
+            ("over the slot", offer(Kind::App, 1001), Reason::TooLarge),
+            ("a pack", offer(Kind::Locale, 10), Reason::Unsupported),
+            ("the running app", here, Reason::AlreadyHere),
+        ];
+        for (name, offer, reason) in cases {
+            let mut t = target(|_| {});
+            assert_eq!(t.begin(&offer), Err(Begin::Refused(reason)), "{name}");
+            assert!(t.spare.calls.is_empty(), "{name}");
+        }
+        // The slot's own size still fits.
+        assert_eq!(target(|_| {}).begin(&offer(Kind::App, 1000)), Ok(()));
     }
 
     #[test]
@@ -365,6 +353,7 @@ mod tests {
         let mut t = target(|_| {});
         t.begin(&offer(Kind::App, LEN)).unwrap();
         let image = good();
+        assert_eq!(t.write(10, &image[10..20]), Err(Fault::Flash));
         assert_eq!(t.write(0, &image[..290]), Ok(()));
         assert_eq!(t.write(300, &[0; 2]), Err(Fault::Flash));
         assert_eq!(t.write(290, &[0; 11]), Err(Fault::Flash));
@@ -373,32 +362,35 @@ mod tests {
     }
 
     #[test]
-    fn a_first_chunk_of_another_project_is_wrong_and_writes_nothing() {
-        let mut t = target(|_| {});
-        t.begin(&offer(Kind::App, LEN)).unwrap();
-        let other = image("elsewhere", [1; 16], LEN as usize);
-        assert_eq!(t.write(0, &other), Err(Fault::WrongProject));
-        assert_eq!(t.spare.written, 0);
-        t.abort();
-        assert_eq!(t.spare.calls, ["open", "abort"]);
-    }
-
-    #[test]
-    fn a_first_chunk_with_another_id_is_wrong_and_writes_nothing() {
-        let mut t = target(|_| {});
-        t.begin(&offer(Kind::App, LEN)).unwrap();
-        let other = image("inkdash", [2; 16], LEN as usize);
-        assert_eq!(t.write(0, &other), Err(Fault::WrongId));
-        assert_eq!(t.spare.written, 0);
-    }
-
-    #[test]
-    fn a_first_chunk_that_is_not_an_image_is_unreadable() {
-        let mut t = target(|_| {});
-        t.begin(&offer(Kind::App, LEN)).unwrap();
-        assert_eq!(t.write(0, &[0; 100]), Err(Fault::Unreadable));
-        assert_eq!(t.write(0, &vec![0; 300]), Err(Fault::Unreadable));
-        assert_eq!(t.spare.written, 0);
+    fn a_first_chunk_that_is_not_the_offered_app_writes_nothing() {
+        let cases = [
+            (
+                "another project",
+                image("elsewhere", [1; 16], LEN as usize),
+                Fault::WrongProject,
+            ),
+            (
+                "another id",
+                image("inkdash", [2; 16], LEN as usize),
+                Fault::WrongId,
+            ),
+            ("not an image", vec![0; 100], Fault::Unreadable),
+            (
+                "not an image, whole length",
+                vec![0; 300],
+                Fault::Unreadable,
+            ),
+        ];
+        for (name, first, fault) in cases {
+            let mut t = target(|_| {});
+            t.begin(&offer(Kind::App, LEN)).unwrap();
+            assert_eq!(t.write(0, &first), Err(fault), "{name}");
+            assert_eq!(t.spare.written, 0, "{name}");
+            // The rejected chunk did not move the write position.
+            assert_eq!(t.write(0, &good()), Ok(()), "{name}");
+            t.abort();
+            assert_eq!(t.spare.calls, ["open", "abort"], "{name}");
+        }
     }
 
     #[test]
@@ -481,12 +473,6 @@ mod tests {
             let t = pulled(size.max(300));
             assert_eq!(t.spare.erases, want, "size {size}");
         }
-    }
-
-    #[test]
-    fn a_tiny_image_erases_one_sector() {
-        // Too small for a first chunk that passes `peek`, so only the plan is checked.
-        assert_eq!(erase_len(0, 1), SECTOR);
     }
 
     #[test]

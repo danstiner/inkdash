@@ -446,6 +446,7 @@ mod tests {
             app,
             locale: Held::Empty,
             using: Using::BuiltIn(protocol::Why::NoPack),
+            battery: None,
         }
     }
 
@@ -585,6 +586,7 @@ mod tests {
             app: NEW,
             locale: Held::Checking,
             using: Using::BuiltIn(protocol::Why::Updating),
+            battery: None,
         }
     }
 

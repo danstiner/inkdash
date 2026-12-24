@@ -8,7 +8,7 @@ use it8951::{Area, CHUNK, Error, Mode, Rows};
 use link::{NOTE_EVERY, Note, Streak};
 use render::{E1003, Rect, Waveform};
 
-use crate::board::{Board, Panel};
+use crate::board::{self, Board, Panel};
 use crate::io::Io;
 use crate::touch::Stamped;
 use crate::wire::{self, Wire};
@@ -59,6 +59,9 @@ pub struct Device<'a> {
     stream_failed: bool,
     /// The ready line's failures: `busy` is asked in a loop, and a broken line fails every time.
     ready_failing: Streak,
+    /// The controller's power was cut (`power_down`), which only a restart undoes: nothing is
+    /// sent to it, every command that needs it fails, and it is never busy.
+    off: bool,
 }
 
 impl<'a> Device<'a> {
@@ -72,7 +75,28 @@ impl<'a> Device<'a> {
             sent: None,
             stream_failed: false,
             ready_failing: Streak::new(NOTE_EVERY),
+            off: false,
         }
+    }
+
+    /// Cuts the controller's and the panel's power. The panel keeps its image. Call it with
+    /// nothing in flight, once the last update has been shown.
+    ///
+    /// The controller's pins are parked before the rails go, and the rails are cut even if
+    /// parking failed. The first error is returned.
+    pub fn power_down(&mut self) -> anyhow::Result<()> {
+        if let Some((_, what, area, _)) = self.running.take() {
+            log::debug!("{what} on {area:?} was still running when the controller went down");
+        }
+        self.off = true;
+        let parked = board::park(&mut self.board.panel);
+        let cut = self.board.power.off();
+        parked.and(cut)
+    }
+
+    fn ensure_up(&self) -> anyhow::Result<()> {
+        anyhow::ensure!(!self.off, "the controller is off");
+        Ok(())
     }
 
     /// Takes the running waveform, as ended now. Once per waveform, so one line each.
@@ -88,6 +112,7 @@ impl<'a> Device<'a> {
 
     /// Clears the whole panel to white with the INIT waveform.
     pub fn clear(&mut self) -> anyhow::Result<()> {
+        self.ensure_up()?;
         let t = Instant::now();
         let screen = E1003.screen();
         self.board.panel.start(
@@ -157,9 +182,11 @@ impl<'a> Device<'a> {
         None
     }
 
-    /// Fails once after a failed stream, before the next command goes out: the controller may be
-    /// mid-load, and the caller's recovery (a refresh) must run first.
+    /// Fails while the controller is off, and once after a failed stream, before the next
+    /// command goes out: the controller may be mid-load, and the caller's recovery (a refresh)
+    /// must run first.
     fn check_stream(&mut self) -> anyhow::Result<()> {
+        self.ensure_up()?;
         if std::mem::take(&mut self.stream_failed) {
             anyhow::bail!("a stream failed and may have left the controller mid-load");
         }
@@ -168,6 +195,7 @@ impl<'a> Device<'a> {
 
     /// Loads the area out of `levels`, packed as a frame's over `source`.
     pub fn load_run(&mut self, area: Rect, source: Rect, levels: &[u16]) -> anyhow::Result<()> {
+        self.ensure_up()?;
         let area = Area {
             x: area.x,
             y: area.y,
@@ -191,6 +219,7 @@ impl<'a> Device<'a> {
         area: Rect,
         row: impl FnMut(&[u16]) -> anyhow::Result<()>,
     ) -> anyhow::Result<()> {
+        self.ensure_up()?;
         let read = self.board.panel.read_area(self::area(area), row);
         read.map_err(|e| match e {
             it8951::ReadError::Driver(e) => e.into(),
@@ -206,6 +235,7 @@ impl<'a> Device<'a> {
 
     /// Waits for the waveform and returns it, to be logged by the caller.
     pub fn wait_quiet(&mut self) -> anyhow::Result<Option<Shown>> {
+        self.ensure_up()?;
         self.board.panel.wait()?;
         Ok(self.end())
     }
@@ -332,7 +362,12 @@ impl render::Controller for Device<'_> {
         self.start.elapsed()
     }
 
+    /// Not busy while the controller is off, because nothing runs on it: that is no proof
+    /// that an update shown before it went down has finished (see `render::Controller::busy`).
     fn busy(&mut self) -> bool {
+        if self.off {
+            return false;
+        }
         // An error looks busy, so no command goes out on a line that failed.
         let busy = match self.board.panel.busy() {
             Ok(busy) => {
@@ -393,7 +428,7 @@ impl render::Controller for Device<'_> {
     }
 
     fn stream<R>(&mut self, draw: impl FnOnce(&mut dyn FnMut(&[u16], u16)) -> R) -> (R, bool) {
-        if render::Controller::busy(self) || !wire::usable() {
+        if render::Controller::busy(self) || self.off || !wire::usable() {
             return (draw(&mut |_, _| {}), false);
         }
         let (panel, mut feed) = (&mut self.board.panel, Feed::Idle);

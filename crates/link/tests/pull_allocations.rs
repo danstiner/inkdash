@@ -142,7 +142,10 @@ fn pulling_allocates_nothing_per_chunk() {
         black_box(&mut peer),
         black_box(&mut target),
         black_box(&offer),
-        Facts { pending: false },
+        Facts {
+            pending: false,
+            plugged_in: true,
+        },
         &pace,
         &mut |_| {},
     );

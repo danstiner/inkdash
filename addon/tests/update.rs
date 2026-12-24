@@ -153,6 +153,7 @@ fn report(app: Id) -> Report {
         app,
         locale: Held::Empty,
         using: Using::BuiltIn(Why::NoPack),
+        battery: None,
     }
 }
 
@@ -210,7 +211,10 @@ impl Device {
             self,
             target,
             &offer,
-            Facts { pending: false },
+            Facts {
+                pending: false,
+                plugged_in: true,
+            },
             &Pace::default(),
             &mut |_| {},
         ) {
@@ -514,7 +518,10 @@ async fn a_device_that_waits_pulls_the_standing_offer_later() {
             &mut device,
             &mut target,
             &offer,
-            Facts { pending: false },
+            Facts {
+                pending: false,
+                plugged_in: true,
+            },
             &Pace::default(),
             &mut |_| {},
         );
@@ -636,7 +643,10 @@ impl link::Updates for Updating {
     type Target = Updating;
 
     fn facts(&mut self) -> Facts {
-        Facts { pending: false }
+        Facts {
+            pending: false,
+            plugged_in: true,
+        }
     }
 
     fn parts(&mut self) -> link::Parts<'_, Updating> {
