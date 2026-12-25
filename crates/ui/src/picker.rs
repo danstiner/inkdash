@@ -27,8 +27,8 @@ pub enum Scope {
 /// What the picker says for `scope`, on `page` (counted from 0, held to the last), or `None`
 /// when `scope` names a category the cookbook does not list. Nothing is allocated.
 ///
-/// A category's index and a row's place hold for one `hash` of the cookbook: a caller that
-/// keeps a scope or a page across a new `hash` starts again from `Home`.
+/// A category's index and a row's place hold for one `etag` of the cookbook: a caller that
+/// keeps a scope or a page across a new `etag` starts again from `Home`.
 pub fn view<'a>(
     book: &Cookbook<'a>,
     pack: Option<Strings<'a>>,

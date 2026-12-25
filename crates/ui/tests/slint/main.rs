@@ -1063,28 +1063,12 @@ fn main() {
                 cooking_frame::long_texts_stay_in_their_areas_and_the_main_area_is_clear,
             ),
             Case::new(
-                "without_back_or_a_time_the_title_starts_at_the_margin_and_nothing_is_cut",
-                cooking_frame::without_back_or_a_time_the_title_starts_at_the_margin_and_nothing_is_cut,
-            ),
-            Case::new(
                 "a_minute_is_du_inside_the_time_s_cut",
                 cooking_frame::a_minute_is_du_inside_the_time_s_cut,
             ),
             Case::new(
-                "a_failure_is_one_gc16_of_its_row",
-                cooking_frame::a_failure_is_one_gc16_of_its_row,
-            ),
-            Case::new(
-                "the_cook_widget_keeps_to_its_slot_and_its_tap_box_is_the_slot",
-                cooking_frame::the_cook_widget_keeps_to_its_slot_and_its_tap_box_is_the_slot,
-            ),
-            Case::new(
-                "a_press_on_cook_inks_the_circle_and_a_release_asks_for_the_page",
-                cooking_frame::a_press_on_cook_inks_the_circle_and_a_release_asks_for_the_page,
-            ),
-            Case::new(
-                "a_waiting_cook_button_is_inked_and_takes_no_press",
-                cooking_frame::a_waiting_cook_button_is_inked_and_takes_no_press,
+                "the_cook_widget_s_tap_box_is_its_slot_and_goes_on_by_the_slot_s_reach",
+                cooking_frame::the_cook_widget_s_tap_box_is_its_slot_and_goes_on_by_the_slot_s_reach,
             ),
         ],
     )

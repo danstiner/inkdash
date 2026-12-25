@@ -11,7 +11,7 @@ use crate::{App, Cooking};
 /// waits. The words are set only when they differ: making Slint's string allocates.
 pub fn show(app: &App, pack: Option<Strings<'_>>, view: &View) {
     let cooking = app.global::<Cooking>();
-    let failure = match view.failed() {
+    let failure = match view.failed {
         None => "",
         Some(Page::Picker) => text(pack, Key::PackCookCookbookFailed),
         Some(Page::Recipe(_)) => text(pack, Key::PackCookRecipeFailed),
@@ -19,5 +19,5 @@ pub fn show(app: &App, pack: Option<Strings<'_>>, view: &View) {
     if cooking.get_failure() != failure {
         cooking.set_failure(failure.into());
     }
-    cooking.set_pending(view.waiting().is_some());
+    cooking.set_pending(view.waiting.is_some());
 }
