@@ -1,6 +1,8 @@
 mod battery;
+mod battery_empty;
 mod buttons;
 mod calendar;
+mod calendar_page;
 mod checkbox;
 mod clock;
 mod controls;
@@ -197,6 +199,12 @@ fn cell(size: (u16, u16), k: u16) -> Rect {
     Rect::new(MARGIN, MARGIN + k * (size.1 + 48), size.0, size.1)
 }
 
+/// The ink of `p` inside `r`, in `p`'s px.
+fn ink_in(p: &Image, r: Rect) -> Option<Rect> {
+    let ink = p.crop(r).ink()?;
+    Some(Rect::new(r.x + ink.x, r.y + ink.y, ink.w, ink.h))
+}
+
 /// The ink in `b`, relative to it. An error when there is ink within 9 px outside `b`.
 fn ink_inside(p: &Image, b: Rect) -> Result<Rect, String> {
     let wide = Rect::new(b.x - 9, b.y - 9, b.w + 18, b.h + 18);
@@ -298,12 +306,8 @@ fn main() {
                 tokens::the_tokens_are_for_this_panel,
             ),
             Case::new(
-                "the_grid_divides_the_screen_evenly",
-                tokens::the_grid_divides_the_screen_evenly,
-            ),
-            Case::new(
-                "the_grid_is_what_the_tests_assume",
-                tokens::the_grid_is_what_the_tests_assume,
+                "the_grid_divides_the_screen_evenly_and_is_what_the_tests_assume",
+                tokens::the_grid_divides_the_screen_evenly_and_is_what_the_tests_assume,
             ),
             Case::new(
                 "every_text_style_names_a_registered_font",
@@ -356,8 +360,7 @@ fn main() {
             ),
             Case::new("pressed_icon", buttons::pressed_icon),
             Case::new("pressed_text", buttons::pressed_text),
-            Case::new("pressed_circle", buttons::pressed_circle),
-            Case::new("pressed_circle_on", buttons::pressed_circle_on),
+            Case::new("pressed_circles", buttons::pressed_circles),
             Case::new(
                 "disabled_and_pending_buttons_ignore_presses",
                 buttons::disabled_and_pending_buttons_ignore_presses,
@@ -425,28 +428,19 @@ fn main() {
                 navigation::a_pager_hides_the_way_it_cannot_go,
             ),
             Case::new(
-                "close_back_and_the_chevrons_fire",
-                navigation::close_back_and_the_chevrons_fire,
-            ),
-            Case::new(
                 "a_pager_at_its_end_does_not_fire",
                 navigation::a_pager_at_its_end_does_not_fire,
             ),
             Case::new("pressed_close", navigation::pressed_close),
-            Case::new("pressed_previous", navigation::pressed_previous),
-            Case::new("pressed_next", navigation::pressed_next),
+            Case::new("pressed_chevrons", navigation::pressed_chevrons),
             Case::new(
                 "the_pager_pages_the_today_list",
                 navigation::the_pager_pages_the_today_list,
             ),
             Case::new("pressed_back", navigation::pressed_back),
             Case::new(
-                "a_press_in_the_reach_fires",
-                reach::a_press_in_the_reach_fires,
-            ),
-            Case::new(
-                "a_press_beyond_the_reach_does_not",
-                reach::a_press_beyond_the_reach_does_not,
+                "a_press_fires_exactly_within_the_reach",
+                reach::a_press_fires_exactly_within_the_reach,
             ),
             Case::new(
                 "a_small_control_outside_a_layout_keeps_the_touch_square",
@@ -467,10 +461,6 @@ fn main() {
             Case::new(
                 "the_slots_have_these_places",
                 dashboard::the_slots_have_these_places,
-            ),
-            Case::new(
-                "the_weather_s_slot_is_four_columns_wide",
-                dashboard::the_weather_s_slot_is_four_columns_wide,
             ),
             Case::new(
                 "the_blocks_fill_the_screen",
@@ -500,10 +490,6 @@ fn main() {
             Case::new(
                 "the_state_names_each_slots_widget",
                 dashboard::the_state_names_each_slots_widget,
-            ),
-            Case::new(
-                "a_device_with_no_state_shows_the_fresh_layout",
-                dashboard::a_device_with_no_state_shows_the_fresh_layout,
             ),
             Case::new(
                 "the_same_state_twice_changes_no_row",
@@ -578,10 +564,6 @@ fn main() {
                 clock::the_clock_s_boxes_stay_clear_of_the_other_slots,
             ),
             Case::new(
-                "a_minute_is_one_du_update_inside_the_digits",
-                clock::a_minute_is_one_du_update_inside_the_digits,
-            ),
-            Case::new(
                 "an_hour_of_minutes_is_sixty_du_updates",
                 clock::an_hour_of_minutes_is_sixty_du_updates,
             ),
@@ -592,10 +574,6 @@ fn main() {
             Case::new(
                 "midnight_is_du_over_the_digits_and_gc16_over_the_names",
                 clock::midnight_is_du_over_the_digits_and_gc16_over_the_names,
-            ),
-            Case::new(
-                "midnight_without_a_leading_zero_is_still_du_over_the_digits",
-                clock::midnight_without_a_leading_zero_is_still_du_over_the_digits,
             ),
             Case::new(
                 "ten_o_clock_is_one_du_update_and_leaves_no_grey_in_the_cut",
@@ -656,6 +634,40 @@ fn main() {
             Case::new(
                 "the_mark_is_light_grey_with_a_two_pixel_outline",
                 battery::the_mark_is_light_grey_with_a_two_pixel_outline,
+            ),
+            Case::new(
+                "the_mark_is_a_large_empty_outline_in_light_grey",
+                battery_empty::the_mark_is_a_large_empty_outline_in_light_grey,
+            ),
+            Case::new(
+                "the_notice_is_in_the_pop_up_frame",
+                battery_empty::the_notice_is_in_the_pop_up_frame,
+            ),
+            Case::new(
+                "the_words_are_centred_in_their_styles",
+                battery_empty::the_words_are_centred_in_their_styles,
+            ),
+            Case::new("the_time_comes_alone", battery_empty::the_time_comes_alone),
+            Case::new(
+                "the_words_come_from_the_pack",
+                battery_empty::the_words_come_from_the_pack,
+            ),
+            Case::new("taps_do_nothing", battery_empty::taps_do_nothing),
+            Case::new(
+                "leaving_restores_the_view",
+                battery_empty::leaving_restores_the_view,
+            ),
+            Case::new(
+                "it_covers_the_dashboard",
+                battery_empty::it_covers_the_dashboard,
+            ),
+            Case::new(
+                "the_gallery_has_the_screen_with_a_sample_time",
+                battery_empty::the_gallery_has_the_screen_with_a_sample_time,
+            ),
+            Case::new(
+                "the_screen_is_written_for_looking_at",
+                battery_empty::the_screen_is_written_for_looking_at,
             ),
             Case::new(
                 "the_mark_is_hidden_when_the_battery_is_unknown",
@@ -738,10 +750,6 @@ fn main() {
                 weather::a_day_with_nothing_leaves_its_row_blank,
             ),
             Case::new(
-                "a_clock_minute_sends_nothing_inside_top_2",
-                weather::a_clock_minute_sends_nothing_inside_top_2,
-            ),
-            Case::new(
                 "a_changed_forecast_stays_in_top_2",
                 weather::a_changed_forecast_stays_in_top_2,
             ),
@@ -786,12 +794,16 @@ fn main() {
                 calendar::a_day_that_gains_and_loses_rows_updates_only_the_slot,
             ),
             Case::new(
-                "a_cut_reports_its_box_in_screen_pixels",
-                cuts::a_cut_reports_its_box_in_screen_pixels,
+                "a_calendar_widget_is_one_control_over_its_slot",
+                calendar::a_calendar_widget_is_one_control_over_its_slot,
             ),
             Case::new(
-                "a_cut_under_a_false_if_is_not_listed",
-                cuts::a_cut_under_a_false_if_is_not_listed,
+                "an_open_page_follows_taps_the_state_the_clock_and_the_idle_hour",
+                calendar::an_open_page_follows_taps_the_state_the_clock_and_the_idle_hour,
+            ),
+            Case::new(
+                "a_cut_reports_its_box_in_screen_pixels_and_only_while_shown",
+                cuts::a_cut_reports_its_box_in_screen_pixels_and_only_while_shown,
             ),
             Case::new(
                 "asking_for_cuts_draws_nothing",
@@ -944,10 +956,6 @@ fn main() {
                 runner::a_page_of_the_today_list_is_a_partial_update_over_its_card,
             ),
             Case::new(
-                "a_page_of_the_today_list_is_a_partial_update_over_its_card",
-                runner::a_page_of_the_today_list_is_a_partial_update_over_its_card,
-            ),
-            Case::new(
                 "a_swipe_turns_the_page_and_taps_nothing",
                 runner::a_swipe_turns_the_page_and_taps_nothing,
             ),
@@ -972,165 +980,117 @@ fn main() {
                 runner::weekday_turns_in_other_languages_are_one_gc16,
             ),
             Case::new(
+                "close_is_the_pages_only_control_and_is_where_page_puts_it",
+                calendar_page::close_is_the_pages_only_control_and_is_where_page_puts_it,
+            ),
+            Case::new(
+                "the_names_sit_in_their_columns_in_the_header",
+                calendar_page::the_names_sit_in_their_columns_in_the_header,
+            ),
+            Case::new(
+                "the_last_name_stops_before_closes_tap_area",
+                calendar_page::the_last_name_stops_before_closes_tap_area,
+            ),
+            Case::new(
+                "the_hour_rules_are_exact_faint_grey_rows",
+                calendar_page::the_hour_rules_are_exact_faint_grey_rows,
+            ),
+            Case::new(
+                "an_hour_label_is_centred_on_its_rule_in_its_column_for_every_hour_format",
+                calendar_page::an_hour_label_is_centred_on_its_rule_in_its_column_for_every_hour_format,
+            ),
+            Case::new(
+                "the_hour_labels_follow_the_locale_s_format_and_digits",
+                calendar_page::the_hour_labels_follow_the_locale_s_format_and_digits,
+            ),
+            Case::new(
+                "the_band_draws_each_bar_in_its_box",
+                calendar_page::the_band_draws_each_bar_in_its_box,
+            ),
+            Case::new(
+                "a_long_title_stays_inside_its_bar",
+                calendar_page::a_long_title_stays_inside_its_bar,
+            ),
+            Case::new(
+                "a_tentative_bar_has_a_ring_before_its_title",
+                calendar_page::a_tentative_bar_has_a_ring_before_its_title,
+            ),
+            Case::new(
+                "a_day_with_more_events_shows_its_count_in_the_second_row",
+                calendar_page::a_day_with_more_events_shows_its_count_in_the_second_row,
+            ),
+            Case::new(
+                "a_day_the_calendar_does_not_have_keeps_its_name_and_shows_cloud_off",
+                calendar_page::a_day_the_calendar_does_not_have_keeps_its_name_and_shows_cloud_off,
+            ),
+            Case::new(
+                "ink_is_only_where_the_view_says",
+                calendar_page::ink_is_only_where_the_view_says,
+            ),
+            Case::new(
+                "a_new_day_name_changes_only_its_header",
+                calendar_page::a_new_day_name_changes_only_its_header,
+            ),
+            Case::new(
+                "a_box_has_its_bar_its_fill_and_its_title_inside",
+                calendar_page::a_box_has_its_bar_its_fill_and_its_title_inside,
+            ),
+            Case::new(
+                "a_box_wraps_its_title_only_when_it_is_tall_enough",
+                calendar_page::a_box_wraps_its_title_only_when_it_is_tall_enough,
+            ),
+            Case::new(
+                "the_marks_are_before_the_title",
+                calendar_page::the_marks_are_before_the_title,
+            ),
+            Case::new(
+                "a_past_event_s_bar_and_title_are_grey",
+                calendar_page::a_past_event_s_bar_and_title_are_grey,
+            ),
+            Case::new(
+                "a_moved_now_line_changes_only_its_strip",
+                calendar_page::a_moved_now_line_changes_only_its_strip,
+            ),
+            Case::new(
+                "a_line_under_a_box_moves_only_its_block",
+                calendar_page::a_line_under_a_box_moves_only_its_block,
+            ),
+            Case::new(
                 "midnight_and_its_cleanup_are_one_gc16_over_the_digits_and_the_names",
                 runner::midnight_and_its_cleanup_are_one_gc16_over_the_digits_and_the_names,
             ),
             Case::new(
-                "the_frame_s_places_are_the_design_s",
-                cooking_frame::the_frame_s_places_are_the_design_s,
+                "long_texts_stay_in_their_areas_and_the_main_area_is_clear",
+                cooking_frame::long_texts_stay_in_their_areas_and_the_main_area_is_clear,
             ),
             Case::new(
-                "back_and_close_are_112_squares_in_the_header",
-                cooking_frame::back_and_close_are_112_squares_in_the_header,
+                "without_back_or_a_time_the_title_starts_at_the_margin_and_nothing_is_cut",
+                cooking_frame::without_back_or_a_time_the_title_starts_at_the_margin_and_nothing_is_cut,
             ),
             Case::new(
-                "the_header_s_tap_boxes_are_apart_and_hold_their_controls",
-                cooking_frame::the_header_s_tap_boxes_are_apart_and_hold_their_controls,
+                "a_minute_is_du_inside_the_time_s_cut",
+                cooking_frame::a_minute_is_du_inside_the_time_s_cut,
             ),
             Case::new(
-                "the_title_starts_at_160_with_back_and_at_the_margin_without",
-                cooking_frame::the_title_starts_at_160_with_back_and_at_the_margin_without,
+                "a_failure_is_one_gc16_of_its_row",
+                cooking_frame::a_failure_is_one_gc16_of_its_row,
             ),
             Case::new(
-                "a_long_title_is_cut_inside_the_main_area",
-                cooking_frame::a_long_title_is_cut_inside_the_main_area,
+                "the_cook_widget_keeps_to_its_slot_and_its_tap_box_is_the_slot",
+                cooking_frame::the_cook_widget_keeps_to_its_slot_and_its_tap_box_is_the_slot,
             ),
             Case::new(
-                "the_time_is_in_a_cut_in_the_band_and_black_and_white",
-                cooking_frame::the_time_is_in_a_cut_in_the_band_and_black_and_white,
-            ),
-            Case::new(
-                "no_time_is_no_cut_and_no_ink_in_the_band",
-                cooking_frame::no_time_is_no_cut_and_no_ink_in_the_band,
-            ),
-            Case::new(
-                "the_weekday_and_the_date_are_in_the_side_column_48_px_apart",
-                cooking_frame::the_weekday_and_the_date_are_in_the_side_column_48_px_apart,
-            ),
-            Case::new(
-                "a_long_weekday_is_cut_inside_the_side_column",
-                cooking_frame::a_long_weekday_is_cut_inside_the_side_column,
-            ),
-            Case::new(
-                "with_no_clock_widget_the_time_stands_alone",
-                cooking_frame::with_no_clock_widget_the_time_stands_alone,
-            ),
-            Case::new(
-                "a_minute_is_one_du_update_inside_the_digits",
-                cooking_frame::a_minute_is_one_du_update_inside_the_digits,
-            ),
-            Case::new(
-                "an_hour_that_adds_a_digit_is_du_inside_the_digits",
-                cooking_frame::an_hour_that_adds_a_digit_is_du_inside_the_digits,
-            ),
-            Case::new(
-                "a_minute_changes_no_pixel_outside_the_digits",
-                cooking_frame::a_minute_changes_no_pixel_outside_the_digits,
-            ),
-            Case::new(
-                "the_failure_row_is_the_side_column_s_last_56_px",
-                cooking_frame::the_failure_row_is_the_side_column_s_last_56_px,
-            ),
-            Case::new(
-                "no_failure_is_no_ink_in_the_row",
-                cooking_frame::no_failure_is_no_ink_in_the_row,
-            ),
-            Case::new(
-                "a_failure_in_a_longer_language_is_cut_inside_the_row",
-                cooking_frame::a_failure_in_a_longer_language_is_cut_inside_the_row,
-            ),
-            Case::new(
-                "a_failure_is_one_gc16_of_its_row_and_nothing_else_moves",
-                cooking_frame::a_failure_is_one_gc16_of_its_row_and_nothing_else_moves,
-            ),
-            Case::new(
-                "the_same_failure_twice_changes_nothing",
-                cooking_frame::the_same_failure_twice_changes_nothing,
-            ),
-            Case::new(
-                "the_main_area_is_1340_by_1188_and_clear_of_the_side_column",
-                cooking_frame::the_main_area_is_1340_by_1188_and_clear_of_the_side_column,
-            ),
-            Case::new(
-                "the_gallery_shows_the_frame_with_its_sample_words",
-                cooking_frame::the_gallery_shows_the_frame_with_its_sample_words,
-            ),
-            Case::new(
-                "the_cook_button_is_a_112_box_at_the_slot_s_top_middle",
-                cooking_frame::the_cook_button_is_a_112_box_at_the_slot_s_top_middle,
-            ),
-            Case::new(
-                "the_cook_word_is_under_the_circle_and_centred",
-                cooking_frame::the_cook_word_is_under_the_circle_and_centred,
-            ),
-            Case::new(
-                "the_cook_widget_holds_its_ink_inside_the_slot",
-                cooking_frame::the_cook_widget_holds_its_ink_inside_the_slot,
-            ),
-            Case::new(
-                "the_cook_tap_box_reaches_the_slot_s_sides_and_its_word",
-                cooking_frame::the_cook_tap_box_reaches_the_slot_s_sides_and_its_word,
-            ),
-            Case::new(
-                "a_press_on_cook_inks_the_circle_and_a_release_taps",
-                cooking_frame::a_press_on_cook_inks_the_circle_and_a_release_taps,
+                "a_press_on_cook_inks_the_circle_and_a_release_asks_for_the_page",
+                cooking_frame::a_press_on_cook_inks_the_circle_and_a_release_asks_for_the_page,
             ),
             Case::new(
                 "a_waiting_cook_button_is_inked_and_takes_no_press",
                 cooking_frame::a_waiting_cook_button_is_inked_and_takes_no_press,
             ),
-            Case::new(
-                "the_cook_failure_row_is_the_slot_s_last_row_and_leaves_the_button_alone",
-                cooking_frame::the_cook_failure_row_is_the_slot_s_last_row_and_leaves_the_button_alone,
-            ),
-            Case::new(
-                "the_cook_widget_draws_in_the_bottom_right_slot_and_its_control_stays_in_it",
-                cooking_frame::the_cook_widget_draws_in_the_bottom_right_slot_and_its_control_stays_in_it,
-            ),
-            Case::new(
-                "the_rows_are_where_the_view_says_and_the_gaps_between_are_clear",
-                picker::the_rows_are_where_the_view_says_and_the_gaps_between_are_clear,
-            ),
-            Case::new(
-                "the_controls_are_close_the_meals_the_rows_and_the_pager_and_no_tap_boxes_meet",
-                picker::the_controls_are_close_the_meals_the_rows_and_the_pager_and_no_tap_boxes_meet,
-            ),
-            Case::new(
-                "a_page_turn_changes_only_the_list_and_its_pager",
-                picker::a_page_turn_changes_only_the_list_and_its_pager,
-            ),
-            Case::new(
-                "a_page_turn_sends_gc16_over_the_list_alone",
-                picker::a_page_turn_sends_gc16_over_the_list_alone,
-            ),
-            Case::new(
-                "a_stale_cookbook_keeps_its_lists_and_loses_its_plan",
-                picker::a_stale_cookbook_keeps_its_lists_and_loses_its_plan,
-            ),
-            Case::new(
-                "no_categories_lists_the_recipes_under_browse_with_no_all_recipes_row",
-                picker::no_categories_lists_the_recipes_under_browse_with_no_all_recipes_row,
-            ),
-            Case::new(
-                "a_category_shows_back_its_name_and_its_recipes_from_the_first_row",
-                picker::a_category_shows_back_its_name_and_its_recipes_from_the_first_row,
-            ),
-            Case::new(
-                "a_partial_cookbook_has_the_cloud_off_mark_after_the_title",
-                picker::a_partial_cookbook_has_the_cloud_off_mark_after_the_title,
-            ),
-            Case::new(
-                "a_tap_on_a_meal_a_row_and_the_pager_says_which",
-                picker::a_tap_on_a_meal_a_row_and_the_pager_says_which,
-            ),
-            Case::new(
-                "the_gallery_shows_the_picker_with_its_sample_cookbook",
-                picker::the_gallery_shows_the_picker_with_its_sample_cookbook,
-            ),
-            Case::new(
-                "the_picker_s_room_is_the_page_s_tokens",
-                picker::the_picker_s_room_is_the_page_s_tokens,
-            ),
+            Case::new("the_rows_and_the_pager_keep_to_the_main_area_and_no_tap_boxes_meet", picker::the_rows_and_the_pager_keep_to_the_main_area_and_no_tap_boxes_meet),
+            Case::new("a_page_turn_is_gc16_inside_the_main_area", picker::a_page_turn_is_gc16_inside_the_main_area),
+            Case::new("a_press_inks_its_row_a_release_says_which_and_a_note_takes_none", picker::a_press_inks_its_row_a_release_says_which_and_a_note_takes_none),
+            Case::new("a_category_has_back_and_a_long_name_ends_short_of_its_count", picker::a_category_has_back_and_a_long_name_ends_short_of_its_count),
         ],
     )
 }

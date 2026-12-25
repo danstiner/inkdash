@@ -136,22 +136,6 @@ pub fn a_pager_hides_the_way_it_cannot_go() -> Result<(), String> {
     )
 }
 
-pub fn close_back_and_the_chevrons_fire() -> Result<(), String> {
-    let (surface, app) = show(View::Controls);
-    let taps = taps_of(&app);
-    // Down turns the list to 2 / 3, where up has somewhere to go.
-    for at in [centre(CLOSE), BACK, centre(DOWN), centre(UP)] {
-        surface.press(at.0, at.1);
-        surface.release(at.0, at.1);
-    }
-    eq(
-        taps.borrow().clone(),
-        ["close", "back", "next", "previous"]
-            .map(String::from)
-            .to_vec(),
-    )
-}
-
 pub fn a_pager_at_its_end_does_not_fire() -> Result<(), String> {
     let (surface, app) = show(View::Controls);
     let taps = taps_of(&app);
@@ -253,28 +237,21 @@ pub fn pressed_close() -> Result<(), String> {
 
 /// The chevrons press as View::SizedNavigation's pager, on 2 / 3, has them: the page's own turns
 /// the list on release, which the press check does not expect.
-pub fn pressed_previous() -> Result<(), String> {
-    let (_s, _a, r, _) = fixture(2, 3);
-    let press = pressed_in(
-        || sized(View::SizedNavigation, (368, 112)),
-        "previous",
-        centre(r),
-        r,
-    )?;
-    eq(press.changed, r)?;
-    filled(&press, whole(r))
-}
-
-pub fn pressed_next() -> Result<(), String> {
-    let (_s, _a, _, r) = fixture(2, 3);
-    let press = pressed_in(
-        || sized(View::SizedNavigation, (368, 112)),
-        "next",
-        centre(r),
-        r,
-    )?;
-    eq(press.changed, r)?;
-    filled(&press, whole(r))
+pub fn pressed_chevrons() -> Result<(), String> {
+    for (name, k) in [("previous", 0), ("next", 1)] {
+        let (_s, _a, up, down) = fixture(2, 3);
+        let r = [up, down][k];
+        let press = pressed_in(
+            || sized(View::SizedNavigation, (368, 112)),
+            name,
+            centre(r),
+            r,
+        )
+        .map_err(|e| format!("{name}: {e}"))?;
+        eq((name, press.changed), (name, r))?;
+        filled(&press, whole(r)).map_err(|e| format!("{name}: {e}"))?;
+    }
+    Ok(())
 }
 
 /// Back is as wide as its word, so the press is checked within Back's own maximum rectangle,

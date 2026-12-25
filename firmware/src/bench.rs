@@ -129,7 +129,7 @@ pub fn run(board: &mut Board, io: &Io, declared: u16) -> anyhow::Result<()> {
         }
         // The next boot takes the next threshold: the run flag is set since the entry.
         esp_idf_svc::hal::delay::FreeRtos::delay_ms(200);
-        esp_idf_svc::hal::reset::restart();
+        crate::net::restart();
     }
     log::info!(
         "bench [setup]: {declared} C declared, {PURE_RUNS} runs of each pure case, {LOAD_RUNS} of each load"
@@ -768,16 +768,16 @@ const BENCH_KEY: u64 = u64::MAX;
 fn cache_press(runner: &mut Runner<ui::App, Device>, tap: (u16, u16)) -> anyhow::Result<()> {
     use cache::Kind;
 
+    use crate::live::BULK_BYTES;
+
     let Some(mut store) = crate::flash_cache::Store::open() else {
         log::warn!("bench [cache]: no cache opened; not measured");
         return Ok(());
     };
-    let body: Vec<u8> = (0..Kind::Photo.capacity())
-        .map(|i| (i % 251) as u8)
-        .collect();
+    let body: Vec<u8> = (0..BULK_BYTES).map(|i| (i % 251) as u8).collect();
     let (mut inks, mut sectors) = (Vec::new(), Vec::new());
     for run in 0..CACHE_RUNS {
-        store.begin(Kind::Photo, BENCH_KEY, run as u32 + 1, &body);
+        store.write(Kind::Photo, BENCH_KEY, run as u32 + 1, &body);
         anyhow::ensure!(store.writing(), "the photo write did not begin");
         for _ in 0..PRESS_AFTER {
             timed_step(&mut store, &mut sectors);
@@ -796,9 +796,9 @@ fn cache_press(runner: &mut Runner<ui::App, Device>, tap: (u16, u16)) -> anyhow:
         let timings = runner.timings();
         let press = timings.first().context("the press left no timing")?;
         inks.push(press.ink.saturating_sub(press.touch).as_micros() as u64);
-        let mut back = vec![0u8; Kind::Photo.capacity()];
+        let mut back = vec![0u8; BULK_BYTES];
         anyhow::ensure!(
-            store.read_photo(BENCH_KEY, &mut back) == Some(body.len()) && back == body,
+            store.read(Kind::Photo, BENCH_KEY, &mut back) == Some(body.len()) && back == body,
             "the photo did not read back"
         );
     }
@@ -855,7 +855,7 @@ fn raw_for((x, y): (u16, u16)) -> (u16, u16) {
 }
 
 /// The product loop's own work, on the runner: a page change with its looks, then a press and
-/// a release with the tap's change, on the first page with a control.
+/// a release with the tap's change, on the controls page's first control.
 fn runner_phases(board: &mut Board, io: &Io, declared: u16) -> anyhow::Result<()> {
     let mut dev = Device::new(board, io, declared);
     dev.clear()?;
@@ -883,13 +883,16 @@ fn runner_phases(board: &mut Board, io: &Io, declared: u16) -> anyhow::Result<()
         if turn == 0 {
             alloc::mark("page's looks");
         }
+        if page.view() != ui::View::Controls {
+            continue;
+        }
         if let Some(control) = ui::controls(runner.next()).first() {
             pressed = Some(control.tap);
             break;
         }
     }
     let Some(tap) = pressed else {
-        log::warn!("allocs: no page has a control; no press measured");
+        log::warn!("allocs: the controls page has no control; no press measured");
         runner.next().hide()?;
         return Ok(());
     };

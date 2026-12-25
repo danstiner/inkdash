@@ -1,52 +1,174 @@
 use std::rc::Rc;
 
+use protocol::UtcSeconds;
+use protocol::calendar::Event as Planned;
+use protocol::cooking::{Category, Cookbook, Entry, RecipeId};
 use render::{Direction, Event};
-use slint::{ModelRc, VecModel};
+use slint::{ComponentHandle, ModelRc, VecModel};
 
-use crate::dashboard::{SAMPLE_MINUTE, Sample};
-use crate::{App, View};
+use crate::battery_empty;
+use crate::calendar_page;
+use crate::calendar_screen;
+use crate::dashboard::{SAMPLE_MINUTE, SAMPLE_ZONE, Sample, sample_calendar};
+use crate::picker::{self, Scope};
+use crate::picker_screen;
+use crate::strings::{Key, text};
+use crate::{App, ClockText, Cooking, View};
 
-/// The gallery's pages by name. `fit` and the `sized-*` views are test fixtures with no golden.
+/// The gallery's pages by name. `fit` and the `sized-*` views are test fixtures with no golden,
+/// and so are `battery-empty`, `calendar-page`, `cooking` and `picker`.
 pub fn views() -> &'static [(&'static str, View)] {
     &[
         ("controls", View::Controls),
         ("type", View::Type),
         ("dashboard", View::Dashboard),
+        ("battery-empty", View::BatteryEmpty),
+        ("calendar-page", View::CalendarPage),
         ("cooking", View::Cooking),
         ("picker", View::Picker),
     ]
 }
 
+/// When the battery ran out, as the gallery's empty-battery screen says it.
+const SAMPLE_SINCE: &str = "Since 11:15 pm Thu 1 January";
+
 /// Shows `view` on `app`. The dashboard shows the sample home, as its golden does, so the
-/// bench and the hashes draw its widgets too. The sample is built for this call, and only for
-/// the dashboard; the picker's sample is kept for the thread.
+/// bench and the hashes draw its widgets too, and the calendar page its sample days. The sample
+/// is built for this call. The empty-battery screen shows a sample time.
 pub fn show(app: &App, view: View) {
-    if view == View::Dashboard {
-        show_with(app, view, &mut Sample::new(app));
-    } else {
-        set_view(app, view);
+    match view {
+        View::Dashboard | View::CalendarPage => show_with(app, view, &mut Sample::new(app)),
+        View::Cooking => show_cooking(app),
+        View::Picker => show_picker(app),
+        View::BatteryEmpty => battery_empty::show(app, None, Some(SAMPLE_SINCE)),
+        _ => app.set_view(view),
     }
 }
 
-/// Shows `view` on `app` like `show`, with the dashboard's sample given: one built for `app`
-/// by the caller, which measures and allocates nothing more on each turn.
+/// Shows `view` on `app` like `show`, with the sample given: one built for `app` by the
+/// caller, which measures and allocates nothing more on each turn.
 pub fn show_with(app: &App, view: View, sample: &mut Sample) {
-    set_view(app, view);
-    if view == View::Dashboard {
-        sample.show(app, SAMPLE_MINUTE);
+    match view {
+        View::Dashboard => {
+            app.set_view(view);
+            sample.show(app, SAMPLE_MINUTE);
+        }
+        View::CalendarPage => {
+            app.set_view(view);
+            show_calendar_page(app, sample, SAMPLE_MINUTE);
+        }
+        _ => show(app, view),
     }
 }
 
-/// Sets the view, and the sample words of the cooking frame and the picker.
-fn set_view(app: &App, view: View) {
-    if matches!(view, View::Cooking | View::Picker) {
-        crate::cooking_frame::show_sample(app);
-    }
-    if view == View::Picker {
-        crate::picker_page::show_sample(app);
-    }
-    app.set_view(view);
+/// The cooking frame at the sample home's time, with a failure.
+fn show_cooking(app: &App) {
+    app.set_view(View::Cooking);
+    show_clock(app);
+    let failed = text(None, Key::PackCookCookbookFailed);
+    app.global::<Cooking>().set_failure(failed.into());
 }
+
+/// The sample home's time and day, for the cooking pages' side column.
+fn show_clock(app: &App) {
+    let clock = app.global::<ClockText>();
+    clock.set_hours("9".into());
+    clock.set_rest(":41".into());
+    clock.set_weekday("Thursday".into());
+    clock.set_date("1 January".into());
+}
+
+/// The picker's first page, of a cookbook with enough categories for a pager.
+fn show_picker(app: &App) {
+    const NAMES: [&str; 17] = [
+        "Mains",
+        "Soups",
+        "Bakes",
+        "Sides",
+        "Puddings",
+        "Breakfast",
+        "Salads",
+        "Preserves",
+        "Drinks",
+        "Snacks",
+        "Sauces",
+        "Pasta",
+        "Curries",
+        "Roasts",
+        "Stews",
+        "Bread",
+        "Cakes",
+    ];
+    let categories = NAMES.map(Category);
+    // The page shows only how many each category has.
+    let recipes: [Entry<'_>; 60] = std::array::from_fn(|i| Entry {
+        id: RecipeId([i as u8; 16]),
+        name: "",
+        categories: 1 << (i % 17) | 1 << (i % 5),
+    });
+    let book = Cookbook {
+        hash: 1,
+        categories: categories.as_slice().into(),
+        more_categories: 0,
+        recipes: recipes.as_slice().into(),
+        more: 0,
+    };
+    app.set_view(View::Picker);
+    show_clock(app);
+    // The device shows the views on one app: the cooking view's failure would stay.
+    app.global::<Cooking>().set_failure("".into());
+    let room = picker_screen::room(app);
+    if let Some(view) = picker::view(&book, None, Scope::Home, 0, room) {
+        picker_screen::Shown::new(app).show(app, &view);
+    }
+}
+
+/// Gives `app` the calendar page's sample: four days from the sample home's first, at
+/// `minute` of the first, with a busy day each.
+pub fn show_calendar_page(app: &App, sample: &mut Sample, minute: i64) {
+    let calendar = sample_calendar(4, &PAGE_EVENTS);
+    let locale = sample.home.locale.as_ref();
+    let now = UtcSeconds(minute * 60);
+    let (room, line) = calendar_screen::room_and_line(app);
+    let page = calendar_page::view(Some(&calendar), locale, None, &SAMPLE_ZONE, now, room, line)
+        .expect("the sample calendar is fresh");
+    sample.page.update(&page, locale);
+    sample.page.apply(app);
+}
+
+/// The sample page's events, in the order of the wire: all-day ones across the days, three on
+/// the first day (eight timed events there: two past at 09:41, one of them a 5-minute one),
+/// three at once on the second morning, and one that runs into the next day.
+static PAGE_EVENTS: [Planned<'static>; 25] = {
+    use crate::dashboard::sample_event::{all_day, timed};
+    [
+        all_day(0, 1, false, "Garden club"),
+        all_day(0, 1, false, "Library books due"),
+        all_day(0, 1, false, "Recycling"),
+        all_day(1, 2, false, "Grandma visits"),
+        all_day(1, 1, false, "Trash day"),
+        all_day(2, 2, true, "Ski trip?"),
+        all_day(3, 1, false, "Marathon"),
+        timed(0, 8, 30, 30, false, "Standup"),
+        timed(0, 9, 0, 5, false, "Check-in"),
+        timed(0, 10, 15, 45, false, "Dentist"),
+        timed(0, 10, 15, 30, false, "Swim lesson"),
+        timed(0, 12, 45, 60, false, "Lunch with Marta"),
+        timed(0, 14, 30, 60, true, "Coffee with Jo"),
+        timed(0, 16, 30, 90, false, "Parent evening"),
+        timed(0, 22, 0, 750, false, "Night shift"),
+        timed(1, 9, 0, 60, false, "Design review"),
+        timed(1, 11, 0, 60, false, "Interview"),
+        timed(1, 11, 0, 60, false, "Team sync"),
+        timed(1, 11, 15, 30, false, "Call with Ines"),
+        timed(1, 18, 30, 120, false, "Dinner at Marta's"),
+        timed(2, 9, 30, 90, false, "Farmers market"),
+        timed(2, 11, 0, 45, false, "Piano lesson"),
+        timed(2, 15, 0, 180, true, "Birthday party"),
+        timed(3, 10, 30, 90, false, "Brunch"),
+        timed(3, 13, 0, 240, true, "Hike"),
+    ]
+};
 
 impl App {
     /// Shows View::TouchSizes with every target paper, and makes a tap on one flip it (replacing
@@ -140,6 +262,12 @@ impl Gallery {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_sample_page_s_events_are_in_the_order_of_the_wire() {
+        assert!(PAGE_EVENTS.windows(2).all(|pair| pair[0] < pair[1]));
+        assert!(PAGE_EVENTS.len() <= protocol::calendar::EVENTS_MAX);
+    }
 
     #[test]
     fn the_gallery_pages_round_and_back_to_the_first() {

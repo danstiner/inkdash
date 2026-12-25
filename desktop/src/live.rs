@@ -357,7 +357,7 @@ fn hold(settings: &Settings, states: &Sender<Vec<u8>>, reach: &Reach) -> ! {
             }
         }
         Change::Status(status) => log::info!("link {status:?}"),
-        Change::Time | Change::Heard | Change::Acted(_) | Change::Bulk | Change::BulkRefused => {}
+        Change::Time | Change::Heard | Change::Acted(_) | Change::Bulk => {}
     };
     link::run(
         settings,
@@ -424,6 +424,7 @@ fn report() -> Report {
         app: Id::new(*b"inkdash-desktop\0"),
         locale: Held::Checking,
         using: Using::BuiltIn(Why::NotSettled),
+        battery: None,
     }
 }
 
