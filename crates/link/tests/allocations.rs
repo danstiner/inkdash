@@ -75,7 +75,6 @@ fn state(at: i64, tomorrow: i64) -> Vec<u8> {
     let timer = |id, state| Timer {
         id,
         name: "Pasta",
-        key: Some(7),
         state,
     };
     let timers = [
