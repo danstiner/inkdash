@@ -11,7 +11,7 @@
 //! with it, so a power cut at any point leaves the slot empty or whole. A slot whose header
 //! fails its checksum reads as empty, and so does one of another format. The body's checksum
 //! is checked when it is read, not at [`Cache::open`]: a slot that fails is dropped then, so
-//! [`Cache::hash`] can name a message that [`Cache::read`] will not give.
+//! [`Cache::etag`] can name a message that [`Cache::read`] will not give.
 //!
 //! A write takes the slot of the same key, else an empty slot, else the oldest written. A
 //! rewrite erases the copy it replaces first: cut short, the key is gone until it is sent
@@ -119,9 +119,9 @@ impl Cache {
         Ok(cache)
     }
 
-    /// The `hash` of the message held for `key`, if any.
-    pub fn hash(&self, kind: Kind, key: u64) -> Option<u32> {
-        Some(self.slots[self.slot_of(kind, key)?].hash)
+    /// The `etag` of the message held for `key`, if any.
+    pub fn etag(&self, kind: Kind, key: u64) -> Option<u32> {
+        Some(self.slots[self.slot_of(kind, key)?].etag)
     }
 
     /// Copies the body held for `key` into `out` and returns its length, or `None` if there is
@@ -150,11 +150,11 @@ impl Cache {
         Ok(Some(out.len()))
     }
 
-    /// Starts writing `key`'s message of `len` bytes at `hash`, in place of any open write;
+    /// Starts writing `key`'s message of `len` bytes at `etag`, in place of any open write;
     /// `false` if it is longer than [`CAPACITY`]. Nothing changes until the first
     /// [`step`](Cache::step), which drops what the slot held.
     #[must_use]
-    pub fn begin(&mut self, kind: Kind, key: u64, hash: u32, len: usize) -> bool {
+    pub fn begin(&mut self, kind: Kind, key: u64, etag: u32, len: usize) -> bool {
         // An empty slot has the lowest order, so it goes before the oldest written.
         let slot = self.slot_of(kind, key).unwrap_or_else(|| {
             let oldest = kind.slots().min_by_key(|&s| self.slots[s].order);
@@ -162,7 +162,7 @@ impl Cache {
         });
         let header = Header {
             key,
-            hash,
+            etag,
             len: len as u32,
             order: self.next,
             crc: 0,

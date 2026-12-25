@@ -10,8 +10,8 @@ use link::{
     Wifi, offers, plain, run, session,
 };
 use protocol::{
-    Act, Action, AppSlot, CHUNK, Chunk, Clock, Context, DashState, Day, FromDevice, Held, Id,
-    LayoutId, Offer, Outcome, Read as Decoded, Reason, Report, Secret, Slot, SlotState, Slots,
+    AppSlot, CHUNK, Chunk, Clock, Context, DashState, Day, FromDevice, Held, Id, LayoutId, Offer,
+    Outcome, Read as Decoded, Reason, Report, RequestKind, Secret, Slot, SlotState, Slots,
     TimeZone, ToDevice, Using, UtcMillis, UtcSeconds, Verdict, Why, Widget, decode, encode,
     overview,
 };
@@ -636,7 +636,7 @@ fn owned(message: FromDevice<'_>) -> FromDevice<'static> {
         FromDevice::Report(report) => FromDevice::Report(report),
         FromDevice::Want(want) => FromDevice::Want(want),
         FromDevice::Outcome(outcome) => FromDevice::Outcome(outcome),
-        FromDevice::Act(act) => FromDevice::Act(act),
+        FromDevice::Request(request) => FromDevice::Request(request),
         FromDevice::Refresh => FromDevice::Refresh,
         FromDevice::Log(_) => panic!("the device sent a log"),
     }
@@ -1067,7 +1067,7 @@ fn a_failed_download_clears_the_icon_and_does_not_restart() {
 }
 
 /// A session that serves `outbox`, with a `Rig` taking updates.
-fn acting(port: u16, outbox: Outbox) -> thread::JoinHandle<End> {
+fn requesting(port: u16, outbox: Outbox) -> thread::JoinHandle<End> {
     thread::spawn(move || {
         let (settings, timing) = (settings(port), quick());
         let stream = plain(&settings, &timing).unwrap();
@@ -1085,41 +1085,41 @@ fn acting(port: u16, outbox: Outbox) -> thread::JoinHandle<End> {
     })
 }
 
-fn act(seq: u16) -> Act {
-    Act {
+fn request(seq: u16) -> protocol::Request {
+    protocol::Request {
         seq,
-        action: Action::Cookbook { held: None },
+        kind: RequestKind::Cookbook { held: None },
     }
 }
 
-fn is_act(frame: Option<FromDevice<'static>>, seq: u16) -> bool {
-    matches!(frame, Some(FromDevice::Act(a)) if a == act(seq))
+fn is_request(frame: Option<FromDevice<'static>>, seq: u16) -> bool {
+    matches!(frame, Some(FromDevice::Request(a)) if a == request(seq))
 }
 
 #[test]
-fn an_act_goes_out_on_the_next_pass_and_never_twice() {
+fn a_request_goes_out_on_the_next_pass_and_never_twice() {
     let (listener, port) = listener();
     let outbox = Outbox::new();
-    let handle = acting(port, outbox.clone());
+    let handle = requesting(port, outbox.clone());
     let (mut ws, _) = accept(&listener);
-    assert!(outbox.put(act(1), Instant::now() + LONG));
-    assert!(is_act(next(&mut ws, LONG), 1));
+    assert!(outbox.put(request(1), Instant::now() + LONG));
+    assert!(is_request(next(&mut ws, LONG), 1));
     // Passes go by (reads of 20 ms), and nothing more is written.
     assert!(next(&mut ws, SHORT).is_none());
-    assert!(outbox.put(act(2), Instant::now() + LONG));
-    assert!(outbox.put(act(3), Instant::now() + LONG));
-    assert!(is_act(next(&mut ws, LONG), 2));
-    assert!(is_act(next(&mut ws, LONG), 3));
+    assert!(outbox.put(request(2), Instant::now() + LONG));
+    assert!(outbox.put(request(3), Instant::now() + LONG));
+    assert!(is_request(next(&mut ws, LONG), 2));
+    assert!(is_request(next(&mut ws, LONG), 3));
     assert!(next(&mut ws, SHORT).is_none());
     ws.close(None).ok();
     handle.join().unwrap();
 }
 
 #[test]
-fn an_act_goes_out_between_an_updates_chunks_and_never_twice() {
+fn a_request_goes_out_between_an_updates_chunks_and_never_twice() {
     let (listener, port) = listener();
     let outbox = Outbox::new();
-    let handle = acting(port, outbox.clone());
+    let handle = requesting(port, outbox.clone());
     let (mut ws, _) = accept(&listener);
     let size = 2 * CHUNK + 5;
     say(&mut ws, &ToDevice::Offer(offer(1, size)));
@@ -1127,9 +1127,9 @@ fn an_act_goes_out_between_an_updates_chunks_and_never_twice() {
     for index in 0..3 {
         assert!(matches!(next(&mut ws, LONG), Some(FromDevice::Want(w)) if w.index == index));
         if index == 1 {
-            // The pull is waiting for this chunk: the act leaves before it arrives.
-            assert!(outbox.put(act(7), Instant::now() + LONG));
-            assert!(is_act(next(&mut ws, LONG), 7));
+            // The pull is waiting for this chunk: the request leaves before it arrives.
+            assert!(outbox.put(request(7), Instant::now() + LONG));
+            assert!(is_request(next(&mut ws, LONG), 7));
         }
         let at = (index * CHUNK) as usize;
         let data = &image[at..(at + CHUNK as usize).min(image.len())];

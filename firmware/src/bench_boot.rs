@@ -16,7 +16,7 @@ use esp_idf_svc::hal::peripherals::Peripherals;
 use esp_idf_svc::hal::task::thread::ThreadSpawnConfiguration;
 use link::Pulled;
 use link::bench_boot::{self as rules, Boot, CheckIn, Decision, Run, Why};
-use protocol::{Act, Action, Verdict};
+use protocol::{Request, RequestKind, Verdict};
 
 use crate::{board, fonts, heap, io, ota, rtc, settings};
 
@@ -68,12 +68,12 @@ pub fn check_in(boot: Boot) -> anyhow::Result<()> {
             && since(&REPORTED).is_some_and(|s| s >= Duration::from_secs(2 + u64::from(taps)))
         {
             taps += 1;
-            let act = Act {
+            let request = Request {
                 seq: taps.into(),
-                action: Action::Cookbook { held: None },
+                kind: RequestKind::Cookbook { held: None },
             };
-            if !crate::net::act(act, Instant::now() + Duration::from_secs(5)) {
-                log::error!("act: not put");
+            if !crate::net::request(request, Instant::now() + Duration::from_secs(5)) {
+                log::error!("request: not put");
             }
         }
         let seen = CheckIn {
@@ -120,25 +120,25 @@ fn restart(why: Why) -> ! {
 /// 64-bit atomics.)
 type Stamp = AtomicU32;
 
-/// How many actions a check-in boot puts in the outbox, to time each to the wire.
+/// How many requests a check-in boot puts in the outbox, to time each to the wire.
 const TAPS: u8 = 3;
 
-/// When the last action was put, as a [`Stamp`].
+/// When the last request was put, as a [`Stamp`].
 static TAPPED: Stamp = Stamp::new(0);
 
-/// An action is about to be put in the outbox.
+/// A request is about to be put in the outbox.
 pub fn tapped() {
     let now = ota::uptime().as_millis().min(u128::from(u32::MAX - 1)) as u32;
     TAPPED.store(now + 1, Ordering::Release);
 }
 
-/// The link wrote to the socket: the first write after a tap is its action. (A log batch or a
+/// The link wrote to the socket: the first write after a tap is its request. (A log batch or a
 /// pong written first takes the stamp and shows a shorter time.)
 pub fn written() {
     let at = TAPPED.swap(0, Ordering::AcqRel);
     if at != 0 {
         let waited = ota::uptime().saturating_sub(Duration::from_millis(u64::from(at - 1)));
-        log::info!("act: tap to wire {} ms", waited.as_millis());
+        log::info!("request: tap to wire {} ms", waited.as_millis());
     }
 }
 

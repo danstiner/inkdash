@@ -68,7 +68,7 @@ device.load.narrow_us 998
 device.change.checkbox_us 38725
 
 # From the tap's `put` to the first socket write after it, in the check-in boot. Measured 1 ms; the ceiling is 10 ms, an absolute slack for scheduling jitter (15 % of 1 ms is nothing).
-device.act.tap_to_wire_ms 10
+device.request.tap_to_wire_ms 10
 
 # A press during a cache write waits for at most one sector step, then inks.
 device.loop.cache/press_ink.median_us 121909

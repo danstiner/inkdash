@@ -3,7 +3,7 @@
 //! must never arrive in the middle of one that could have waited.
 //!
 //! [`Store::poll`] takes the link's last bulk message and starts writing it when the cache
-//! lacks its `hash`; [`Store::step`] then does one sector, from the taken message's own bytes.
+//! lacks its `etag`; [`Store::step`] then does one sector, from the taken message's own bytes.
 //! While a write is open the mailbox is not read, so of the messages that arrive meanwhile
 //! only the last waits.
 
@@ -54,28 +54,28 @@ impl Store {
     }
 
     /// Takes the link's last bulk message, if there is one and no write is open, and begins
-    /// writing it unless the cache holds its `hash`.
+    /// writing it unless the cache holds its `etag`.
     pub fn poll(&mut self, io: &Io) {
         if self.writing() || !io.take_bulk(&mut self.body) {
             return;
         }
-        let (kind, key, hash) = match decode::<ToDevice>(&self.body) {
-            Ok(Read::Message(ToDevice::Cookbook(c))) => (Kind::Cookbook, 0, c.hash),
+        let (kind, key, etag) = match decode::<ToDevice>(&self.body) {
+            Ok(Read::Message(ToDevice::Cookbook(c))) => (Kind::Cookbook, 0, c.etag),
             // A slot is found by the first 8 bytes of the id.
             Ok(Read::Message(ToDevice::Recipe(r))) => {
                 let key = (u128::from_be_bytes(r.id.0) >> 64) as u64;
-                (Kind::Recipe, key, r.hash)
+                (Kind::Recipe, key, r.etag)
             }
             _ => return,
         };
-        if self.cache.hash(kind, key) != Some(hash) {
-            self.begin(kind, key, hash);
+        if self.cache.etag(kind, key) != Some(etag) {
+            self.begin(kind, key, etag);
         }
     }
 
-    /// Begins writing `body` as `key`'s message at `hash`.
-    fn begin(&mut self, kind: Kind, key: u64, hash: u32) {
-        if !self.cache.begin(kind, key, hash, self.body.len()) {
+    /// Begins writing `body` as `key`'s message at `etag`.
+    fn begin(&mut self, kind: Kind, key: u64, etag: u32) {
+        if !self.cache.begin(kind, key, etag, self.body.len()) {
             log::warn!("cache: {kind:?} of {} bytes is too long", self.body.len());
         }
     }
@@ -103,10 +103,10 @@ impl Store {
 
     /// Begins writing `body`, for the bench; no write may be open.
     #[cfg(feature = "bench")]
-    pub fn write(&mut self, kind: Kind, key: u64, hash: u32, body: &[u8]) {
+    pub fn write(&mut self, kind: Kind, key: u64, etag: u32, body: &[u8]) {
         self.body.clear();
         self.body.extend_from_slice(body);
-        self.begin(kind, key, hash);
+        self.begin(kind, key, etag);
     }
 }
 

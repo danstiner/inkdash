@@ -28,7 +28,7 @@ use link::{
     UiAction, Wifi, Woke,
 };
 use log::LevelFilter;
-use protocol::Act;
+use protocol::Request;
 
 use crate::io::Handle;
 use crate::live::{BULK_BYTES, STATE_BYTES};
@@ -439,17 +439,17 @@ pub fn ask_refresh() {
 /// What the UI asks of the add-on, for the link to write.
 static OUTBOX: LazyLock<Outbox> = LazyLock::new(Outbox::new);
 
-/// Asks the add-on for `act`: the link writes it at once, and never after `expires`. `false`
+/// Sends the add-on `request`: the link writes it at once, and never after `expires`. `false`
 /// when as many wait as the outbox holds.
 #[cfg_attr(
     not(feature = "bench"),
     expect(dead_code, reason = "the cooking pages call it")
 )]
-pub fn act(act: Act, expires: Instant) -> bool {
-    // Stamped first: the link may write the `Act` before `put` returns.
+pub fn request(request: Request, expires: Instant) -> bool {
+    // Stamped first: the link may write the `Request` before `put` returns.
     #[cfg(feature = "bench")]
     crate::bench_boot::tapped();
-    let put = OUTBOX.put(act, expires);
+    let put = OUTBOX.put(request, expires);
     waking::wake();
     put
 }
@@ -533,7 +533,7 @@ fn hold(settings: &Settings, handle: &Handle, updates: impl link::Updates) -> ! 
                 log::info!("link {}", link::connected_line(first, took, link.addon()));
                 return;
             }
-            Change::Time | Change::Heard | Change::Acted(_) => return,
+            Change::Time | Change::Heard | Change::Response(_) => return,
             Change::Bulk => {
                 handle.post_bulk(link.bulk());
                 return;

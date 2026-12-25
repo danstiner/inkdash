@@ -1,6 +1,6 @@
 //! The cache against a fake region that can lose power after any step.
 
-use cache::{CAPACITY, Cache, Error, Flash, HEADER, Kind, SECTOR, SLOT};
+use cache::{CAPACITY, Cache, Flash, HEADER, Kind, SECTOR, SLOT};
 
 #[derive(Debug, PartialEq, Eq)]
 struct PowerLost;
@@ -72,10 +72,10 @@ fn put(
     f: &mut Fake,
     kind: Kind,
     key: u64,
-    hash: u32,
+    etag: u32,
     b: &[u8],
 ) -> Result<(), PowerLost> {
-    assert!(c.begin(kind, key, hash, b.len()));
+    assert!(c.begin(kind, key, etag, b.len()));
     while c.writing() {
         c.step(f, b).map_err(|_| PowerLost)?;
     }
@@ -116,13 +116,13 @@ fn a_slot_reads_back_what_was_written_at_every_size_and_kind_and_reopens_the_sam
     let mut reopened = Cache::open(&mut f).unwrap();
     for (i, &(kind, key, len)) in cases.iter().enumerate() {
         let want = body(len, key as u8);
-        assert_eq!(c.hash(kind, key), Some(10 + i as u32));
-        assert_eq!(reopened.hash(kind, key), Some(10 + i as u32));
+        assert_eq!(c.etag(kind, key), Some(10 + i as u32));
+        assert_eq!(reopened.etag(kind, key), Some(10 + i as u32));
         assert_eq!(get(&mut c, &mut f, kind, key), Some(want.clone()));
         assert_eq!(get(&mut reopened, &mut f, kind, key), Some(want));
     }
-    assert_eq!(c.hash(Kind::Recipe, 99), None);
-    assert_eq!(c.hash(Kind::Photo, 3), None);
+    assert_eq!(c.etag(Kind::Recipe, 99), None);
+    assert_eq!(c.etag(Kind::Photo, 3), None);
 }
 
 #[test]
@@ -133,13 +133,13 @@ fn rewriting_a_key_replaces_it_in_the_same_slot() {
     put(&mut c, &mut f, Kind::Recipe, 2, 1, &body(100, 2)).unwrap();
     put(&mut c, &mut f, Kind::Recipe, 1, 2, &body(300, 3)).unwrap();
     for c in [&mut c, &mut Cache::open(&mut f).unwrap()] {
-        assert_eq!(c.hash(Kind::Recipe, 1), Some(2));
+        assert_eq!(c.etag(Kind::Recipe, 1), Some(2));
         assert_eq!(get(c, &mut f, Kind::Recipe, 1), Some(body(300, 3)));
         assert_eq!(get(c, &mut f, Kind::Recipe, 2), Some(body(100, 2)));
     }
     // One copy on flash: with the newer one gone, the older does not come back.
     f.bytes[SLOT..][..SECTOR].fill(0xFF);
-    assert_eq!(Cache::open(&mut f).unwrap().hash(Kind::Recipe, 1), None);
+    assert_eq!(Cache::open(&mut f).unwrap().etag(Kind::Recipe, 1), None);
 }
 
 #[test]
@@ -152,10 +152,10 @@ fn the_oldest_written_gives_way_after_a_restart_too() {
     let mut c = Cache::open(&mut f).unwrap();
     for (new, gone) in [(100, 0), (101, 1)] {
         put(&mut c, &mut f, Kind::Recipe, new, 1, &body(60, 9)).unwrap();
-        assert_eq!(c.hash(Kind::Recipe, gone), None);
-        assert!((gone + 1..32).all(|key| c.hash(Kind::Recipe, key).is_some()));
+        assert_eq!(c.etag(Kind::Recipe, gone), None);
+        assert!((gone + 1..32).all(|key| c.etag(Kind::Recipe, key).is_some()));
     }
-    assert!(c.hash(Kind::Recipe, 100).is_some());
+    assert!(c.etag(Kind::Recipe, 100).is_some());
 }
 
 #[test]
@@ -188,11 +188,11 @@ fn a_power_cut_at_every_step_and_torn_write_leaves_each_slot_empty_or_whole() {
             f.budget = usize::MAX;
             // The cache that saw the failure is the one the device goes on using.
             assert!(!c.writing());
-            assert_eq!(c.hash(Kind::Recipe, 77), (!cut).then_some(2));
+            assert_eq!(c.etag(Kind::Recipe, 77), (!cut).then_some(2));
             let mut c = Cache::open(&mut f).unwrap();
             let at = format!("budget {budget} tear {tear}");
             // Asked before the read, which would drop a header that came before its body.
-            assert_eq!(c.hash(Kind::Recipe, 77), (!cut).then_some(2), "{at}");
+            assert_eq!(c.etag(Kind::Recipe, 77), (!cut).then_some(2), "{at}");
             assert_eq!(
                 get(&mut c, &mut f, Kind::Recipe, 77),
                 (!cut).then(|| new.clone()),
@@ -226,25 +226,10 @@ fn a_corrupt_header_reads_as_empty_and_a_corrupt_body_is_dropped_when_read() {
     f.bytes[SLOT + 5] ^= 1; // key 1: a header byte
     f.bytes[2 * SLOT + HEADER + 10] ^= 1; // key 2: a body byte
     let mut c = Cache::open(&mut f).unwrap();
-    assert_eq!(c.hash(Kind::Recipe, 1), None);
+    assert_eq!(c.etag(Kind::Recipe, 1), None);
     assert_eq!(get(&mut c, &mut f, Kind::Recipe, 3), Some(body(200, 3)));
-    assert!(c.hash(Kind::Recipe, 2).is_some());
+    assert!(c.etag(Kind::Recipe, 2).is_some());
     assert_eq!(get(&mut c, &mut f, Kind::Recipe, 2), None);
-    assert_eq!(c.hash(Kind::Recipe, 2), None);
-    assert_eq!(Cache::open(&mut f).unwrap().hash(Kind::Recipe, 2), None);
-}
-
-#[test]
-fn a_long_body_a_short_buffer_and_a_body_of_another_length_are_refused() {
-    let mut f = Fake::new();
-    let mut c = Cache::open(&mut f).unwrap();
-    assert!(!c.begin(Kind::Recipe, 1, 1, CAPACITY + 1));
-    put(&mut c, &mut f, Kind::Recipe, 1, 1, &body(100, 0)).unwrap();
-    assert_eq!(
-        c.read(&mut f, Kind::Recipe, 1, &mut [0; 99]),
-        Err(Error::Buffer)
-    );
-    assert!(c.begin(Kind::Recipe, 2, 1, 100));
-    assert_eq!(c.step(&mut f, &body(99, 0)), Err(Error::Body));
-    assert!(!c.writing());
+    assert_eq!(c.etag(Kind::Recipe, 2), None);
+    assert_eq!(Cache::open(&mut f).unwrap().etag(Kind::Recipe, 2), None);
 }

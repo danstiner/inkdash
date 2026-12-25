@@ -1,4 +1,3 @@
-pub mod actions;
 pub mod battery_empty;
 pub mod calendar;
 pub mod calendar_page;
@@ -18,6 +17,7 @@ pub mod navigation;
 pub mod picker;
 pub mod picker_screen;
 pub mod recipe;
+pub mod requests;
 pub mod slots;
 pub mod strings;
 pub mod timers;
