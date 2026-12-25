@@ -48,8 +48,8 @@ device.page.dashboard.cold_us 1521242
 device.page.dashboard.warm_us 446460
 device.page.dashboard.turn_ms 2101
 
-device.page.picker.cold_us 1175121
-device.page.picker.warm_us 340067
+device.page.picker.cold_us 974185
+device.page.picker.warm_us 316656
 device.page.picker.turn_ms 1929
 
 device.page.type.cold_us 1978886
