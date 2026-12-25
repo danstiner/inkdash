@@ -480,7 +480,7 @@ fn a_second_look_at_the_picker_page_allocates_nothing() {
         more: 4,
     };
     let room = room(&app);
-    let mut shown = Shown::new(room);
+    let mut shown = Shown::new(&app);
     // Home has counts and "+3 more", whose texts are written on every look.
     let home = view(&book, None, Scope::Home, 0, room).unwrap();
     shown.show(&app, &home);

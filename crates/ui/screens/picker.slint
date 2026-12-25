@@ -1,6 +1,6 @@
 // The cooking picker in the cooking frame: one page of a list, and its pager.
 // `ui::picker_screen::Shown` sets `Picker` from `ui::picker`'s view.
-import { CookingPlace as Place, Grid, Palette, Size, Space } from "../design/tokens.slint";
+import { CookingPlace as Place, Palette, Size, Space } from "../design/tokens.slint";
 import { Hit } from "../design/controls.slint";
 import { Pager } from "../design/navigation.slint";
 import { BodyLarge, BodySecondary } from "../design/type.slint";
@@ -18,8 +18,6 @@ export global Picker {
     in property <string> title;
     // Back shows inside a category and in all recipes.
     in property <bool> back;
-    // The cookbook may lack recipes.
-    in property <bool> partial;
     // The page's rows: the first `shown` of a model made at start with a page's room.
     in property <[PickerRow]> rows;
     in property <int> shown;
@@ -32,26 +30,33 @@ export global Picker {
     callback next();
 }
 
-// Its words at the left, its count at the right. The row is the control, and a press inks it.
+// Its words at the left, its count at the right. The whole row takes the tap, and a press inks
+// the words alone: every control's look is drawn twice after each turn, and a page of whole
+// rows is more than the screen.
 component Row inherits Rectangle {
     in property <PickerRow> item;
     callback tapped();
     property <bool> down: touch.pressed;
+    property <length> inked: words.width + 2 * Space.s;
     height: Size.tap-row;
-    background: root.down ? Palette.ink : Palette.paper;
     count := BodySecondary {
         x: parent.width - Space.s - self.width;
         y: (parent.height - self.height) / 2;
         width: self.preferred-width;
         text: root.item.count;
-        color: root.down ? Palette.paper : Palette.secondary;
     }
-    if !root.item.note: BodyLarge {
+    Rectangle {
+        x: 0;
+        width: root.inked;
+        background: root.down ? Palette.ink : Palette.paper;
+    }
+    words := BodyLarge {
         elide: true;
+        wrap: no-wrap;
         x: Space.s;
         y: (parent.height - self.height) / 2;
-        width: count.x - 2 * Space.s;
-        text: root.item.text;
+        width: min(self.preferred-width, count.x - 2 * Space.s);
+        text: root.item.note ? "" : root.item.text;
         color: root.down ? Palette.paper : Palette.ink;
     }
     if root.item.note: BodySecondary {
@@ -62,40 +67,33 @@ component Row inherits Rectangle {
         text: root.item.text;
     }
     touch := Hit {
-        box-width: root.width;
+        reach: { left: 0, top: 0, right: root.width - root.inked, bottom: 0 };
+        box-width: root.inked;
         box-height: root.height;
         enabled: root.visible && !root.item.note;
         clicked => { root.tapped(); }
     }
 }
 
-export component PickerPage inherits Rectangle {
-    callback went-back();
-    callback closed();
-    CookingFrame {
-        title: Picker.title;
-        back: Picker.back;
-        partial: Picker.partial;
-        went-back => { root.went-back(); }
-        closed => { root.closed(); }
-        for row[i] in Picker.rows: Row {
-            x: 0;
-            y: i * Size.tap-row;
-            width: Place.main-width;
-            visible: i < Picker.shown;
-            item: row;
-            tapped => { Picker.picked(i); }
-        }
-        Pager {
-            x: Grid.centred(Place.main-width, self.width);
-            y: Place.main-height - self.height;
-            width: 2 * Size.control + Size.pager-number;
-            height: Size.control;
-            page: Picker.page;
-            pages: Picker.pages;
-            reach: { left: 0, top: Space.xs, right: 0, bottom: 0 };
-            previous => { Picker.previous(); }
-            next => { Picker.next(); }
-        }
+export component PickerPage inherits CookingFrame {
+    title: Picker.title;
+    back: Picker.back;
+    for row[i] in Picker.rows: Row {
+        x: 0;
+        y: i * Size.tap-row;
+        width: Place.main-width;
+        visible: i < Picker.shown;
+        item: row;
+        tapped => { Picker.picked(i); }
+    }
+    Pager {
+        x: 0;
+        y: Place.main-height - self.height;
+        width: Place.main-width;
+        height: Size.control;
+        page: Picker.page;
+        pages: Picker.pages;
+        previous => { Picker.previous(); }
+        next => { Picker.next(); }
     }
 }

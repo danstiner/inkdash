@@ -2,7 +2,6 @@
 // column with the clock and, at its foot, the failure row.
 import { CookingPlace as Place, Grid, PageFrame, Palette, Size, Space, Type } from "../design/tokens.slint";
 import { IconButton } from "../design/controls.slint";
-import { Icon } from "../design/icons.slint";
 import { PageClose } from "../design/navigation.slint";
 import { Cut } from "../design/cut.slint";
 import { BodySecondary, Headline } from "../design/type.slint";
@@ -14,8 +13,6 @@ export component CookingFrame inherits Rectangle {
     in property <string> title;
     // Whether Back shows; the title then starts after it.
     in property <bool> back: true;
-    // The page may lack some of its data: a mark at the end of the title's room says so.
-    in property <bool> partial;
     callback went-back();
     callback closed();
     background: Palette.paper;
@@ -34,13 +31,8 @@ export component CookingFrame inherits Rectangle {
         elide: true;
         x: root.back ? Grid.margin - PageFrame.close-overhang + Size.control + Space.s : Grid.margin;
         y: PageFrame.middle - self.height / 2;
-        width: Grid.margin + Place.main-width - self.x - (root.partial ? Size.icon + Space.s : 0);
+        width: Grid.margin + Place.main-width - self.x;
         text: root.title;
-    }
-    if root.partial: Icon {
-        x: Grid.margin + Place.main-width - self.width;
-        y: PageFrame.middle - self.height / 2;
-        name: "cloud-off";
     }
     // The time sits in a Cut, so a minute is black and white, and is clipped to it. Nothing is
     // beside it, so it is one text from the column's left and not the dashboard clock's fixed

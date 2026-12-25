@@ -64,13 +64,18 @@ pub fn show_with(app: &App, view: View, sample: &mut Sample) {
 /// The cooking frame at the sample home's time, with a failure.
 fn show_cooking(app: &App) {
     app.set_view(View::Cooking);
+    show_clock(app);
+    let failed = text(None, Key::PackCookCookbookFailed);
+    app.global::<Cooking>().set_failure(failed.into());
+}
+
+/// The sample home's time and day, for the cooking pages' side column.
+fn show_clock(app: &App) {
     let clock = app.global::<ClockText>();
     clock.set_hours("9".into());
     clock.set_rest(":41".into());
     clock.set_weekday("Thursday".into());
     clock.set_date("1 January".into());
-    let failed = text(None, Key::PackCookCookbookFailed);
-    app.global::<Cooking>().set_failure(failed.into());
 }
 
 /// The picker's first page, of a cookbook with enough categories for a pager.
@@ -109,12 +114,11 @@ fn show_picker(app: &App) {
         recipes: recipes.as_slice().into(),
         more: 0,
     };
-    show_cooking(app);
-    app.global::<Cooking>().set_failure("".into());
     app.set_view(View::Picker);
+    show_clock(app);
     let room = picker_screen::room(app);
     if let Some(view) = picker::view(&book, None, Scope::Home, 0, room) {
-        picker_screen::Shown::new(room).show(app, &view);
+        picker_screen::Shown::new(app).show(app, &view);
     }
 }
 
