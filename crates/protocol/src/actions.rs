@@ -35,16 +35,16 @@ pub struct Act {
 /// What is asked.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Action {
-    /// The cookbook, unless the device already holds this `rev`.
+    /// The cookbook, unless the device already holds this `hash`.
     Cookbook {
         held: Option<u32>,
     },
-    /// A recipe, unless the device already holds this `rev`.
+    /// A recipe, unless the device already holds this `hash`.
     Recipe {
         id: RecipeId,
         held: Option<u32>,
     },
-    /// A recipe's photo, unless the device already holds this `rev`.
+    /// A recipe's photo, unless the device already holds this `hash`.
     Photo {
         id: RecipeId,
         held: Option<u32>,
