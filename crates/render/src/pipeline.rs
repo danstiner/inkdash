@@ -647,6 +647,8 @@ mod tests {
             (u.area, u.waveform),
             (Rect::new(32, 11, 4, 1), Waveform::Du)
         );
+        // Equal pixels over all four rows change nothing.
+        assert_eq!(diff(&E1003, AREA, &old, &old), None);
     }
 
     /// Compares two rows given one level a byte.
@@ -762,11 +764,5 @@ mod tests {
                 assert_eq!(panel.unpack(24, &levels), expected, "{inside:?}");
             }
         }
-    }
-
-    #[test]
-    fn diff_of_equal_pixels_is_none() {
-        let px = frame(|x, _| (x % 16) as u8);
-        assert_eq!(diff(&E1003, AREA, &px, &px), None);
     }
 }

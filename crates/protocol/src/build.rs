@@ -62,6 +62,8 @@ mod tests {
         let exact = "a".repeat(BUILD_MAX);
         let (build, cut) = Build::new(&exact);
         assert_eq!((build.as_str(), cut), (exact.as_str(), false));
+        let (build, cut) = Build::new("");
+        assert!(build.is_empty() && !cut);
     }
 
     #[test]
@@ -78,12 +80,5 @@ mod tests {
         let (build, cut) = Build::new(&text);
         assert!(cut);
         assert_eq!(build.as_str(), "a".repeat(BUILD_MAX - 1));
-    }
-
-    #[test]
-    fn empty_is_empty() {
-        let (build, cut) = Build::new("");
-        assert!(build.is_empty() && !cut);
-        assert_eq!(build.as_str(), "");
     }
 }

@@ -47,23 +47,21 @@ fn the_date_is_a_plain_number_on_the_wire() {
 }
 
 #[test]
-fn seconds_print_as_utc() {
+fn instants_print_as_utc() {
     assert_eq!(UtcSeconds(0).to_string(), "1970-01-01T00:00:00Z");
     assert_eq!(
         UtcSeconds(1_781_253_777).to_string(),
         "2026-06-12T08:42:57Z"
     );
     assert_eq!(UtcSeconds(-1).to_string(), "1969-12-31T23:59:59Z");
-}
-
-#[test]
-fn an_instant_in_milliseconds_prints_as_utc() {
-    assert_eq!(UtcMillis(0).to_string(), "1970-01-01T00:00:00.000Z");
-    assert_eq!(
-        UtcMillis(1_781_253_777_250).to_string(),
-        "2026-06-12T08:42:57.250Z"
-    );
-    assert_eq!(UtcMillis(-1).to_string(), "1969-12-31T23:59:59.999Z");
+    {
+        assert_eq!(UtcMillis(0).to_string(), "1970-01-01T00:00:00.000Z");
+        assert_eq!(
+            UtcMillis(1_781_253_777_250).to_string(),
+            "2026-06-12T08:42:57.250Z"
+        );
+        assert_eq!(UtcMillis(-1).to_string(), "1969-12-31T23:59:59.999Z");
+    }
 }
 
 #[test]

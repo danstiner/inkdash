@@ -1,5 +1,8 @@
 pub mod actions;
+pub mod battery_empty;
 pub mod calendar;
+pub mod calendar_page;
+pub mod calendar_screen;
 pub mod calendar_widget;
 pub mod clock;
 pub mod cooking;
@@ -11,9 +14,9 @@ pub mod fonts;
 #[cfg(feature = "gallery")]
 pub mod gallery;
 pub mod icons;
-pub mod pages;
+pub mod navigation;
 pub mod picker;
-pub mod picker_page;
+pub mod picker_screen;
 pub mod recipe;
 pub mod slots;
 pub mod strings;

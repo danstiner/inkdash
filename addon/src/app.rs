@@ -1,10 +1,12 @@
 //! The add-on's tasks, joined: Home Assistant (or a fixed home), the shaping and the device server.
 
+use std::sync::Arc;
+
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
 use protocol::Secret;
 use tokio::net::TcpListener;
-use tokio::sync::watch;
+use tokio::sync::{Notify, watch};
 
 use crate::ha::calendar::Answers;
 use crate::ha::states::States;
@@ -79,6 +81,7 @@ where
             ..home::Sources::clock_only()
         },
     };
+    let refresh = Arc::new(Notify::new());
     let context_now = now.clone();
     let serving = server::serve(
         listener,
@@ -87,6 +90,7 @@ where
         move || shape::context(&zone_rx.borrow(), context_now()),
         timing,
         offering,
+        refresh.clone(),
     );
     let wall = now.clone();
     let shaping = home::run(home_rx, zone_tx, state_tx, widgets, now);
@@ -108,6 +112,7 @@ where
                     out: answers_tx,
                     retry_first: ha::session::CALENDAR_RETRY_FIRST,
                     wall: Box::new(wall),
+                    refresh,
                 });
                 let ended = ha::run(
                     &url,
