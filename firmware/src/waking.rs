@@ -8,7 +8,6 @@ use std::io::{self, Read, Write};
 use std::net::TcpStream;
 use std::os::fd::{AsRawFd, RawFd};
 use std::sync::LazyLock;
-use std::time::Duration;
 
 use esp_idf_svc::io::vfs::MountedEventfs;
 use esp_idf_svc::sys;
@@ -37,45 +36,37 @@ pub fn wake() {
     let Some(fd) = *EVENT else { return };
     let one = 1u64.to_ne_bytes();
     // SAFETY: `fd` is open for good; `one` is eight readable bytes.
-    let n = unsafe { sys::write(fd, one.as_ptr().cast(), one.len()) };
-    if n < 0 {
-        log::warn!("link wake failed: {}", io::Error::last_os_error());
-    }
+    unsafe { sys::write(fd, one.as_ptr().cast(), one.len()) };
 }
 
 /// A stream whose reads end at the socket's data, a [`wake`], or the socket's read timeout.
 pub struct Waking {
     tcp: TcpStream,
-    event: Option<RawFd>,
-    timeout: Option<Duration>,
+    /// The read timeout for `poll`, in milliseconds; -1 for none.
+    timeout_ms: i32,
 }
 
 impl Waking {
     /// `tcp` has its read timeout set already.
     pub fn new(tcp: TcpStream) -> io::Result<Waking> {
-        let timeout = tcp.read_timeout()?;
-        Ok(Waking {
-            tcp,
-            event: *EVENT,
-            timeout,
-        })
+        // Rounded up: a wait is never shorter than the timeout the socket was given.
+        let timeout_ms = tcp.read_timeout()?.map_or(-1, |t| {
+            t.as_micros().div_ceil(1000).min(i32::MAX as u128) as i32
+        });
+        Ok(Waking { tcp, timeout_ms })
     }
 
     /// Waits for the socket or the event; whether it was the socket.
-    fn socket_ready(&mut self) -> io::Result<bool> {
+    fn socket_ready(&self) -> io::Result<bool> {
         let entry = |fd| sys::pollfd {
             fd,
             events: sys::POLLIN as i16,
             revents: 0,
         };
-        let mut fds = [entry(self.tcp.as_raw_fd()), entry(self.event.unwrap_or(0))];
-        let count = 1 + u32::from(self.event.is_some());
-        // Rounded up: a wait is never shorter than the timeout the socket was given.
-        let ms = self.timeout.map_or(-1, |t| {
-            t.as_micros().div_ceil(1000).min(i32::MAX as u128) as i32
-        });
-        // SAFETY: `fds` starts with `count` initialised entries.
-        if unsafe { sys::poll(fds.as_mut_ptr(), count, ms) } < 0 {
+        // `poll` skips a negative descriptor.
+        let mut fds = [entry(self.tcp.as_raw_fd()), entry(EVENT.unwrap_or(-1))];
+        // SAFETY: `fds` is two initialised entries.
+        if unsafe { sys::poll(fds.as_mut_ptr(), 2, self.timeout_ms) } < 0 {
             return Err(io::Error::last_os_error());
         }
         // Any event on the socket, an error or a hang-up too, is for its read to report.
@@ -84,14 +75,9 @@ impl Waking {
         }
         if fds[1].revents != 0 {
             let mut count = [0u8; 8];
-            // SAFETY: the descriptor is open for good; `count` is eight writable bytes.
-            let n = unsafe { sys::read(fds[1].fd, count.as_mut_ptr().cast(), count.len()) };
-            // A signal that cannot be cleared would end every read at once: read the socket
-            // alone for this connection.
-            if n != count.len() as isize {
-                log::warn!("link wake: the event cannot be cleared; reading without it");
-                self.event = None;
-            }
+            // SAFETY: the descriptor is open for good; `count` is eight writable bytes. The
+            // read clears the event.
+            unsafe { sys::read(fds[1].fd, count.as_mut_ptr().cast(), count.len()) };
         }
         Ok(false)
     }

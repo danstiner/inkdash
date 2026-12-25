@@ -133,7 +133,7 @@ pub fn tapped() {
 }
 
 /// The link wrote to the socket: the first write after a tap is its action. (A log batch or a
-/// pong in the same 200 ms would take the stamp early and show a shorter time.)
+/// pong written first takes the stamp and shows a shorter time.)
 pub fn written() {
     let at = TAPPED.swap(0, Ordering::AcqRel);
     if at != 0 {
