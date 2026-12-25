@@ -144,6 +144,30 @@ fn a_minute_tick() {
     );
 }
 
+/// The calendar page's now line moves from one 5-minute mark to the next in the open, with the
+/// sample's events on the page: the whole line shows, and every update is DU.
+fn a_now_line_move(seen: &mut BTreeMap<String, u64>) {
+    let mut model = Model::new(E1003);
+    let mut pipe = Pipeline::new(E1003, ui::INK_BLEED, || show(View::CalendarPage));
+    let mut sample = ui::dashboard::Sample::new(pipe.next());
+    ui::gallery::show_calendar_page(pipe.next(), &mut sample, 9 * 60 + 45);
+    let zones = Zones::default();
+    let first = pipe.first(&zones);
+    to_panel(&mut model, &[first], pipe.shown());
+    let before = pipe.work();
+    ui::gallery::show_calendar_page(pipe.next(), &mut sample, 9 * 60 + 50);
+    let updates = pipe.advance(|_| {}, &zones);
+    assert!(!updates.is_empty(), "the line did not move");
+    assert!(
+        updates.iter().all(|u| u.waveform == Waveform::Du),
+        "a now-line move is DU"
+    );
+    let done = since(before, pipe.work());
+    to_panel(&mut model, &updates, pipe.shown());
+    worst(seen, "ci.calendar_now.scene_walks", done.whole);
+    worst(seen, "ci.calendar_now.part_walks", done.walks - done.whole);
+}
+
 /// The looks of each control on each page, one control at a time.
 fn looks(seen: &mut BTreeMap<String, u64>, zones: &Zones) {
     for &(_, view) in ui::gallery::views() {
@@ -275,6 +299,7 @@ fn the_script_stays_within_the_budget() {
     whole_update(&mut seen);
     press(&mut seen);
     a_minute_tick();
+    a_now_line_move(&mut seen);
 
     let budget = budget();
     let mut problems = Vec::new();

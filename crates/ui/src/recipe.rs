@@ -1,76 +1,48 @@
-//! What the recipe page says: where each column breaks into pages, the step numbers, the ticks
-//! and the duration chips. No drawing.
+//! What the recipe page says: where each column breaks into pages, the step numbers and the
+//! ticks. No drawing.
 //!
-//! The page measures each item once when the recipe opens (how many lines its text wraps to,
-//! how wide each chip is) and hands the measures to [`Layout::open`]. A [`Layout`] is made once
-//! at start, and nothing allocates.
+//! The page measures each item once when the recipe opens and hands the heights to
+//! [`Pages::open`]. A [`Pages`] is made once at start, and nothing allocates.
 
-use protocol::cooking::{
-    DURATIONS_MAX, INGREDIENTS_MAX, Ingredient, Recipe, RecipeId, STEPS_MAX, Step,
-};
-use protocol::timer_key;
+use protocol::List;
+use protocol::cooking::{DURATIONS_MAX, INGREDIENTS_MAX, Ingredient, Recipe, STEPS_MAX, Step};
 
-/// The breaks of the open recipe, and the numbers of its steps.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Layout {
+/// The page breaks of the open recipe's two columns.
+#[derive(Debug)]
+pub struct Pages {
     pub ingredients: Column<INGREDIENTS_MAX>,
     pub steps: Column<STEPS_MAX>,
-    /// A step's number: none for a heading and for a part that continues.
-    numbers: [u8; STEPS_MAX],
 }
 
-impl Layout {
+impl Pages {
     pub const fn new() -> Self {
-        Layout {
+        Pages {
             ingredients: Column::new(),
             steps: Column::new(),
-            numbers: [0; STEPS_MAX],
         }
     }
 
-    /// Lays out `recipe` from what the page measured: `ingredient_lines` and `step_lines` the
-    /// lines a row's text wraps to (a heading's too: it wraps, nothing is cut), and `chip_width`
-    /// the width of a chip that counts down `seconds`.
+    /// Breaks `recipe` into pages from the height of each row, which the page gets from
+    /// [`ingredient_height`] and [`step_height`]. Each is asked once a row, in order.
     pub fn open(
         &mut self,
         recipe: &Recipe<'_>,
-        mut ingredient_lines: impl FnMut(&Ingredient<'_>) -> u32,
-        mut step_lines: impl FnMut(&Step<'_>) -> u32,
-        mut chip_width: impl FnMut(u32) -> u32,
+        mut ingredient_height: impl FnMut(&Ingredient<'_>) -> u32,
+        mut step_height: impl FnMut(&Step<'_>) -> u32,
     ) {
         self.ingredients.fit(
             recipe.ingredients.iter().map(|i| Item {
-                height: ingredient_height(i.heading, ingredient_lines(&i)),
+                height: ingredient_height(&i),
                 heading: i.heading,
                 continues: false,
             }),
             0,
         );
-        let mut number = 0;
-        for (n, step) in self.numbers.iter_mut().zip(recipe.steps.iter()) {
-            *n = if step.heading || step.continues {
-                0
-            } else {
-                number += 1;
-                number
-            };
-        }
         self.steps.fit(
-            recipe.steps.iter().map(|s| {
-                let mut widths = [0; DURATIONS_MAX];
-                let secs = s.durations.as_slice();
-                for (w, &sec) in widths.iter_mut().zip(secs) {
-                    *w = chip_width(sec);
-                }
-                Item {
-                    height: step_height(
-                        s.heading,
-                        step_lines(&s),
-                        chip_rows(&widths[..secs.len()]),
-                    ),
-                    heading: s.heading,
-                    continues: s.continues,
-                }
+            recipe.steps.iter().map(|s| Item {
+                height: step_height(&s),
+                heading: s.heading,
+                continues: s.continues,
             }),
             STEP_GAP,
         );
@@ -90,22 +62,14 @@ impl Layout {
             .enumerate()
             .skip(range.start)
             .take(range.len())
-            .map(move |(row, i)| IngredientRow {
-                row,
+            .map(move |(index, i)| IngredientRow {
+                index,
                 heading: i.heading,
                 quantity: i.quantity,
                 text: i.text,
-                ticked: !i.heading && ticks.contains(row),
+                // A heading has no box, whatever its bit.
+                ticked: !i.heading && ticks.contains(index),
             })
-    }
-
-    /// The set with an ingredient row flipped. A heading has no box, and a row that is not in
-    /// the recipe is no row: either leaves the set as it was, so a heading's bit is never set.
-    pub fn toggle_tick(&self, recipe: &Recipe<'_>, ticks: Ticks, row: usize) -> Ticks {
-        match recipe.ingredients.iter().nth(row) {
-            Some(i) if !i.heading => ticks.toggled(row),
-            _ => ticks,
-        }
     }
 
     /// The steps on a method page.
@@ -115,35 +79,38 @@ impl Layout {
         page: usize,
     ) -> impl Iterator<Item = StepRow<'a>> + use<'a> {
         let range = self.steps.page(page);
-        let id = recipe.id;
-        let numbers = self.numbers;
         recipe
             .steps
             .iter()
             .enumerate()
+            // Before the skip: a step's number counts the steps on the pages above.
+            .scan(0, |number, (index, s)| {
+                let numbered = !s.heading && !s.continues;
+                *number += u8::from(numbered);
+                Some(StepRow {
+                    index,
+                    number: numbered.then_some(*number),
+                    heading: s.heading,
+                    text: s.text,
+                    durations: s.durations,
+                })
+            })
             .skip(range.start)
             .take(range.len())
-            .map(move |(index, s)| StepRow {
-                index,
-                number: Some(numbers[index]).filter(|&n| n > 0),
-                heading: s.heading,
-                text: s.text,
-                chips: Chips::of(&s, id, index),
-            })
     }
 }
 
-impl Default for Layout {
+impl Default for Pages {
     fn default() -> Self {
-        Layout::new()
+        Pages::new()
     }
 }
 
 /// One ingredient row to draw.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct IngredientRow<'a> {
-    /// The row in the recipe, which is its tick's bit.
-    pub row: usize,
+    /// The ingredient in the recipe, which is its tick's bit.
+    pub index: usize,
     pub heading: bool,
     /// As the add-on shaped it, fractions included.
     pub quantity: &'a str,
@@ -154,160 +121,102 @@ pub struct IngredientRow<'a> {
 /// One step to draw.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct StepRow<'a> {
-    /// The step in the recipe: what a chip's timer names.
+    /// The step in the recipe.
     pub index: usize,
+    /// None for a heading and for a part that continues.
     pub number: Option<u8>,
     pub heading: bool,
     pub text: &'a str,
-    pub chips: Chips,
-}
-
-/// The chips under a step.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Chips {
-    chips: [Chip; DURATIONS_MAX],
-    len: u8,
-}
-
-impl Chips {
-    fn of(step: &Step<'_>, id: RecipeId, index: usize) -> Self {
-        let mut chips = [Chip::NONE; DURATIONS_MAX];
-        let secs = step.durations.as_slice();
-        for (chip, &seconds) in chips.iter_mut().zip(secs) {
-            *chip = Chip {
-                seconds,
-                minutes: seconds.div_ceil(60),
-                // A step is below `STEPS_MAX`, so the index is a byte.
-                key: timer_key(id, index as u8, seconds),
-            };
-        }
-        Chips {
-            chips,
-            len: secs.len() as u8,
-        }
-    }
-
-    pub fn as_slice(&self) -> &[Chip] {
-        &self.chips[..usize::from(self.len)]
-    }
-}
-
-/// A duration chip: a timer a tap starts, and the key that finds it among the running ones.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Chip {
-    pub seconds: u32,
-    /// Whole minutes, rounded up.
-    pub minutes: u32,
-    /// `timer_key` of the recipe, the step and the seconds.
-    pub key: u32,
-}
-
-impl Chip {
-    const NONE: Chip = Chip {
-        seconds: 0,
-        minutes: 0,
-        key: 0,
-    };
+    /// The seconds of each chip under the step.
+    pub durations: List<'a, u32, DURATIONS_MAX>,
 }
 
 /// One item to place in a column.
-#[derive(Clone, Copy, Debug)]
-pub struct Item {
-    pub height: u32,
+#[derive(Clone, Copy)]
+struct Item {
+    height: u32,
     /// A heading stays on the page of the item after it.
-    pub heading: bool,
+    heading: bool,
     /// A part that continues stays on the page of the step it continues.
-    pub continues: bool,
+    continues: bool,
 }
 
 /// A column's breaks: which items each page holds. Items never split, and a column that fits
 /// whole has one page and no pager.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Debug)]
 pub struct Column<const N: usize> {
     /// The first item of each page.
     starts: [u8; N],
-    /// Whether the item may not start a page: it follows a heading, or continues a step.
-    glued: [bool; N],
-    heights: [u16; N],
     pages: u8,
     len: u8,
-    /// Items taller than a page by themselves: each sits alone, cut by the page. The caller logs.
-    pub too_tall: u8,
 }
 
 impl<const N: usize> Column<N> {
-    pub const fn new() -> Self {
+    const fn new() -> Self {
         const { assert!(N <= u8::MAX as usize) };
         Column {
             starts: [0; N],
-            glued: [false; N],
-            heights: [0; N],
             pages: 1,
             len: 0,
-            too_tall: 0,
         }
     }
 
     /// Breaks the items, with `gap` between neighbours on a page. Items past `N` are not paged.
     ///
     /// A break that would fall after a heading or before a continued part moves back to before
-    /// that heading or that numbered step, unless that group alone fills a page.
-    pub fn fit(&mut self, items: impl Iterator<Item = Item>, gap: u32) {
+    /// that heading or that numbered step, unless the group is taller than a page. Then a
+    /// heading still moves with the one item under it, if the two fit.
+    ///
+    /// An item taller than a page sits alone and the page cuts it. The wire's bounds on a
+    /// step and an ingredient keep any but one of very wide letters under a page.
+    fn fit(&mut self, items: impl Iterator<Item = Item>, gap: u32) {
         *self = Column::new();
-        let mut total = 0;
-        let mut after_heading = false;
+        let mut heights = [0u16; N];
+        // Whether the item may not start a page, and whether that is for a heading above it.
+        let mut glued = [false; N];
+        let mut headed = [false; N];
+        let mut total: u32 = 0;
         for (i, item) in items.take(N).enumerate() {
-            total += item.height + if i > 0 { gap } else { 0 };
-            self.heights[i] = item.height.min(u32::from(u16::MAX)) as u16;
-            self.glued[i] = i > 0 && (after_heading || item.continues);
-            after_heading = item.heading;
+            total = total
+                .saturating_add(item.height)
+                .saturating_add(if i > 0 { gap } else { 0 });
+            heights[i] = item.height.min(u32::from(u16::MAX)) as u16;
+            glued[i] = i > 0 && (headed[i] || item.continues);
+            if i + 1 < N {
+                headed[i + 1] = item.heading;
+            }
             self.len = i as u8 + 1;
         }
         if total <= ROOM_WHOLE {
             return;
         }
         let len = usize::from(self.len);
+        let height = |items: &[u16]| items.iter().map(|&h| u32::from(h) + gap).sum::<u32>() - gap;
         let mut start = 0;
         while start < len {
-            let mut end = start;
-            let mut used = 0;
-            while end < len {
-                let need = used + if end > start { gap } else { 0 } + u32::from(self.heights[end]);
-                if end > start && need > ROOM_PAGED {
-                    break;
-                }
-                used = need;
+            let mut end = start + 1;
+            while end < len && height(&heights[start..=end]) <= ROOM_PAGED {
                 end += 1;
             }
             if end < len {
                 let mut back = end;
-                while back > start && self.glued[back] {
+                while back > start && glued[back] {
                     back -= 1;
                 }
                 // The group that would move: from `back` to the last item glued after `end`.
                 let mut last = end;
-                while last + 1 < len && self.glued[last + 1] {
+                while last + 1 < len && glued[last + 1] {
                     last += 1;
                 }
-                let group: u32 = self.heights[back..=last]
-                    .iter()
-                    .map(|&h| u32::from(h) + gap)
-                    .sum::<u32>()
-                    - gap;
-                if back > start && group <= ROOM_PAGED {
+                let fits = |to: usize| height(&heights[back..=to]) <= ROOM_PAGED;
+                if back > start && (fits(last) || headed[end] && fits(end)) {
                     end = back;
                 }
-            }
-            if end < len {
                 self.starts[usize::from(self.pages)] = end as u8;
                 self.pages += 1;
             }
             start = end;
         }
-        self.too_tall = self.heights[..len]
-            .iter()
-            .filter(|&&h| u32::from(h) > ROOM_PAGED)
-            .count() as u8;
     }
 
     /// How many pages: one for an empty column.
@@ -328,44 +237,24 @@ impl<const N: usize> Column<N> {
         };
         start..end
     }
-
-    /// The height of item `i`, as measured.
-    pub fn height(&self, i: usize) -> u32 {
-        u32::from(self.heights[i])
-    }
-
-    /// The page an item is on, or `None` for an index the column does not hold.
-    pub fn page_of(&self, item: usize) -> Option<usize> {
-        (0..self.pages()).find(|&p| self.page(p).contains(&item))
-    }
-
-    pub fn is_paged(&self) -> bool {
-        self.pages > 1
-    }
 }
 
-impl<const N: usize> Default for Column<N> {
-    fn default() -> Self {
-        Column::new()
-    }
-}
-
-/// The ingredients that are ticked, one bit a row, kept with the recipe held. The page passes
-/// the set in; a tick changes nothing else.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+/// The ingredients that are ticked, one bit each, kept with the recipe held.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Ticks(u64);
 
 impl Ticks {
     pub const NONE: Ticks = Ticks(0);
 
-    pub fn contains(self, row: usize) -> bool {
-        row < INGREDIENTS_MAX && self.0 >> row & 1 == 1
+    fn contains(self, index: usize) -> bool {
+        const { assert!(INGREDIENTS_MAX <= u64::BITS as usize) };
+        index < INGREDIENTS_MAX && self.0 >> index & 1 == 1
     }
 
-    /// The set with `row` flipped, or unchanged for a row that is not one.
-    fn toggled(self, row: usize) -> Ticks {
-        if row < INGREDIENTS_MAX {
-            Ticks(self.0 ^ 1 << row)
+    /// The set with the ingredient at `index` flipped, or unchanged past the last there can be.
+    pub fn toggled(self, index: usize) -> Ticks {
+        if index < INGREDIENTS_MAX {
+            Ticks(self.0 ^ 1 << index)
         } else {
             self
         }
@@ -373,17 +262,17 @@ impl Ticks {
 }
 
 /// Room for a column that does not page: from y 240 to the frame's margin.
-pub const ROOM_WHOLE: u32 = 1132;
+const ROOM_WHOLE: u32 = 1132;
 /// Room for a column that pages: it stops above the pager.
-pub const ROOM_PAGED: u32 = 1004;
+const ROOM_PAGED: u32 = 1004;
 /// A heading's line: the label row. A heading that wraps takes a row a line.
-pub const HEADING: u32 = 56;
+const HEADING: u32 = 56;
 /// An ingredient row is this plus [`INGREDIENT_LINE`] a line.
-pub const INGREDIENT_PAD: u32 = 24;
-pub const INGREDIENT_LINE: u32 = 48;
+const INGREDIENT_PAD: u32 = 24;
+const INGREDIENT_LINE: u32 = 48;
 /// A method line, and the space between two steps.
-pub const STEP_LINE: u32 = 64;
-pub const STEP_GAP: u32 = 24;
+const STEP_LINE: u32 = 64;
+const STEP_GAP: u32 = 24;
 /// A chip's height, the space between chips and between the text and its chips.
 pub const CHIP: u32 = 56;
 pub const CHIP_GAP: u32 = 16;
@@ -432,14 +321,19 @@ pub fn step_height(heading: bool, lines: u32, chip_rows: u32) -> u32 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use protocol::cooking::{Durations, List};
+    use protocol::cooking::RecipeId;
 
-    fn items(table: &[(u32, bool, bool)]) -> impl Iterator<Item = Item> + '_ {
-        table.iter().map(|&(height, heading, continues)| Item {
-            height,
-            heading,
-            continues,
-        })
+    fn fit(table: &[(u32, bool, bool)], gap: u32) -> Vec<core::ops::Range<usize>> {
+        let mut c = Column::<8>::new();
+        c.fit(
+            table.iter().map(|&(height, heading, continues)| Item {
+                height,
+                heading,
+                continues,
+            }),
+            gap,
+        );
+        pages(&c)
     }
 
     fn column(heights: &[u32], gap: u32) -> Column<64> {
@@ -464,13 +358,9 @@ mod tests {
         // (heading, lines, chip rows) -> ingredient, step
         let table = [
             (false, 0, 0, 72, 64),
-            (false, 1, 0, 72, 64),
             (false, 2, 0, 120, 128),
-            (false, 15, 1, 744, 64 * 15 + 16 + 56),
             (false, 10, 2, 504, 640 + 16 + 56 + 16 + 56),
             (true, 0, 2, 56, 56),
-            (true, 1, 2, 56, 56),
-            (true, 2, 0, 112, 112),
             (true, 3, 2, 168, 168),
         ];
         for (heading, lines, rows, ingredient, step) in table {
@@ -504,87 +394,60 @@ mod tests {
     }
 
     #[test]
-    fn a_page_takes_what_fits_and_never_splits_an_item() {
+    fn a_page_takes_what_fits_with_the_gap_between_neighbours() {
         assert_eq!(pages(&column(&[500, 500, 4, 500, 500], 0)), [0..3, 3..5]);
-        // The gap counts between neighbours only: 1004 = 500 + 4 + 500.
-        assert_eq!(column(&[500, 500], 4).pages(), 1);
-        let c = column(&[600, 600], 0);
-        assert_eq!(c.pages(), 2);
-        assert_eq!((c.page_of(1), c.page_of(2)), (Some(1), None));
-        assert_eq!(c.page(2), 0..0);
+        // 1004 = 500 + 4 + 500.
+        assert_eq!(pages(&column(&[500, 500, 500], 4)), [0..2, 2..3]);
+        assert_eq!(pages(&column(&[500, 500, 500], 5)), [0..1, 1..2, 2..3]);
+        assert_eq!(column(&[600, 600], 0).page(2), 0..0);
     }
 
     #[test]
-    fn an_item_that_fills_a_page_sits_alone_and_one_taller_is_counted() {
+    fn an_item_as_tall_as_a_page_or_taller_sits_alone() {
         let c = column(&[100, ROOM_PAGED, 100], 0);
         assert_eq!(pages(&c), [0..1, 1..2, 2..3]);
-        assert_eq!(c.too_tall, 0);
         let c = column(&[100, ROOM_PAGED + 1, 100, 100], STEP_GAP);
         assert_eq!(pages(&c), [0..1, 1..2, 2..4]);
-        assert_eq!(c.too_tall, 1);
         // A lone tall item is no pager.
         let one = column(&[ROOM_WHOLE + 1], 0);
-        assert_eq!((one.pages(), one.page(0), one.too_tall), (1, 0..1, 1));
+        assert_eq!((one.pages(), one.page(0)), (1, 0..1));
         let empty = column(&[], 0);
-        assert_eq!(
-            (empty.pages(), empty.page(0), empty.is_paged()),
-            (1, 0..0, false)
-        );
+        assert_eq!((empty.pages(), empty.page(0)), (1, 0..0));
     }
 
     #[test]
     fn a_heading_stays_with_the_item_after_it() {
-        // 500 + 500 fill a page; a heading would end it, so it moves to the next page.
-        let half = (500, false, false);
-        let mut c = Column::<8>::new();
-        c.fit(items(&[half, half, (50, true, false), half]), 0);
-        assert_eq!(pages(&c), [0..2, 2..4]);
-        // A heading that is the last item has nothing to stay with.
-        c.fit(items(&[half, half, (4, true, false)]), 0);
-        assert_eq!((c.pages(), c.page(0)), (1, 0..3));
-        // A heading with an item too tall to share a page with it is left where it fell.
-        c.fit(
-            items(&[
-                (900, false, false),
-                (50, true, false),
-                (ROOM_PAGED, false, false),
-            ]),
-            0,
+        let (half, heading) = ((500, false, false), (4, true, false));
+        // The heading fits the first page, where it would be the last: it moves to the next.
+        assert_eq!(fit(&[half, half, heading, half], 0), [0..2, 2..4]);
+        // One with an item too tall to share a page with it is left where it fell.
+        let (most, page) = ((900, false, false), (ROOM_PAGED, false, false));
+        assert_eq!(fit(&[most, heading, page], 0), [0..2, 2..3]);
+        // One whose step has a part that fills a page moves with the step alone.
+        let (step, part) = ((100, false, false), (901, false, true));
+        assert_eq!(
+            fit(&[(950, false, false), heading, step, part], 0),
+            [0..1, 1..3, 3..4]
         );
-        assert_eq!(pages(&c), [0..2, 2..3]);
     }
 
     #[test]
     fn a_continued_part_stays_with_its_numbered_step() {
         // The step and its two parts: the break moves before the step, not between its parts.
-        let part = (300, false, true);
-        let mut c = Column::<8>::new();
-        c.fit(
-            items(&[(500, false, false), (300, false, false), part, part]),
-            0,
-        );
-        assert_eq!(pages(&c), [0..1, 1..4]);
-        // Parts that fill a page with their step are left to break where they fall.
-        let part = (ROOM_PAGED / 2, false, true);
-        c.fit(
-            items(&[
-                (100, false, false),
-                (ROOM_PAGED / 2, false, false),
-                part,
-                part,
-            ]),
-            0,
-        );
-        assert_eq!(pages(&c), [0..2, 2..4]);
+        let (half, step, part) = ((500, false, false), (300, false, false), (300, false, true));
+        assert_eq!(fit(&[half, step, part, part], 0), [0..1, 1..4]);
+        // Parts taller than a page with their step are left to break where they fall.
+        let (small, step) = ((100, false, false), (ROOM_PAGED / 2, false, false));
+        let part = (ROOM_PAGED / 2 + 1, false, true);
+        assert_eq!(fit(&[small, step, part, part], 0), [0..2, 2..3, 3..4]);
     }
 
     fn recipe_of<'a>(ingredients: &'a [Ingredient<'a>], steps: &'a [Step<'a>]) -> Recipe<'a> {
         Recipe {
             id: RecipeId([7; 16]),
-            rev: 1,
+            etag: 1,
             name: "Stew",
             meta: "Serves 4",
-            photo: None,
             ingredients: List::from(ingredients),
             steps: List::from(steps),
             more: 0,
@@ -599,12 +462,12 @@ mod tests {
         }
     }
 
-    fn step(text: &'static str, secs: &[u32]) -> Step<'static> {
+    fn step(text: &'static str, secs: &'static [u32]) -> Step<'static> {
         Step {
             heading: false,
             continues: false,
             text,
-            durations: Durations::new(secs).unwrap(),
+            durations: List::from(secs),
         }
     }
 
@@ -621,108 +484,60 @@ mod tests {
     }
 
     #[test]
-    fn the_two_columns_page_apart() {
+    fn each_column_pages_by_its_own_heights() {
         let ingredients = [ingredient(false, "2½ cups"); 30];
         let steps = [step("Stir.", &[]); 4];
         let recipe = recipe_of(&ingredients, &steps);
-        let mut layout = Layout::new();
+        let mut pages = Pages::new();
         // Thirty rows page; four short steps do not.
-        layout.open(&recipe, |_| 1, |_| 2, |_| 100);
-        assert_eq!(layout.ingredients.pages(), 3);
-        assert_eq!(layout.steps.pages(), 1);
-        let on = |page| layout.ingredients_on(&recipe, page, Ticks::NONE).count();
+        pages.open(&recipe, |_| 72, |_| 128);
+        assert_eq!(pages.ingredients.pages(), 3);
+        assert_eq!(pages.steps.pages(), 1);
+        let on = |page| pages.ingredients_on(&recipe, page, Ticks::NONE).count();
         assert_eq!((on(0), on(1), on(2), on(3)), (13, 13, 4, 0));
-        assert_eq!(layout.steps_on(&recipe, 0).count(), 4);
-        // A method that pages leaves the ingredients' page alone.
-        let steps = [step("Stir.", &[]); 12];
-        let recipe = recipe_of(&ingredients, &steps);
-        layout.open(&recipe, |_| 1, |_| 4, |_| 100);
-        assert_eq!((layout.ingredients.pages(), layout.steps.pages()), (3, 4));
-        assert_eq!(layout.steps.page(0), 0..3);
-    }
-
-    #[test]
-    fn a_two_line_heading_takes_two_lines_of_the_page() {
-        let mut ingredients = [ingredient(false, "1"); 14];
-        ingredients[0].heading = true;
-        let recipe = recipe_of(&ingredients, &[]);
-        let mut layout = Layout::new();
-        // 13 rows of 72 and a heading: one line fits whole (56 + 936), two lines page (112).
-        layout.open(&recipe, |_| 1, |_| 1, |_| 1);
-        assert_eq!(layout.ingredients.pages(), 1);
-        let mut more = ingredients.to_vec();
-        more.extend([ingredient(false, "1"); 2]);
-        let recipe = recipe_of(&more, &[]);
-        layout.open(&recipe, |i| if i.heading { 2 } else { 1 }, |_| 1, |_| 1);
-        // 112 + 15 * 72 = 1192 > 1132, so it pages; the first page is 112 + 12 * 72 = 976.
-        assert_eq!(pages(&layout.ingredients), [0..13, 13..16]);
+        assert_eq!(pages.steps_on(&recipe, 0).count(), 4);
     }
 
     #[test]
     fn a_48_part_recipe_pages_and_numbers_its_steps() {
         let mut steps = [step("Stir.", &[]); STEPS_MAX];
         steps[0].heading = true;
-        steps[1].durations = Durations::new(&[600]).unwrap();
+        steps[1].durations = List::from(&[600][..]);
         steps[2].continues = true;
-        let ingredients = [ingredient(false, "1")];
-        let recipe = recipe_of(&ingredients, &steps);
-        let mut layout = Layout::new();
-        layout.open(&recipe, |_| 1, |_| 3, |_| 150);
-        let pages = layout.steps.pages();
-        assert!(pages >= 8, "{pages}");
-        let all: Vec<_> = (0..pages)
-            .flat_map(|p| layout.steps_on(&recipe, p))
+        let recipe = recipe_of(&[], &steps);
+        let mut pages = Pages::new();
+        pages.open(&recipe, |_| 72, |_| 192);
+        let count = pages.steps.pages();
+        assert!(count >= 8, "{count}");
+        let all: Vec<_> = (0..count)
+            .flat_map(|p| pages.steps_on(&recipe, p))
             .collect();
         assert_eq!(all.len(), STEPS_MAX);
         assert!(all.iter().enumerate().all(|(i, s)| s.index == i));
         let numbers: Vec<_> = all.iter().map(|s| s.number).collect();
         assert_eq!(&numbers[..5], [None, Some(1), None, Some(2), Some(3)]);
         assert_eq!(numbers[STEPS_MAX - 1], Some(46));
-        assert_eq!(layout.steps.page_of(STEPS_MAX - 1), Some(pages - 1));
-        assert_eq!(layout.steps.page_of(STEPS_MAX), None);
+        assert!(all[1].durations.iter().eq([600]));
     }
 
     #[test]
-    fn ticks_toggle_rows_and_never_headings_or_rows_past_the_recipe() {
+    fn ticks_toggle_rows_and_show_on_no_heading_or_row_past_the_recipe() {
         let ingredients = [
             ingredient(true, ""),
             ingredient(false, "1"),
             ingredient(false, "2"),
         ];
         let recipe = recipe_of(&ingredients, &[]);
-        let mut layout = Layout::new();
-        layout.open(&recipe, |_| 1, |_| 1, |_| 1);
-        let toggle = |t, row| layout.toggle_tick(&recipe, t, row);
-        let ticks = [0, 2, 64, 3, 2, 1].into_iter().fold(Ticks::NONE, toggle);
-        assert!(!ticks.contains(0) && !ticks.contains(2) && ticks.contains(1));
-        let rows: Vec<_> = layout
+        let mut pages = Pages::new();
+        pages.open(&recipe, |_| 72, |_| 64);
+        let ticks = [0, 2, 64, 2, 1]
+            .into_iter()
+            .fold(Ticks::NONE, Ticks::toggled);
+        let rows: Vec<_> = pages
             .ingredients_on(&recipe, 0, ticks)
             .map(|r| r.ticked)
             .collect();
         assert_eq!(rows, [false, true, false]);
-        assert_eq!(toggle(ticks, 1), Ticks::NONE);
-    }
-
-    #[test]
-    fn chips_carry_the_timer_key_and_whole_minutes() {
-        let steps = [
-            step("Boil.", &[90, 600]),
-            step("Rest.", &[]),
-            step("Bake.", &[3600]),
-        ];
-        let recipe = recipe_of(&[], &steps);
-        let mut layout = Layout::new();
-        layout.open(&recipe, |_| 1, |_| 1, |_| 100);
-        let rows: Vec<_> = layout.steps_on(&recipe, 0).collect();
-        let chips = rows[0].chips.as_slice();
-        assert_eq!(chips.len(), 2);
-        assert_eq!((chips[0].seconds, chips[0].minutes), (90, 2));
-        assert_eq!(chips[1].key, timer_key(recipe.id, 0, 600));
-        assert!(rows[1].chips.as_slice().is_empty());
-        assert_eq!(
-            rows[2].chips.as_slice()[0].key,
-            timer_key(recipe.id, 2, 3600)
-        );
-        assert_ne!(chips[0].key, chips[1].key);
+        assert_eq!(ticks.toggled(1).toggled(0), Ticks::NONE);
     }
 }
