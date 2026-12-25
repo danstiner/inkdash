@@ -35,16 +35,16 @@ pub struct Request {
 /// What is asked.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RequestKind {
-    /// The cookbook, unless the device already holds this `hash`.
+    /// The cookbook, unless the device already holds this `etag`.
     Cookbook {
         held: Option<u32>,
     },
-    /// A recipe, unless the device already holds this `hash`.
+    /// A recipe, unless the device already holds this `etag`.
     Recipe {
         id: RecipeId,
         held: Option<u32>,
     },
-    /// A recipe's photo, unless the device already holds this `hash`.
+    /// A recipe's photo, unless the device already holds this `etag`.
     Photo {
         id: RecipeId,
         held: Option<u32>,
@@ -138,7 +138,7 @@ impl<'b, C> Decode<'b, C> for Request {
     }
 }
 
-/// The answer to an [`Request`]: `[seq, result]`. With a known result it is at most nine bytes
+/// The answer to a [`Request`]: `[seq, result]`. With a known result it is at most nine bytes
 /// with the envelope.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Response {
@@ -220,12 +220,12 @@ mod tests {
         encode(&FromDevice::Request(Request { seq: 0x1234, kind }))
     }
 
-    fn read_act(bytes: &[u8]) -> Result<Read<FromDevice<'_>>, crate::Error> {
+    fn read_request(bytes: &[u8]) -> Result<Read<FromDevice<'_>>, crate::Error> {
         decode(bytes)
     }
 
     #[test]
-    fn every_action_fits_one_small_frame_and_round_trips() {
+    fn every_request_fits_one_small_frame_and_round_trips() {
         let kinds = [
             RequestKind::Cookbook {
                 held: Some(u32::MAX),
@@ -256,14 +256,14 @@ mod tests {
             let bytes = encode(&FromDevice::Request(sent));
             assert!(bytes.len() <= FRAME_TARGET, "{kind:?}");
             assert_eq!(
-                read_act(&bytes).unwrap(),
+                read_request(&bytes).unwrap(),
                 Read::Message(FromDevice::Request(sent))
             );
         }
     }
 
     #[test]
-    fn actions_encode_to_these_bytes() {
+    fn requests_encode_to_these_bytes() {
         // [1, 0, 4, [seq, kind, ...]]
         let head = [0x84, 0x01, 0x00, 0x04];
         let recipe = [
@@ -332,14 +332,14 @@ mod tests {
             (&later[..], RequestKind::Pause { id: 3 }),
         ] {
             assert_eq!(
-                read_act(bytes).unwrap(),
+                read_request(bytes).unwrap(),
                 Read::Message(FromDevice::Request(Request { seq: 1, kind }))
             );
         }
     }
 
     #[test]
-    fn an_action_missing_a_field_is_refused() {
+    fn a_request_missing_a_field_is_refused() {
         let head = [0x84, 0x01, 0x00, 0x04];
         let with_id = |len: u8, kind: u8| [&[len, 0x01, kind, 0x50][..], &[0xAB; 16]].concat();
         let cases: [(&str, Vec<u8>); 7] = [
@@ -352,7 +352,10 @@ mod tests {
             ("timer without seconds", vec![0x84, 0x01, 0x04, 0x01, 0x02]),
         ];
         for (what, body) in cases {
-            assert!(read_act(&[&head[..], &body].concat()).is_err(), "{what}");
+            assert!(
+                read_request(&[&head[..], &body].concat()).is_err(),
+                "{what}"
+            );
         }
     }
 
