@@ -44,11 +44,6 @@
     ("pack_battery_empty", "Battery empty"),
     ("pack_battery_plug_in", "Plug in now"),
     ("pack_battery_since", "Since {}"),
-    // The Cook button's word, then the cooking pages' failure row: the cookbook or a recipe
-    // did not come.
-    ("cook", "Cook"),
-    ("pack_cook_cookbook_failed", "Cookbook failed"),
-    ("pack_cook_recipe_failed", "Recipe failed"),
     // A timer's place on the cooking pages: its label, where `{}` is the recipe step's number;
     // the time left, where each `{}` is a number (minutes, then hours and minutes, or hours);
     // and what a finished timer says.
@@ -57,4 +52,9 @@
     ("pack_timer_hr_min", "{} hr {} min"),
     ("pack_timer_hr", "{} hr"),
     ("pack_timer_done", "Done"),
+    // The Cook button's word, then the cooking pages' failure row: the cookbook or a recipe
+    // did not come.
+    ("cook", "Cook"),
+    ("pack_cook_cookbook_failed", "Cookbook failed"),
+    ("pack_cook_recipe_failed", "Recipe failed"),
 ]
