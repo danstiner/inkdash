@@ -62,13 +62,13 @@ impl Pages {
             .enumerate()
             .skip(range.start)
             .take(range.len())
-            .map(move |(row, i)| IngredientRow {
-                row,
+            .map(move |(index, i)| IngredientRow {
+                index,
                 heading: i.heading,
                 quantity: i.quantity,
                 text: i.text,
                 // A heading has no box, whatever its bit.
-                ticked: !i.heading && ticks.contains(row),
+                ticked: !i.heading && ticks.contains(index),
             })
     }
 
@@ -109,8 +109,8 @@ impl Default for Pages {
 /// One ingredient row to draw.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct IngredientRow<'a> {
-    /// The row in the recipe, which is its tick's bit.
-    pub row: usize,
+    /// The ingredient in the recipe, which is its tick's bit.
+    pub index: usize,
     pub heading: bool,
     /// As the add-on shaped it, fractions included.
     pub quantity: &'a str,
@@ -147,11 +147,8 @@ struct Item {
 pub struct Column<const N: usize> {
     /// The first item of each page.
     starts: [u8; N],
-    heights: [u16; N],
     pages: u8,
     len: u8,
-    /// Items taller than a page by themselves: each sits alone, cut by the page. The caller logs.
-    pub too_tall: u8,
 }
 
 impl<const N: usize> Column<N> {
@@ -159,10 +156,8 @@ impl<const N: usize> Column<N> {
         const { assert!(N <= u8::MAX as usize) };
         Column {
             starts: [0; N],
-            heights: [0; N],
             pages: 1,
             len: 0,
-            too_tall: 0,
         }
     }
 
@@ -171,8 +166,12 @@ impl<const N: usize> Column<N> {
     /// A break that would fall after a heading or before a continued part moves back to before
     /// that heading or that numbered step, unless the group is taller than a page. Then a
     /// heading still moves with the one item under it, if the two fit.
+    ///
+    /// An item taller than a page sits alone and the page cuts it. The wire's bounds on a
+    /// step and an ingredient keep any but one of very wide letters under a page.
     fn fit(&mut self, items: impl Iterator<Item = Item>, gap: u32) {
         *self = Column::new();
+        let mut heights = [0u16; N];
         // Whether the item may not start a page, and whether that is for a heading above it.
         let mut glued = [false; N];
         let mut headed = [false; N];
@@ -181,7 +180,7 @@ impl<const N: usize> Column<N> {
             total = total
                 .saturating_add(item.height)
                 .saturating_add(if i > 0 { gap } else { 0 });
-            self.heights[i] = item.height.min(u32::from(u16::MAX)) as u16;
+            heights[i] = item.height.min(u32::from(u16::MAX)) as u16;
             glued[i] = i > 0 && (headed[i] || item.continues);
             if i + 1 < N {
                 headed[i + 1] = item.heading;
@@ -196,7 +195,7 @@ impl<const N: usize> Column<N> {
         let mut start = 0;
         while start < len {
             let mut end = start + 1;
-            while end < len && height(&self.heights[start..=end]) <= ROOM_PAGED {
+            while end < len && height(&heights[start..=end]) <= ROOM_PAGED {
                 end += 1;
             }
             if end < len {
@@ -209,7 +208,7 @@ impl<const N: usize> Column<N> {
                 while last + 1 < len && glued[last + 1] {
                     last += 1;
                 }
-                let fits = |to: usize| height(&self.heights[back..=to]) <= ROOM_PAGED;
+                let fits = |to: usize| height(&heights[back..=to]) <= ROOM_PAGED;
                 if back > start && (fits(last) || headed[end] && fits(end)) {
                     end = back;
                 }
@@ -218,10 +217,6 @@ impl<const N: usize> Column<N> {
             }
             start = end;
         }
-        self.too_tall = self.heights[..len]
-            .iter()
-            .filter(|&&h| u32::from(h) > ROOM_PAGED)
-            .count() as u8;
     }
 
     /// How many pages: one for an empty column.
@@ -244,22 +239,22 @@ impl<const N: usize> Column<N> {
     }
 }
 
-/// The ingredients that are ticked, one bit a row, kept with the recipe held.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+/// The ingredients that are ticked, one bit each, kept with the recipe held.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Ticks(u64);
 
 impl Ticks {
     pub const NONE: Ticks = Ticks(0);
 
-    fn contains(self, row: usize) -> bool {
+    fn contains(self, index: usize) -> bool {
         const { assert!(INGREDIENTS_MAX <= u64::BITS as usize) };
-        row < INGREDIENTS_MAX && self.0 >> row & 1 == 1
+        index < INGREDIENTS_MAX && self.0 >> index & 1 == 1
     }
 
-    /// The set with `row` flipped, or unchanged for a row that is not one.
-    pub fn toggled(self, row: usize) -> Ticks {
-        if row < INGREDIENTS_MAX {
-            Ticks(self.0 ^ 1 << row)
+    /// The set with the ingredient at `index` flipped, or unchanged past the last there can be.
+    pub fn toggled(self, index: usize) -> Ticks {
+        if index < INGREDIENTS_MAX {
+            Ticks(self.0 ^ 1 << index)
         } else {
             self
         }
@@ -402,16 +397,14 @@ mod tests {
     }
 
     #[test]
-    fn an_item_that_fills_a_page_sits_alone_and_one_taller_is_counted() {
+    fn an_item_as_tall_as_a_page_or_taller_sits_alone() {
         let c = column(&[100, ROOM_PAGED, 100], 0);
         assert_eq!(pages(&c), [0..1, 1..2, 2..3]);
-        assert_eq!(c.too_tall, 0);
         let c = column(&[100, ROOM_PAGED + 1, 100, 100], STEP_GAP);
         assert_eq!(pages(&c), [0..1, 1..2, 2..4]);
-        assert_eq!(c.too_tall, 1);
         // A lone tall item is no pager.
         let one = column(&[ROOM_WHOLE + 1], 0);
-        assert_eq!((one.pages(), one.page(0), one.too_tall), (1, 0..1, 1));
+        assert_eq!((one.pages(), one.page(0)), (1, 0..1));
         let empty = column(&[], 0);
         assert_eq!((empty.pages(), empty.page(0)), (1, 0..0));
     }
@@ -446,7 +439,7 @@ mod tests {
     fn recipe_of<'a>(ingredients: &'a [Ingredient<'a>], steps: &'a [Step<'a>]) -> Recipe<'a> {
         Recipe {
             id: RecipeId([7; 16]),
-            hash: 1,
+            etag: 1,
             name: "Stew",
             meta: "Serves 4",
             ingredients: List::from(ingredients),
