@@ -9,6 +9,7 @@ use minicbor::decode::{self, Decoder};
 use minicbor::encode::{self, Encoder, Write};
 use minicbor::{Decode, Encode};
 
+use crate::ETag;
 use crate::list::{Fields, List};
 
 /// A recipe's id: the 16 bytes of its UUID. The add-on leaves out, and counts, a recipe whose id
@@ -43,10 +44,6 @@ pub const DURATIONS_MAX: usize = 3;
 pub const DURATION_MIN_S: u32 = 60;
 /// The longest timer, in seconds: a day.
 pub const DURATION_MAX_S: u32 = 24 * 60 * 60;
-
-/// Names one version of a cookbook, a recipe or a photo: it changes when the shaped bytes do.
-/// A device sends the one its cache holds, and the add-on sends a copy only if it differs.
-pub type ETag = u32;
 
 /// The recipes to browse, with what was left out.
 ///
