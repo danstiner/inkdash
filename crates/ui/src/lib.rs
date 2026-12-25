@@ -13,6 +13,7 @@ pub mod gallery;
 pub mod icons;
 pub mod navigation;
 pub mod recipe;
+pub mod requests;
 pub mod slots;
 pub mod strings;
 pub mod timers;

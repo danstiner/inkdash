@@ -25,10 +25,10 @@ const K_UNKNOWN: u64 = u16::MAX as u64;
 
 /// One request from the device.
 ///
-/// Encoded as `[seq, kind, ...the kind's fields]`. Over the envelope it is at most 31 bytes.
+/// Encoded as `[seq, kind, ...the kind's fields]`. Over the envelope it is at most 30 bytes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Request {
-    pub seq: u16,
+    pub seq: u8,
     pub kind: RequestKind,
 }
 
@@ -87,7 +87,7 @@ impl<C> Encode<C> for Request {
             RequestKind::Dismiss { .. } => (K_DISMISS, 1),
             RequestKind::Unknown => (K_UNKNOWN, 0),
         };
-        e.array(2 + fields)?.u16(self.seq)?.u64(kind)?;
+        e.array(2 + fields)?.u8(self.seq)?.u64(kind)?;
         match self.kind {
             RequestKind::Unknown => {}
             RequestKind::Cookbook { held } => {
@@ -138,12 +138,12 @@ impl<'b, C> Decode<'b, C> for Request {
     }
 }
 
-/// The answer to a [`Request`]: `[seq, result]`. With a known result it is at most nine bytes
+/// The answer to a [`Request`]: `[seq, result]`. With a known result it is at most eight bytes
 /// with the envelope.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Response {
     /// The [`Request::seq`] this answers.
-    pub seq: u16,
+    pub seq: u8,
     pub result: RequestResult,
 }
 
@@ -191,7 +191,7 @@ impl<C> Encode<C> for Response {
         e: &mut Encoder<W>,
         _: &mut C,
     ) -> Result<(), encode::Error<W::Error>> {
-        e.array(2)?.u16(self.seq)?.u64(self.result as u64)?;
+        e.array(2)?.u8(self.seq)?.u64(self.result as u64)?;
         Ok(())
     }
 }
@@ -217,7 +217,7 @@ mod tests {
     const ID: RecipeId = RecipeId([0xAB; 16]);
 
     fn encoded(kind: RequestKind) -> Vec<u8> {
-        encode(&FromDevice::Request(Request { seq: 0x1234, kind }))
+        encode(&FromDevice::Request(Request { seq: 0x34, kind }))
     }
 
     fn read_request(bytes: &[u8]) -> Result<Read<FromDevice<'_>>, crate::Error> {
@@ -249,10 +249,7 @@ mod tests {
             RequestKind::Unknown,
         ];
         for kind in kinds {
-            let sent = Request {
-                seq: u16::MAX,
-                kind,
-            };
+            let sent = Request { seq: u8::MAX, kind };
             let bytes = encode(&FromDevice::Request(sent));
             assert!(bytes.len() <= FRAME_TARGET, "{kind:?}");
             assert_eq!(
@@ -266,16 +263,11 @@ mod tests {
     fn requests_encode_to_these_bytes() {
         // [1, 0, 4, [seq, kind, ...]]
         let head = [0x84, 0x01, 0x00, 0x04];
-        let recipe = [
-            &[0x84, 0x19, 0x12, 0x34, 0x02, 0x50][..],
-            &[0xAB; 16],
-            &[0xF6],
-        ]
-        .concat();
+        let recipe = [&[0x84, 0x18, 0x34, 0x02, 0x50][..], &[0xAB; 16], &[0xF6]].concat();
         let cases: [(RequestKind, &[u8]); 7] = [
             (
                 RequestKind::Cookbook { held: Some(7) },
-                &[0x83, 0x19, 0x12, 0x34, 0x01, 0x07],
+                &[0x83, 0x18, 0x34, 0x01, 0x07],
             ),
             (RequestKind::Recipe { id: ID, held: None }, &recipe),
             (
@@ -284,8 +276,8 @@ mod tests {
                     held: Some(9),
                 },
                 &[
-                    0x84, 0x19, 0x12, 0x34, 0x03, 0x50, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7,
-                    7, 7, 0x09,
+                    0x84, 0x18, 0x34, 0x03, 0x50, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7,
+                    0x09,
                 ],
             ),
             (
@@ -295,21 +287,20 @@ mod tests {
                     seconds: 600,
                 },
                 &[
-                    0x85, 0x19, 0x12, 0x34, 0x04, 0x1A, 0xAA, 0xBB, 0xCC, 0xDD, 0x02, 0x19, 0x02,
-                    0x58,
+                    0x85, 0x18, 0x34, 0x04, 0x1A, 0xAA, 0xBB, 0xCC, 0xDD, 0x02, 0x19, 0x02, 0x58,
                 ],
             ),
             (
                 RequestKind::Pause { id: 3 },
-                &[0x83, 0x19, 0x12, 0x34, 0x05, 0x03],
+                &[0x83, 0x18, 0x34, 0x05, 0x03],
             ),
             (
                 RequestKind::Resume { id: 3 },
-                &[0x83, 0x19, 0x12, 0x34, 0x06, 0x03],
+                &[0x83, 0x18, 0x34, 0x06, 0x03],
             ),
             (
                 RequestKind::Dismiss { id: 3 },
-                &[0x83, 0x19, 0x12, 0x34, 0x07, 0x03],
+                &[0x83, 0x18, 0x34, 0x07, 0x03],
             ),
         ];
         for (kind, body) in cases {
@@ -371,15 +362,9 @@ mod tests {
             (RequestResult::Unconfirmed, 6),
         ];
         for (result, number) in results {
-            let sent = ToDevice::Response(Response {
-                seq: 0x1234,
-                result,
-            });
+            let sent = ToDevice::Response(Response { seq: 0x34, result });
             let bytes = encode(&sent);
-            assert_eq!(
-                bytes,
-                [0x84, 0x01, 0x00, 0x05, 0x82, 0x19, 0x12, 0x34, number]
-            );
+            assert_eq!(bytes, [0x84, 0x01, 0x00, 0x05, 0x82, 0x18, 0x34, number]);
             assert_eq!(decode::<ToDevice>(&bytes).unwrap(), Read::Message(sent));
         }
     }
