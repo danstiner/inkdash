@@ -50,9 +50,9 @@ fn a_request_with_no_answer_ends_when_its_time_is_up() {
     let read = requests.take_unsent().unwrap();
 
     // The tap's time is up first, and the loop wakes for each.
-    assert_eq!(requests.expires_at(), Some(after(20)));
-    assert_eq!(requests.tick(after(19)), None);
-    let ended = requests.tick(after(20)).unwrap();
+    assert_eq!(requests.expires_at(), Some(after(30)));
+    assert_eq!(requests.tick(after(29)), None);
+    let ended = requests.tick(after(30)).unwrap();
     assert_eq!((ended.kind, ended.result), (PAUSE, None));
     assert_eq!(requests.tick(after(39)), None);
     let ended = requests.tick(after(40)).unwrap();

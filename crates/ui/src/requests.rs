@@ -15,9 +15,9 @@ use protocol::{Request, RequestKind, RequestResult, Response};
 /// while the link is down, when none would be answered.
 pub const PENDING_MAX: usize = 4;
 /// How long a tap waits for its answer. The add-on answers within 10 s of it arriving.
-const TAP_WAIT: Duration = Duration::from_secs(20);
+const TAP_TIMEOUT: Duration = Duration::from_secs(30);
 /// How long a read waits. The add-on answers within 30 s.
-const READ_WAIT: Duration = Duration::from_secs(40);
+const READ_TIMEOUT: Duration = Duration::from_secs(40);
 
 /// A request that is no longer waiting, for the page to settle.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -54,15 +54,15 @@ impl Requests {
         };
         let seq = self.next_seq;
         self.next_seq = seq.wrapping_add(1);
-        let wait = match kind {
+        let timeout = match kind {
             RequestKind::Cookbook { .. }
             | RequestKind::Recipe { .. }
-            | RequestKind::Photo { .. } => READ_WAIT,
-            _ => TAP_WAIT,
+            | RequestKind::Photo { .. } => READ_TIMEOUT,
+            _ => TAP_TIMEOUT,
         };
         *slot = Some(Pending {
             request: Request { seq, kind },
-            expires_at: now + wait,
+            expires_at: now + timeout,
             sent: false,
         });
         true
