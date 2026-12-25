@@ -398,6 +398,64 @@ fn the_calendar_page_keeps_its_texts_and_looks_again_without_allocating() {
 }
 
 #[test]
+fn opening_a_recipe_and_reading_its_pages_allocates_nothing() {
+    use protocol::cooking::{Ingredient, Recipe, RecipeId, Step};
+    use protocol::{List, Read, ToDevice, decode, encode};
+    use ui::recipe::{Pages, Ticks, ingredient_height, step_height};
+
+    let ingredients = [Ingredient {
+        heading: false,
+        quantity: "2½ cups",
+        text: "plain flour, sifted",
+    }; 40];
+    let steps = [Step {
+        heading: false,
+        continues: false,
+        text: "Bring a large pot of salted water to the boil.",
+        durations: List::from(&[480, 900][..]),
+    }; 48];
+    let sent = ToDevice::Recipe(Recipe {
+        id: RecipeId([3; 16]),
+        etag: 9,
+        name: "Pasta",
+        meta: "Serves 4",
+        ingredients: List::from(&ingredients[..]),
+        steps: List::from(&steps[..]),
+        more: 0,
+    });
+    // The recipe is read in place from its bytes, as the device reads it.
+    let bytes = encode(&sent);
+    let Ok(Read::Message(ToDevice::Recipe(recipe))) = decode::<ToDevice>(&bytes) else {
+        panic!("the recipe reads back");
+    };
+    let mut pages = Pages::new();
+    let before = calls();
+    for _ in 0..2 {
+        pages.open(
+            &recipe,
+            |i| ingredient_height(i.heading, 2),
+            |s| step_height(s.heading, 5, 1),
+        );
+        let mut seen = 0;
+        for page in 0..pages.ingredients.pages() {
+            let ticks = Ticks::NONE.toggled(1);
+            seen += pages
+                .ingredients_on(&recipe, page, ticks)
+                .filter(|r| r.ticked || !r.text.is_empty())
+                .count();
+        }
+        for page in 0..pages.steps.pages() {
+            seen += pages
+                .steps_on(&recipe, page)
+                .map(|s| s.durations.iter().count())
+                .sum::<usize>();
+        }
+        assert!(seen > 0);
+    }
+    assert_eq!(calls(), before);
+}
+
+#[test]
 fn the_timers_view_and_their_wake_up_allocate_nothing() {
     let now = UtcSeconds(1_000_000);
     let timer = |id, state| Timer {
