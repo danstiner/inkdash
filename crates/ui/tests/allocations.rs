@@ -416,10 +416,9 @@ fn opening_a_recipe_and_reading_its_pages_allocates_nothing() {
     }; 48];
     let sent = ToDevice::Recipe(Recipe {
         id: RecipeId([3; 16]),
-        rev: 9,
+        hash: 9,
         name: "Pasta",
         meta: "Serves 4",
-        photo: None,
         ingredients: List::from(&ingredients[..]),
         steps: List::from(&steps[..]),
         more: 0,
