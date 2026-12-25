@@ -41,7 +41,7 @@ fn a_request_with_no_response_times_out() {
     let after = |s| now + Duration::from_secs(s);
     let recipe = RequestKind::Recipe {
         id: RecipeId([7; 16]),
-        held: None,
+        etag: None,
     };
     let mut requests = Requests::default();
     assert!(requests.request(PAUSE, now));

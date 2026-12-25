@@ -9,6 +9,7 @@ use minicbor::decode::{self, Decoder};
 use minicbor::encode::{self, Encoder, Write};
 use minicbor::{Decode, Encode};
 
+use crate::ETag;
 use crate::list::{Fields, List};
 
 /// A recipe's id: the 16 bytes of its UUID. The add-on leaves out, and counts, a recipe whose id
@@ -49,8 +50,7 @@ pub const DURATION_MAX_S: u32 = 24 * 60 * 60;
 /// Encoded as `[etag, categories, more_categories, recipes, more]`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Cookbook<'a> {
-    /// Changes when the shaped bytes do, so a device that holds this one can be told so.
-    pub etag: u32,
+    pub etag: ETag,
     pub categories: List<'a, Category<'a>, CATEGORIES_MAX>,
     /// The categories left out by the cap.
     pub more_categories: u16,
@@ -80,7 +80,7 @@ pub struct Category<'a>(pub &'a str);
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Recipe<'a> {
     pub id: RecipeId,
-    pub etag: u32,
+    pub etag: ETag,
     /// At most [`TITLE_MAX`] bytes.
     pub name: &'a str,
     /// Servings or yield, then the total time: at most [`TITLE_MAX`] bytes.
