@@ -326,8 +326,10 @@ pub fn every_gallery_control_presses_and_taps_on_the_model() -> Result<(), Strin
             seen += 1;
         }
     }
-    // As many as tests/slint/looks.rs finds, less the pager's down.
-    eq(seen, 15)
+    // The controls page's controls less the pager's down, plus the calendar page's Close and
+    // the cooking frame's Back and Close, the picker's Close and the recipe page's Back and
+    // Close.
+    eq(seen, 16)
 }
 
 pub fn a_tap_in_a_gutter_goes_to_the_nearer_control() -> Result<(), String> {

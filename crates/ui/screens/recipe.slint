@@ -63,8 +63,6 @@ export global Recipe {
     callback ingredients-next();
     callback steps-previous();
     callback steps-next();
-    callback went-back();
-    callback closed();
 }
 
 // An ingredient row, with its tick box. The row is the control; a press inks the box alone, and
@@ -163,24 +161,18 @@ component StepRow inherits Rectangle {
     }
 }
 
-// Back and Close also call `tapped` with their names, as the gallery's other pages do.
 export component RecipePage inherits Rectangle {
-    callback tapped(string);
+    callback went-back();
+    callback closed();
     // The column's pagers sit on the picker's: the last row of the main area.
-    property <length> pager-y: CookingPlace.failure-y + Size.row - Size.control - CookingPlace.weekday-y;
+    property <length> pager-y: CookingPlace.main-height - Size.control;
     property <Reach> pager-reach: { left: 0, top: Space.xs, right: 0, bottom: 0 };
     property <length> pager-width: 2 * Size.control + Size.pager-number;
     frame := CookingFrame {
         title: Recipe.title;
         compact: true;
-        went-back => {
-            Recipe.went-back();
-            root.tapped("back");
-        }
-        closed => {
-            Recipe.closed();
-            root.tapped("close");
-        }
+        went-back => { root.went-back(); }
+        closed => { root.closed(); }
         SectionLabel {
             elide: true;
             x: 0;

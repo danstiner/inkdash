@@ -39,29 +39,25 @@
     ("pack_calendar_no_title", "No title"),
     ("pack_calendar_more", "+{} more"),
     ("pack_calendar_until", " until {}"),
-    // The cooking picker: its title, the two labels of its first page, the row that lists every
-    // recipe, and the last row of a list that ran out, where `{}` is the number left.
-    ("pack_cook_title", "What's cooking?"),
-    ("pack_cook_planned", "Planned today"),
-    ("pack_cook_browse", "Browse"),
-    ("pack_cook_all", "All recipes"),
-    ("pack_cook_more", "+{} more"),
-    // The recipe page's two column labels.
-    ("pack_cook_ingredients", "Ingredients"),
-    ("pack_cook_method", "Method"),
-    // The Cook button's word, then the cooking pages' failure row, one for each kind of failure:
-    // the cookbook, a recipe, a timer, and an action this build has no words for.
-    ("cook", "Cook"),
-    ("pack_cook_cookbook_failed", "Cookbook failed"),
-    ("pack_cook_recipe_failed", "Recipe failed"),
-    ("pack_cook_timer_failed", "Timer failed"),
-    ("pack_cook_not_done", "Not done"),
-    // A timer's place on the cooking pages: its label, where `{}` is the recipe step's number;
-    // the time left, where each `{}` is a number (minutes, then hours and minutes, or hours);
-    // and what a finished timer says.
-    ("pack_timer_step", "Step {}"),
+    // The empty-battery screen: its heading, what to do, and when it began, where `{}` is the
+    // time, weekday and date written for the house.
+    ("pack_battery_empty", "Battery empty"),
+    ("pack_battery_plug_in", "Plug in now"),
+    ("pack_battery_since", "Since {}"),
+    // A timer's time left, or how late it is, where each `{}` is a number (minutes, then hours
+    // and minutes, or hours).
     ("pack_timer_min", "{} min"),
     ("pack_timer_hr_min", "{} hr {} min"),
     ("pack_timer_hr", "{} hr"),
-    ("pack_timer_done", "Done"),
+    // The Cook button's word, then the cooking pages' failure row: the cookbook or a recipe
+    // did not come.
+    ("cook", "Cook"),
+    ("pack_cook_cookbook_failed", "Cookbook failed"),
+    ("pack_cook_recipe_failed", "Recipe failed"),
+    // The cooking picker's title, and its row that lists every recipe.
+    ("pack_cook_title", "What's cooking?"),
+    ("pack_cook_all", "All recipes"),
+    // The recipe page's two column labels.
+    ("pack_cook_ingredients", "Ingredients"),
+    ("pack_cook_method", "Method"),
 ]

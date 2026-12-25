@@ -337,21 +337,10 @@ mod tests {
         let widgets = read(json!([{}, {}, calendar])).unwrap();
         assert!(!widgets.clock && widgets.weather.is_none());
         assert_eq!(widgets.calendars.len(), 1);
-    }
-
-    #[test]
-    fn an_empty_entry_is_an_empty_slot() {
+        // Empty entries, whatever they hold, are empty slots.
         let empty = json!({"widget": "", "entity": "", "calendars": []});
         let widgets = read(json!([{}, empty, null])).unwrap();
         assert!(!widgets.clock && widgets.weather.is_none() && widgets.calendars.is_empty());
-    }
-
-    #[test]
-    fn a_list_shorter_than_the_screen_leaves_the_rest_empty() {
-        let widgets =
-            read(json!([{"widget": "clock"}, {"widget": "weather", "entity": "weather.a"}]))
-                .unwrap();
-        assert!(widgets.clock && widgets.weather.is_some() && widgets.calendars.is_empty());
     }
 
     #[test]

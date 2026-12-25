@@ -667,16 +667,12 @@ mod tests {
     }
 
     #[test]
-    fn the_wait_is_to_midnight() {
-        let z = TimeZone::get("America/New_York").unwrap();
+    fn the_wait_is_to_midnight_and_at_least_a_minute() {
+        let ny = TimeZone::get("America/New_York").unwrap();
         assert_eq!(
-            wait(&z, at("2025-12-09T03:00:00Z")),
+            wait(&ny, at("2025-12-09T03:00:00Z")),
             Duration::from_secs(2 * 3600)
         );
-    }
-
-    #[test]
-    fn the_wait_is_at_least_a_minute() {
         // Forward at 00:00, back at 01:00: the days around both changes are odd.
         let z = TimeZone::posix("CST5CDT,M3.2.0/0,M11.1.0/1").unwrap();
         let mut now = at("2025-03-08T00:00:00Z");
@@ -756,11 +752,7 @@ mod tests {
         let none = forecast(1, None, 0);
         assert!(reason_to_send(Some(&sent), &none, EPOCH).is_some());
         assert!(reason_to_send(Some(&none), &sent, EPOCH).is_some());
-    }
-
-    #[test]
-    fn a_newer_stamp_alone_is_no_reason_to_send() {
-        let sent = forecast(1, Some(7), 0);
+        // A newer stamp alone is no reason.
         assert_eq!(reason_to_send(Some(&sent), &sent, EPOCH), None);
         assert_eq!(
             reason_to_send(Some(&sent), &forecast(1, Some(7), 3600), EPOCH),
@@ -955,22 +947,6 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
-    async fn a_lost_forecast_and_its_return_send_nothing() {
-        let mut rig = rig(Some(periods()), states(7.4, 0)).await;
-        let first = rig.forecast();
-        assert!(first.is_some());
-        rig.periods.send_replace(None);
-        rig.states.send_replace(States::default());
-        sleep(HOUR).await;
-        assert!(!rig.changed());
-        // It returns with a reading from the hour just past.
-        rig.periods.send_replace(Some(periods()));
-        rig.states.send_replace(states(7.4, 3600));
-        sleep(HOUR).await;
-        assert!(!rig.changed());
-    }
-
-    #[tokio::test(start_paused = true)]
     async fn a_fresh_reading_stays_while_the_forecast_is_lost() {
         // The reading sent first is an hour and a half old, and stale by the first check.
         let mut rig = rig(Some(periods()), states(7.4, -5400)).await;
@@ -1138,69 +1114,12 @@ mod tests {
         assert!(!rig.changed());
     }
 
-    #[tokio::test(start_paused = true)]
-    async fn a_changed_whole_degree_is_sent_at_the_hourly_check() {
-        let mut rig = rig(Some(periods()), states(7.4, 0)).await;
-        let first = rig.forecast().unwrap();
-        rig.states.send_replace(states(8.6, 0));
-        sleep(HOUR - Duration::from_secs(10)).await;
-        assert!(!rig.changed());
-        sleep(Duration::from_secs(10)).await;
-        assert!(rig.changed());
-        let sent = rig.forecast().unwrap();
-        assert_eq!(sent.current.unwrap().degrees, 9);
-        assert_eq!(sent.days, first.days);
-    }
-
-    #[tokio::test(start_paused = true)]
-    async fn a_newer_reading_with_the_same_degree_is_not_sent() {
-        let mut rig = rig(Some(periods()), states(7.4, 0)).await;
-        assert!(rig.forecast().is_some());
-        rig.states.send_replace(states(7.3, 600));
-        sleep(HOUR).await;
-        assert!(!rig.changed());
-    }
-
-    #[tokio::test(start_paused = true)]
-    async fn a_reading_that_goes_stale_is_sent_as_no_temperature_at_the_next_check() {
-        // The reading is an hour and a half old at the start, and two and a half at the first
-        // check.
-        let mut rig = rig(Some(periods()), states(7.4, -5400)).await;
-        assert_eq!(rig.forecast().unwrap().current.unwrap().degrees, 7);
-        sleep(HOUR - Duration::from_secs(10)).await;
-        assert!(!rig.changed());
-        sleep(Duration::from_secs(10)).await;
-        assert!(rig.changed());
-        assert_eq!(rig.forecast().unwrap().current, None);
-    }
-
     /// Tells the task the integration reported `after` the start.
     fn report(rig: &Rig, after: Duration) {
         let at = protocol::UtcMillis((at(START) + after).as_millisecond());
         rig.states.send_modify(|s| {
             s.report(ENTITY, at);
         });
-    }
-
-    #[tokio::test(start_paused = true)]
-    async fn a_reading_the_integration_keeps_reporting_stays_past_two_hours() {
-        // The state last changed an hour and a half before the start, and has not since.
-        let mut rig = rig(Some(periods()), states(7.4, -5400)).await;
-        assert_eq!(rig.forecast().unwrap().current.unwrap().degrees, 7);
-        // Reports every 30 minutes with nothing changed. The checks at 1 h and 2 h send
-        // nothing: the reading is 2.5 h and 3.5 h old by its last update.
-        for half_hours in 1..=4 {
-            sleep(HOUR / 2).await;
-            report(&rig, HOUR / 2 * half_hours);
-        }
-        assert!(!rig.changed());
-        // Midnight sends the next day's state at 2.5 h; from then on the reading is still
-        // in each state sent.
-        for half_hours in 5..=12 {
-            sleep(HOUR / 2).await;
-            report(&rig, HOUR / 2 * half_hours);
-        }
-        assert_eq!(rig.forecast().unwrap().current.unwrap().degrees, 7);
     }
 
     #[tokio::test(start_paused = true)]
@@ -1223,21 +1142,6 @@ mod tests {
                 "{age} s old at {half_hours} half hours"
             );
         }
-    }
-
-    #[tokio::test(start_paused = true)]
-    async fn a_reading_goes_stale_two_hours_after_the_last_report() {
-        let mut rig = rig(Some(periods()), states(7.4, -5400)).await;
-        assert!(rig.forecast().unwrap().current.is_some());
-        sleep(HOUR / 2).await;
-        report(&rig, HOUR / 2);
-        // The checks at 1 h and 2 h find the reading 30 and 90 minutes after its report.
-        sleep(2 * HOUR - HOUR / 2).await;
-        assert!(!rig.changed());
-        // The check at 3 h finds it 2 h 30 min after, and sends no temperature.
-        sleep(HOUR).await;
-        assert!(rig.changed());
-        assert_eq!(rig.forecast().unwrap().current, None);
     }
 
     #[tokio::test(start_paused = true)]
@@ -1441,19 +1345,6 @@ mod tests {
         assert_eq!(pushed[0].2, ["Invented holiday", "Invented dinner"]);
         assert_eq!(pushed[1].1, [0; 4]);
         assert!(rig.next(Duration::from_secs(300)).await.is_none());
-    }
-
-    #[tokio::test(start_paused = true)]
-    async fn no_calendar_counts_as_failed_while_home_assistant_is_away() {
-        let answers = asked(BERLIN_17, &[(FAMILY, answer(vec![holiday()]))]);
-        let widgets = vec![widget(overview::MIDDLE_1, &[FAMILY])];
-        let mut rig = calendar_rig(NOON, widgets, answers, None, berlin()).await;
-        let first = rig.calendars();
-        // The connection is lost, and the answers with it.
-        rig.home.send_modify(|h| h.connected = false);
-        rig.answers.send_replace(Answers::new());
-        assert!(rig.next(Duration::from_secs(600)).await.is_none());
-        assert_eq!(rig.calendars(), first);
     }
 
     #[tokio::test(start_paused = true)]

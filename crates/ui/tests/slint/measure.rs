@@ -35,12 +35,3 @@ pub fn texts_wrap_in_each_columns_width_and_a_heading_in_the_one_it_is_given() -
     // And the probe reads each one again as its width says, in either order.
     eq(app.ingredient_heading_lines(&heading), 2)
 }
-
-pub fn a_chip_s_text_width_grows_with_its_words() -> Result<(), String> {
-    let (_surface, app) = show(ui::View::Type);
-    let (short, long) = (
-        app.chip_text_width("8 min"),
-        app.chip_text_width("1 hr 31 min"),
-    );
-    eq((short > 40.0, long > short), (true, true))
-}

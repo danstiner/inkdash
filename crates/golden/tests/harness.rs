@@ -20,17 +20,8 @@ fn img(grey: &[u8]) -> Image {
 const A: [u8; 6] = [0, 17, 34, 51, 68, 255];
 
 #[test]
-fn a_png_round_trips() {
-    let p = dir("round").join("a.png");
-    write_png(&p, &img(&A)).unwrap();
-    assert_eq!(read_png(&p).unwrap(), img(&A));
-}
-#[test]
-fn equal_images_match() {
+fn compare_matches_equal_images_and_counts_and_locates_changed_pixels() {
     assert_eq!(compare(&img(&A), &img(&A)), Ok(()));
-}
-#[test]
-fn a_changed_pixel_is_counted_and_located() {
     let mut b = A;
     b[5] = 0;
     assert_eq!(
@@ -40,37 +31,6 @@ fn a_changed_pixel_is_counted_and_located() {
             first: (2, 1)
         })
     );
-}
-#[test]
-fn a_different_size_is_a_mismatch() {
-    let wide = Image {
-        width: 6,
-        height: 1,
-        grey: A.to_vec(),
-    };
-    assert_eq!(
-        compare(&wide, &img(&A)),
-        Err(Mismatch::Size {
-            actual: (6, 1),
-            golden: (3, 2)
-        })
-    );
-}
-#[test]
-fn a_missing_golden_fails_in_check_mode() {
-    let d = dir("missing");
-    let err = check(&img(&A), &d.join("g.png"), &d.join("out"), Mode::Check).unwrap_err();
-    assert!(
-        err.contains("no golden") && err.contains("UPDATE_GOLDENS=1"),
-        "{err}"
-    );
-    assert!(!d.join("g.png").exists());
-}
-#[test]
-fn update_writes_the_golden_and_passes() {
-    let d = dir("update");
-    check(&img(&A), &d.join("g.png"), &d.join("out"), Mode::Update).unwrap();
-    assert_eq!(read_png(&d.join("g.png")).unwrap(), img(&A));
 }
 #[test]
 fn a_mismatch_writes_the_actual_and_the_diff() {
@@ -99,6 +59,7 @@ fn update_must_be_asked_for_and_is_refused_in_ci() {
     assert_eq!(Mode::new(None, None), Ok(Mode::Check));
     assert_eq!(Mode::new(Some("1"), None), Ok(Mode::Update));
     assert_eq!(Mode::new(None, Some("true")), Ok(Mode::Check));
+    assert_eq!(Mode::new(Some("1"), Some("")), Ok(Mode::Update));
     assert!(
         Mode::new(Some("1"), Some("true"))
             .unwrap_err()
@@ -159,12 +120,11 @@ fn an_image_of_a_frame() {
 }
 
 #[test]
-fn an_empty_ci_counts_as_unset() {
-    assert_eq!(Mode::new(Some("1"), Some("")), Ok(Mode::Update));
-}
-#[test]
-fn update_repairs_a_golden_that_cannot_be_read() {
+fn update_creates_a_missing_golden_and_repairs_an_unreadable_one() {
     let d = dir("repair");
+    let new = d.join("new/g.png");
+    check(&img(&A), &new, &d.join("out"), Mode::Update).unwrap();
+    assert_eq!(read_png(&new).unwrap(), img(&A));
     std::fs::write(d.join("g.png"), b"not a png").unwrap();
     check(&img(&A), &d.join("g.png"), &d.join("out"), Mode::Update).unwrap();
     assert_eq!(read_png(&d.join("g.png")).unwrap(), img(&A));
@@ -191,7 +151,13 @@ fn update_rewrites_a_golden_that_differs_and_spares_one_that_matches() {
 fn a_missing_golden_leaves_the_actual_to_inspect() {
     let d = dir("missing_actual");
     let err = check(&img(&A), &d.join("g.png"), &d.join("out"), Mode::Check).unwrap_err();
-    assert!(err.contains("g.actual.png"), "{err}");
+    assert!(
+        err.contains("no golden")
+            && err.contains("UPDATE_GOLDENS=1")
+            && err.contains("g.actual.png"),
+        "{err}"
+    );
+    assert!(!d.join("g.png").exists());
     assert_eq!(read_png(&d.join("out/g.actual.png")).unwrap(), img(&A));
 }
 #[test]

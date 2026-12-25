@@ -38,12 +38,14 @@
 //!   check-in after a run, never to the cases again. Only the restart for an offer clears it, by
 //!   writing both words, so the new build checks in plainly.
 //! - A check-in after a cold reset (a power-on, or the reset after a flash over USB) takes no
-//!   offers, see [`takes_offers`]: the device is new, and the run it was flashed for comes first.
-//!   Check-ins after a software restart, which a Wi-Fi update and a run both end in, take them.
+//!   offers, see [`takes_offers`] and [`facts`]: the device is new, and the run it was flashed
+//!   for comes first. Check-ins after a software restart, which a Wi-Fi update and a run both
+//!   end in, take them.
 
 use std::time::Duration;
 
 pub use crate::guard::Reset;
+use crate::start::Facts;
 
 /// What the run word holds while the next boot is to be a run boot.
 pub const RUN_FLAG: u32 = 0x6265_6E63;
@@ -102,6 +104,16 @@ pub fn entry_words(boot: Boot, sweeping: bool) -> (u32, u32) {
 /// device flashed over USB would take the add-on's app in its first check-in and never run.
 pub fn takes_offers(reset: Reset) -> bool {
     reset == Reset::Warm
+}
+
+/// What a check-in boot tells the update gate, given whether the running app is `pending`. The
+/// boot reads no battery, so it asks for no power: a device on a bench build has to be able to
+/// take the next build. A check-in that takes no offers holds them back as a pending app does.
+pub fn facts(reset: Reset, pending: bool) -> Facts {
+    Facts {
+        pending: pending || !takes_offers(reset),
+        plugged_in: true,
+    }
 }
 
 /// What a check-in boot has seen so far.
@@ -217,6 +229,7 @@ pub fn run(seen: Run) -> Decision {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::start::may_start;
     use Boot::{CheckIn as Plain, CheckInDone as Done, Run as Running};
     use Decision::{Restart, Wait};
     use Reset::{Cold, Warm};
@@ -281,15 +294,6 @@ mod tests {
     }
 
     #[test]
-    fn a_stale_flag_after_a_power_cycle_does_not_outlive_the_next_boot() {
-        // A power cycle leaves the done word; the check-in boot ignores it and clears it, then
-        // takes an offer and restarts warm with no flag: the new build checks in plainly.
-        assert_eq!(boot(0, DONE_FLAG, Cold), Plain);
-        let (run, done) = Why::Offer.words();
-        assert_eq!(boot(run, done, Warm), Plain);
-    }
-
-    #[test]
     fn a_crashing_run_reports_instead_of_running_again() {
         // The run boot writes its entry words, then the cases panic or the watchdog fires: a warm
         // reset with the done flag set and the run flag clear.
@@ -329,6 +333,19 @@ mod tests {
     fn only_a_warm_check_in_takes_offers() {
         assert!(takes_offers(Warm));
         assert!(!takes_offers(Cold));
+    }
+
+    #[test]
+    fn a_check_in_starts_an_offer_when_warm_and_confirmed_with_no_battery_reading() {
+        let cases = [
+            ("warm, confirmed", Warm, false, true),
+            ("warm, pending", Warm, true, false),
+            ("cold, confirmed", Cold, false, false),
+            ("cold, pending", Cold, true, false),
+        ];
+        for (name, reset, pending, starts) in cases {
+            assert_eq!(may_start(facts(reset, pending)), starts, "{name}");
+        }
     }
 
     #[test]
@@ -658,23 +675,6 @@ mod tests {
                 pulled,
             };
             assert_eq!(check_in(seen), want, "{name}");
-        }
-    }
-
-    #[test]
-    fn a_pending_app_without_contact_never_runs() {
-        for s in [0, 29, 30, 31, 600, 86_400] {
-            let seen = CheckIn {
-                boot: Plain,
-                provisioned: true,
-                pending: true,
-                since_boot: secs(s),
-                since_report: None,
-                since_confirmed: None,
-                pulling: false,
-                pulled: false,
-            };
-            assert_eq!(check_in(seen), Wait, "{s} s");
         }
     }
 

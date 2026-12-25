@@ -361,7 +361,7 @@ impl Conn {
                             }
                             continue;
                         }
-                        "subscribe_events" => fixture("subscribe_result", id),
+                        "subscribe_events" | "call_service" => fixture("subscribe_result", id),
                         "unsubscribe_events" => {
                             let ended = request["subscription"].as_u64();
                             calendar_ids.retain(|_, id| Some(*id) != ended);
