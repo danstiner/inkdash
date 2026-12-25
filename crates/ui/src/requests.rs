@@ -28,19 +28,27 @@ pub struct Ended {
     pub result: Option<RequestResult>,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum State {
+    /// Made, and not yet given to the link.
+    Unsent,
+    /// Given to the link: it is never given again.
+    Sent,
+}
+
 #[derive(Clone, Copy)]
-struct Pending {
+struct PendingRequest {
     request: Request,
     expires_at: Instant,
-    /// The link has taken the request: it is never taken again.
-    sent: bool,
+    state: State,
 }
 
 /// The pending requests.
 #[derive(Default)]
 pub struct Requests {
-    slots: [Option<Pending>; PENDING_MAX],
-    next_seq: u16,
+    slots: [Option<PendingRequest>; PENDING_MAX],
+    /// Wraps: a number only has to differ among the pending.
+    next_seq: u8,
 }
 
 impl Requests {
@@ -62,10 +70,10 @@ impl Requests {
             | RequestKind::Photo { .. } => READ_TIMEOUT,
             _ => TAP_TIMEOUT,
         };
-        *slot = Some(Pending {
+        *slot = Some(PendingRequest {
             request: Request { seq, kind },
             expires_at: now + timeout,
-            sent: false,
+            state: State::Unsent,
         });
         true
     }
@@ -73,8 +81,9 @@ impl Requests {
     /// The next request to send, for the link: each is given once. One that ended first is
     /// never sent.
     pub fn take_unsent(&mut self) -> Option<Request> {
-        let p = self.slots.iter_mut().flatten().find(|p| !p.sent)?;
-        p.sent = true;
+        let mut pending = self.slots.iter_mut().flatten();
+        let p = pending.find(|p| p.state == State::Unsent)?;
+        p.state = State::Sent;
         Some(p.request)
     }
 
@@ -96,7 +105,7 @@ impl Requests {
     fn end(
         &mut self,
         result: Option<RequestResult>,
-        which: impl Fn(&Pending) -> bool,
+        which: impl Fn(&PendingRequest) -> bool,
     ) -> Option<Ended> {
         let slot = self
             .slots
