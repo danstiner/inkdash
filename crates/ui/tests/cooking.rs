@@ -118,8 +118,8 @@ fn with_no_place_for_an_ask_only_a_held_page_opens() {
 
 #[test]
 fn a_fresh_copy_redraws_an_untouched_page_once() {
-    // (touched since it opened, rev arriving, what it does)
-    for (touched, rev, result) in [
+    // (touched since it opened, hash arriving, what it does)
+    for (touched, hash, result) in [
         (false, 2, Arrival::Redraw),
         (false, 1, Arrival::Stored),
         (true, 2, Arrival::Stored),
@@ -131,8 +131,8 @@ fn a_fresh_copy_redraws_an_untouched_page_once() {
         if touched {
             r.view.touched();
         }
-        assert_eq!(r.view.arrived(R1, rev), result);
-        assert_eq!(r.view.arrived(R1, rev), Arrival::Stored, "again");
+        assert_eq!(r.view.arrived(R1, hash), result);
+        assert_eq!(r.view.arrived(R1, hash), Arrival::Stored, "again");
         // A copy of another recipe never redraws this page.
         assert_eq!(r.view.arrived(R2, 9), Arrival::Stored);
     }
