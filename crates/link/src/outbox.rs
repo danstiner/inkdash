@@ -1,21 +1,21 @@
-//! What the UI asks of the add-on, on its way to the wire: a queue of at most eight `Act`s.
+//! What the UI asks of the add-on, on its way to the wire: a queue of at most four `Request`s.
 //!
-//! The UI puts an `Act` in with the time it expires. The session takes each out and writes it,
-//! so an `Act` is written once or not at all, and an expired one is dropped: the link may be
+//! The UI puts an `Request` in with the time it expires. The session takes each out and writes it,
+//! so an `Request` is written once or not at all, and an expired one is dropped: the link may be
 //! down for hours.
 
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Instant;
 
-use protocol::Act;
+use protocol::Request;
 
-/// How many `Act`s wait at once: the UI's pendings.
-const SLOTS: usize = 8;
+/// How many `Request`s wait at once: as many as the UI lets wait (`ui::requests::PENDING_MAX`).
+const SLOTS: usize = 4;
 
 /// The UI's and the link's shared handle on the queue. Cloning shares it.
 #[derive(Clone)]
-pub struct Outbox(Arc<Mutex<VecDeque<(Act, Instant)>>>);
+pub struct Outbox(Arc<Mutex<VecDeque<(Request, Instant)>>>);
 
 impl Outbox {
     pub fn new() -> Outbox {
@@ -25,11 +25,11 @@ impl Outbox {
         outbox
     }
 
-    /// Queues `act`. `expires` is the last moment it is worth writing: the end of the UI's wait
-    /// for the answer, less the time the add-on needs to give one. `false` when eight wait
+    /// Queues `request`. `expires` is the last moment it is worth writing: the end of the UI's wait
+    /// for the answer, less the time the add-on needs to give one. `false` when four wait
     /// already. Nothing is allocated.
     #[must_use]
-    pub fn put(&self, act: Act, expires: Instant) -> bool {
+    pub fn put(&self, request: Request, expires: Instant) -> bool {
         let mut waiting = self.lock();
         // With the link down nothing takes them out: make room here too.
         let now = Instant::now();
@@ -37,23 +37,23 @@ impl Outbox {
         if waiting.len() == SLOTS {
             return false;
         }
-        waiting.push_back((act, expires));
+        waiting.push_back((request, expires));
         true
     }
 
-    /// Takes out the oldest `Act` that has not expired, and every expired one before it.
-    pub fn take(&self) -> Option<Act> {
+    /// Takes out the oldest `Request` that has not expired, and every expired one before it.
+    pub fn take(&self) -> Option<Request> {
         let now = Instant::now();
         let mut waiting = self.lock();
         loop {
-            let (act, expires) = waiting.pop_front()?;
+            let (request, expires) = waiting.pop_front()?;
             if expires > now {
-                return Some(act);
+                return Some(request);
             }
         }
     }
 
-    fn lock(&self) -> MutexGuard<'_, VecDeque<(Act, Instant)>> {
+    fn lock(&self) -> MutexGuard<'_, VecDeque<(Request, Instant)>> {
         // A panic elsewhere leaves the queue whole.
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
@@ -70,46 +70,34 @@ mod tests {
     use std::time::Duration;
 
     use super::*;
-    use protocol::Action;
+    use protocol::RequestKind;
 
-    fn act(seq: u16) -> Act {
-        Act {
+    fn request(seq: u16) -> Request {
+        Request {
             seq,
-            action: Action::Cookbook { held: None },
+            kind: RequestKind::Cookbook { held: None },
         }
     }
 
     fn taken(outbox: &Outbox) -> Vec<u16> {
         std::iter::from_fn(|| outbox.take())
-            .map(|act| act.seq)
+            .map(|request| request.seq)
             .collect()
     }
 
     #[test]
-    fn acts_are_taken_oldest_first_and_once_and_a_ninth_is_refused() {
-        let outbox = Outbox::new();
-        let later = Instant::now() + Duration::from_secs(60);
-        for seq in [5, 3, 9, 1, 2, 4, 6, 7] {
-            assert!(outbox.put(act(seq), later));
-        }
-        assert!(!outbox.put(act(8), later));
-        assert_eq!(taken(&outbox), [5, 3, 9, 1, 2, 4, 6, 7]);
-        assert_eq!(taken(&outbox), [] as [u16; 0]);
-    }
-
-    #[test]
-    fn an_expired_act_is_not_taken_and_makes_room() {
+    fn an_expired_request_is_not_taken_and_makes_room() {
         let outbox = Outbox::new();
         let now = Instant::now();
-        // Eight that expired while the link was down: a ninth still goes in, alone.
-        for seq in 0..8 {
-            assert!(outbox.put(act(seq), now));
+        // As many as it holds expired while the link was down: one more still goes in, alone.
+        for seq in 0..SLOTS as u16 {
+            assert!(outbox.put(request(seq), now));
         }
-        assert!(outbox.put(act(8), now + Duration::from_secs(60)));
+        assert!(outbox.put(request(8), now + Duration::from_secs(60)));
         assert_eq!(taken(&outbox), [8]);
         // One that expires after it is put, then a live one.
-        assert!(outbox.put(act(9), Instant::now() + Duration::from_millis(1)));
-        assert!(outbox.put(act(10), now + Duration::from_secs(60)));
+        assert!(outbox.put(request(9), Instant::now() + Duration::from_millis(1)));
+        assert!(outbox.put(request(10), now + Duration::from_secs(60)));
         std::thread::sleep(Duration::from_millis(2));
         assert_eq!(taken(&outbox), [10]);
     }

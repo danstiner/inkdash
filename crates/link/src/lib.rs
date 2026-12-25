@@ -11,7 +11,7 @@
 //! A session sends the device's log to the add-on when given a `Feed` over a `Logs` source,
 //! one batch at a time and none during a pull.
 //!
-//! The UI's `Act`s wait in an `Outbox` the session writes, once or not at all; answers and bulk
+//! The UI's `Request`s wait in an `Outbox` the session writes, once or not at all; answers and bulk
 //! messages come back as changes.
 //!
 //! The last state is kept as bytes, so this crate allocates nothing per frame.

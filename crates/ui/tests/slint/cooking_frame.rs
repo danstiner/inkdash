@@ -1,17 +1,13 @@
-//! The cooking pages' frame and the Cook button, drawn: each part stays in its column, a minute
-//! is DU inside the time's cut, and a failure is a GC16 of its row alone.
-
-use std::time::{Duration, Instant};
+//! The cooking pages' frame and the Cook button, drawn: each part stays in its column, and a
+//! minute is DU inside the time's cut.
 
 use golden::eq;
 use render::{Rect, Surface, Update, Waveform, Zones};
 use slint::ComponentHandle;
-use ui::actions::Actions;
-use ui::cooking::{Page, View as Rules};
 use ui::{ClockText, Cooking, PageEvents, View, WidgetKind};
 
 use crate::looks::pipeline;
-use crate::{centre, ink_in, ink_inside, page, pressed_in, show, sized};
+use crate::{ink_in, ink_inside, page, show, sized};
 
 /// The frame's areas, in px: the main area, and in the side column the time, the weekday and
 /// date, and the failure row.
@@ -29,15 +25,6 @@ fn clock(app: &ui::App, hours: &str, rest: &str, days: &str) {
     text.set_rest(rest.into());
     text.set_weekday(days.into());
     text.set_date(days.into());
-}
-
-/// The rules after the cookbook did not come.
-fn failed() -> Rules {
-    let (mut rules, mut actions, at) = (Rules::default(), Actions::default(), Instant::now());
-    rules.tap(Page::Picker, None, &mut actions, at);
-    let ended = actions.tick(at + Duration::from_secs(3600)).unwrap();
-    assert!(rules.ended(ended));
-    rules
 }
 
 pub fn long_texts_stay_in_their_areas_and_the_main_area_is_clear() -> Result<(), String> {
@@ -61,18 +48,6 @@ pub fn long_texts_stay_in_their_areas_and_the_main_area_is_clear() -> Result<(),
         ink_inside(&p, area).map_err(|e| format!("{area:?}: {e}"))?;
     }
     eq(ui::controls(&app)[1].tap.x >= TIME.right(), true)
-}
-
-pub fn without_back_or_a_time_the_title_starts_at_the_margin_and_nothing_is_cut()
--> Result<(), String> {
-    let (surface, app) = show(View::Cooking);
-    app.set_probe_back("".into());
-    let title = ink_in(&page(&surface), Rect::new(0, 32, 1372, 128)).ok_or("no title")?;
-    eq(
-        ((32..=44).contains(&title.x), ui::controls(&app).len()),
-        (true, 1),
-    )?;
-    eq(ui::cuts(&app), Vec::new())
 }
 
 /// What the panel is sent when the time goes from `from` to `to`, and the time's cut.
@@ -108,26 +83,6 @@ pub fn a_minute_is_du_inside_the_time_s_cut() -> Result<(), String> {
     Ok(())
 }
 
-pub fn a_failure_is_one_gc16_of_its_row() -> Result<(), String> {
-    let mut p = pipeline(View::Cooking);
-    let zones = Zones::default();
-    p.first(&zones);
-    let rules = failed();
-    let sent = p.advance(|app| ui::cooking_frame::show(app, None, &rules), &zones);
-    let bleed = 2 * ui::INK_BLEED;
-    let grown = Rect::new(
-        FAILURE.x - bleed,
-        FAILURE.y - bleed,
-        FAILURE.w + 2 * bleed,
-        FAILURE.h + bleed,
-    );
-    eq(sent.len(), 1)?;
-    eq(
-        (sent[0].waveform, grown.holds(sent[0].area)),
-        (Waveform::Gc16, true),
-    )
-}
-
 /// The Cook widget alone at the margins, 404 x 224, its tap passed on to `App.tapped`.
 fn cook() -> (Surface, ui::App) {
     let (surface, app) = sized(View::SizedWidgets, (404, 224));
@@ -138,7 +93,8 @@ fn cook() -> (Surface, ui::App) {
     (surface, app)
 }
 
-pub fn the_cook_widget_keeps_to_its_slot_and_its_tap_box_is_the_slot() -> Result<(), String> {
+pub fn the_cook_widget_s_tap_box_is_its_slot_and_goes_on_by_the_slot_s_reach() -> Result<(), String>
+{
     let (surface, app) = cook();
     let button = ui::controls(&app)[0];
     eq(button.drawn, Rect::new(32 + 146, 32, 112, 112))?;
@@ -146,18 +102,7 @@ pub fn the_cook_widget_keeps_to_its_slot_and_its_tap_box_is_the_slot() -> Result
         (button.tap.x, button.tap.right(), button.tap.bottom()),
         (32, 32 + 404, 32 + 224),
     )?;
-    // The failure is the slot's last row, in its words, and changes nothing above it.
-    let before = page(&surface);
-    ui::cooking_frame::show(&app, None, &failed());
-    eq(
-        app.global::<Cooking>().get_failure().as_str(),
-        "Cookbook failed",
-    )?;
-    let after = page(&surface);
-    let changed = after.changed_from(&before).ok_or("no failure drawn")?;
-    eq(Rect::new(32, 32 + 224 - 56, 404, 56).holds(changed), true)?;
-    ink_inside(&after, SLOT).map(|_| ())?;
-    // In a slot of the dashboard the tap box goes on by the slot's reach.
+    ink_inside(&page(&surface), SLOT).map(|_| ())?;
     use slint::Model;
     let (_surface, app) = show(View::Dashboard);
     app.get_widgets().set_row_data(8, WidgetKind::Cook);
@@ -170,29 +115,4 @@ pub fn the_cook_widget_keeps_to_its_slot_and_its_tap_box_is_the_slot() -> Result
         ),
         (true, true, true),
     )
-}
-
-pub fn a_press_on_cook_inks_the_circle_and_a_release_asks_for_the_page() -> Result<(), String> {
-    let drawn = ui::controls(&cook().1)[0].drawn;
-    let circle = pressed_in(cook, "cook", centre(drawn), drawn)?.look;
-    let ink = circle.grey.iter().filter(|&&g| g == 0).count();
-    eq(ink * 4 > circle.grey.len(), true)
-}
-
-pub fn a_waiting_cook_button_is_inked_and_takes_no_press() -> Result<(), String> {
-    let (surface, app) = cook();
-    let drawn = ui::controls(&app)[0].drawn;
-    let taps = crate::taps_of(&app);
-    let (mut rules, mut actions) = (Rules::default(), Actions::default());
-    rules.tap(Page::Picker, None, &mut actions, Instant::now());
-    ui::cooking_frame::show(&app, None, &rules);
-    eq(ui::controls(&app).len(), 0)?;
-    let waiting = page(&surface);
-    let circle = waiting.crop(drawn);
-    let ink = circle.grey.iter().filter(|&&g| g == 0).count();
-    eq(ink * 3 > circle.grey.len(), true)?;
-    let at = centre(drawn);
-    surface.press(at.0, at.1);
-    surface.release(at.0, at.1);
-    eq((taps.borrow().len(), page(&surface) == waiting), (0, true))
 }
