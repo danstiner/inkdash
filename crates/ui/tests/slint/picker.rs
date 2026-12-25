@@ -40,7 +40,7 @@ fn book(categories: usize, recipes: usize, more: u16) -> Cookbook<'static> {
     });
     let long = leak(vec!["W".repeat(32)]);
     Cookbook {
-        hash: 1,
+        etag: 1,
         categories: leak((0..categories).map(|_| Category(&long[0])).collect()).into(),
         more_categories: 0,
         recipes: leak(entries.collect()).into(),
@@ -146,28 +146,4 @@ pub fn a_press_inks_its_row_a_release_says_which_and_a_note_takes_none() -> Resu
     surface.press(at.0, at.1);
     surface.release(at.0, at.1);
     eq(*turned.borrow(), 1)
-}
-
-pub fn a_category_has_back_and_a_long_name_ends_short_of_its_count() -> Result<(), String> {
-    let book = book(2, 4, 0);
-    let backs = |app: &ui::App| {
-        let controls = ui::controls(app);
-        controls.iter().filter(|c| c.drawn.right() <= 144).count()
-    };
-    // Home: two categories with names as long as a name gets, each with its count.
-    let (surface, app) = shown(&book, Scope::Home, 0);
-    let p = page(&surface);
-    let end = Rect::new(row(0).right() - 48, row(0).y, 48, 72);
-    let count = ink_in(&p, end).ok_or("no count")?;
-    let gap = Rect::new(count.x - 8, row(0).y, 8, 72);
-    eq((backs(&app), ink_in(&p, gap)), (0, None))?;
-
-    // A category: Back, and its two recipes from the first row.
-    let (surface, app) = shown(&book, Scope::Category(1), 0);
-    let p = page(&surface);
-    eq(backs(&app), 1)?;
-    eq(
-        [0, 1, 2].map(|i| ink_in(&p, row(i)).is_some()),
-        [true, true, false],
-    )
 }

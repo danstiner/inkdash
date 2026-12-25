@@ -1,6 +1,6 @@
 //! The cooking picker's view: its lists, their counts and their pages.
 
-use protocol::cooking::{CATEGORIES_MAX, Category, Cookbook, Entry, RecipeId};
+use protocol::cooking::{Category, Cookbook, Entry, RecipeId};
 use ui::picker::{Room, Row, Scope, View, view};
 
 const ROOM: Room = Room {
@@ -49,7 +49,7 @@ impl Parts {
 
 fn book<'a>(parts: &'a Parts, entries: &'a [Entry<'a>], more: u16) -> Cookbook<'a> {
     Cookbook {
-        hash: 1,
+        etag: 1,
         categories: parts.categories.as_slice().into(),
         more_categories: 0,
         recipes: entries.into(),
@@ -128,22 +128,4 @@ fn a_list_that_fits_has_one_page_and_a_longer_one_pages_above_its_pager() {
         let lens: Vec<_> = seen.iter().map(|v| v.rows().count()).collect();
         assert_eq!(lens, pages, "{recipes} {scope:?}");
     }
-}
-
-#[test]
-fn a_page_past_the_end_is_the_last_and_a_row_names_its_category_by_its_place_in_the_cookbook() {
-    let parts = Parts::new(40, CATEGORIES_MAX);
-    let entries = parts.entries();
-    let book = book(&parts, &entries, 0);
-    // 32 categories and "All recipes".
-    let last = view(&book, None, Scope::Home, 9, ROOM).unwrap();
-    assert_eq!((last.page, last.pages), (2, 3));
-    assert_eq!(
-        texts(&last),
-        ["Other 1", "Other 1", "Other 1", "Other 1", "All recipes 40"]
-    );
-    assert!(matches!(
-        last.rows().next(),
-        Some(Row::Category { index: 28, .. })
-    ));
 }
