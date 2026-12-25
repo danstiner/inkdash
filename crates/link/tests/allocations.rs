@@ -248,10 +248,9 @@ fn acts_answers_and_bulk_messages_allocate_nothing() {
             let expires = t + std::time::Duration::from_secs(9);
             assert!(black_box(&outbox).put(black_box(act(round * 8 + seq)), expires));
         }
-        black_box(&outbox).serve(t, |frame| {
-            served += black_box(frame).len().min(1);
-            true
-        });
+        while black_box(&outbox).take().is_some() {
+            served += 1;
+        }
     }
     let answered = black_box(&mut link)
         .heard(black_box(&acted), t)
@@ -263,8 +262,7 @@ fn acts_answers_and_bulk_messages_allocate_nothing() {
         .count();
     let allocations = calls() - before;
 
-    // The answer also brings the link online.
-    assert_eq!((answered, bulk), (2, 1));
+    assert_eq!((answered, bulk), (1, 1));
     assert_eq!(served, 24);
     assert_eq!(link.bulk(), soup);
     assert_eq!(

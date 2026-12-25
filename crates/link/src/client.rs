@@ -406,9 +406,7 @@ fn run_session<S: Read + Write>(
         {
             return closed("an outcome could not be sent");
         }
-        if let Some(outbox) = &outbox
-            && !outbox.serve(Instant::now(), |frame| send_frame(&mut ws, frame))
-        {
+        if !send_acts(&mut ws, outbox.as_ref()) {
             return closed("an action could not be sent");
         }
         match offers(
@@ -638,9 +636,7 @@ impl<S: Read + Write> Peer for Socket<'_, S> {
 
     /// One read, whatever `wait` says: the stream's own timeout bounds it.
     fn recv(&mut self, _wait: Duration) -> Result<Heard<'_>, Lost> {
-        if let Some(outbox) = self.outbox
-            && !outbox.serve(Instant::now(), |frame| send_frame(self.ws, frame))
-        {
+        if !send_acts(self.ws, self.outbox) {
             return Err(Lost);
         }
         loop {
@@ -704,6 +700,21 @@ fn send_report<S: Read + Write>(ws: &mut WebSocket<S>, report: Report) -> bool {
 }
 
 /// A `Refresh`, encoded on the stack.
+/// Writes each `Act` that waits in `outbox`. One taken out is not put back: `false`, a lost
+/// link, loses it.
+fn send_acts<S: Read + Write>(ws: &mut WebSocket<S>, outbox: Option<&Outbox>) -> bool {
+    let mut buf = [0; protocol::FRAME_TARGET];
+    while let Some(act) = outbox.and_then(Outbox::take) {
+        let Ok(len) = encode_into(&FromDevice::Act(act), &mut buf) else {
+            unreachable!("an act fits {} bytes", buf.len());
+        };
+        if !send_frame(ws, &buf[..len]) {
+            return false;
+        }
+    }
+    true
+}
+
 fn send_refresh<S: Read + Write>(ws: &mut WebSocket<S>) -> bool {
     let mut buf = [0; 8];
     let Ok(len) = encode_into(&FromDevice::Refresh, &mut buf) else {

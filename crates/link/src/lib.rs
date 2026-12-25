@@ -45,7 +45,7 @@ pub use client::{
     run, session,
 };
 pub use logs::{ALLOWANCE, Feed, Logs, Mode, NoLogs, Taken};
-pub use outbox::{Outbox, SLOTS};
+pub use outbox::Outbox;
 pub use pack::{Handoff, PackTarget, Routed};
 pub use pull::{Begin, Fault, Heard, Lost, Pace, Peer, Pulled, Target, pull};
 pub use radio::{Radio, Running, Woke};

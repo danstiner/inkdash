@@ -75,6 +75,18 @@ mod tests {
     }
 
     #[test]
+    fn an_answer_and_a_bulk_message_poll_once_at_the_end() {
+        let acted = protocol::Acted {
+            seq: 1,
+            result: protocol::ActResult::Done,
+        };
+        for change in [Change::Acted(acted), Change::Bulk] {
+            let mut action = UiAction::Nothing;
+            only_at_the_end(&frame(&mut action, &[change], false), UiAction::Poll);
+        }
+    }
+
+    #[test]
     fn the_time_polls_once_at_the_end_with_the_mark_on_or_off() {
         for cleared in [false, true] {
             let mut action = UiAction::Nothing;

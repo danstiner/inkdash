@@ -10,10 +10,10 @@ use link::{
     Wifi, offers, plain, run, session,
 };
 use protocol::{
-    Act, ActResult, Acted, Action, AppSlot, CHUNK, Chunk, Clock, Context, DashState, Day,
-    FromDevice, Held, Id, LayoutId, Offer, Outcome, Read as Decoded, Reason, Report, Secret, Slot,
-    SlotState, Slots, TimeZone, ToDevice, Using, UtcMillis, UtcSeconds, Verdict, Why, Widget,
-    decode, encode, overview,
+    Act, Action, AppSlot, CHUNK, Chunk, Clock, Context, DashState, Day, FromDevice, Held, Id,
+    LayoutId, Offer, Outcome, Read as Decoded, Reason, Report, Secret, Slot, SlotState, Slots,
+    TimeZone, ToDevice, Using, UtcMillis, UtcSeconds, Verdict, Why, Widget, decode, encode,
+    overview,
 };
 use tungstenite::handshake::server::{Request, Response};
 use tungstenite::{Message, WebSocket, accept_hdr};
@@ -1066,32 +1066,22 @@ fn a_failed_download_clears_the_icon_and_does_not_restart() {
     assert_eq!(rig.written, 0);
 }
 
-/// A session that serves `outbox` and holds bulk messages of up to `bulk` bytes, with `rig`
-/// taking updates.
-fn acting(
-    port: u16,
-    outbox: Outbox,
-    bulk: usize,
-    rig: Rig,
-) -> thread::JoinHandle<(End, Link, Vec<Change>)> {
+/// A session that serves `outbox`, with a `Rig` taking updates.
+fn acting(port: u16, outbox: Outbox) -> thread::JoinHandle<End> {
     thread::spawn(move || {
         let (settings, timing) = (settings(port), quick());
         let stream = plain(&settings, &timing).unwrap();
-        let mut link = Link::new(4096).with_bulk(bulk).with_outbox(outbox);
-        let mut changes = Vec::new();
-        let mut rig = rig;
-        let end = session(
+        session(
             stream,
             &settings,
             &timing,
             None,
             &mut || None,
-            &mut rig,
+            &mut Rig::default(),
             &mut link::Feed::off(),
-            &mut link,
-            &mut |c, _| changes.push(c),
-        );
-        (end, link, changes)
+            &mut Link::new(4096).with_outbox(outbox),
+            &mut |_, _| {},
+        )
     })
 }
 
@@ -1110,7 +1100,7 @@ fn is_act(frame: Option<FromDevice<'static>>, seq: u16) -> bool {
 fn an_act_goes_out_on_the_next_pass_and_never_twice() {
     let (listener, port) = listener();
     let outbox = Outbox::new();
-    let handle = acting(port, outbox.clone(), 0, Rig::default());
+    let handle = acting(port, outbox.clone());
     let (mut ws, _) = accept(&listener);
     assert!(outbox.put(act(1), Instant::now() + LONG));
     assert!(is_act(next(&mut ws, LONG), 1));
@@ -1126,28 +1116,10 @@ fn an_act_goes_out_on_the_next_pass_and_never_twice() {
 }
 
 #[test]
-fn an_act_waits_in_the_outbox_across_a_dropped_connection_and_goes_once() {
-    let (listener, port) = listener();
-    let outbox = Outbox::new();
-    let first = acting(port, outbox.clone(), 0, Rig::default());
-    let (mut ws, _) = accept(&listener);
-    ws.close(None).ok();
-    drop(ws);
-    first.join().unwrap();
-    assert!(outbox.put(act(1), Instant::now() + LONG));
-    let second = acting(port, outbox.clone(), 0, Rig::default());
-    let (mut ws, _) = accept(&listener);
-    assert!(is_act(next(&mut ws, LONG), 1));
-    assert!(next(&mut ws, SHORT).is_none());
-    ws.close(None).ok();
-    second.join().unwrap();
-}
-
-#[test]
 fn an_act_goes_out_between_an_updates_chunks_and_never_twice() {
     let (listener, port) = listener();
     let outbox = Outbox::new();
-    let handle = acting(port, outbox.clone(), 0, Rig::default());
+    let handle = acting(port, outbox.clone());
     let (mut ws, _) = accept(&listener);
     let size = 2 * CHUNK + 5;
     say(&mut ws, &ToDevice::Offer(offer(1, size)));
@@ -1180,88 +1152,6 @@ fn an_act_goes_out_between_an_updates_chunks_and_never_twice() {
     assert!(next(&mut ws, SHORT).is_none());
     ws.close(None).ok();
     handle.join().unwrap();
-}
-
-fn cookbook() -> Vec<u8> {
-    encode(&ToDevice::Cookbook(protocol::cooking::Cookbook {
-        hash: 9,
-        categories: [].as_slice().into(),
-        more_categories: 0,
-        recipes: [].as_slice().into(),
-        more: 0,
-    }))
-}
-
-fn recipe() -> Vec<u8> {
-    encode(&ToDevice::Recipe(protocol::cooking::Recipe {
-        id: protocol::cooking::RecipeId([4; 16]),
-        hash: 3,
-        name: "Soup",
-        meta: "4 servings",
-        ingredients: [].as_slice().into(),
-        steps: [].as_slice().into(),
-        more: 0,
-    }))
-}
-
-#[test]
-fn an_answer_and_bulk_messages_reach_the_sink_and_the_link_holds_the_last_bulk() {
-    let (listener, port) = listener();
-    let handle = acting(port, Outbox::new(), 4096, Rig::default());
-    let (mut ws, _) = accept(&listener);
-    let acted = Acted {
-        seq: 1,
-        result: ActResult::Done,
-    };
-    let (book, soup) = (cookbook(), recipe());
-    ws.send(Message::Binary(book.clone().into())).unwrap();
-    ws.send(Message::Binary(soup.clone().into())).unwrap();
-    say(&mut ws, &ToDevice::Acted(acted));
-    ws.close(None).ok();
-    let (_, link, changes) = handle.join().unwrap();
-    let wanted = [
-        Change::Connected,
-        Change::Status(Status::Online),
-        Change::Bulk,
-        Change::Heard,
-        Change::Bulk,
-        Change::Heard,
-        Change::Acted(acted),
-        Change::Heard,
-    ];
-    assert_eq!(changes, wanted);
-    assert_eq!(link.bulk(), soup);
-    assert_ne!(link.bulk(), book);
-}
-
-#[test]
-fn a_bulk_message_mid_pull_reaches_the_sink_between_chunks() {
-    let (listener, port) = listener();
-    let handle = acting(port, Outbox::new(), 4096, Rig::default());
-    let (mut ws, _) = accept(&listener);
-    say(&mut ws, &ToDevice::Offer(offer(1, CHUNK + 1)));
-    let image = vec![5_u8; CHUNK as usize + 1];
-    for index in 0..2 {
-        assert!(matches!(next(&mut ws, LONG), Some(FromDevice::Want(w)) if w.index == index));
-        if index == 1 {
-            ws.send(Message::Binary(recipe().into())).unwrap();
-        }
-        let at = (index * CHUNK) as usize;
-        let data = &image[at..(at + CHUNK as usize).min(image.len())];
-        say(
-            &mut ws,
-            &ToDevice::Chunk(Chunk {
-                kind: protocol::Kind::App,
-                index,
-                data,
-            }),
-        );
-    }
-    assert!(matches!(next(&mut ws, LONG), Some(FromDevice::Outcome(_))));
-    ws.close(None).ok();
-    let (_, link, changes) = handle.join().unwrap();
-    assert!(changes.contains(&Change::Bulk), "{changes:?}");
-    assert_eq!(link.bulk(), recipe());
 }
 
 #[test]

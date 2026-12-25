@@ -223,14 +223,11 @@ impl Link {
                 self.logged = Some(logged);
                 return changes;
             }
-            // An answer is the add-on speaking: contact, but no time.
             Ok(Read::Message(ToDevice::Acted(acted))) => {
-                self.go_online(&mut changes);
                 changes.push(Change::Acted(acted));
                 return changes;
             }
             Ok(Read::Message(ToDevice::Cookbook(_) | ToDevice::Recipe(_))) => {
-                self.go_online(&mut changes);
                 if frame.len() > self.bulk.capacity() {
                     log::warn!(
                         "dropped a bulk frame of {} bytes, over the {} byte buffer",
@@ -856,31 +853,18 @@ mod tests {
     }
 
     #[test]
-    fn answers_and_bulk_messages_alone_keep_the_status_online_and_say_no_time() {
+    fn an_answer_and_bulk_messages_are_said_and_the_last_bulk_that_fits_is_held() {
+        use protocol::cooking::{Cookbook, Recipe, RecipeId};
         let t = Instant::now();
-        let acted = protocol::Acted {
-            seq: 1,
-            result: protocol::ActResult::Done,
-        };
-        let frame = protocol::encode(&ToDevice::Acted(acted));
-        let mut link = Link::new(64).with_bulk(0);
-        let changes = link.heard(&frame, t);
-        assert_eq!(
-            changes.iter().collect::<Vec<_>>(),
-            [Change::Status(Status::Online), Change::Acted(acted)]
-        );
-        link.closed(t);
-        assert!(link.tick(t + GRACE).contains(Change::Status(Status::Lost)));
-        let again = link.heard(&frame, t + GRACE + s(1));
-        assert!(again.contains(Change::Status(Status::Online)));
-        assert!(!again.contains(Change::Time));
-    }
-
-    #[test]
-    fn a_bulk_message_over_the_buffer_is_dropped_and_the_held_one_stays() {
-        let t = Instant::now();
-        let soup = protocol::encode(&ToDevice::Recipe(protocol::cooking::Recipe {
-            id: protocol::cooking::RecipeId([4; 16]),
+        let book = protocol::encode(&ToDevice::Cookbook(Cookbook {
+            hash: 9,
+            categories: [].as_slice().into(),
+            more_categories: 0,
+            recipes: [].as_slice().into(),
+            more: 0,
+        }));
+        let soup = protocol::encode(&ToDevice::Recipe(Recipe {
+            id: RecipeId([4; 16]),
             hash: 3,
             name: "Soup",
             meta: "",
@@ -888,11 +872,21 @@ mod tests {
             steps: [].as_slice().into(),
             more: 0,
         }));
+        let acted = protocol::Acted {
+            seq: 1,
+            result: protocol::ActResult::Done,
+        };
+        let said = |link: &mut Link, frame: &[u8]| link.heard(frame, t).iter().collect::<Vec<_>>();
         let mut link = Link::new(64).with_bulk(soup.len());
-        assert!(link.heard(&soup, t).contains(Change::Bulk));
+        assert_eq!(said(&mut link, &book), [Change::Bulk]);
+        assert_eq!(said(&mut link, &soup), [Change::Bulk]);
+        assert_eq!(link.bulk(), soup);
+        // One byte over the buffer: dropped, and the held one stays.
         let mut long = soup.clone();
         long.push(0);
-        assert!(!link.heard(&long, t).contains(Change::Bulk));
+        assert_eq!(said(&mut link, &long), []);
         assert_eq!(link.bulk(), soup);
+        let answer = protocol::encode(&ToDevice::Acted(acted));
+        assert_eq!(said(&mut link, &answer), [Change::Acted(acted)]);
     }
 }

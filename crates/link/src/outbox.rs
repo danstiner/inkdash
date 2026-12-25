@@ -1,20 +1,20 @@
 //! What the UI asks of the add-on, on its way to the wire: a queue of at most eight `Act`s.
 //!
-//! The UI puts an `Act` in with the time it stops waiting for the answer. The session takes
-//! each out and writes it, so an `Act` is written once or not at all, and one whose time has
-//! passed is dropped: the link may be down for hours.
+//! The UI puts an `Act` in with the time it expires. The session takes each out and writes it,
+//! so an `Act` is written once or not at all, and an expired one is dropped: the link may be
+//! down for hours.
 
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Instant;
 
-use protocol::{Act, FRAME_TARGET, FromDevice, encode_into};
+use protocol::Act;
 
 /// How many `Act`s wait at once: the UI's pendings.
-pub const SLOTS: usize = 8;
+const SLOTS: usize = 8;
 
 /// The UI's and the link's shared handle on the queue. Cloning shares it.
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub struct Outbox(Arc<Mutex<VecDeque<(Act, Instant)>>>);
 
 impl Outbox {
@@ -25,8 +25,9 @@ impl Outbox {
         outbox
     }
 
-    /// Queues `act`, to be written before `expires`. `false` when eight wait already. Nothing
-    /// is allocated.
+    /// Queues `act`. `expires` is the last moment it is worth writing: the end of the UI's wait
+    /// for the answer, less the time the add-on needs to give one. `false` when eight wait
+    /// already. Nothing is allocated.
     #[must_use]
     pub fn put(&self, act: Act, expires: Instant) -> bool {
         let mut waiting = self.lock();
@@ -40,24 +41,14 @@ impl Outbox {
         true
     }
 
-    /// Hands every waiting `Act`, oldest first, to `send` as an encoded frame. Each is taken
-    /// out before `send` is called, and one that expired by `now` is not handed over. Stops
-    /// and answers `false` at the first `send` that does (the link is lost); the rest stay.
-    pub fn serve(&self, now: Instant, mut send: impl FnMut(&[u8]) -> bool) -> bool {
-        let mut frame = [0; FRAME_TARGET];
+    /// Takes out the oldest `Act` that has not expired, and every expired one before it.
+    pub fn take(&self) -> Option<Act> {
+        let now = Instant::now();
+        let mut waiting = self.lock();
         loop {
-            // The lock is not held while `send` runs.
-            let next = self.lock().pop_front();
-            let Some((act, expires)) = next else {
-                return true;
-            };
-            if expires <= now {
-                continue;
-            }
-            match encode_into(&FromDevice::Act(act), &mut frame) {
-                Ok(len) if send(&frame[..len]) => {}
-                Ok(_) => return false,
-                Err(e) => log::warn!("dropped an action the wire cannot carry: {e}"),
+            let (act, expires) = waiting.pop_front()?;
+            if expires > now {
+                return Some(act);
             }
         }
     }
@@ -79,7 +70,7 @@ mod tests {
     use std::time::Duration;
 
     use super::*;
-    use protocol::{Action, Read, decode};
+    use protocol::Action;
 
     fn act(seq: u16) -> Act {
         Act {
@@ -88,32 +79,26 @@ mod tests {
         }
     }
 
-    fn served(outbox: &Outbox, now: Instant) -> Vec<u16> {
-        let mut seqs = Vec::new();
-        assert!(outbox.serve(now, |frame| {
-            let Ok(Read::Message(FromDevice::Act(act))) = decode::<FromDevice>(frame) else {
-                panic!("not an act: {frame:?}");
-            };
-            seqs.push(act.seq);
-            true
-        }));
-        seqs
+    fn taken(outbox: &Outbox) -> Vec<u16> {
+        std::iter::from_fn(|| outbox.take())
+            .map(|act| act.seq)
+            .collect()
     }
 
     #[test]
-    fn acts_are_served_oldest_first_and_once_and_a_ninth_is_refused() {
+    fn acts_are_taken_oldest_first_and_once_and_a_ninth_is_refused() {
         let outbox = Outbox::new();
         let later = Instant::now() + Duration::from_secs(60);
         for seq in [5, 3, 9, 1, 2, 4, 6, 7] {
             assert!(outbox.put(act(seq), later));
         }
         assert!(!outbox.put(act(8), later));
-        assert_eq!(served(&outbox, Instant::now()), [5, 3, 9, 1, 2, 4, 6, 7]);
-        assert_eq!(served(&outbox, Instant::now()), [] as [u16; 0]);
+        assert_eq!(taken(&outbox), [5, 3, 9, 1, 2, 4, 6, 7]);
+        assert_eq!(taken(&outbox), [] as [u16; 0]);
     }
 
     #[test]
-    fn an_expired_act_is_not_written_and_makes_room() {
+    fn an_expired_act_is_not_taken_and_makes_room() {
         let outbox = Outbox::new();
         let now = Instant::now();
         // Eight that expired while the link was down: a ninth still goes in, alone.
@@ -121,28 +106,11 @@ mod tests {
             assert!(outbox.put(act(seq), now));
         }
         assert!(outbox.put(act(8), now + Duration::from_secs(60)));
-        assert_eq!(served(&outbox, now), [8]);
-        // One the session finds expired, at its time exactly.
-        assert!(outbox.put(act(9), now + Duration::from_secs(60)));
-        assert_eq!(
-            served(&outbox, now + Duration::from_secs(60)),
-            [] as [u16; 0]
-        );
-    }
-
-    #[test]
-    fn a_lost_link_keeps_what_was_not_taken_and_drops_what_was() {
-        let outbox = Outbox::new();
-        let later = Instant::now() + Duration::from_secs(60);
-        for seq in 1..=3 {
-            assert!(outbox.put(act(seq), later));
-        }
-        let mut offered = 0;
-        assert!(!outbox.serve(Instant::now(), |_| {
-            offered += 1;
-            false
-        }));
-        assert_eq!(offered, 1);
-        assert_eq!(served(&outbox, Instant::now()), [2, 3]);
+        assert_eq!(taken(&outbox), [8]);
+        // One that expires after it is put, then a live one.
+        assert!(outbox.put(act(9), Instant::now() + Duration::from_millis(1)));
+        assert!(outbox.put(act(10), now + Duration::from_secs(60)));
+        std::thread::sleep(Duration::from_millis(2));
+        assert_eq!(taken(&outbox), [10]);
     }
 }
