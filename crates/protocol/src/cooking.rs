@@ -46,13 +46,11 @@ pub const DURATION_MAX_S: u32 = 24 * 60 * 60;
 
 /// The recipes to browse, with what was left out.
 ///
-/// Encoded as `[rev, partial, categories, more_categories, recipes, more]`.
+/// Encoded as `[hash, categories, more_categories, recipes, more]`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Cookbook<'a> {
     /// A hash of the shaped bytes, so a device that holds this one can be told so.
-    pub rev: u32,
-    /// The home may have more recipes than it was asked for.
-    pub partial: bool,
+    pub hash: u32,
     pub categories: List<'a, Category<'a>, CATEGORIES_MAX>,
     /// The categories left out by the cap.
     pub more_categories: u16,
@@ -78,17 +76,15 @@ pub struct Category<'a>(pub &'a str);
 
 /// One recipe, to cook from.
 ///
-/// Encoded as `[id, rev, name, meta, photo, ingredients, steps, more]`.
+/// Encoded as `[id, hash, name, meta, ingredients, steps, more]`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Recipe<'a> {
     pub id: RecipeId,
-    pub rev: u32,
+    pub hash: u32,
     /// At most [`TITLE_MAX`] bytes.
     pub name: &'a str,
     /// Servings or yield, then the total time: at most [`TITLE_MAX`] bytes.
     pub meta: &'a str,
-    /// The `rev` of its photo, when the add-on has one to send.
-    pub photo: Option<u32>,
     pub ingredients: List<'a, Ingredient<'a>, INGREDIENTS_MAX>,
     pub steps: List<'a, Step<'a>, STEPS_MAX>,
     /// The ingredients and steps left out by the caps.
@@ -191,14 +187,14 @@ macro_rules! record {
 record!(
     Cookbook,
     "cookbook is short",
-    [rev, partial, categories, more_categories, recipes, more],
+    [hash, categories, more_categories, recipes, more],
     []
 );
 record!(Entry, "entry is short", [id, name, categories], [name: NAME_MAX]);
 record!(
     Recipe,
     "recipe is short",
-    [id, rev, name, meta, photo, ingredients, steps, more],
+    [id, hash, name, meta, ingredients, steps, more],
     [name: TITLE_MAX, meta: TITLE_MAX]
 );
 record!(
