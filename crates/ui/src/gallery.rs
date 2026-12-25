@@ -115,6 +115,8 @@ fn show_picker(app: &App) {
     };
     app.set_view(View::Picker);
     show_clock(app);
+    // The device shows the views on one app: the cooking view's failure would stay.
+    app.global::<Cooking>().set_failure("".into());
     let room = picker_screen::room(app);
     if let Some(view) = picker::view(&book, None, Scope::Home, 0, room) {
         picker_screen::Shown::new(app).show(app, &view);
