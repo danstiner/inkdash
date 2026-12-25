@@ -754,15 +754,15 @@ fn drive(runner: &mut Runner<ui::App, Device>, span: Duration) -> anyhow::Result
     Ok(sent)
 }
 
-/// Photo-sized writes to the cache, each with a press that arrives as a sector goes in.
+/// Writes of the largest bulk message to the cache, each with a press that arrives as a
+/// sector goes in.
 const CACHE_RUNS: u64 = 3;
 /// The sectors written before the press arrives.
 const PRESS_AFTER: u32 = 2;
-/// The photo key the bench writes under. A recipe key is the first 8 bytes of a UUID, whose
-/// version nibble keeps one of them from being 0xFF, so no real photo takes this slot.
+/// The key the bench writes under, in a photo slot, which nothing else writes yet.
 const BENCH_KEY: u64 = u64::MAX;
 
-/// Writes a full photo-sized message to the flash cache, a sector a step while the runner is
+/// Writes a message of `BULK_BYTES` to the flash cache, a sector a step while the runner is
 /// settled as the product loop does, and presses at `tap` as one of the first sectors goes in.
 /// Logs how long the press took to ink, and the longest sector step.
 fn cache_press(runner: &mut Runner<ui::App, Device>, tap: (u16, u16)) -> anyhow::Result<()> {
