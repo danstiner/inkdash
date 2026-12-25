@@ -1,6 +1,6 @@
 //! Building the weather view, writing its numbers into a buffer with room, and keeping them
-//! in the widget, building the calendar's lists and their wake-up, and keeping the lists in
-//! the calendar widgets, allocate nothing.
+//! in the widget, building the calendar's lists and their wake-up, keeping the lists in the
+//! calendar widgets, and building the timers' rows and their wake-up, allocate nothing.
 //!
 //! The count is per thread, so a neighbouring test or the harness is not counted.
 
@@ -10,7 +10,7 @@ use std::fmt::Write;
 
 use protocol::calendar::{Calendar, DAYS_MAX, Event, Events, When};
 use protocol::weather::{Condition, Day, Forecast, Reading};
-use protocol::{DashState, Date, Locale, TimeZone, UtcSeconds};
+use protocol::{DashState, Date, Locale, TimeZone, Timer, TimerState, Timers, UtcSeconds};
 use ui::calendar::{Line, changes_at};
 use ui::weather::view;
 use ui::weather_widget::Shown;
@@ -395,4 +395,33 @@ fn the_calendar_page_keeps_its_texts_and_looks_again_without_allocating() {
         assert!(shown.update(&page, Some(&locale)));
         assert_eq!(calls(), before);
     }
+}
+
+#[test]
+fn the_timers_view_and_their_wake_up_allocate_nothing() {
+    let now = UtcSeconds(1_000_000);
+    let timer = |id, state| Timer {
+        id,
+        name: "Pasta",
+        state,
+    };
+    let timers = [
+        timer(1, TimerState::Running { ends: now + 700 }),
+        timer(2, TimerState::Paused { left_s: 5500 }),
+        timer(3, TimerState::Running { ends: now + 40_000 }),
+    ];
+    let timers = Timers::from(&timers[..]);
+    let mut out = String::with_capacity(256);
+
+    let before = calls();
+    for at in [now, now + 300, now + 800] {
+        for row in ui::timers::rows(Some(timers), at, None) {
+            write!(out, "{}{}", row.name, row.left).unwrap();
+        }
+        for open in [true, false] {
+            ui::timers::changes_at(Some(timers), at, open).unwrap();
+        }
+    }
+    assert_eq!(calls(), before);
+    assert!(out.contains("12 min") && out.contains("\u{2212}1 min") && out.contains("1 hr 32 min"));
 }
