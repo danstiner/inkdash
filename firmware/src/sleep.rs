@@ -1,0 +1,52 @@
+//! The empty-battery screen's low-power state: once the screen is on the panel, the radio and the
+//! panel controller are off, and only the I/O thread's charger check runs. The e-paper keeps its
+//! image without power. Each step is logged at info.
+//!
+//! It is left by a restart, not by powering the controller up in place: the boot already brings
+//! up the rails, touch and Wi-Fi and draws the whole screen, and leaving is rare.
+
+use std::time::{Duration, Instant};
+
+use render::Runner;
+
+use crate::device::Device;
+use crate::net;
+
+/// How long to wait for the Wi-Fi thread to leave the network and stop the radio.
+const RADIO_OFF_WITHIN: Duration = Duration::from_secs(5);
+
+/// Goes to the low-power state. Call once the refresh has finished (`Runner::settled`). A step
+/// that fails is logged and the next still runs, as the battery is empty and the screen is
+/// already up.
+pub fn enter(runner: &mut Runner<ui::App, Device>) {
+    log::info!("battery empty: wifi off");
+    radio_off();
+    log::info!("battery empty: controller off");
+    if let Err(e) = runner.controller().power_down() {
+        log::error!("battery empty: controller off: {e:?}");
+    }
+}
+
+pub fn leave() -> ! {
+    log::info!("battery empty: restarting");
+    net::restart()
+}
+
+/// Asks the radio to stop and waits, a few seconds at most, until it has. A join under way
+/// cannot be cut short (the first one, at a boot into a low battery): the radio then goes off as
+/// the join returns.
+fn radio_off() {
+    net::want_radio(false);
+    let began = Instant::now();
+    while !net::radio_is_off() {
+        if began.elapsed() >= RADIO_OFF_WITHIN {
+            log::info!("battery empty: the radio is not off after {RADIO_OFF_WITHIN:?}");
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    log::debug!(
+        "battery empty: radio off after {} ms",
+        began.elapsed().as_millis()
+    );
+}

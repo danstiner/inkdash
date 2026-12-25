@@ -1,0 +1,12 @@
+import { Palette, Size } from "tokens.slint";
+
+// A pop-up's frame: a paper box with the controls' outline, and a hard shadow at its right and
+// below it, outside its rectangle. The children are the pop-up's content.
+export component Popup inherits Rectangle {
+    background: Palette.paper;
+    border-width: Size.stroke;
+    border-color: Palette.ink;
+    Rectangle { x: parent.width; y: Size.shadow; width: Size.shadow; height: parent.height; background: Palette.ink; }
+    Rectangle { x: Size.shadow; y: parent.height; width: parent.width - Size.shadow; height: Size.shadow; background: Palette.ink; }
+    @children
+}

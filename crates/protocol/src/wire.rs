@@ -3,8 +3,8 @@ use std::convert::Infallible;
 use minicbor::encode::{self, Write, write::Cursor};
 use minicbor::{Decoder, Encoder};
 
-use crate::actions::{Act, Acted};
 use crate::cooking::{Cookbook, Recipe};
+use crate::request::{Request, Response};
 use crate::{
     CURRENT, Chunk, Context, DashState, Log, Logged, Offer, Outcome, Report, Version, Want,
 };
@@ -22,9 +22,9 @@ pub enum ToDevice<'a> {
     Chunk(Chunk<'a>),
     /// The add-on has kept the device's log lines up to a number.
     Logged(Logged),
-    /// How an action ended, the answer to a [`FromDevice::Act`].
-    Acted(Acted),
-    /// The recipes to browse and the plan, sent only in answer to a request.
+    /// How a request ended, the answer to a [`FromDevice::Request`].
+    Response(Response),
+    /// The recipes to browse, sent only in answer to a request.
     Cookbook(Cookbook<'a>),
     /// One recipe, sent only in answer to a request.
     Recipe(Recipe<'a>),
@@ -40,7 +40,11 @@ pub enum FromDevice<'a> {
     /// borrows from the received message.
     Log(Log<'a>),
     /// A request for the add-on to do something.
-    Act(Act),
+    Request(Request),
+    /// The device asks the add-on to read its calendars from their sources now, because the
+    /// device is showing them. The answer is a state, sent only if one changed. An add-on that
+    /// does not know the message skips it.
+    Refresh,
 }
 
 const T_STATE: u64 = 0;
@@ -48,7 +52,7 @@ const T_HEARTBEAT: u64 = 1;
 const T_OFFER: u64 = 2;
 const T_CHUNK: u64 = 3;
 const T_LOGGED: u64 = 4;
-const T_ACTED: u64 = 5;
+const T_RESPONSE: u64 = 5;
 // 8 is a photo.
 const T_COOKBOOK: u64 = 6;
 const T_RECIPE: u64 = 7;
@@ -57,7 +61,8 @@ const T_REPORT: u64 = 0;
 const T_WANT: u64 = 1;
 const T_OUTCOME: u64 = 2;
 const T_LOG: u64 = 3;
-const T_ACT: u64 = 4;
+const T_REQUEST: u64 = 4;
+const T_REFRESH: u64 = 5;
 
 /// What a device says about itself when it connects, as request headers.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -152,7 +157,7 @@ impl<'b> Message<'b> for ToDevice<'b> {
             ToDevice::Offer(_) => T_OFFER,
             ToDevice::Chunk(_) => T_CHUNK,
             ToDevice::Logged(_) => T_LOGGED,
-            ToDevice::Acted(_) => T_ACTED,
+            ToDevice::Response(_) => T_RESPONSE,
             ToDevice::Cookbook(_) => T_COOKBOOK,
             ToDevice::Recipe(_) => T_RECIPE,
         }
@@ -160,10 +165,7 @@ impl<'b> Message<'b> for ToDevice<'b> {
 
     fn encode_body<W: Write>(&self, e: &mut Encoder<W>) -> Result<(), encode::Error<W::Error>> {
         match self {
-            ToDevice::State(state) => {
-                state.check().map_err(encode::Error::message)?;
-                e.encode(state)?
-            }
+            ToDevice::State(state) => e.encode(state)?,
             ToDevice::Heartbeat(context) => e.encode(context)?,
             ToDevice::Offer(offer) => {
                 offer.check().map_err(encode::Error::message)?;
@@ -174,7 +176,7 @@ impl<'b> Message<'b> for ToDevice<'b> {
                 e.encode(chunk)?
             }
             ToDevice::Logged(logged) => e.encode(logged)?,
-            ToDevice::Acted(acted) => e.encode(acted)?,
+            ToDevice::Response(response) => e.encode(response)?,
             ToDevice::Cookbook(cookbook) => e.encode(cookbook)?,
             ToDevice::Recipe(recipe) => e.encode(recipe)?,
         };
@@ -186,11 +188,7 @@ impl<'b> Message<'b> for ToDevice<'b> {
         d: &mut Decoder<'b>,
     ) -> Result<Option<Self>, minicbor::decode::Error> {
         Ok(Some(match type_id {
-            T_STATE => {
-                let state: DashState = d.decode()?;
-                state.check().map_err(minicbor::decode::Error::message)?;
-                ToDevice::State(state)
-            }
+            T_STATE => ToDevice::State(d.decode()?),
             T_HEARTBEAT => ToDevice::Heartbeat(d.decode()?),
             T_OFFER => {
                 let offer: Offer = d.decode()?;
@@ -203,7 +201,7 @@ impl<'b> Message<'b> for ToDevice<'b> {
                 ToDevice::Chunk(chunk)
             }
             T_LOGGED => ToDevice::Logged(d.decode()?),
-            T_ACTED => ToDevice::Acted(d.decode()?),
+            T_RESPONSE => ToDevice::Response(d.decode()?),
             T_COOKBOOK => ToDevice::Cookbook(d.decode()?),
             T_RECIPE => ToDevice::Recipe(d.decode()?),
             _ => return Ok(None),
@@ -218,7 +216,8 @@ impl<'b> Message<'b> for FromDevice<'b> {
             FromDevice::Want(_) => T_WANT,
             FromDevice::Outcome(_) => T_OUTCOME,
             FromDevice::Log(_) => T_LOG,
-            FromDevice::Act(_) => T_ACT,
+            FromDevice::Request(_) => T_REQUEST,
+            FromDevice::Refresh => T_REFRESH,
         }
     }
 
@@ -234,7 +233,9 @@ impl<'b> Message<'b> for FromDevice<'b> {
                 log.check().map_err(encode::Error::message)?;
                 e.encode(log)?
             }
-            FromDevice::Act(act) => e.encode(act)?,
+            FromDevice::Request(request) => e.encode(request)?,
+            // An empty map, so a later field may be added without a new type.
+            FromDevice::Refresh => e.map(0)?,
         };
         Ok(())
     }
@@ -256,7 +257,11 @@ impl<'b> Message<'b> for FromDevice<'b> {
                 log.check().map_err(minicbor::decode::Error::message)?;
                 FromDevice::Log(log)
             }
-            T_ACT => FromDevice::Act(d.decode()?),
+            T_REQUEST => FromDevice::Request(d.decode()?),
+            T_REFRESH => {
+                d.skip()?;
+                FromDevice::Refresh
+            }
             _ => return Ok(None),
         }))
     }
@@ -294,9 +299,7 @@ pub enum EncodeError {
     /// or of more than [`CHUNK`](crate::CHUNK), a `Want` or `Chunk` whose index starts past
     /// `u32`, a `Log` that is empty, over [`LOG_MAX`](crate::LOG_MAX) or not whole records, or
     /// a `State` with a [calendar](crate::calendar::Calendar) out of its bounds, or a
-    /// [cookbook](crate::cooking::Cookbook) or [recipe](crate::cooking::Recipe) out of its
-    /// bounds, or an [`Act`] to start a timer outside a minute to a day, or an [`Act`] or
-    /// [`Acted`] that sends a known kind or result as unknown.
+    /// [cookbook](crate::cooking::Cookbook) or [recipe](crate::cooking::Recipe) out of its bounds.
     Invalid,
 }
 

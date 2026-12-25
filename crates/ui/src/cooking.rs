@@ -1,308 +1,118 @@
-//! Which cooking page shows, and when it closes. The device's alone, never sent.
+//! Which cooking page shows. The device's alone, never sent.
 //!
-//! Only a tap switches the page; no message does. A page whose data is held opens at once and
-//! asks quietly for a fresh copy. Otherwise the tap waits, the control pressed, and the page
-//! opens when its data arrives, or falls back as `ended` says. One switch waits at a time.
-//! An answer for a switch that ended changes nothing but the cache, and a fresh copy of the
-//! open page is drawn only if no touch has come since it opened.
+//! Every switch starts with a tap. A page whose data is held opens at once and asks quietly
+//! for a fresh copy, which the next open shows. Otherwise the tap waits, the control pressed,
+//! and the page opens when its data arrives. When the request ends without it the control
+//! lets go, and the failure row names the page until the next tap or page. One switch waits
+//! at a time, and a copy for a switch that ended changes nothing but the cache.
 //!
-//! The caller keeps the cache and the control's pressed look; this keeps the rules. It is made
-//! at start and nothing allocates.
+//! The caller keeps the cache. It tells of every request that ends, and of a close: also
+//! when another page takes the screen, or a switch still waiting would open over it.
 
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
+use protocol::RequestKind;
 use protocol::cooking::RecipeId;
-use protocol::{ActResult, Action};
 
-use crate::actions::{Actions, End, Ended, Refused};
-use crate::pages::{PageKind, Pages};
+use crate::requests::{Ended, Requests};
 
-/// The rules' state.
-#[derive(Clone, Copy, Default)]
-pub struct View {
-    switch: Option<Switch>,
-    shown: Option<Shown>,
-    /// The recipe a page that closed by itself had open, for Cook to reopen.
-    kept: Option<RecipeId>,
-}
-
-impl View {
-    pub const fn new() -> Self {
-        View {
-            switch: None,
-            shown: None,
-            kept: None,
-        }
-    }
-
-    /// Where Cook goes: the recipe a page closed by itself on, else the picker.
-    pub fn cook(&self) -> Target {
-        self.kept.map_or(Target::Picker, Target::Recipe)
-    }
-
-    /// Whether a switch is waiting: its control shows pressed.
-    pub fn waiting(&self) -> Option<Target> {
-        self.switch.map(|s| s.target)
-    }
-
-    /// A tap on a control that opens `target`.
-    pub fn tap(
-        &mut self,
-        target: Target,
-        held: Held,
-        actions: &mut Actions,
-        pages: &mut Pages,
-        at: Time,
-    ) -> Tap {
-        if self.switch.is_some() {
-            return Tap::Ignored;
-        }
-        let rev = match held {
-            Held::Fresh(rev) => {
-                // A refused ask only means one is already on its way.
-                let _ = actions.tap(target.ask(Some(rev)), None, at.steady);
-                return Tap::Opened(self.open(target, Some(rev), pages, at.up));
-            }
-            Held::Stale(rev) => Some(rev),
-            Held::Nothing => None,
-        };
-        // An ask already pending was made with a copy the cache may have dropped since, so
-        // its `Done` may bring nothing: the switch asks again once it ends.
-        let reask = match actions.tap(target.ask(rev), None, at.steady) {
-            Ok(_) => false,
-            Err(Refused::Pending) => true,
-            Err(Refused::Full) => return Tap::Ignored,
-        };
-        self.switch = Some(Switch {
-            target,
-            stale: rev,
-            from: pages.page(),
-            reask,
-        });
-        Tap::Waiting
-    }
-
-    /// A copy of `target` of this `rev` arrived.
-    pub fn arrived(
-        &mut self,
-        target: Target,
-        rev: u32,
-        pages: &mut Pages,
-        up: Duration,
-    ) -> Arrival {
-        if let Some(switch) = self.switch.filter(|s| s.target == target) {
-            self.switch = None;
-            if pages.page() != switch.from {
-                return Arrival::Stored;
-            }
-            return Arrival::Opened(self.open(target, Some(rev), pages, up));
-        }
-        match &mut self.shown {
-            Some(shown)
-                if shown.target == target
-                    && pages.page() == Some(target.kind())
-                    && pages.untouched()
-                    && shown.rev != Some(rev) =>
-            {
-                shown.rev = Some(rev);
-                Arrival::Redraw
-            }
-            _ => Arrival::Stored,
-        }
-    }
-
-    /// An ask ended. Only the waiting switch's own ask settles anything: a late one changes
-    /// nothing.
-    pub fn ended(
-        &mut self,
-        ended: Ended,
-        actions: &mut Actions,
-        pages: &mut Pages,
-        at: Time,
-    ) -> Settled {
-        let Some(switch) = self.switch else {
-            return Settled::Nothing;
-        };
-        if Target::of(&ended.action) != Some(switch.target) {
-            return Settled::Nothing;
-        }
-        if pages.page() != switch.from {
-            self.switch = None;
-            return Settled::Nothing;
-        }
-        // The pending ask this one waited on has ended: ask with what is held now.
-        if switch.reask
-            && actions
-                .tap(switch.target.ask(switch.stale), None, at.steady)
-                .is_ok()
-        {
-            self.switch = Some(Switch {
-                reask: false,
-                ..switch
-            });
-            return Settled::Nothing;
-        }
-        self.switch = None;
-        let Some(held) = switch.stale else {
-            return Settled::LetGo;
-        };
-        // `Done` says the copy held is current, so it shows as it is; a failure shows it
-        // without a plan.
-        let plan = ended.end == End::Answered(ActResult::Done);
-        let kind = self.open(switch.target, plan.then_some(held), pages, at.up);
-        Settled::Opened { kind, plan }
-    }
-
-    /// Close: back to the dashboard, ending the switch and the recipe.
-    pub fn close(&mut self, pages: &mut Pages) {
-        self.switch = None;
-        self.shown = None;
-        self.kept = None;
-        pages.close();
-    }
-
-    /// Closes a page that idled out; says whether one did. Its recipe is kept for Cook.
-    pub fn tick(&mut self, pages: &mut Pages, up: Duration) -> bool {
-        let shown = self.shown.filter(|s| pages.page() == Some(s.target.kind()));
-        if !pages.tick(up) {
-            return false;
-        }
-        self.switch = None;
-        self.shown = None;
-        self.kept = match shown {
-            Some(Shown {
-                target: Target::Recipe(id),
-                ..
-            }) => Some(id),
-            _ => None,
-        };
-        true
-    }
-
-    /// A state with no Cook widget: a cooking page closes, and a switch waiting ends.
-    pub fn widget_lost(&mut self, pages: &mut Pages) {
-        if pages.page().is_some_and(PageKind::is_cooking) {
-            self.close(pages);
-        } else {
-            self.switch = None;
-        }
-    }
-
-    fn open(
-        &mut self,
-        target: Target,
-        rev: Option<u32>,
-        pages: &mut Pages,
-        up: Duration,
-    ) -> PageKind {
-        let kind = target.kind();
-        pages.open(kind, up);
-        self.shown = Some(Shown { target, rev });
-        self.kept = None;
-        kind
-    }
-}
-
-/// A page a tap asks for.
+/// A cooking page.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Target {
+pub enum Page {
     Picker,
     Recipe(RecipeId),
 }
 
-/// What the cache holds for a target when it is tapped.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Held {
-    Nothing,
-    /// A copy of this `rev` that is not good to open on: a cookbook whose two days miss today.
-    Stale(u32),
-    /// A copy of this `rev` to open on. Any held recipe is.
-    Fresh(u32),
-}
+impl Page {
+    /// The read that fetches it, unless the device holds this `etag`.
+    fn read(self, held: Option<u32>) -> RequestKind {
+        match self {
+            Page::Picker => RequestKind::Cookbook { held },
+            Page::Recipe(id) => RequestKind::Recipe { id, held },
+        }
+    }
 
-/// The two clocks a call reads: the steady one the actions wait on, and the time since boot
-/// the pages' idle time counts on.
-#[derive(Clone, Copy, Debug)]
-pub struct Time {
-    pub steady: Instant,
-    pub up: Duration,
+    fn of(kind: &RequestKind) -> Option<Page> {
+        match *kind {
+            RequestKind::Cookbook { .. } => Some(Page::Picker),
+            RequestKind::Recipe { id, .. } => Some(Page::Recipe(id)),
+            _ => None,
+        }
+    }
 }
 
 /// What a tap did.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tap {
     /// The page is open, from the cache.
-    Opened(PageKind),
-    /// The control stays pressed until the data arrives or the ask ends.
+    Opened,
+    /// The control stays pressed until the data arrives or the request ends.
     Waiting,
-    /// Another switch is waiting, or no place is free for the ask: the tap does nothing.
+    /// Another switch is waiting, or no request can be made: the tap does nothing.
     Ignored,
 }
 
-/// What a copy that arrived did to the panel. The caller stores it in the cache either way.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Arrival {
-    /// The waiting switch opened its page.
-    Opened(PageKind),
-    /// The open, untouched page is drawn again from the copy.
-    Redraw,
-    /// Nothing on the panel changes.
-    Stored,
+/// The rules' state.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct View {
+    /// The page a tap is waiting to open: its control shows pressed.
+    pub waiting: Option<Page>,
+    /// The cooking page that is open.
+    pub shown: Option<Page>,
+    /// The page whose switch ended without its data: the failure row names it.
+    pub failed: Option<Page>,
 }
 
-/// What an ended ask did.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Settled {
-    Nothing,
-    /// The page opened from the stale copy; `plan` says whether its plan shows (the add-on
-    /// said the copy is current) or not (the ask failed or went unanswered).
-    Opened {
-        kind: PageKind,
-        plan: bool,
-    },
-    /// The control lets go and the failure row shows.
-    LetGo,
-}
-
-/// A switch waiting for data.
-#[derive(Clone, Copy)]
-struct Switch {
-    target: Target,
-    stale: Option<u32>,
-    /// The page showing at the tap: the switch opens only if it still is.
-    from: Option<PageKind>,
-    /// Waiting on an ask made earlier: ask again when it ends.
-    reask: bool,
-}
-
-/// The page on screen and the `rev` it was drawn from; `None` when it has no plan.
-#[derive(Clone, Copy)]
-struct Shown {
-    target: Target,
-    rev: Option<u32>,
-}
-
-impl Target {
-    fn kind(self) -> PageKind {
-        match self {
-            Target::Picker => PageKind::Picker,
-            Target::Recipe(_) => PageKind::Recipe,
+impl View {
+    /// A tap on a control that opens `page`, with the `etag` of the copy the cache holds.
+    pub fn tap(
+        &mut self,
+        page: Page,
+        held: Option<u32>,
+        requests: &mut Requests,
+        now: Instant,
+    ) -> Tap {
+        self.failed = None;
+        if self.waiting.is_some() {
+            return Tap::Ignored;
+        }
+        let asked = requests.ask(page.read(held), now);
+        if held.is_some() {
+            self.shown = Some(page);
+            Tap::Opened
+        } else if asked {
+            self.waiting = Some(page);
+            Tap::Waiting
+        } else {
+            Tap::Ignored
         }
     }
 
-    /// The read that fetches it, unless the device holds `rev`.
-    fn ask(self, held: Option<u32>) -> Action {
-        match self {
-            Target::Picker => Action::Cookbook { held },
-            Target::Recipe(id) => Action::Recipe { id, held },
+    /// A copy of `page` arrived, for the cache. Says whether the waiting switch opened on it.
+    pub fn arrived(&mut self, page: Page) -> bool {
+        if self.waiting != Some(page) {
+            return false;
         }
+        self.waiting = None;
+        self.shown = Some(page);
+        true
     }
 
-    fn of(action: &Action) -> Option<Target> {
-        match *action {
-            Action::Cookbook { .. } => Some(Target::Picker),
-            Action::Recipe { id, .. } => Some(Target::Recipe(id)),
-            _ => None,
+    /// A request ended. Says whether it was the waiting switch's: the control lets go and the
+    /// failure row names its page. A late one changes nothing.
+    ///
+    /// The add-on sends a copy before the answer to its request: pass the copy to
+    /// [`arrived`](Self::arrived) first, or the answer lets go of a page about to open.
+    pub fn ended(&mut self, ended: Ended) -> bool {
+        let ours = self.waiting.is_some() && self.waiting == Page::of(&ended.kind);
+        if ours {
+            self.failed = self.waiting.take();
         }
+        ours
+    }
+
+    /// Close, or another page takes the screen: the cooking page and a waiting switch end.
+    pub fn close(&mut self) {
+        *self = View::default();
     }
 }
