@@ -6,7 +6,6 @@ use protocol::{
 const RUNNING: Timer = Timer {
     id: 1,
     name: "Pasta",
-    key: Some(0xAABB_CCDD),
     state: TimerState::Running {
         ends: UtcSeconds(1_765_273_000),
     },
@@ -14,16 +13,14 @@ const RUNNING: Timer = Timer {
 
 const PAUSED: Timer = Timer {
     id: 300,
-    key: None,
     state: TimerState::Paused { left_s: 90 },
     ..RUNNING
 };
 
 /// `[RUNNING, PAUSED]`.
-const TIMERS: [u8; 33] = [
-    0x82, 0x84, 0x01, 0x65, b'P', b'a', b's', b't', b'a', 0x1a, 0xaa, 0xbb, 0xcc, 0xdd, 0x1a, 0x69,
-    0x37, 0xed, 0xa8, 0x85, 0x19, 0x01, 0x2c, 0x65, b'P', b'a', b's', b't', b'a', 0xf6, 0xf6, 0x18,
-    0x5a,
+const TIMERS: [u8; 27] = [
+    0x82, 0x83, 0x01, 0x65, b'P', b'a', b's', b't', b'a', 0x1a, 0x69, 0x37, 0xed, 0xa8, 0x84, 0x19,
+    0x01, 0x2c, 0x65, b'P', b'a', b's', b't', b'a', 0xf6, 0x18, 0x5a,
 ];
 
 fn state<'a>(timers: Option<&'a [Timer<'a>]>) -> DashState<'a> {
@@ -69,14 +66,14 @@ fn no_timers_are_left_out_of_the_state() {
 #[test]
 fn a_timer_reads_past_what_a_later_minor_adds_and_needs_its_time() {
     // RUNNING with a null and a text after `ends`.
-    let running = [&[0x86][..], &TIMERS[2..19], &[0xf6, 0x61, b'x']].concat();
+    let running = [&[0x85][..], &TIMERS[2..14], &[0xf6, 0x61, b'x']].concat();
     assert_eq!(minicbor::decode::<Timer>(&running).unwrap(), RUNNING);
     // PAUSED with a text after `left_s`, in an array of no set length.
-    let paused = [&[0x9f][..], &TIMERS[20..], &[0x61, b'x', 0xff]].concat();
+    let paused = [&[0x9f][..], &TIMERS[15..], &[0x61, b'x', 0xff]].concat();
     assert_eq!(minicbor::decode::<Timer>(&paused).unwrap(), PAUSED);
     // PAUSED without `left_s`, and RUNNING without `ends`.
-    let no_left = [&[0x84][..], &TIMERS[20..31]].concat();
-    let no_ends = [&[0x83][..], &TIMERS[2..14]].concat();
+    let no_left = [&[0x83][..], &TIMERS[15..25]].concat();
+    let no_ends = [&[0x82][..], &TIMERS[2..9]].concat();
     for short in [no_left, no_ends] {
         assert!(minicbor::decode::<Timer>(&short).is_err(), "{short:?}");
     }
@@ -92,9 +89,9 @@ fn a_name_longer_than_its_bound_is_refused_both_ways() {
     assert!(minicbor::to_vec(long).is_err());
     // A text of 33 bytes where the name is.
     let bytes = [
-        &[0x85, 0x19, 0x01, 0x2c, 0x78, 0x21][..],
+        &[0x84, 0x19, 0x01, 0x2c, 0x78, 0x21][..],
         name.as_bytes(),
-        &TIMERS[29..],
+        &TIMERS[24..],
     ]
     .concat();
     assert!(minicbor::decode::<Timer>(&bytes).is_err());

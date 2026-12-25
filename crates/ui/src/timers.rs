@@ -152,7 +152,6 @@ mod tests {
         Timer {
             id,
             name: "Pasta",
-            key: None,
             state: TimerState::Running { ends: NOW + left_s },
         }
     }

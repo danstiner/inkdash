@@ -20,18 +20,15 @@ pub const TIMER_NAME_MAX: usize = 32;
 /// The timers of a state, in the order to show them.
 pub type Timers<'a> = List<'a, Timer<'a>, TIMERS_MAX>;
 
-/// One timer: `[id, name, key, ends, left_s]`. A running timer writes `ends` and no `left_s`;
-/// a paused one writes `null` for `ends` and then `left_s`. Index 4 is `left_s`'s either way,
-/// so a later minor adds at index 5.
+/// One timer: `[id, name, ends, left_s]`. A running timer writes `ends` and no `left_s`; a
+/// paused one writes `null` for `ends` and then `left_s`. Index 3 is `left_s`'s either way, so
+/// a later minor adds at index 4.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Timer<'a> {
     /// Names the timer for pause, resume and dismiss.
     pub id: u16,
     /// At most [`TIMER_NAME_MAX`] bytes.
     pub name: &'a str,
-    /// The recipe chip that started it, if one did: the `key` of its
-    /// [`StartTimer`](crate::RequestKind::StartTimer).
-    pub key: Option<u32>,
     pub state: TimerState,
 }
 
@@ -55,13 +52,10 @@ impl<C> Encode<C> for Timer<'_> {
             return Err(encode::Error::message(NAME_LONG));
         }
         let len = match self.state {
-            TimerState::Running { .. } => 4,
-            TimerState::Paused { .. } => 5,
+            TimerState::Running { .. } => 3,
+            TimerState::Paused { .. } => 4,
         };
-        e.array(len)?
-            .u16(self.id)?
-            .str(self.name)?
-            .encode(self.key)?;
+        e.array(len)?.u16(self.id)?.str(self.name)?;
         match self.state {
             TimerState::Running { ends } => e.encode(ends)?,
             TimerState::Paused { left_s } => e.null()?.u32(left_s)?,
@@ -79,17 +73,11 @@ impl<'b, C> Decode<'b, C> for Timer<'b> {
         if name.len() > TIMER_NAME_MAX {
             return Err(decode::Error::message(NAME_LONG).at(start));
         }
-        let key = f.read(d)?;
         let state = match f.read::<Option<UtcSeconds>>(d)? {
             Some(ends) => TimerState::Running { ends },
             None => TimerState::Paused { left_s: f.read(d)? },
         };
         f.close(d)?;
-        Ok(Timer {
-            id,
-            name,
-            key,
-            state,
-        })
+        Ok(Timer { id, name, state })
     }
 }

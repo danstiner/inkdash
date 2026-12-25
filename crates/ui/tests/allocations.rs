@@ -403,7 +403,6 @@ fn the_timers_view_and_their_wake_up_allocate_nothing() {
     let timer = |id, state| Timer {
         id,
         name: "Pasta",
-        key: None,
         state,
     };
     let timers = [
