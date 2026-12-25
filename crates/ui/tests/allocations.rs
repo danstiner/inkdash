@@ -1,6 +1,6 @@
 //! Building the weather view, writing its numbers into a buffer with room, and keeping them
-//! in the widget, building the calendar's lists and their wake-up, and keeping the lists in
-//! the calendar widgets, allocate nothing.
+//! in the widget, building the calendar's lists and their wake-up, keeping the lists in the
+//! calendar widgets, and building the timers' rows and their wake-up, allocate nothing.
 //!
 //! The count is per thread, so a neighbouring test or the harness is not counted.
 
@@ -9,9 +9,8 @@ use std::cell::Cell;
 use std::fmt::Write;
 
 use protocol::calendar::{Calendar, DAYS_MAX, Event, Events, When};
-use protocol::cooking::List;
 use protocol::weather::{Condition, Day, Forecast, Reading};
-use protocol::{DashState, Date, Kitchen, Locale, TimeZone, Timer, TimerState, UtcSeconds};
+use protocol::{DashState, Date, Locale, TimeZone, Timer, TimerState, Timers, UtcSeconds};
 use ui::calendar::{Line, changes_at};
 use ui::weather::view;
 use ui::weather_widget::Shown;
@@ -140,6 +139,20 @@ fn the_weather_widget_keeps_a_view_without_allocating() {
     assert_eq!(calls(), before);
 }
 
+/// A calendar of `days` days from `date`, with the counts its events give in `zone`.
+fn calendar<'a>(date: Date, days: u8, zone: TimeZone, events: &'a [Event<'a>]) -> Calendar<'a> {
+    let mut calendar = Calendar {
+        date,
+        days,
+        event_counts: [0; DAYS_MAX],
+        events: Events::from(events),
+    };
+    for i in 0..usize::from(days) {
+        calendar.event_counts[i] = calendar.day_events(i, zone).count() as u16;
+    }
+    calendar
+}
+
 #[test]
 fn the_calendar_lists_and_their_wake_up_allocate_nothing() {
     let day = Date(20_800);
@@ -168,15 +181,7 @@ fn the_calendar_lists_and_their_wake_up_allocate_nothing() {
         offset_s: 5 * 3600 + 1800,
         next: None,
     };
-    let mut calendar = Calendar {
-        date: day,
-        days: 2,
-        event_counts: [0; DAYS_MAX],
-        events: Events::from(&list[..]),
-    };
-    for i in 0..2 {
-        calendar.event_counts[i] = calendar.day_events(i, zone).count() as u16;
-    }
+    let calendar = calendar(day, 2, zone, &list);
     let mut out = String::with_capacity(4096);
 
     let before = calls();
@@ -221,7 +226,7 @@ fn state_of<'a>(
         ]
         .into(),
         locale: sample.locale,
-        kitchen: None,
+        timers: None,
     }
 }
 
@@ -310,195 +315,93 @@ fn the_calendar_widget_keeps_every_state_without_allocating() {
 }
 
 #[test]
-fn a_tap_an_answer_and_a_tick_allocate_nothing() {
-    use protocol::{ActResult, Acted, Action};
-    use ui::actions::{Actions, Mark};
+fn the_calendar_page_keeps_its_texts_and_looks_again_without_allocating() {
+    use ui::calendar_page::{self, Page};
+    use ui::calendar_screen::Shown;
 
-    let now = std::time::Instant::now();
-    let mut actions = Actions::new(0);
-    let before = calls();
-    for round in 0..40u16 {
-        let action = Action::Pause { id: round % 3 };
-        let seq = actions.tap(action, Some(Mark(1)), now).unwrap();
-        actions.take_unsent().unwrap();
-        actions.expires_at().unwrap();
-        actions.marked(Mark(1));
-        if round % 2 == 0 {
-            actions
-                .acted(Acted {
-                    seq,
-                    result: ActResult::Done,
-                })
-                .unwrap();
-        } else {
-            actions
-                .tick(now + std::time::Duration::from_secs(60))
-                .unwrap();
-        }
-    }
-    assert_eq!(calls(), before);
-}
-
-#[test]
-fn a_second_look_at_a_cooking_page_allocates_nothing() {
-    use protocol::cooking::RecipeId;
-    use std::time::{Duration, Instant};
-    use ui::actions::Actions;
-    use ui::cooking::{Held, Settled, Target, Time, View};
-    use ui::pages::{IDLE_CLOSE, Pages};
-
-    let mut view = View::new();
-    let mut actions = Actions::new(0);
-    let mut pages = Pages::new(IDLE_CLOSE);
-    let at = Time {
-        steady: Instant::now(),
-        up: Duration::from_secs(1),
-    };
-    let id = Target::Recipe(RecipeId([3; 16]));
-
-    let before = calls();
-    // From the cache: the page opens, a fresh copy arrives, the page closes.
-    view.tap(id, Held::Fresh(1), &mut actions, &mut pages, at);
-    view.arrived(id, 2, &mut pages, at.up);
-    view.close(&mut pages);
-    // Waiting, then silence: every ask ends, and the cookbook's lets go.
-    view.tap(Target::Picker, Held::Nothing, &mut actions, &mut pages, at);
-    let mut let_go = false;
-    while let Some(ended) = actions.tick(at.steady + Duration::from_secs(41)) {
-        let_go |= view.ended(ended, &mut actions, &mut pages, at) == Settled::LetGo;
-    }
-    assert!(let_go);
-    assert_eq!(calls(), before);
-}
-
-#[test]
-fn the_cooking_frame_allocates_nothing_on_a_second_look() {
-    use protocol::{ActResult, Action};
-    use render::{E1003, Surface};
-    use ui::actions::{End, Ended};
-    use ui::cooking_frame::{Failure, Frame, show_clock};
-    use ui::dashboard::ClockText;
-
-    ui::fonts::install().unwrap();
-    let (_surface, app) = Surface::new(E1003, ui::app);
-    let ended = Ended {
-        action: Action::Pause { id: 2 },
-        mark: None,
-        end: End::Answered(ActResult::Home),
-    };
-    let clock = ClockText {
-        hours: "9".into(),
-        separator: ":".into(),
-        minutes: "41".into(),
-        widest_hours: "10".into(),
-        widest_minutes: "08".into(),
-        weekday: "Thursday".into(),
-        date: "1 January".into(),
-        ..Default::default()
-    };
-    let mut frame = Frame::new();
-    frame.raise(Failure::raised(&ended, false).unwrap());
-    // The first look sets Slint's texts; the second sets nothing.
-    frame.apply(&app, None, false);
-    show_clock(&app, &clock);
-
-    let before = calls();
-    for _ in 0..2 {
-        frame.apply(&app, None, false);
-        show_clock(&app, &clock);
-        assert_eq!(frame.words(None), "Timer failed");
-    }
-    assert_eq!(calls(), before);
-    assert!(frame.clear());
-    assert_eq!(frame.words(None), "");
-}
-
-#[test]
-fn the_picker_page_allocates_nothing_on_a_second_look() {
-    use protocol::cooking::{Category, Cookbook, Day, Entry, Planned, RecipeId};
-    use render::{E1003, Surface};
-    use ui::picker::{Room, Scope, view};
-    use ui::picker_page::Shown;
-
-    ui::fonts::install().unwrap();
-    let (_surface, app) = Surface::new(E1003, ui::app);
-    let id = |n: u8| RecipeId([n; 16]);
-    let meals = [Planned {
-        id: id(1),
-        name: "Soup",
-    }];
-    let days = [
-        Day {
-            meals: meals.as_slice().into(),
-            more: 2,
+    let day = Date(20_808);
+    let at = |hour: i64| UtcSeconds(i64::from(day.0) * 86_400 + hour * 3600);
+    let timed = |hour, minutes| Event {
+        when: When::Timed {
+            start: at(hour),
+            duration_min: minutes,
         },
-        Day {
-            meals: [].as_slice().into(),
-            more: 0,
+        tentative: false,
+        title: "A meeting",
+    };
+    let all_day = |n: i32, title| Event {
+        when: When::AllDay {
+            date: day.saturating_add(i64::from(n)),
+            days: 1,
         },
+        tentative: n == 1,
+        title,
+    };
+    // Three all-day events on the first day make a count; the timed ones widen the hours.
+    let list = [
+        all_day(0, "One"),
+        all_day(0, "Three"),
+        all_day(0, "Two"),
+        all_day(1, "Ski trip?"),
+        timed(7, 60),
+        timed(9, 45),
+        timed(9, 30),
+        timed(9, 30),
+        timed(9, 30),
+        // Ends at 10:20, so it turns past in the loop below.
+        timed(10, 20),
+        timed(21, 60),
     ];
-    let categories = ["Mains", "Soups"].map(Category);
-    let recipes = [Entry {
-        id: id(2),
-        name: "Stew",
-        categories: 1,
-    }];
-    let book = Cookbook {
-        date: Date(20_000),
-        rev: 1,
-        partial: true,
-        planned: days.as_slice().into(),
-        categories: categories.as_slice().into(),
-        more_categories: 0,
-        recipes: recipes.as_slice().into(),
-        more: 0,
-    };
-    let zone = TimeZone {
+    let tz = TimeZone {
         offset_s: 0,
         next: None,
     };
-    let now = UtcSeconds(20_000 * 86_400 + 12 * 3600);
+    let calendar = calendar(day, 3, tz, &list);
+    let locale = Locale::FALLBACK;
+    // `minute` past 10:00.
+    let look = |minute: i64| -> Page<'_> {
+        calendar_page::view(
+            Some(&calendar),
+            Some(&locale),
+            None,
+            &tz,
+            at(10) + minute * 60,
+            1088,
+            44,
+        )
+        .unwrap()
+    };
     let mut shown = Shown::new();
-    let said = view(Some(&book), &zone, now, None, Scope::Home, 0, Room::E1003);
-    // The first look sets Slint's texts; the second sets nothing.
-    shown.apply(&app, said.as_ref());
 
+    // A first look keeps its texts in the room made at start, so even it needs no more.
+    let page = look(0);
     let before = calls();
-    for _ in 0..2 {
-        let said = view(Some(&book), &zone, now, None, Scope::Home, 0, Room::E1003);
-        shown.apply(&app, said.as_ref());
+    assert!(shown.update(&page, Some(&locale)));
+    assert_eq!(calls(), before);
+
+    // The same page, and the same texts a minute later: nothing is kept anew.
+    for minute in [0, 1] {
+        let page = look(minute);
+        let before = calls();
+        assert!(!shown.update(&page, Some(&locale)));
+        assert_eq!(calls(), before);
     }
-    assert_eq!(calls(), before);
-}
 
-#[test]
-#[cfg(feature = "gallery")]
-fn a_turn_onto_the_gallery_s_picker_allocates_nothing_once_it_has_been_shown() {
-    use render::{E1003, Surface};
-    use ui::View;
-
-    ui::fonts::install().unwrap();
-    let (_surface, app) = Surface::new(E1003, ui::app);
-    // The first turn builds the sample's models; the next finds the same page.
-    ui::gallery::show(&app, View::Picker);
-    let before = calls();
-    for _ in 0..2 {
-        ui::gallery::show(&app, View::Picker);
+    // A 5-minute mark moves the now line, and an event that ends turns grey: the boxes and the
+    // line are kept anew in their room, with nothing allocated.
+    for minute in [5, 15, 25, 35] {
+        let page = look(minute);
+        let before = calls();
+        assert!(shown.update(&page, Some(&locale)));
+        assert_eq!(calls(), before);
     }
-    assert_eq!(calls(), before);
-    // A second app on the thread is given the kept models, and then the same.
-    let (_other_surface, other) = Surface::new(E1003, ui::app);
-    ui::gallery::show(&other, View::Picker);
-    let before = calls();
-    ui::gallery::show(&other, View::Picker);
-    assert_eq!(calls(), before);
 }
 
 #[test]
 fn opening_a_recipe_and_reading_its_pages_allocates_nothing() {
-    use protocol::cooking::{Durations, Ingredient, List, Recipe, RecipeId, Step};
-    use protocol::{Read, ToDevice, decode, encode};
-    use ui::recipe::{Layout as Pages, Ticks};
+    use protocol::cooking::{Ingredient, Recipe, RecipeId, Step};
+    use protocol::{List, Read, ToDevice, decode, encode};
+    use ui::recipe::{Pages, Ticks, ingredient_height, step_height};
 
     let ingredients = [Ingredient {
         heading: false,
@@ -509,14 +412,13 @@ fn opening_a_recipe_and_reading_its_pages_allocates_nothing() {
         heading: false,
         continues: false,
         text: "Bring a large pot of salted water to the boil.",
-        durations: Durations::new(&[480, 900]).unwrap(),
+        durations: List::from(&[480, 900][..]),
     }; 48];
     let sent = ToDevice::Recipe(Recipe {
         id: RecipeId([3; 16]),
-        rev: 9,
+        etag: 9,
         name: "Pasta",
         meta: "Serves 4",
-        photo: None,
         ingredients: List::from(&ingredients[..]),
         steps: List::from(&steps[..]),
         more: 0,
@@ -529,10 +431,14 @@ fn opening_a_recipe_and_reading_its_pages_allocates_nothing() {
     let mut pages = Pages::new();
     let before = calls();
     for _ in 0..2 {
-        pages.open(&recipe, |_| 2, |_| 5, |_| 150);
+        pages.open(
+            &recipe,
+            |i| ingredient_height(i.heading, 2),
+            |s| step_height(s.heading, 5, 1),
+        );
         let mut seen = 0;
         for page in 0..pages.ingredients.pages() {
-            let ticks = pages.toggle_tick(&recipe, Ticks::NONE, 1);
+            let ticks = Ticks::NONE.toggled(1);
             seen += pages
                 .ingredients_on(&recipe, page, ticks)
                 .filter(|r| r.ticked || !r.text.is_empty())
@@ -541,7 +447,7 @@ fn opening_a_recipe_and_reading_its_pages_allocates_nothing() {
         for page in 0..pages.steps.pages() {
             seen += pages
                 .steps_on(&recipe, page)
-                .map(|s| s.chips.as_slice().len())
+                .map(|s| s.durations.iter().count())
                 .sum::<usize>();
         }
         assert!(seen > 0);
@@ -552,134 +458,28 @@ fn opening_a_recipe_and_reading_its_pages_allocates_nothing() {
 #[test]
 fn the_timers_view_and_their_wake_up_allocate_nothing() {
     let now = UtcSeconds(1_000_000);
-    let timer = |id, place, state| Timer {
+    let timer = |id, state| Timer {
         id,
-        place,
-        key: 1,
-        step: 2,
+        name: "Pasta",
         state,
     };
     let timers = [
-        timer(1, 0, TimerState::Running { ends: now + 700 }),
-        timer(2, 1, TimerState::Paused { left_s: 5500 }),
-        timer(3, 3, TimerState::Running { ends: now + 40_000 }),
+        timer(1, TimerState::Running { ends: now + 700 }),
+        timer(2, TimerState::Paused { left_s: 5500 }),
+        timer(3, TimerState::Running { ends: now + 40_000 }),
     ];
-    let kitchen = Kitchen {
-        timers: List::from(&timers[..]),
-    };
+    let timers = Timers::from(&timers[..]);
     let mut out = String::with_capacity(256);
 
     let before = calls();
     for at in [now, now + 300, now + 800] {
-        for place in ui::timers::view(Some(&kitchen), at, None).iter().flatten() {
-            write!(out, "{}{}", place.label, place.left).unwrap();
+        for row in ui::timers::rows(Some(timers), at, None) {
+            write!(out, "{}{}", row.name, row.left).unwrap();
         }
         for open in [true, false] {
-            ui::timers::changes_at(Some(&kitchen), at, open).unwrap();
+            ui::timers::changes_at(Some(timers), at, open).unwrap();
         }
     }
     assert_eq!(calls(), before);
-    assert!(out.contains("12 min") && out.contains("Done") && out.contains("1 hr 32 min"));
-}
-
-#[test]
-fn a_cook_tap_its_answer_a_look_and_a_turn_allocate_nothing() {
-    use protocol::cooking::{Category, Cookbook};
-    use protocol::{ActResult, Acted};
-    use std::time::{Duration, Instant};
-    use ui::cook::Cook;
-    use ui::cooking::{Held, Time};
-
-    let book = Cookbook {
-        date: Date(20_454),
-        rev: 1,
-        partial: false,
-        planned: [].as_slice().into(),
-        categories: [Category("Soups")].as_slice().into(),
-        more_categories: 0,
-        recipes: [].as_slice().into(),
-        more: 0,
-    };
-    let zone = TimeZone {
-        offset_s: 0,
-        next: None,
-    };
-    let noon = UtcSeconds(20_454 * 86_400 + 43_200);
-    let base = Instant::now();
-    let at = |s| Time {
-        steady: base + Duration::from_secs(s),
-        up: Duration::from_secs(s),
-    };
-    let mut cook = Cook::new(0);
-    let before = calls();
-    for round in 0..20u64 {
-        cook.tap(
-            if round % 2 == 0 {
-                Held::Nothing
-            } else {
-                Held::Fresh(1)
-            },
-            at(round),
-        );
-        let (act, _) = cook.outgoing().unwrap();
-        cook.cookbook(1, at(round).up);
-        cook.acted(
-            Acted {
-                seq: act.seq,
-                result: ActResult::Done,
-            },
-            at(round),
-        );
-        let look = cook.look(Some(&book), &zone, noon, None).unwrap();
-        cook.turn(&look, true);
-        cook.waits(None, at(round), false).soonest();
-        cook.close();
-    }
-    assert_eq!(calls(), before);
-}
-
-// The production app keeps both views built; the gallery's app, which a workspace build gives
-// `ui`, holds its views under `if`s. CI runs this file for `ui` alone as well.
-#[cfg(not(feature = "gallery"))]
-#[test]
-fn switching_between_the_dashboard_and_the_picker_builds_no_tree() {
-    use render::{E1003, Surface};
-    use slint::ComponentHandle;
-    use slint::platform::WindowEvent;
-    use ui::View;
-
-    ui::fonts::install().unwrap();
-    let (_surface, app) = Surface::new(E1003, ui::app);
-    // An event makes Slint build what a view holds under its `if`s, so it is the way to tell a
-    // kept tree from a rebuilt one. Its own cost is the same with or without a switch.
-    let moved = |app: &ui::App| {
-        app.window().dispatch_event(WindowEvent::PointerMoved {
-            position: slint::LogicalPosition::new(-1.0, -1.0),
-        });
-    };
-    let round = |app: &ui::App| {
-        for view in [View::Picker, View::Dashboard] {
-            app.set_view(view);
-            moved(app);
-        }
-    };
-    round(&app);
-    let before = calls();
-    for view in [View::Picker, View::Dashboard, View::Picker, View::Dashboard] {
-        app.set_view(view);
-    }
-    assert_eq!(calls(), before, "a switch allocates");
-    // What the events cost on their own varies from machine to machine, so it is measured: the
-    // same events with no switch between them. A rebuilt tree costs hundreds more.
-    let before = calls();
-    moved(&app);
-    moved(&app);
-    let events = calls() - before;
-    let before = calls();
-    round(&app);
-    let switched = calls() - before;
-    assert!(
-        switched < events + 100,
-        "a switch builds a tree: {switched} allocations against {events} for the events alone"
-    );
+    assert!(out.contains("12 min") && out.contains("\u{2212}1 min") && out.contains("1 hr 32 min"));
 }

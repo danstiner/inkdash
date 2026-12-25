@@ -8,7 +8,7 @@ use crate::{centre, show, taps_of};
 const VIEWS: [View; 1] = [View::Controls];
 
 /// Every page.
-const ALL: [View; 15] = {
+const ALL: [View; 16] = {
     use View::*;
     [
         Controls,
@@ -25,6 +25,7 @@ const ALL: [View; 15] = {
         SizedWidgets,
         ReachWidget,
         TouchSizes,
+        BatteryEmpty,
         Cooking,
     ]
 };

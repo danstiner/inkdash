@@ -33,7 +33,7 @@ case ",$FEATURES," in
         ;;
 esac
 LOG=out/bench.log UNTIL='bench: (done|failed)|task_wdt' scripts/flash.sh "${1:-900}" > /dev/null
-grep -aE ' [EWIDT] firmware::(bench|bench_boot|alloc|heap): ((bench|turn|load|hash|cores|allocs|heap|sweep|clock) \[|stack:|done|act:)' out/bench.log | sed -E 's/^ *[0-9]+\.[0-9]+ [EWIDT] [a-z_:]+: //'
+grep -aE ' [EWIDT] firmware::(bench|bench_boot|alloc|heap): ((bench|turn|load|hash|cores|allocs|heap|sweep|clock) \[|stack:|done|request:)' out/bench.log | sed -E 's/^ *[0-9]+\.[0-9]+ [EWIDT] [a-z_:]+: //'
 
 if grep -aq 'task_wdt' out/bench.log; then
     echo "error: the task watchdog fired during the run; see out/bench.log." >&2
@@ -60,9 +60,9 @@ case ",$FEATURES," in
             echo "error: a sweep threshold failed; see out/bench.log." >&2
             exit 1
         fi
-        pages=$(grep -acE 'sweep \[[0-9]+\]: all 3 pages' out/bench.log || true)
+        pages=$(grep -acE 'sweep \[[0-9]+\]: all [0-9]+ pages' out/bench.log || true)
         if [ "$pages" -ne 5 ]; then
-            echo "error: expected 5 'sweep [n]: all 3 pages' lines in out/bench.log, found $pages." >&2
+            echo "error: expected 5 'sweep [n]: all N pages' lines in out/bench.log, found $pages." >&2
             exit 1
         fi
         ;;

@@ -11,7 +11,7 @@
 //! A session sends the device's log to the add-on when given a `Feed` over a `Logs` source,
 //! one batch at a time and none during a pull.
 //!
-//! The UI's `Act`s wait in an `Outbox` the session writes, once or not at all; answers and bulk
+//! The UI's `Request`s wait in an `Outbox` the session writes, once or not at all; answers and bulk
 //! messages come back as changes.
 //!
 //! The last state is kept as bytes, so this crate allocates nothing per frame.
@@ -23,7 +23,6 @@
 
 mod beacon;
 pub mod bench_boot;
-mod bulk;
 mod client;
 pub mod confirm;
 pub mod guard;
@@ -31,6 +30,7 @@ mod logs;
 mod outbox;
 mod pack;
 mod pull;
+mod radio;
 pub mod report;
 mod rules;
 mod slot;
@@ -45,11 +45,12 @@ pub use client::{
     run, session,
 };
 pub use logs::{ALLOWANCE, Feed, Logs, Mode, NoLogs, Taken};
-pub use outbox::{Outbox, Refused, SLOTS};
+pub use outbox::Outbox;
 pub use pack::{Handoff, PackTarget, Routed};
 pub use pull::{Begin, Fault, Heard, Lost, Pace, Peer, Pulled, Target, pull};
+pub use radio::{Radio, Running, Woke};
 pub use rules::{Change, Changes, GRACE, Link, Status, backoff};
 pub use slot::{BLOCK, Phases, SECTOR, SlotTarget, Spare};
-pub use start::{Facts, may_start};
+pub use start::{Facts, PlugWatcher, may_start, plugged_in};
 pub use streak::{NOTE_EVERY, Note, Streak};
 pub use ui_action::UiAction;

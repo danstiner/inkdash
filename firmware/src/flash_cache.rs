@@ -1,32 +1,29 @@
 //! The flash cache on the device: the `cache` partition under `crates/cache`, written a sector
-//! at a time by the UI thread while the panel is idle (an erase stops both cores, so a press
-//! must never arrive in the middle of one that could have waited).
+//! at a time by the UI thread while the panel is idle. An erase stops both cores, so a press
+//! must never arrive in the middle of one that could have waited.
 //!
 //! [`Store::poll`] takes the link's last bulk message and starts writing it when the cache
-//! lacks its `rev`; [`Store::step`] then does one sector of the open write, from the taken
-//! message's own bytes. While a write is open the mailbox is not read, so only the latest
-//! message that arrives meanwhile waits (an earlier one is lost, and the mailbox logs it).
+//! lacks its `etag`; [`Store::step`] then does one sector, from the taken message's own bytes.
+//! While a write is open the mailbox is not read, so of the messages that arrive meanwhile
+//! only the last waits.
 
-use cache::{Cache, Flash, Kind, Step, Write};
+use cache::{Cache, Flash, Kind};
 use esp_idf_svc::partition::EspPartition;
 use esp_idf_svc::sys::EspError;
-use protocol::cooking::RecipeId;
 use protocol::{Read, ToDevice, decode};
 
 use crate::flash_check;
 use crate::io::Io;
-use crate::live::Bulk;
+use crate::live::BULK_BYTES;
 
 const LABEL: &str = "cache";
+const _: () = assert!(BULK_BYTES <= cache::CAPACITY);
 
-/// The cache and the write it has open, if any.
+/// The cache and the message its open write is from.
 pub struct Store {
     flash: Partition,
     cache: Cache,
-    /// The open write, and what it writes.
-    write: Option<(Write, Kind, u64, u32)>,
-    /// The message `poll` swapped out of the mailbox, which the open write is from.
-    taken: Bulk,
+    body: Vec<u8>,
 }
 
 impl Store {
@@ -34,151 +31,83 @@ impl Store {
     /// flash above 16 MB is not checked, the partition is missing or it cannot be read; the
     /// device then runs without a cache.
     pub fn open() -> Option<Store> {
-        if let Err(why) = flash_check::require() {
-            log::error!("cache: not opened: {why}");
-            return None;
-        }
-        // SAFETY: only this module opens `cache`, once, and the UI thread alone uses it.
-        let part = match unsafe { EspPartition::new(LABEL) } {
-            Ok(Some(part)) => part,
-            Ok(None) => {
-                log::error!("cache: no partition named {LABEL}");
-                return None;
-            }
-            Err(e) => {
-                log::error!("cache: {e:?}");
-                return None;
-            }
+        let opened = || -> Result<Store, String> {
+            flash_check::require()?;
+            // SAFETY: only this module opens `cache`, once, and the UI thread alone uses it.
+            let part = unsafe { EspPartition::new(LABEL) }.map_err(|e| format!("{e:?}"))?;
+            let mut flash = Partition(part.ok_or("no such partition")?);
+            let cache = Cache::open(&mut flash).map_err(|e| format!("{e:?}"))?;
+            Ok(Store {
+                flash,
+                cache,
+                body: Vec::with_capacity(BULK_BYTES),
+            })
         };
-        let mut flash = Partition(part);
-        let cache = match Cache::open(&mut flash) {
-            Ok(cache) => cache,
-            Err(e) => {
-                log::error!("cache: not opened: {e:?}");
-                return None;
-            }
-        };
-        log::info!("cache: opened");
-        Some(Store {
-            flash,
-            cache,
-            write: None,
-            taken: Bulk::new(),
-        })
+        opened()
+            .inspect_err(|why| log::error!("cache: not opened: {why}"))
+            .ok()
     }
 
     /// Whether a write is open: [`step`](Store::step) has sectors left.
     pub fn writing(&self) -> bool {
-        self.write.is_some()
+        self.cache.writing()
     }
 
     /// Takes the link's last bulk message, if there is one and no write is open, and begins
-    /// writing it unless the cache holds its `rev`. `on_screen` is the message being shown.
-    /// A message that arrives during a write waits in the mailbox.
-    pub fn poll(&mut self, io: &Io, on_screen: Option<(Kind, u64)>) {
-        if self.write.is_some() || !io.take_bulk(&mut self.taken) {
+    /// writing it unless the cache holds its `etag`.
+    pub fn poll(&mut self, io: &Io) {
+        if self.writing() || !io.take_bulk(&mut self.body) {
             return;
         }
-        let Ok(Read::Message(message)) = decode::<ToDevice>(&self.taken.bytes) else {
-            return;
-        };
-        let (kind, key, rev) = match message {
-            ToDevice::Cookbook(c) => (Kind::Cookbook, 0, c.rev),
-            ToDevice::Recipe(r) => (Kind::Recipe, recipe_key(&r.id.0), r.rev),
+        let (kind, key, etag) = match decode::<ToDevice>(&self.body) {
+            Ok(Read::Message(ToDevice::Cookbook(c))) => (Kind::Cookbook, 0, c.etag),
+            // A slot is found by the first 8 bytes of the id.
+            Ok(Read::Message(ToDevice::Recipe(r))) => {
+                let key = (u128::from_be_bytes(r.id.0) >> 64) as u64;
+                (Kind::Recipe, key, r.etag)
+            }
             _ => return,
         };
-        if self.cache.find(kind, key).is_some_and(|m| m.rev == rev) {
-            return;
-        }
-        self.begin_with(kind, key, rev, on_screen);
-    }
-
-    /// Begins writing `body` as `key`'s message at `rev`, for the bench; no write may be open.
-    #[cfg(feature = "bench")]
-    pub fn begin(&mut self, kind: Kind, key: u64, rev: u32, body: &[u8]) {
-        self.taken.bytes.clear();
-        self.taken.bytes.extend_from_slice(body);
-        self.begin_with(kind, key, rev, None);
-    }
-
-    fn begin_with(&mut self, kind: Kind, key: u64, rev: u32, on_screen: Option<(Kind, u64)>) {
-        match self
-            .cache
-            .begin(kind, key, rev, &self.taken.bytes, on_screen)
-        {
-            Ok(write) => self.write = Some((write, kind, key, rev)),
-            Err(why) => log::warn!("cache: {kind:?} not written: {why:?}"),
+        if self.cache.etag(kind, key) != Some(etag) {
+            self.begin(kind, key, etag);
         }
     }
 
-    /// Does one sector of the open write. A failure is logged; before the header landed it
-    /// leaves the slot empty.
+    /// Begins writing `body` as `key`'s message at `etag`.
+    fn begin(&mut self, kind: Kind, key: u64, etag: u32) {
+        if !self.cache.begin(kind, key, etag, self.body.len()) {
+            log::warn!("cache: {kind:?} of {} bytes is too long", self.body.len());
+        }
+    }
+
+    /// Does one sector of the open write. A failure is logged and leaves the slot empty.
     pub fn step(&mut self) {
-        let Some((write, kind, key, rev)) = self.write.as_mut() else {
-            return;
-        };
-        let (kind, key, rev) = (*kind, *key, *rev);
-        match self.cache.step(&mut self.flash, write, &self.taken.bytes) {
-            Ok(Step::More) => {}
-            Ok(Step::Done) => {
-                self.write = None;
-                log::debug!("cache: wrote {} bytes", self.taken.bytes.len());
-            }
-            Err(e) => {
-                self.write = None;
-                let landed = self.cache.find(kind, key).is_some_and(|m| m.rev == rev);
-                if landed {
-                    log::warn!("cache: write ended with an error after the message landed: {e:?}");
-                } else {
-                    log::warn!("cache: write ended with an error, slot left empty: {e:?}");
-                }
-            }
+        if let Err(e) = self.cache.step(&mut self.flash, &self.body) {
+            log::warn!("cache: write ended with an error, slot left empty: {e:?}");
         }
     }
 
-    /// Copies the cookbook into `out`; its length, or `None` when there is none.
-    #[allow(
-        dead_code,
-        reason = "the cooking pages open from the cache in a later change"
+    /// Copies the message held for `key` into `out`; its length, or `None` when there is none.
+    #[cfg_attr(
+        not(feature = "bench"),
+        expect(dead_code, reason = "the cooking pages read it")
     )]
-    pub fn read_cookbook(&mut self, out: &mut [u8]) -> Option<usize> {
-        self.read(Kind::Cookbook, 0, out)
-    }
-
-    /// Copies the recipe `id` into `out`; its length, or `None` when there is none. A slot
-    /// is found by the first 8 bytes of the id, so a message of another recipe is missing.
-    #[allow(
-        dead_code,
-        reason = "the cooking pages open from the cache in a later change"
-    )]
-    pub fn read_recipe(&mut self, id: &RecipeId, out: &mut [u8]) -> Option<usize> {
-        let len = self.read(Kind::Recipe, recipe_key(&id.0), out)?;
-        match decode::<ToDevice>(&out[..len]) {
-            Ok(Read::Message(ToDevice::Recipe(r))) if r.id == *id => Some(len),
-            _ => None,
-        }
-    }
-
-    /// The bench's photo, by its own key.
-    #[cfg(feature = "bench")]
-    pub fn read_photo(&mut self, key: u64, out: &mut [u8]) -> Option<usize> {
-        self.read(Kind::Photo, key, out)
-    }
-
-    fn read(&mut self, kind: Kind, key: u64, out: &mut [u8]) -> Option<usize> {
-        match self.cache.read(&mut self.flash, kind, key, out) {
-            Ok(len) => len,
-            Err(e) => {
+    pub fn read(&mut self, kind: Kind, key: u64, out: &mut [u8]) -> Option<usize> {
+        self.cache
+            .read(&mut self.flash, kind, key, out)
+            .unwrap_or_else(|e| {
                 log::warn!("cache: read of {kind:?} failed: {e:?}");
                 None
-            }
-        }
+            })
     }
-}
 
-/// A recipe's key: the first 8 bytes of its id.
-fn recipe_key(id: &[u8; 16]) -> u64 {
-    (u128::from_be_bytes(*id) >> 64) as u64
+    /// Begins writing `body`, for the bench; no write may be open.
+    #[cfg(feature = "bench")]
+    pub fn write(&mut self, kind: Kind, key: u64, etag: u32, body: &[u8]) {
+        self.body.clear();
+        self.body.extend_from_slice(body);
+        self.begin(kind, key, etag);
+    }
 }
 
 /// The partition as the cache's flash.
@@ -186,10 +115,6 @@ struct Partition(EspPartition);
 
 impl Flash for Partition {
     type Error = EspError;
-
-    fn len(&self) -> usize {
-        self.0.size()
-    }
 
     fn erase(&mut self, offset: usize) -> Result<(), EspError> {
         self.0.erase(offset, cache::SECTOR)
