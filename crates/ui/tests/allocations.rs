@@ -423,5 +423,5 @@ fn the_timers_view_and_their_wake_up_allocate_nothing() {
         }
     }
     assert_eq!(calls(), before);
-    assert!(out.contains("12 min") && out.contains("Done") && out.contains("1 hr 32 min"));
+    assert!(out.contains("12 min") && out.contains("\u{2212}1 min") && out.contains("1 hr 32 min"));
 }
