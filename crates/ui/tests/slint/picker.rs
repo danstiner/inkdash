@@ -66,11 +66,11 @@ pub fn the_rows_and_the_pager_keep_to_the_main_area_and_no_tap_boxes_meet() -> R
         // Close alone is in the header.
         let header = controls.len() - inside.len();
         eq((recipes, header, inside.len()), (recipes, 1, rows + pager))?;
-        for i in 0..rows {
+        for (i, control) in inside.iter().take(rows).enumerate() {
             let r = row(i as u16);
             // The whole row takes the tap; the press inks its words, from its left.
-            let drawn = inside[i].drawn;
-            eq((inside[i].tap, drawn.x, r.holds(drawn)), (r, r.x, true))?;
+            let drawn = control.drawn;
+            eq((control.tap, drawn.x, r.holds(drawn)), (r, r.x, true))?;
             eq((i, ink_in(&p, r).is_some()), (i, true))?;
         }
         for (i, a) in controls.iter().enumerate() {
