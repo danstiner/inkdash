@@ -446,7 +446,7 @@ mod tests {
     fn recipe_of<'a>(ingredients: &'a [Ingredient<'a>], steps: &'a [Step<'a>]) -> Recipe<'a> {
         Recipe {
             id: RecipeId([7; 16]),
-            hash: 1,
+            etag: 1,
             name: "Stew",
             meta: "Serves 4",
             ingredients: List::from(ingredients),

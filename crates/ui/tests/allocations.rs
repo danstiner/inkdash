@@ -1,6 +1,6 @@
 //! Building the weather view, writing its numbers into a buffer with room, and keeping them
 //! in the widget, building the calendar's lists and their wake-up, keeping the lists in the
-//! calendar widgets, and building the timers' places and their wake-up, allocate nothing.
+//! calendar widgets, and building the timers' rows and their wake-up, allocate nothing.
 //!
 //! The count is per thread, so a neighbouring test or the harness is not counted.
 
@@ -416,7 +416,7 @@ fn opening_a_recipe_and_reading_its_pages_allocates_nothing() {
     }; 48];
     let sent = ToDevice::Recipe(Recipe {
         id: RecipeId([3; 16]),
-        hash: 9,
+        etag: 9,
         name: "Pasta",
         meta: "Serves 4",
         ingredients: List::from(&ingredients[..]),
@@ -458,25 +458,23 @@ fn opening_a_recipe_and_reading_its_pages_allocates_nothing() {
 #[test]
 fn the_timers_view_and_their_wake_up_allocate_nothing() {
     let now = UtcSeconds(1_000_000);
-    let timer = |id, place, state| Timer {
+    let timer = |id, state| Timer {
         id,
-        place,
-        key: 1,
-        step: 2,
+        name: "Pasta",
         state,
     };
     let timers = [
-        timer(1, 0, TimerState::Running { ends: now + 700 }),
-        timer(2, 1, TimerState::Paused { left_s: 5500 }),
-        timer(3, 3, TimerState::Running { ends: now + 40_000 }),
+        timer(1, TimerState::Running { ends: now + 700 }),
+        timer(2, TimerState::Paused { left_s: 5500 }),
+        timer(3, TimerState::Running { ends: now + 40_000 }),
     ];
     let timers = Timers::from(&timers[..]);
     let mut out = String::with_capacity(256);
 
     let before = calls();
     for at in [now, now + 300, now + 800] {
-        for place in ui::timers::view(Some(timers), at, None).iter().flatten() {
-            write!(out, "{}{}", place.label, place.left).unwrap();
+        for row in ui::timers::rows(Some(timers), at, None) {
+            write!(out, "{}{}", row.name, row.left).unwrap();
         }
         for open in [true, false] {
             ui::timers::changes_at(Some(timers), at, open).unwrap();
