@@ -42,14 +42,14 @@ fn a_page_without_a_copy_waits_and_opens_when_it_arrives() {
         view.tap(Page::Picker, Some(1), &mut requests, now),
         Tap::Ignored
     );
-    // Another page's copy and another page's answer are not this switch's.
+    // Another page's copy and another page's response are not this switch's.
     assert!(!view.arrived(Page::Picker));
     assert!(!view.ended(ended(RequestKind::Cookbook { held: None }, None)));
     assert_eq!(view.waiting, Some(RECIPE));
 
     assert!(view.arrived(RECIPE));
     assert_eq!((view.shown, view.waiting), (Some(RECIPE), None));
-    // The answer comes after the copy and lets go of nothing.
+    // The response comes after the copy and lets go of nothing.
     let read = RequestKind::Recipe { id: ID, held: None };
     assert!(!view.ended(ended(read, Some(RequestResult::Done))));
 }

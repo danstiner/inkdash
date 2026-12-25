@@ -74,11 +74,11 @@ impl View {
         if self.waiting.is_some() {
             return Tap::Ignored;
         }
-        let asked = requests.ask(page.read(held), now);
+        let requested = requests.request(page.read(held), now);
         if held.is_some() {
             self.shown = Some(page);
             Tap::Opened
-        } else if asked {
+        } else if requested {
             self.waiting = Some(page);
             Tap::Waiting
         } else {
@@ -99,8 +99,8 @@ impl View {
     /// A request ended. Says whether it was the waiting switch's: the control lets go and the
     /// failure row shows. A late one changes nothing.
     ///
-    /// The add-on sends a copy before the answer to its request: pass the copy to
-    /// [`arrived`](Self::arrived) first, or the answer lets go of a page about to open.
+    /// The add-on sends a copy before the response to its request: pass the copy to
+    /// [`arrived`](Self::arrived) first, or the response lets go of a page about to open.
     pub fn ended(&mut self, ended: Ended) -> bool {
         let ours = self.waiting.is_some() && self.waiting == Page::of(&ended.kind);
         if ours {
