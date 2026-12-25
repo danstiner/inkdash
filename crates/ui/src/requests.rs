@@ -30,7 +30,7 @@ pub struct Ended {
 #[derive(Clone, Copy)]
 struct Pending {
     request: Request,
-    ends_at: Instant,
+    expires_at: Instant,
     /// The link has taken the request: it is never taken again.
     sent: bool,
 }
@@ -62,7 +62,7 @@ impl Requests {
         };
         *slot = Some(Pending {
             request: Request { seq, kind },
-            ends_at: now + wait,
+            expires_at: now + wait,
             sent: false,
         });
         true
@@ -82,12 +82,12 @@ impl Requests {
 
     /// Ends a wait whose time is up at `now`; call again until it gives `None`.
     pub fn tick(&mut self, now: Instant) -> Option<Ended> {
-        self.end(None, |p| p.ends_at <= now)
+        self.end(None, |p| p.expires_at <= now)
     }
 
     /// When the first wait's time is up: the loop's wait includes it.
     pub fn expires_at(&self) -> Option<Instant> {
-        self.slots.iter().flatten().map(|p| p.ends_at).min()
+        self.slots.iter().flatten().map(|p| p.expires_at).min()
     }
 
     fn end(
