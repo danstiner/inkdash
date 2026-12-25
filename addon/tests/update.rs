@@ -784,6 +784,7 @@ fn state(date: &'static str) -> Arc<[u8]> {
             }),
         }]),
         locale: None,
+        timers: None,
     }))
     .into()
 }

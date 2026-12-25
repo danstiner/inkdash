@@ -222,6 +222,7 @@ pub fn state<'a>(
         layout: LayoutId::OVERVIEW,
         slots: Slots::from(slots),
         locale: None,
+        timers: None,
     }
 }
 

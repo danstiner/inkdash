@@ -73,6 +73,7 @@ fn state() -> Vec<u8> {
             }),
         }]),
         locale: None,
+        timers: None,
     }))
 }
 

@@ -5,6 +5,7 @@ use minicbor::{Decode, Encode};
 use crate::calendar::Calendar;
 use crate::locale::Locale;
 use crate::time::{TimeZone, UtcMillis, UtcSeconds};
+use crate::timer::Timers;
 use crate::weather::Forecast;
 
 /// One local day: when it starts and how the clock writes it. The add-on writes the labels
@@ -38,12 +39,16 @@ pub enum Widget<'a> {
     Clock(Clock<'a>),
     Weather(Forecast),
     Calendar(Calendar<'a>),
+    /// The Cook button. It has no data: the timers ride in the state's own field.
+    Cook,
     Unknown,
 }
 
 const KIND_CLOCK: u64 = 0;
 const KIND_WEATHER: u64 = 1;
 const KIND_CALENDAR: u64 = 2;
+// 3 is left for the todo list.
+const KIND_COOK: u64 = 4;
 /// What `Unknown` is written as. No reader knows it, so it reads back as `Unknown`.
 const KIND_UNKNOWN: u64 = u16::MAX as u64;
 
@@ -104,6 +109,10 @@ impl<'b, C> Decode<'b, C> for Widget<'b> {
             Widget::Weather(d.decode()?)
         } else if kind == i128::from(KIND_CALENDAR) {
             Widget::Calendar(d.decode()?)
+        } else if kind == i128::from(KIND_COOK) {
+            // Skipped, so a later minor may give it a body.
+            d.skip()?;
+            Widget::Cook
         } else {
             d.skip()?;
             Widget::Unknown
@@ -125,6 +134,7 @@ impl<C> Encode<C> for Widget<'_> {
             Widget::Clock(clock) => e.u64(KIND_CLOCK)?.encode(clock)?,
             Widget::Weather(forecast) => e.u64(KIND_WEATHER)?.encode(forecast)?,
             Widget::Calendar(calendar) => e.u64(KIND_CALENDAR)?.encode(calendar)?,
+            Widget::Cook => e.u64(KIND_COOK)?.null()?,
             Widget::Unknown => e.u64(KIND_UNKNOWN)?.null()?,
         };
         Ok(())
@@ -360,4 +370,13 @@ pub struct DashState<'a> {
     #[b(3)]
     #[cbor(skip_if = "Option::is_none")]
     pub locale: Option<Locale<'a>>,
+    /// The house's timers. Left out when there are none, so a state without timers is the
+    /// bytes it always was; a reader that does not know the field skips it.
+    #[b(4)]
+    #[cbor(skip_if = "no_timers")]
+    pub timers: Option<Timers<'a>>,
+}
+
+fn no_timers(timers: &Option<Timers<'_>>) -> bool {
+    timers.is_none_or(|timers| timers.is_empty())
 }

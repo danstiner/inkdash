@@ -64,6 +64,7 @@ fn state<'a>(events: &'a [Event<'a>], counts: [u16; 4]) -> DashState<'a> {
             }),
         }]),
         locale: None,
+        timers: None,
     }
 }
 

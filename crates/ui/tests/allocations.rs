@@ -226,6 +226,7 @@ fn state_of<'a>(
         ]
         .into(),
         locale: sample.locale,
+        timers: None,
     }
 }
 

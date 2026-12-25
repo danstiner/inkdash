@@ -158,13 +158,10 @@ impl Link {
                     return changes;
                 }
                 self.oversize_logged = false;
-                // Only the layout, slots, locale and zone count as a change: every state
-                // carries a fresh `now`.
-                let changed = self.state().is_none_or(|old| {
-                    old.layout != state.layout
-                        || old.slots != state.slots
-                        || old.locale != state.locale
-                        || old.context.tz != state.context.tz
+                // Every state carries a fresh `now`: anything else that differs is a change.
+                let changed = self.state().is_none_or(|mut old| {
+                    old.context.now = state.context.now;
+                    old != state
                 });
                 self.state.clear();
                 self.state.extend_from_slice(frame);
@@ -445,6 +442,7 @@ mod tests {
                 }),
             }]),
             locale: None,
+            timers: None,
         }))
     }
 
@@ -501,6 +499,7 @@ mod tests {
                 }),
             }]),
             locale: None,
+            timers: None,
         }));
         assert!(link.heard(&other, t).contains(Change::State));
     }

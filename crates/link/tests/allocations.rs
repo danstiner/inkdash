@@ -10,8 +10,8 @@ use std::time::Instant;
 use link::report::{Boot, Facts, REPORT_BYTES, Running, report};
 use link::{Change, Link, Status};
 use protocol::{
-    Clock, Context, DashState, Day, FromDevice, Held, LayoutId, Slot, Slots, TimeZone, ToDevice,
-    Using, UtcMillis, UtcSeconds, Why, Widget, encode, encode_into, overview,
+    Clock, Context, DashState, Day, FromDevice, Held, LayoutId, Slot, Slots, TimeZone, Timer,
+    TimerState, ToDevice, Using, UtcMillis, UtcSeconds, Why, Widget, encode, encode_into, overview,
 };
 
 thread_local! {
@@ -72,6 +72,20 @@ fn state(at: i64, tomorrow: i64) -> Vec<u8> {
         weekday: "Tuesday",
         date: "9 December",
     };
+    let timer = |id, state| Timer {
+        id,
+        name: "Pasta",
+        state,
+    };
+    let timers = [
+        timer(
+            0,
+            TimerState::Running {
+                ends: UtcSeconds(0),
+            },
+        ),
+        timer(1, TimerState::Paused { left_s: 90 }),
+    ];
     encode(&ToDevice::State(DashState {
         context: context(at),
         layout: LayoutId::OVERVIEW,
@@ -83,6 +97,7 @@ fn state(at: i64, tomorrow: i64) -> Vec<u8> {
             }),
         }]),
         locale: None,
+        timers: Some(timers[..].into()),
     }))
 }
 
