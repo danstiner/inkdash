@@ -631,7 +631,7 @@ fn malformed_periods_fail_the_state_like_a_bad_clock() {
 #[test]
 fn a_refresh_request_is_pinned_and_round_trips() {
     let bytes = encode(&FromDevice::Refresh);
-    // Type 5 (4 is the act message of another change), then an empty map.
+    // Type 5, then an empty map.
     assert_eq!(bytes, [0x84, 1, 0, 5, 0xa0]);
     assert_eq!(
         decode::<FromDevice>(&bytes).unwrap(),

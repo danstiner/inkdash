@@ -46,11 +46,11 @@ pub const DURATION_MAX_S: u32 = 24 * 60 * 60;
 
 /// The recipes to browse, with what was left out.
 ///
-/// Encoded as `[hash, categories, more_categories, recipes, more]`.
+/// Encoded as `[etag, categories, more_categories, recipes, more]`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Cookbook<'a> {
-    /// A hash of the shaped bytes, so a device that holds this one can be told so.
-    pub hash: u32,
+    /// Changes when the shaped bytes do, so a device that holds this one can be told so.
+    pub etag: u32,
     pub categories: List<'a, Category<'a>, CATEGORIES_MAX>,
     /// The categories left out by the cap.
     pub more_categories: u16,
@@ -76,11 +76,11 @@ pub struct Category<'a>(pub &'a str);
 
 /// One recipe, to cook from.
 ///
-/// Encoded as `[id, hash, name, meta, ingredients, steps, more]`.
+/// Encoded as `[id, etag, name, meta, ingredients, steps, more]`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Recipe<'a> {
     pub id: RecipeId,
-    pub hash: u32,
+    pub etag: u32,
     /// At most [`TITLE_MAX`] bytes.
     pub name: &'a str,
     /// Servings or yield, then the total time: at most [`TITLE_MAX`] bytes.
@@ -171,10 +171,7 @@ macro_rules! record {
             fn decode(d: &mut Decoder<'b>, _: &mut C) -> Result<Self, decode::Error> {
                 let mut f = Fields::open(d, $short)?;
                 let start = f.start;
-                $(
-                    f.next(d)?;
-                    let $field = d.decode()?;
-                )+
+                $(let $field = f.read(d)?;)+
                 f.close(d)?;
                 let item = $ty { $($field),+ };
                 item.check().map_err(|why| decode::Error::message(why).at(start))?;
@@ -187,14 +184,14 @@ macro_rules! record {
 record!(
     Cookbook,
     "cookbook is short",
-    [hash, categories, more_categories, recipes, more],
+    [etag, categories, more_categories, recipes, more],
     []
 );
 record!(Entry, "entry is short", [id, name, categories], [name: NAME_MAX]);
 record!(
     Recipe,
     "recipe is short",
-    [id, hash, name, meta, ingredients, steps, more],
+    [id, etag, name, meta, ingredients, steps, more],
     [name: TITLE_MAX, meta: TITLE_MAX]
 );
 record!(
