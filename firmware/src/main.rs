@@ -504,22 +504,15 @@ fn serve(board: &mut board::Board, io: &io::Io, declared: u16) -> anyhow::Result
         }
         // A sector a step, only once nothing is in flight and no touch is down (a press is
         // not settled until it lifts, and a swipe is no press): an erase stops both cores.
-        if let Some(cache) = cache
-            .as_mut()
-            .filter(|_| runner.settled() && !runner.touching())
-        {
+        let idle = runner.settled() && !runner.touching();
+        if idle && let Some(cache) = &mut cache {
             cache.poll(io);
             if cache.writing() {
                 cache.step();
                 continue;
             }
         }
-        let timeout = if runner.settled() && !runner.touching() {
-            live.wait()
-        } else {
-            BRIEFLY
-        };
-        listen(&mut runner, timeout);
+        listen(&mut runner, if idle { live.wait() } else { BRIEFLY });
     }
 }
 

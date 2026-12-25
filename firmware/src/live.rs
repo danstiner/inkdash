@@ -5,8 +5,8 @@ use protocol::{DashState, Read, ToDevice, decode};
 /// The most bytes of one state frame, which the link keeps and the posts carry.
 pub const STATE_BYTES: usize = 16 * 1024;
 
-/// The most bytes of one bulk message (a cookbook or a recipe), which the link keeps and the
-/// posts carry.
+/// The most bytes of one bulk message (a cookbook, a recipe, in time a photo), which the link
+/// keeps and the posts carry.
 pub const BULK_BYTES: usize = 68 * 1024;
 
 /// The add-on's last state, as its frame's bytes.

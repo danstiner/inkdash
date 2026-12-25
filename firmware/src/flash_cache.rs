@@ -63,7 +63,7 @@ impl Store {
             Ok(Read::Message(ToDevice::Cookbook(c))) => (Kind::Cookbook, 0, c.hash),
             // A slot is found by the first 8 bytes of the id.
             Ok(Read::Message(ToDevice::Recipe(r))) => {
-                let key = u64::from_be_bytes(r.id.0[..8].try_into().expect("8 of 16 bytes"));
+                let key = (u128::from_be_bytes(r.id.0) >> 64) as u64;
                 (Kind::Recipe, key, r.hash)
             }
             _ => return,

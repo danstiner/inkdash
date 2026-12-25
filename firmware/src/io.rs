@@ -108,14 +108,13 @@ impl Handle {
         link::plugged_in(self.battery())
     }
 
-    /// Copies a bulk message into its mailbox, replacing one the UI has not taken, and wakes
-    /// the UI loop.
+    /// Copies a bulk message into its mailbox, replacing one the UI has not taken. The link
+    /// wakes the UI loop at the end of the frame (`UiAction::Poll`).
     pub fn post_bulk(&self, frame: &[u8]) {
         self.shared.bulk.post(|bulk| {
             bulk.clear();
             bulk.extend_from_slice(frame);
         });
-        self.shared.reports.wake();
     }
 
     /// Says whether the add-on is out of reach, and wakes the UI loop if that changed.
