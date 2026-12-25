@@ -1,0 +1,5 @@
+# Every software restart goes through `net::restart`, which tells the Wi-Fi and link threads first.
+disallowed-methods = [
+    { path = "esp_idf_svc::hal::reset::restart", reason = "restart through net::restart" },
+    { path = "esp_idf_svc::sys::esp_restart", reason = "restart through net::restart" },
+]

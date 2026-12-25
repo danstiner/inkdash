@@ -148,10 +148,16 @@ pub enum Lead {
 /// is written as it is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct More<'a> {
-    pub(crate) pattern: &'a str,
+    pattern: &'a str,
     /// The day's count of events less the rows drawn for that day, at least 1. It counts the
     /// events of the day that gave up their rows and those the add-on did not send.
     pub count: usize,
+}
+
+impl<'a> More<'a> {
+    pub(crate) fn new(pattern: &'a str, count: usize) -> Self {
+        More { pattern, count }
+    }
 }
 
 impl fmt::Display for More<'_> {
@@ -200,7 +206,7 @@ pub fn changes_at(
 }
 
 /// The calendar, unless it is absent or stale at `now`.
-fn fresh<'a>(
+pub(crate) fn fresh<'a>(
     calendar: Option<&Calendar<'a>>,
     zone: &TimeZone,
     now: UtcSeconds,

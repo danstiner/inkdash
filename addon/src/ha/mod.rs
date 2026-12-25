@@ -7,12 +7,13 @@ pub mod states;
 
 use std::collections::{HashMap, HashSet};
 use std::convert::Infallible;
+use std::sync::Arc;
 use std::time::Duration;
 
 use futures_util::{SinkExt, StreamExt};
 use jiff::Timestamp;
 use protocol::Secret;
-use tokio::sync::watch;
+use tokio::sync::{Notify, watch};
 use tokio::time::{Instant, sleep, timeout, timeout_at};
 use tokio_tungstenite::tungstenite::Message;
 
@@ -49,6 +50,8 @@ pub struct Calendars {
     pub retry_first: Duration,
     /// The wall clock the windows are cut from.
     pub wall: Box<dyn Fn() -> Timestamp + Send + Sync>,
+    /// Notified when a device asks for the calendars now (`Session::refresh_calendars`).
+    pub refresh: Arc<Notify>,
 }
 
 #[derive(Debug, PartialEq)]
@@ -175,15 +178,24 @@ async fn converse(
     // The first entities event holds every entity that exists, so it settles which are missing.
     let mut counted = wanted.is_empty();
     loop {
+        let next = tokio::select! {
+            next = timeout_at(deadline(&session), rx.next()) => Some(next),
+            () = refresh_asked(calendars) => None,
+        };
+        // Read once the wait has ended: a command stamped with the time before the wait would
+        // count the wait against its answer window.
         let now = Instant::now().into_std();
-        let step = match timeout_at(deadline(&session), rx.next()).await {
-            Err(_) => session.tick(now)?,
-            Ok(Some(Ok(Message::Text(text)))) => session.on_text(text.as_str(), now)?,
-            Ok(Some(Ok(Message::Close(_)))) | Ok(None) => {
+        let step = match next {
+            None => session.refresh_calendars(now),
+            Some(Err(_)) => session.tick(now)?,
+            Some(Ok(Some(Ok(Message::Text(text))))) => session.on_text(text.as_str(), now)?,
+            Some(Ok(Some(Ok(Message::Close(_)))) | Ok(None)) => {
                 return Err(Fail::Broken("closed by Home Assistant".into()));
             }
-            Ok(Some(Ok(_))) => continue,
-            Ok(Some(Err(e))) => return Err(Fail::Broken(format!("socket error: {}", kind(&e)))),
+            Some(Ok(Some(Ok(_)))) => continue,
+            Some(Ok(Some(Err(e)))) => {
+                return Err(Fail::Broken(format!("socket error: {}", kind(&e))));
+            }
         };
         *read_config |= publish(step.events, out, &mut counted, said);
         for text in step.send {
@@ -194,6 +206,14 @@ async fn converse(
                 Err(_) => return Err(Fail::Broken("cannot send: timed out".into())),
             }
         }
+    }
+}
+
+/// Completes when a device asks for the calendars now; never when none are followed.
+async fn refresh_asked(calendars: Option<&Calendars>) {
+    match calendars {
+        Some(calendars) => calendars.refresh.notified().await,
+        None => std::future::pending().await,
     }
 }
 

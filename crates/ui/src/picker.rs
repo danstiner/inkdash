@@ -1,48 +1,22 @@
-//! What the cooking picker says: today's plan, the categories, the recipe lists and their pages.
-//! No drawing.
+//! What the cooking picker says: the categories, the recipe lists and their pages. No drawing.
 
 use localepack::Strings;
-use protocol::cooking::{CATEGORIES_MAX, Cookbook, Day, Entry, PLANNED_DAYS, PLANNED_MAX, Planned};
-use protocol::{TimeZone, UtcSeconds};
+use protocol::cooking::{CATEGORIES_MAX, Cookbook, Entry};
 
 use crate::calendar::More;
-use crate::days;
 use crate::strings::{Key, text};
 
-/// The most meals the first page lists before its "+N more".
-pub const PLAN_ROWS: usize = 3;
-
-/// The page's room, in px, from the top of its body.
+/// How many rows a list has room for: alone, and above its pager.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Room {
-    /// Where the body starts: the first label, or a category's first row.
-    pub top: u16,
-    /// Where a list that has no pager ends.
-    pub end: u16,
-    /// Where a list with a pager ends, above the pager.
-    pub end_paged: u16,
-    pub label: u16,
-    pub row: u16,
-    /// The line "+N more" of the plan takes `label`, and the gap before BROWSE this much.
-    pub gap: u16,
-}
-
-impl Room {
-    /// The E1003's picker.
-    pub const E1003: Room = Room {
-        top: 184,
-        end: 1372,
-        end_paged: 1244,
-        label: 56,
-        row: 72,
-        gap: 24,
-    };
+    pub rows: usize,
+    pub paged: usize,
 }
 
 /// Which list the page shows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Scope {
-    /// The plan and the categories, or the recipes under BROWSE when there are no categories.
+    /// The categories, or the recipes when the cookbook has no categories.
     Home,
     /// The recipes of the category at this index.
     Category(usize),
@@ -50,65 +24,39 @@ pub enum Scope {
     All,
 }
 
-/// What the picker says at `now` for `scope`, on `page` (counted from 0, held to the last), or
-/// `None` when there is no cookbook, or `scope` names a category it does not list.
-///
-/// A cookbook is fresh for the house's date and the day after, as the calendar is, and today's
-/// plan is the day of its `planned` that the local date at `now` falls on. Past that the lists
-/// stay and the plan goes: they hold until a fresh cookbook comes. Nothing is allocated.
+/// What the picker says for `scope`, on `page` (counted from 0, held to the last), or `None`
+/// when `scope` names a category the cookbook does not list. Nothing is allocated.
 pub fn view<'a>(
-    book: Option<&Cookbook<'a>>,
-    zone: &TimeZone,
-    now: UtcSeconds,
+    book: &Cookbook<'a>,
     pack: Option<Strings<'a>>,
     scope: Scope,
     page: usize,
     room: Room,
 ) -> Option<View<'a>> {
-    let book = *book?;
-    if matches!(scope, Scope::Category(i) if i >= book.categories.len()) {
-        return None;
-    }
-    let counts = Counts::of(&book);
-    let browsing_categories = scope == Scope::Home && !book.categories.is_empty();
-    let plan = (scope == Scope::Home)
-        .then(|| plan(&book, zone, now, pack))
-        .flatten();
-    let mut top = room.top;
-    if scope == Scope::Home {
-        if let Some(plan) = &plan {
-            let rows = room.row.saturating_mul(plan.meals().count() as u16);
-            let more = plan.more.map_or(0, |_| room.label);
-            top = [room.label, rows, more, room.gap]
-                .into_iter()
-                .fold(top, u16::saturating_add);
-        }
-        top = top.saturating_add(room.label);
-    }
-    // A category's list has no "+N more": the recipes left out may be in any of them.
-    let total = if browsing_categories {
-        book.categories.len() + usize::from(book.more_categories > 0) + 1
-    } else {
-        counts.recipes(scope) + usize::from(book.more > 0 && !matches!(scope, Scope::Category(_)))
-    };
-    let fit = |end: u16| usize::from(end.saturating_sub(top) / room.row).max(1);
-    let (per_page, pages) = if total <= fit(room.end) {
-        (fit(room.end), 1)
-    } else {
-        let per_page = fit(room.end_paged);
-        (per_page, total.div_ceil(per_page))
-    };
+    let book = *book;
     let title = match scope {
         Scope::Home => text(pack, Key::PackCookTitle),
         Scope::All => text(pack, Key::PackCookAll),
-        Scope::Category(i) => book.categories.iter().nth(i).map_or("", |c| c.0),
+        Scope::Category(i) => book.categories.iter().nth(i)?.0,
+    };
+    let counts = Counts::of(&book);
+    let total = match scope {
+        Scope::Home if !book.categories.is_empty() => {
+            book.categories.len() + usize::from(book.more_categories > 0) + 1
+        }
+        // A category's list has no "+N more": the recipes left out may be in any of them.
+        Scope::Category(i) => counts.of[i],
+        Scope::Home | Scope::All => counts.all + usize::from(book.more > 0),
+    };
+    let (per_page, pages) = if total <= room.rows {
+        (room.rows, 1)
+    } else {
+        let per_page = room.paged.max(1);
+        (per_page, total.div_ceil(per_page))
     };
     Some(View {
         title,
         partial: book.partial,
-        plan,
-        browse: (scope == Scope::Home).then(|| text(pack, Key::PackCookBrowse)),
-        top,
         page: page.min(pages - 1),
         pages,
         per_page,
@@ -120,40 +68,6 @@ pub fn view<'a>(
     })
 }
 
-/// When the view next changes by itself, after `now`: the local midnight that moves the plan to a
-/// day whose plan differs from today's (or that has one), as the plan covers only the cookbook's
-/// own two days; for a cookbook dated ahead, the midnight that makes it current. `None` without a
-/// cookbook, or when no later midnight changes the view. It may name a time at which the view
-/// turns out the same, but never one later than a change.
-pub fn changes_at(
-    book: Option<&Cookbook<'_>>,
-    zone: &TimeZone,
-    now: UtcSeconds,
-) -> Option<UtcSeconds> {
-    let book = book?;
-    let today = days::today_index(book.date, zone, now);
-    let start = |day: i64| zone.day_start(book.date.saturating_add(day));
-    if today < 0 {
-        return Some(start(0));
-    }
-    (today + 1..=PLANNED_DAYS as i64)
-        .find(|&day| plans(book, day - 1) || plans(book, day))
-        .map(start)
-}
-
-/// The cookbook's day `day` (0 is its date) has a plan to show.
-fn plans(book: &Cookbook<'_>, day: i64) -> bool {
-    usize::try_from(day)
-        .ok()
-        .and_then(|day| book.planned.iter().nth(day))
-        .is_some_and(|day| !day.meals.is_empty() || day.more > 0)
-}
-
-/// The cookbook covers today: a plan can be shown. When it does not, a fresh cookbook is wanted.
-pub fn covers_today(book: &Cookbook<'_>, zone: &TimeZone, now: UtcSeconds) -> bool {
-    (0..PLANNED_DAYS as i64).contains(&days::today_index(book.date, zone, now))
-}
-
 /// The page, as `view` made it.
 #[derive(Clone, Copy, Debug)]
 pub struct View<'a> {
@@ -161,13 +75,6 @@ pub struct View<'a> {
     pub title: &'a str,
     /// The cookbook may be missing recipes: the page shows `cloud-off`.
     pub partial: bool,
-    /// Today's plan, on every page of Home, so a page turn changes only the list; `None` when
-    /// there is none.
-    pub plan: Option<Plan<'a>>,
-    /// The label over the list, on every page of Home.
-    pub browse: Option<&'a str>,
-    /// Where the list's first row starts, in px.
-    pub top: u16,
     /// The page shown, counted from 0, and how many there are. A pager is wanted over one.
     pub page: usize,
     pub pages: usize,
@@ -185,12 +92,7 @@ impl<'a> View<'a> {
         let book = self.book;
         let scope = self.scope;
         let categories = scope == Scope::Home && !book.categories.is_empty();
-        let more = |count: u16| {
-            Row::More(More {
-                pattern: self.more,
-                count: usize::from(count),
-            })
-        };
+        let more = |count: u16| Row::More(More::new(self.more, usize::from(count)));
         let named = book
             .categories
             .iter()
@@ -232,7 +134,7 @@ pub enum Row<'a> {
         name: &'a str,
         count: usize,
     },
-    /// Every recipe listed, last under BROWSE.
+    /// Every recipe listed, after the categories.
     All {
         label: &'a str,
         count: usize,
@@ -240,53 +142,6 @@ pub enum Row<'a> {
     Recipe(Entry<'a>),
     /// The last row of a list the cookbook left items out of.
     More(More<'a>),
-}
-
-/// Today's meals, up to [`PLAN_ROWS`], and the count of the rest.
-#[derive(Clone, Copy, Debug)]
-pub struct Plan<'a> {
-    pub label: &'a str,
-    /// The listed meals, at most [`PLAN_ROWS`], the rest empty.
-    meals: [Option<Planned<'a>>; PLAN_ROWS],
-    /// The meals not listed: those past the rows and those the cookbook left out.
-    pub more: Option<More<'a>>,
-}
-
-impl<'a> Plan<'a> {
-    /// The listed meals, in the order planned.
-    pub fn meals(&self) -> impl Iterator<Item = Planned<'a>> + '_ {
-        self.meals.iter().flatten().copied()
-    }
-}
-
-/// Today's plan, or `None` when the cookbook does not cover today or nothing is planned.
-fn plan<'a>(
-    book: &Cookbook<'a>,
-    zone: &TimeZone,
-    now: UtcSeconds,
-    pack: Option<Strings<'a>>,
-) -> Option<Plan<'a>> {
-    let day: Day<'a> = usize::try_from(days::today_index(book.date, zone, now))
-        .ok()
-        .filter(|i| *i < PLANNED_DAYS)
-        .and_then(|i| book.planned.iter().nth(i))?;
-    debug_assert!(day.meals.len() <= PLANNED_MAX);
-    let mut meals = [None; PLAN_ROWS];
-    for (slot, meal) in meals.iter_mut().zip(day.meals.iter()) {
-        *slot = Some(meal);
-    }
-    let left = day.meals.len().saturating_sub(PLAN_ROWS) + usize::from(day.more);
-    if day.meals.is_empty() && left == 0 {
-        return None;
-    }
-    Some(Plan {
-        label: text(pack, Key::PackCookPlanned),
-        meals,
-        more: (left > 0).then(|| More {
-            pattern: text(pack, Key::PackCookMore),
-            count: left,
-        }),
-    })
 }
 
 /// How many listed recipes are in each category and in all.
@@ -309,14 +164,6 @@ impl Counts {
             }
         }
         counts
-    }
-
-    /// The recipes a recipe list of `scope` holds.
-    fn recipes(&self, scope: Scope) -> usize {
-        match scope {
-            Scope::Category(i) => self.of[i],
-            Scope::Home | Scope::All => self.all,
-        }
     }
 }
 
