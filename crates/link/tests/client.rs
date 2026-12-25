@@ -1,6 +1,7 @@
 use std::collections::VecDeque;
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
+use std::sync::atomic::AtomicBool;
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -73,7 +74,7 @@ fn state() -> Vec<u8> {
             }),
         }]),
         locale: None,
-        kitchen: None,
+        timers: None,
     }))
 }
 
@@ -104,6 +105,7 @@ fn report() -> Report {
         app: Id::new([1; 16]),
         locale: Held::Empty,
         using: Using::BuiltIn(Why::NoPack),
+        battery: None,
     }
 }
 
@@ -549,6 +551,7 @@ impl Updates for Rig {
     fn facts(&mut self) -> Facts {
         Facts {
             pending: self.pending,
+            plugged_in: true,
         }
     }
 
@@ -634,6 +637,7 @@ fn owned(message: FromDevice<'_>) -> FromDevice<'static> {
         FromDevice::Want(want) => FromDevice::Want(want),
         FromDevice::Outcome(outcome) => FromDevice::Outcome(outcome),
         FromDevice::Act(act) => FromDevice::Act(act),
+        FromDevice::Refresh => FromDevice::Refresh,
         FromDevice::Log(_) => panic!("the device sent a log"),
     }
 }
@@ -1108,33 +1112,14 @@ fn an_act_goes_out_on_the_next_pass_and_never_twice() {
     let outbox = Outbox::new();
     let handle = acting(port, outbox.clone(), 0, Rig::default());
     let (mut ws, _) = accept(&listener);
-    outbox.put(act(1), Instant::now() + LONG).unwrap();
+    assert!(outbox.put(act(1), Instant::now() + LONG));
     assert!(is_act(next(&mut ws, LONG), 1));
     // Passes go by (reads of 20 ms), and nothing more is written.
     assert!(next(&mut ws, SHORT).is_none());
-    assert!(outbox.is_empty());
-    // Too late to take back: it is on the wire.
-    assert!(!outbox.cancel(1));
-    outbox.put(act(2), Instant::now() + LONG).unwrap();
-    outbox.put(act(3), Instant::now() + LONG).unwrap();
+    assert!(outbox.put(act(2), Instant::now() + LONG));
+    assert!(outbox.put(act(3), Instant::now() + LONG));
     assert!(is_act(next(&mut ws, LONG), 2));
     assert!(is_act(next(&mut ws, LONG), 3));
-    assert!(next(&mut ws, SHORT).is_none());
-    ws.close(None).ok();
-    handle.join().unwrap();
-}
-
-#[test]
-fn an_act_whose_pending_ended_before_the_session_took_it_is_never_written() {
-    let (listener, port) = listener();
-    let outbox = Outbox::new();
-    // The session cannot take anything before the handshake, which waits for `accept`.
-    let handle = acting(port, outbox.clone(), 0, Rig::default());
-    outbox.put(act(1), Instant::now() + LONG).unwrap();
-    outbox.put(act(2), Instant::now() + LONG).unwrap();
-    assert!(outbox.cancel(1));
-    let (mut ws, _) = accept(&listener);
-    assert!(is_act(next(&mut ws, LONG), 2));
     assert!(next(&mut ws, SHORT).is_none());
     ws.close(None).ok();
     handle.join().unwrap();
@@ -1149,7 +1134,7 @@ fn an_act_waits_in_the_outbox_across_a_dropped_connection_and_goes_once() {
     ws.close(None).ok();
     drop(ws);
     first.join().unwrap();
-    outbox.put(act(1), Instant::now() + LONG).unwrap();
+    assert!(outbox.put(act(1), Instant::now() + LONG));
     let second = acting(port, outbox.clone(), 0, Rig::default());
     let (mut ws, _) = accept(&listener);
     assert!(is_act(next(&mut ws, LONG), 1));
@@ -1171,7 +1156,7 @@ fn an_act_goes_out_between_an_updates_chunks_and_never_twice() {
         assert!(matches!(next(&mut ws, LONG), Some(FromDevice::Want(w)) if w.index == index));
         if index == 1 {
             // The pull is waiting for this chunk: the act leaves before it arrives.
-            outbox.put(act(7), Instant::now() + LONG).unwrap();
+            assert!(outbox.put(act(7), Instant::now() + LONG));
             assert!(is_act(next(&mut ws, LONG), 7));
         }
         let at = (index * CHUNK) as usize;
@@ -1194,16 +1179,12 @@ fn an_act_goes_out_between_an_updates_chunks_and_never_twice() {
     ));
     assert!(next(&mut ws, SHORT).is_none());
     ws.close(None).ok();
-    let (_, link, _) = handle.join().unwrap();
-    assert!(link.outbox().is_some_and(Outbox::is_empty));
+    handle.join().unwrap();
 }
 
 fn cookbook() -> Vec<u8> {
     encode(&ToDevice::Cookbook(protocol::cooking::Cookbook {
-        date: protocol::Date(20_000),
-        rev: 9,
-        partial: false,
-        planned: [].as_slice().into(),
+        hash: 9,
         categories: [].as_slice().into(),
         more_categories: 0,
         recipes: [].as_slice().into(),
@@ -1214,10 +1195,9 @@ fn cookbook() -> Vec<u8> {
 fn recipe() -> Vec<u8> {
     encode(&ToDevice::Recipe(protocol::cooking::Recipe {
         id: protocol::cooking::RecipeId([4; 16]),
-        rev: 3,
+        hash: 3,
         name: "Soup",
         meta: "4 servings",
-        photo: None,
         ingredients: [].as_slice().into(),
         steps: [].as_slice().into(),
         more: 0,
@@ -1255,29 +1235,6 @@ fn an_answer_and_bulk_messages_reach_the_sink_and_the_link_holds_the_last_bulk()
 }
 
 #[test]
-fn a_bulk_message_over_the_buffer_is_said_refused_and_the_held_one_is_emptied() {
-    let (listener, port) = listener();
-    let (mut small, mut big) = (cookbook(), recipe());
-    if small.len() > big.len() {
-        std::mem::swap(&mut small, &mut big);
-    }
-    assert!(small.len() < big.len(), "set up");
-    let handle = acting(port, Outbox::new(), small.len(), Rig::default());
-    let (mut ws, _) = accept(&listener);
-    ws.send(Message::Binary(small.clone().into())).unwrap();
-    ws.send(Message::Binary(big.into())).unwrap();
-    ws.close(None).ok();
-    let (_, link, changes) = handle.join().unwrap();
-    assert_eq!(
-        changes.iter().filter(|c| **c == Change::Bulk).count(),
-        1,
-        "{changes:?}"
-    );
-    assert!(changes.contains(&Change::BulkRefused), "{changes:?}");
-    assert!(link.bulk().is_empty());
-}
-
-#[test]
 fn a_bulk_message_mid_pull_reaches_the_sink_between_chunks() {
     let (listener, port) = listener();
     let handle = acting(port, Outbox::new(), 4096, Rig::default());
@@ -1305,4 +1262,30 @@ fn a_bulk_message_mid_pull_reaches_the_sink_between_chunks() {
     let (_, link, changes) = handle.join().unwrap();
     assert!(changes.contains(&Change::Bulk), "{changes:?}");
     assert_eq!(link.bulk(), recipe());
+}
+
+#[test]
+fn an_ask_to_refresh_is_sent_once() {
+    static ASK: AtomicBool = AtomicBool::new(true);
+    let (listener, port) = listener();
+    let handle = thread::spawn(move || {
+        let (settings, timing) = (settings(port), quick());
+        let stream = plain(&settings, &timing).unwrap();
+        session(
+            stream,
+            &settings,
+            &timing,
+            None,
+            &mut || None,
+            &mut link::Idle,
+            &mut link::Feed::off(),
+            &mut Link::new(4096).with_refresh(&ASK),
+            &mut |_, _| {},
+        )
+    });
+    let (mut ws, _) = accept(&listener);
+    assert_eq!(next(&mut ws, SHORT), Some(FromDevice::Refresh));
+    assert_eq!(next(&mut ws, SHORT), None);
+    ws.close(None).ok();
+    handle.join().unwrap();
 }

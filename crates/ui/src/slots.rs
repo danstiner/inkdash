@@ -148,8 +148,7 @@ fn kind_of(widget: &Widget<'_>) -> WidgetKind {
         Widget::Clock(_) => WidgetKind::Clock,
         Widget::Weather(_) => WidgetKind::Weather,
         Widget::Calendar(_) => WidgetKind::Calendar,
-        // The Cook button is drawn by a later change; a kind this build does not know leaves
-        // its slot empty.
+        // Nothing draws Cook yet; a kind this build does not know leaves its slot empty.
         Widget::Cook | Widget::Unknown => WidgetKind::None,
     }
 }

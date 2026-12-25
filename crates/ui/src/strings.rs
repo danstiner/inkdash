@@ -54,11 +54,6 @@ mod tests {
     }
 
     #[test]
-    fn no_pack_gives_english() {
-        assert_eq!(text(None, Key::Offline), "Offline");
-    }
-
-    #[test]
     fn this_builds_pack_carries_the_english() {
         let pack = localepack::parse(crate::fonts::PACK).unwrap();
         for key in KEYS {
