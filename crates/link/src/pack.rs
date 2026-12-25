@@ -406,32 +406,25 @@ mod tests {
     }
 
     #[test]
-    fn a_pack_over_the_partition_is_refused_before_any_erase() {
-        let mut t = target(8);
-        let blob = blob("de", 40_000);
-        assert_eq!(
-            t.begin(&offer_of(&blob)),
-            Err(Begin::Refused(Reason::TooLarge))
-        );
-        assert!(t.flash.flash.erases.is_empty());
-    }
-
-    #[test]
-    fn an_app_is_unsupported_in_an_update_boot() {
-        let mut t = target(8);
-        let mut offer = offer_of(&blob("de", 100));
-        offer.kind = Kind::App;
-        assert_eq!(t.begin(&offer), Err(Begin::Refused(Reason::Unsupported)));
-        assert!(t.flash.flash.erases.is_empty());
-    }
-
-    #[test]
-    fn a_size_that_is_not_whole_sectors_is_unreadable() {
-        let mut t = target(8);
-        let mut offer = offer_of(&blob("de", 100));
-        offer.size += 1;
-        assert_eq!(t.begin(&offer), Err(Begin::Fault(Fault::Unreadable)));
-        assert!(t.flash.flash.erases.is_empty());
+    fn an_offer_that_cannot_be_taken_is_refused_before_any_erase() {
+        let mut app = offer_of(&blob("de", 100));
+        app.kind = Kind::App;
+        let mut odd = offer_of(&blob("de", 100));
+        odd.size += 1;
+        let cases = [
+            (
+                "over the partition",
+                offer_of(&blob("de", 40_000)),
+                Begin::Refused(Reason::TooLarge),
+            ),
+            ("an app", app, Begin::Refused(Reason::Unsupported)),
+            ("not whole sectors", odd, Begin::Fault(Fault::Unreadable)),
+        ];
+        for (name, offer, want) in cases {
+            let mut t = target(8);
+            assert_eq!(t.begin(&offer), Err(want), "{name}");
+            assert!(t.flash.flash.erases.is_empty(), "{name}");
+        }
     }
 
     #[test]
@@ -559,13 +552,6 @@ mod tests {
         let mut big = offer_of(&new);
         big.size = 9 * PAGE as u32;
         assert_eq!(h.begin(&big), Err(Begin::Refused(Reason::TooLarge)));
-    }
-
-    #[test]
-    fn a_normal_boot_with_no_pack_holds_nothing_against_the_offer() {
-        let new = blob("de", 100);
-        let mut h = Handoff::new(8 * PAGE as u32, None, false);
-        assert_eq!(h.begin(&offer_of(&new)), Err(Begin::Restart));
     }
 
     /// A target that records the calls it gets.

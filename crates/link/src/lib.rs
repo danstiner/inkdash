@@ -23,7 +23,6 @@
 
 mod beacon;
 pub mod bench_boot;
-mod bulk;
 mod client;
 pub mod confirm;
 pub mod guard;
@@ -31,6 +30,7 @@ mod logs;
 mod outbox;
 mod pack;
 mod pull;
+mod radio;
 pub mod report;
 mod rules;
 mod slot;
@@ -45,11 +45,12 @@ pub use client::{
     run, session,
 };
 pub use logs::{ALLOWANCE, Feed, Logs, Mode, NoLogs, Taken};
-pub use outbox::{Outbox, Refused, SLOTS};
+pub use outbox::Outbox;
 pub use pack::{Handoff, PackTarget, Routed};
 pub use pull::{Begin, Fault, Heard, Lost, Pace, Peer, Pulled, Target, pull};
+pub use radio::{Radio, Running, Woke};
 pub use rules::{Change, Changes, GRACE, Link, Status, backoff};
 pub use slot::{BLOCK, Phases, SECTOR, SlotTarget, Spare};
-pub use start::{Facts, may_start};
+pub use start::{Facts, PlugWatcher, may_start, plugged_in};
 pub use streak::{NOTE_EVERY, Note, Streak};
 pub use ui_action::UiAction;

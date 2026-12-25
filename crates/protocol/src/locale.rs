@@ -211,8 +211,13 @@ impl HourFormat {
         Self::kk,
     ];
 
-    /// Writes `hour` of the day (0 to 23; a larger one wraps) in ASCII digits.
-    pub fn write(self, out: &mut impl fmt::Write, hour: u16) -> fmt::Result {
+    /// Writes `hour` of the day (0 to 23; a larger one wraps) in `digits`, ASCII for none.
+    pub fn write(
+        self,
+        out: &mut impl fmt::Write,
+        hour: u16,
+        digits: Option<&[&str; 10]>,
+    ) -> fmt::Result {
         let hour = hour % 24;
         let twelve = match hour % 12 {
             0 => 12,
@@ -229,10 +234,7 @@ impl HourFormat {
             Self::k => (one_to_24, 1),
             Self::kk => (one_to_24, 2),
         };
-        if width == 2 && value < 10 {
-            out.write_char('0')?;
-        }
-        write!(out, "{value}")
+        write_number(out, value, width, digits)
     }
 }
 

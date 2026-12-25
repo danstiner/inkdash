@@ -265,6 +265,87 @@ pub struct Report {
     /// What the device draws with.
     #[n(4)]
     pub using: Using,
+    /// The battery, as far as the device knows it. Reports from firmware that does not read
+    /// the battery have no such item and decode as `None`; so does an item this build cannot
+    /// read.
+    #[n(5)]
+    #[cbor(decode_with = "decode_battery")]
+    pub battery: Option<Battery>,
+}
+
+/// What the device says of its battery: how full it is, and whether the device is plugged in.
+/// Each is said as far as the device can tell it; a battery it can tell nothing of is not
+/// reported at all.
+///
+/// On the wire it is one unsigned number. Bit 7 is set while plugged in. The low seven bits are
+/// the state of charge, `0..=100`, or `SOC_UNKNOWN` (127) for one the device cannot tell.
+/// `101..=126` are for later use, and this build reads them as a charge it cannot tell.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Battery {
+    /// The state of charge in percent, from 0 to 100, or `None` when the device cannot tell it:
+    /// a board that estimates the charge from the voltage cannot while it charges.
+    pub soc: Option<u8>,
+    /// Whether the input supply is good, charging or not: a full battery on a charger is
+    /// plugged in.
+    pub plugged_in: bool,
+}
+
+/// The largest state of charge, in percent.
+const SOC_MAX: u8 = 100;
+
+/// The low seven bits of the wire code for a state of charge the device cannot tell.
+const SOC_UNKNOWN: u8 = 0x7f;
+
+/// The bit of the wire code that says the device is plugged in; the rest is the state of charge.
+const PLUGGED_IN: u8 = 0x80;
+
+impl Battery {
+    /// The wire code, or `None` for a charge over 100, which no code stands for.
+    fn code(self) -> Option<u8> {
+        let soc = match self.soc {
+            None => SOC_UNKNOWN,
+            Some(soc) if soc <= SOC_MAX => soc,
+            Some(_) => return None,
+        };
+        Some(if self.plugged_in {
+            PLUGGED_IN | soc
+        } else {
+            soc
+        })
+    }
+
+    /// The battery a wire code stands for. Every code stands for one: a charge this build does
+    /// not know is a charge it cannot tell.
+    fn from_code(code: u8) -> Battery {
+        let soc = code & !PLUGGED_IN;
+        Battery {
+            soc: (soc <= SOC_MAX).then_some(soc),
+            plugged_in: code & PLUGGED_IN != 0,
+        }
+    }
+}
+
+impl<C> Encode<C> for Battery {
+    fn encode<W: Write>(
+        &self,
+        e: &mut Encoder<W>,
+        _: &mut C,
+    ) -> Result<(), encode::Error<W::Error>> {
+        let code = self
+            .code()
+            .ok_or_else(|| encode::Error::message("battery charge over 100"))?;
+        e.u8(code)?;
+        Ok(())
+    }
+}
+
+/// Reads the report's battery item. One that a later build wrote, which this build cannot read
+/// (not a number of one byte), is skipped and reads as `None`, so the rest of the report still
+/// reads.
+fn decode_battery<C>(d: &mut Decoder<'_>, _: &mut C) -> Result<Option<Battery>, decode::Error> {
+    let code = d.probe().u8().ok();
+    d.skip()?;
+    Ok(code.map(Battery::from_code))
 }
 
 impl fmt::Display for AppSlot {
@@ -310,6 +391,19 @@ impl fmt::Display for Why {
             Why::Updating => "updating",
             Why::NotSettled => "not settled",
         })
+    }
+}
+
+/// `battery 72 %` or `battery unknown`, and plugged in, `battery plugged in` or
+/// `battery 72 %, plugged in`.
+impl fmt::Display for Battery {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match (self.soc, self.plugged_in) {
+            (Some(soc), false) => write!(f, "battery {soc} %"),
+            (Some(soc), true) => write!(f, "battery {soc} %, plugged in"),
+            (None, false) => f.write_str("battery unknown"),
+            (None, true) => f.write_str("battery plugged in"),
+        }
     }
 }
 

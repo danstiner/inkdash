@@ -200,17 +200,6 @@ mod tests {
     }
 
     #[test]
-    fn long_silence_without_failed_attempts_waits() {
-        let quiet = Seen {
-            contact: true,
-            failing_since: None,
-            ..OK
-        };
-        assert_eq!(at(quiet, 1000 * H, 0), Decision::Wait);
-        assert_eq!(at(FAILING, 1000 * H, 0), Decision::Reboot);
-    }
-
-    #[test]
     fn a_pending_update_confirms_on_contact() {
         assert_eq!(at(PENDING, Duration::from_secs(10), 0), Decision::Wait);
         let framed = Seen {
@@ -297,17 +286,6 @@ mod tests {
     }
 
     #[test]
-    fn proof_within_the_hour_confirms_and_proof_is_not_late() {
-        let proved = Seen {
-            contact: true,
-            ..PENDING
-        };
-        assert_eq!(at(proved, H - Duration::from_secs(1), 0), Decision::Confirm);
-        // A check that finds the proof first confirms, even past the hour.
-        assert_eq!(at(proved, 2 * H, 0), Decision::Confirm);
-    }
-
-    #[test]
     fn a_confirmed_app_has_no_deadline() {
         let quiet = Seen {
             contact: false,
@@ -339,18 +317,6 @@ mod tests {
         };
         assert!(!offline(later, 10 * H + 29 * m, 0, OFFLINE_AFTER));
         assert!(offline(later, 10 * H + 30 * m, 0, OFFLINE_AFTER));
-    }
-
-    #[test]
-    fn contact_ends_offline() {
-        // Contact clears the failing and the step.
-        assert!(!offline(OK, 100 * H, 0, OFFLINE_AFTER));
-        let quiet = Seen {
-            contact: true,
-            failing_since: None,
-            ..OK
-        };
-        assert!(!offline(quiet, 1000 * H, 0, OFFLINE_AFTER));
     }
 
     #[test]

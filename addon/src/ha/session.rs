@@ -39,6 +39,9 @@ pub const CALENDAR_RETRY_LAST: Duration = Duration::from_secs(600);
 /// events, so an hour of silence is taken as a dead subscription. A needless resubscribe costs
 /// one message and returns the same list.
 pub const CALENDAR_SILENT_FOR: Duration = Duration::from_secs(3600);
+/// The least time between two updates asked of the calendars' sources: an update is a request
+/// to each calendar's provider.
+pub const CALENDAR_REFRESH_EVERY: Duration = Duration::from_secs(60);
 /// Added to the wait for a local midnight, so that a wall clock that slews cannot wake the
 /// session just before it.
 const MIDNIGHT_MARGIN: Duration = Duration::from_secs(1);
@@ -103,6 +106,9 @@ enum Kind {
     /// The subscription of the calendar at this index.
     Calendar(usize),
     Unsubscribe,
+    /// The service call that updates the calendars. Its answer comes once their sources have
+    /// been read, so it is not held to `ANSWER_WITHIN`.
+    Update,
     Ping,
 }
 
@@ -150,6 +156,8 @@ struct Calendars<'a> {
     zone: Option<(String, TimeZone)>,
     /// When the windows are out of date, and every subscription is made again.
     moves_at: Option<Instant>,
+    /// When the calendars were last asked to update.
+    refreshed: Option<Instant>,
     /// Whether an unreadable zone has been warned of since a readable one last came.
     zone_warned: bool,
 }
@@ -162,6 +170,7 @@ impl Default for Calendars<'_> {
             retry_first: CALENDAR_RETRY_FIRST,
             zone: None,
             moves_at: None,
+            refreshed: None,
             zone_warned: false,
         }
     }
@@ -290,7 +299,7 @@ impl<'a> Session<'a> {
         let late = self
             .pending
             .values()
-            .filter(|(kind, _)| *kind != Kind::Ping)
+            .filter(|(kind, _)| !matches!(kind, Kind::Ping | Kind::Update))
             .map(|(_, sent)| *sent + ANSWER_WITHIN)
             .min();
         [
@@ -317,11 +326,9 @@ impl<'a> Session<'a> {
         if !matches!(self.stage, Stage::SignedIn) {
             return broken("sign-in timed out");
         }
-        if self
-            .pending
-            .values()
-            .any(|(kind, sent)| *kind != Kind::Ping && now >= *sent + ANSWER_WITHIN)
-        {
+        if self.pending.values().any(|(kind, sent)| {
+            !matches!(kind, Kind::Ping | Kind::Update) && now >= *sent + ANSWER_WITHIN
+        }) {
             return broken("a command went unanswered for 30 s");
         }
         if now >= self.ping_at {
@@ -464,6 +471,30 @@ impl<'a> Session<'a> {
             self.unsubscribe_calendar(i, now, step);
             self.send_calendar(i, &window, now, step);
         }
+    }
+
+    /// Asks Home Assistant to read the subscribed calendars from their sources, at most once
+    /// in `CALENDAR_REFRESH_EVERY`; the subscriptions then deliver what was read. Subscribing
+    /// again would not do: Home Assistant answers a subscription from the copy it holds, which
+    /// for a synced calendar is up to 15 minutes old.
+    pub fn refresh_calendars(&mut self, now: Instant) -> Step {
+        let mut step = Step::default();
+        let lanes = self.calendars.lanes.iter();
+        let subscribed: Vec<&str> = lanes.filter(|l| l.id.is_some()).map(|l| l.entity).collect();
+        let last = self.calendars.refreshed;
+        if subscribed.is_empty() || last.is_some_and(|at| now < at + CALENDAR_REFRESH_EVERY) {
+            return step;
+        }
+        self.calendars.refreshed = Some(now);
+        log::debug!("calendars: {} asked to update", subscribed.len());
+        let update = json!({
+            "domain": "homeassistant",
+            "service": "update_entity",
+            "service_data": { "entity_id": subscribed },
+        });
+        step.send
+            .push(self.command(Kind::Update, "call_service", update, now));
+        step
     }
 
     /// Sends the subscription of one calendar for today's window, and waits for its answer.
@@ -666,6 +697,11 @@ impl<'a> Session<'a> {
                 }
                 // The subscription may be gone already, which is what was wanted.
                 Kind::Unsubscribe => return Ok(()),
+                // The calendars stay as Home Assistant holds them.
+                Kind::Update => {
+                    log::warn!("calendars: Home Assistant refused to update them ({code})");
+                    return Ok(());
+                }
                 _ => {}
             }
             return Err(Fail::Broken(format!(

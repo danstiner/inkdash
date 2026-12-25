@@ -5,7 +5,7 @@
 //! wiring. A check-in boot starts Wi-Fi and the link as the product does, so the report goes out,
 //! contact confirms a pending app, the kept log reaches the add-on and an offer is taken. A run
 //! boot never starts the radio; [`watch_run`] restarts it when the cases end or take too long. A
-//! check-in after a cold reset leaves the add-on's offers standing, see [`defers_offers`].
+//! check-in after a cold reset leaves the add-on's offers standing, see [`facts`].
 
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::time::{Duration, Instant};
@@ -13,7 +13,6 @@ use std::time::{Duration, Instant};
 use esp_idf_svc::hal::cpu::Core;
 use esp_idf_svc::hal::delay::FreeRtos;
 use esp_idf_svc::hal::peripherals::Peripherals;
-use esp_idf_svc::hal::reset;
 use esp_idf_svc::hal::task::thread::ThreadSpawnConfiguration;
 use link::Pulled;
 use link::bench_boot::{self as rules, Boot, CheckIn, Decision, Run, Why};
@@ -45,7 +44,7 @@ pub fn check_in(boot: Boot) -> anyhow::Result<()> {
     let (_rails, _panel, _i2c, modem) = board::split(Peripherals::take()?)?;
     // The link thread posts to the UI's mailbox whatever the boot; nothing reads it here.
     let (io, _worker) = io::pair();
-    let waker = io.waker();
+    let handle = io.handle();
     // The report says which pack the partition holds, so the check runs here, on the main task.
     // The check arms the pack's crash guard and a first frame clears it; this boot draws none, so
     // the frame is declared here, which also lets contact confirm the app.
@@ -54,15 +53,14 @@ pub fn check_in(boot: Boot) -> anyhow::Result<()> {
     let provisioned = match settings::load() {
         Ok(stored) => {
             log::info!("settings: {}", settings::describe(&stored));
-            crate::start_net(stored, modem, waker.clone())
+            crate::start_net(stored, modem, handle.clone())
         }
         Err(e) => {
             log::error!("settings: {e:?}");
             false
         }
     };
-    ota::watch(provisioned, waker)?;
-    let actions = io.actions();
+    ota::watch(provisioned, handle)?;
     let mut taps: u8 = 0;
     loop {
         // A tap a second, from two seconds after the report.
@@ -74,8 +72,8 @@ pub fn check_in(boot: Boot) -> anyhow::Result<()> {
                 seq: taps.into(),
                 action: Action::Cookbook { held: None },
             };
-            if let Err(e) = actions.put(act, Instant::now() + Duration::from_secs(5)) {
-                log::error!("act: not put: {e:?}");
+            if !crate::net::act(act, Instant::now() + Duration::from_secs(5)) {
+                log::error!("act: not put");
             }
         }
         let seen = CheckIn {
@@ -96,11 +94,11 @@ pub fn check_in(boot: Boot) -> anyhow::Result<()> {
     }
 }
 
-/// Whether this check-in leaves the add-on's offers standing: after a cold reset it does, so a
-/// device flashed over USB runs first. A restart by software, as after a Wi-Fi update or a run,
-/// takes them.
-pub fn defers_offers() -> bool {
-    !rules::takes_offers(rtc::reset())
+/// What this check-in tells the update gate, given whether the running app is `pending`. After a
+/// cold reset it leaves the add-on's offers standing, so a device flashed over USB runs first. A
+/// restart by software, as after a Wi-Fi update or a run, takes them, with no battery reading.
+pub fn facts(pending: bool) -> link::Facts {
+    rules::facts(rtc::reset(), pending)
 }
 
 /// Sets the words the next boot reads, logs why, and restarts. The restart is deliberate, so the
@@ -115,7 +113,7 @@ fn restart(why: Why) -> ! {
     log::info!("bench boot: {what}");
     fonts::settled();
     rtc::set_bench_words(why.words());
-    reset::restart()
+    crate::net::restart()
 }
 
 /// Uptime in milliseconds, plus one, of an event; 0 for none yet. (A 32-bit word: the chip has no
@@ -134,13 +132,8 @@ pub fn tapped() {
     TAPPED.store(now + 1, Ordering::Release);
 }
 
-/// The put was refused: no tap to time.
-pub fn untapped() {
-    TAPPED.store(0, Ordering::Release);
-}
-
 /// The link wrote to the socket: the first write after a tap is its action. (A log batch or a
-/// pong in the same 200 ms would take the stamp early and show a shorter time.)
+/// pong written first takes the stamp and shows a shorter time.)
 pub fn written() {
     let at = TAPPED.swap(0, Ordering::AcqRel);
     if at != 0 {
