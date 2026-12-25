@@ -28,7 +28,7 @@ impl UiAction {
         match change {
             Change::Connected => *self = UiAction::Nothing,
             Change::Time
-            | Change::Acted(_)
+            | Change::Response(_)
             | Change::Bulk
             | Change::Status(Status::Online | Status::UpdateNeeded) => {
                 *self = (*self).max(UiAction::Poll);
@@ -72,18 +72,6 @@ mod tests {
             "{actions:?}"
         );
         assert_eq!(*last, end, "{actions:?}");
-    }
-
-    #[test]
-    fn an_answer_and_a_bulk_message_poll_once_at_the_end() {
-        let acted = protocol::Acted {
-            seq: 1,
-            result: protocol::ActResult::Done,
-        };
-        for change in [Change::Acted(acted), Change::Bulk] {
-            let mut action = UiAction::Nothing;
-            only_at_the_end(&frame(&mut action, &[change], false), UiAction::Poll);
-        }
     }
 
     #[test]

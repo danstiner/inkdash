@@ -3,7 +3,7 @@ use std::time::{Duration, Instant};
 
 use crate::{NOTE_EVERY, Note, Outbox, Streak, TimeBeacon};
 
-use protocol::{Acted, Build, Context, DashState, Logged, Offer, Read, ToDevice, decode};
+use protocol::{Build, Context, DashState, Logged, Offer, Read, Response, ToDevice, decode};
 
 /// How long after a connection ends the add-on may stay unheard before it is `Lost`.
 pub const GRACE: Duration = Duration::from_secs(5 * 60);
@@ -45,9 +45,9 @@ pub enum Change {
     /// chunks and an offer that arrives mid-transfer. The rules never
     /// return it; the client calls the sink with it after the frame's own changes.
     Heard,
-    /// The add-on answered an `Act`. The UI ends that pending; the state it holds is the truth.
-    Acted(Acted),
-    /// A cookbook or a recipe arrived, sent in answer to an `Act`: `Link::bulk` is its frame,
+    /// The add-on answered an `Request`. The UI ends that pending; the state it holds is the truth.
+    Response(Response),
+    /// A cookbook or a recipe arrived, sent in answer to an `Request`: `Link::bulk` is its frame,
     /// held until the next one. It is read at this change.
     Bulk,
 }
@@ -109,7 +109,7 @@ pub struct Link {
     logged: Option<Logged>,
     /// The last bulk message's frame.
     bulk: Vec<u8>,
-    /// Where the UI's `Act`s wait for the session.
+    /// Where the UI's `Request`s wait for the session.
     outbox: Option<Outbox>,
     /// Set by the UI to ask the add-on for a refresh; the session sends one per ask.
     refresh: Option<&'static AtomicBool>,
@@ -223,8 +223,8 @@ impl Link {
                 self.logged = Some(logged);
                 return changes;
             }
-            Ok(Read::Message(ToDevice::Acted(acted))) => {
-                changes.push(Change::Acted(acted));
+            Ok(Read::Message(ToDevice::Response(response))) => {
+                changes.push(Change::Response(response));
                 return changes;
             }
             Ok(Read::Message(ToDevice::Cookbook(_) | ToDevice::Recipe(_))) => {
@@ -857,7 +857,7 @@ mod tests {
         use protocol::cooking::{Cookbook, Recipe, RecipeId};
         let t = Instant::now();
         let book = protocol::encode(&ToDevice::Cookbook(Cookbook {
-            hash: 9,
+            etag: 9,
             categories: [].as_slice().into(),
             more_categories: 0,
             recipes: [].as_slice().into(),
@@ -865,16 +865,16 @@ mod tests {
         }));
         let soup = protocol::encode(&ToDevice::Recipe(Recipe {
             id: RecipeId([4; 16]),
-            hash: 3,
+            etag: 3,
             name: "Soup",
             meta: "",
             ingredients: [].as_slice().into(),
             steps: [].as_slice().into(),
             more: 0,
         }));
-        let acted = protocol::Acted {
+        let response = protocol::Response {
             seq: 1,
-            result: protocol::ActResult::Done,
+            result: protocol::RequestResult::Done,
         };
         let said = |link: &mut Link, frame: &[u8]| link.heard(frame, t).iter().collect::<Vec<_>>();
         let mut link = Link::new(64).with_bulk(soup.len());
@@ -886,7 +886,7 @@ mod tests {
         long.push(0);
         assert_eq!(said(&mut link, &long), []);
         assert_eq!(link.bulk(), soup);
-        let answer = protocol::encode(&ToDevice::Acted(acted));
-        assert_eq!(said(&mut link, &answer), [Change::Acted(acted)]);
+        let answer = protocol::encode(&ToDevice::Response(response));
+        assert_eq!(said(&mut link, &answer), [Change::Response(response)]);
     }
 }

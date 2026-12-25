@@ -370,7 +370,7 @@ pub struct DashState<'a> {
     #[b(3)]
     #[cbor(skip_if = "Option::is_none")]
     pub locale: Option<Locale<'a>>,
-    /// The kitchen timers. Left out when there are none, so a state without timers is the
+    /// The house's timers. Left out when there are none, so a state without timers is the
     /// bytes it always was; a reader that does not know the field skips it.
     #[b(4)]
     #[cbor(skip_if = "no_timers")]
