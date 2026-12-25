@@ -192,6 +192,11 @@ impl Link {
                 self.logged = Some(logged);
                 return changes;
             }
+            // The cookbook and a recipe answer a request this link does not make yet.
+            Ok(Read::Message(ToDevice::Cookbook(_) | ToDevice::Recipe(_))) => {
+                log::debug!("dropped a bulk message no request wants");
+                return changes;
+            }
             // An offer changes nothing the dashboard shows; the session acts on it.
             Ok(Read::Message(ToDevice::Offer(offer))) => {
                 match self.held.take() {

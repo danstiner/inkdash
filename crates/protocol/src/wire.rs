@@ -3,6 +3,7 @@ use std::convert::Infallible;
 use minicbor::encode::{self, Write, write::Cursor};
 use minicbor::{Decoder, Encoder};
 
+use crate::cooking::{Cookbook, Recipe};
 use crate::{
     CURRENT, Chunk, Context, DashState, Log, Logged, Offer, Outcome, Report, Version, Want,
 };
@@ -20,6 +21,10 @@ pub enum ToDevice<'a> {
     Chunk(Chunk<'a>),
     /// The add-on has kept the device's log lines up to a number.
     Logged(Logged),
+    /// The recipes to browse and the plan, sent only in answer to a request.
+    Cookbook(Cookbook<'a>),
+    /// One recipe, sent only in answer to a request.
+    Recipe(Recipe<'a>),
 }
 
 /// What the device sends the add-on.
@@ -42,6 +47,9 @@ const T_HEARTBEAT: u64 = 1;
 const T_OFFER: u64 = 2;
 const T_CHUNK: u64 = 3;
 const T_LOGGED: u64 = 4;
+// 5 and 8 are the answer to an action and a photo.
+const T_COOKBOOK: u64 = 6;
+const T_RECIPE: u64 = 7;
 
 const T_REPORT: u64 = 0;
 const T_WANT: u64 = 1;
@@ -142,6 +150,8 @@ impl<'b> Message<'b> for ToDevice<'b> {
             ToDevice::Offer(_) => T_OFFER,
             ToDevice::Chunk(_) => T_CHUNK,
             ToDevice::Logged(_) => T_LOGGED,
+            ToDevice::Cookbook(_) => T_COOKBOOK,
+            ToDevice::Recipe(_) => T_RECIPE,
         }
     }
 
@@ -158,6 +168,8 @@ impl<'b> Message<'b> for ToDevice<'b> {
                 e.encode(chunk)?
             }
             ToDevice::Logged(logged) => e.encode(logged)?,
+            ToDevice::Cookbook(cookbook) => e.encode(cookbook)?,
+            ToDevice::Recipe(recipe) => e.encode(recipe)?,
         };
         Ok(())
     }
@@ -180,6 +192,8 @@ impl<'b> Message<'b> for ToDevice<'b> {
                 ToDevice::Chunk(chunk)
             }
             T_LOGGED => ToDevice::Logged(d.decode()?),
+            T_COOKBOOK => ToDevice::Cookbook(d.decode()?),
+            T_RECIPE => ToDevice::Recipe(d.decode()?),
             _ => return Ok(None),
         }))
     }
@@ -271,7 +285,8 @@ pub enum EncodeError {
     /// The message is not one the wire may carry: an `Offer` of no bytes, a `Chunk` of no bytes
     /// or of more than [`CHUNK`](crate::CHUNK), a `Want` or `Chunk` whose index starts past
     /// `u32`, a `Log` that is empty, over [`LOG_MAX`](crate::LOG_MAX) or not whole records, or
-    /// a `State` with a [calendar](crate::calendar::Calendar) out of its bounds.
+    /// a `State` with a [calendar](crate::calendar::Calendar) out of its bounds, or a
+    /// [cookbook](crate::cooking::Cookbook) or [recipe](crate::cooking::Recipe) out of its bounds.
     Invalid,
 }
 
