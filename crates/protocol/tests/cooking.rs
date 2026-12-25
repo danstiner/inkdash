@@ -94,8 +94,8 @@ impl Cb {
     fn raw(&self, s: Style) -> Vec<u8> {
         let mut out = vec![0x84, 1, 0, 6];
         let mut e = Encoder::new(&mut out);
-        s.open(&mut e, 6);
-        e.u32(u32::MAX).unwrap().bool(true).unwrap();
+        s.open(&mut e, 5);
+        e.u32(u32::MAX).unwrap();
         s.list(&mut e, self.categories);
         for _ in 0..self.categories {
             e.str(&"c".repeat(self.category)).unwrap();
@@ -129,8 +129,7 @@ impl Cb {
             })
             .collect();
         f(&Cookbook {
-            rev: u32::MAX,
-            partial: true,
+            hash: u32::MAX,
             categories: List::from(&categories[..]),
             more_categories: self.more_categories,
             recipes: List::from(&entries[..]),
@@ -184,11 +183,10 @@ impl Rc {
     fn raw(&self, s: Style) -> Vec<u8> {
         let mut out = vec![0x84, 1, 0, 7];
         let mut e = Encoder::new(&mut out);
-        s.open(&mut e, 8);
+        s.open(&mut e, 7);
         e.bytes(&[7; 16]).unwrap().u32(u32::MAX).unwrap();
         e.str(&"n".repeat(self.name)).unwrap();
         e.str(&"é".repeat(self.meta / 2)).unwrap();
-        e.u32(u32::MAX).unwrap();
         s.list(&mut e, self.ingredients);
         for _ in 0..self.ingredients {
             s.open(&mut e, 3);
@@ -239,10 +237,9 @@ impl Rc {
             .collect();
         f(&Recipe {
             id: ID,
-            rev: u32::MAX,
+            hash: u32::MAX,
             name: &name,
             meta: &meta,
-            photo: Some(u32::MAX),
             ingredients: List::from(&ingredients[..]),
             steps: List::from(&steps[..]),
             more: u16::MAX,
@@ -273,8 +270,7 @@ fn a_small_cookbook_is_these_bytes_and_reads_back() {
         categories: 1,
     }];
     let cookbook = Cookbook {
-        rev: 1,
-        partial: false,
+        hash: 1,
         categories: List::from(&categories[..]),
         more_categories: 2,
         recipes: List::from(&entries[..]),
@@ -283,7 +279,7 @@ fn a_small_cookbook_is_these_bytes_and_reads_back() {
     let message = ToDevice::Cookbook(cookbook);
     let item = [&[0x50][..], &[7; 16], &[0x64], b"Soup"].concat();
     let expected = [
-        &[0x84, 1, 0, 6, 0x86, 1, 0xf4, 0x81, 0x65][..],
+        &[0x84, 1, 0, 6, 0x85, 1, 0x81, 0x65][..],
         b"Mains",
         &[2, 0x81, 0x83],
         &item,
@@ -309,23 +305,22 @@ fn a_small_recipe_is_these_bytes_and_reads_back() {
     }];
     let recipe = Recipe {
         id: ID,
-        rev: 2,
+        hash: 2,
         name: "Soup",
         meta: "Serves 4",
-        photo: None,
         ingredients: List::from(&ingredients[..]),
         steps: List::from(&steps[..]),
         more: 0,
     };
     let message = ToDevice::Recipe(recipe);
     let expected = [
-        &[0x84, 1, 0, 7, 0x88, 0x50][..],
+        &[0x84, 1, 0, 7, 0x87, 0x50][..],
         &[7; 16],
         &[2, 0x64],
         b"Soup",
         &[0x68],
         b"Serves 4",
-        &[0xf6, 0x81, 0x83, 0xf4, 0x61],
+        &[0x81, 0x83, 0xf4, 0x61],
         b"2",
         &[0x66],
         b"onions",
@@ -341,7 +336,7 @@ fn a_small_recipe_is_these_bytes_and_reads_back() {
 #[test]
 fn the_largest_cookbook_is_this_many_bytes_and_reads_back() {
     let bytes = Cb::largest().with(|c| write(&ToDevice::Cookbook(*c)).unwrap());
-    assert_eq!(bytes.len(), 38_486);
+    assert_eq!(bytes.len(), 38_485);
     assert!(bytes.len() <= 40 * 1024);
     assert_eq!(bytes, Cb::largest().raw(Style::default()));
     let ToDevice::Cookbook(c) = read(&bytes).unwrap() else {
@@ -354,7 +349,7 @@ fn the_largest_cookbook_is_this_many_bytes_and_reads_back() {
 #[test]
 fn the_largest_recipe_is_this_many_bytes_and_reads_back() {
     let bytes = Rc::largest().with(|r| write(&ToDevice::Recipe(*r)).unwrap());
-    assert_eq!(bytes.len(), 27_787);
+    assert_eq!(bytes.len(), 27_782);
     assert!(bytes.len() <= 28 * 1024);
     assert_eq!(bytes, Rc::largest().raw(Style::default()));
     let ToDevice::Recipe(r) = read(&bytes).unwrap() else {
@@ -489,9 +484,9 @@ fn later_fields_and_arrays_of_no_set_length_read_as_the_plain_message() {
 #[test]
 fn a_cookbook_or_recipe_short_of_a_field_is_refused() {
     for bytes in [
-        // Three of the cookbook's six fields.
-        vec![0x84, 1, 0, 6, 0x83, 1, 0xf4, 0x80],
-        // One of the recipe's eight.
+        // Two of the cookbook's five fields.
+        vec![0x84, 1, 0, 6, 0x82, 1, 0x80],
+        // One of the recipe's seven.
         [&[0x84, 1, 0, 7, 0x81, 0x50][..], &[7; 16]].concat(),
     ] {
         assert!(read(&bytes).is_err(), "{bytes:?}");
@@ -509,10 +504,9 @@ fn a_heading_step_that_continues_or_has_timers_is_refused() {
     let written = |steps: &[Step]| {
         write(&ToDevice::Recipe(Recipe {
             id: ID,
-            rev: 1,
+            hash: 1,
             name: "Soup",
             meta: "",
-            photo: None,
             ingredients: List::from(&[][..]),
             steps: List::from(steps),
             more: 0,
