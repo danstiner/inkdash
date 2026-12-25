@@ -28,7 +28,7 @@ pub use request::{Request, RequestKind, RequestResult, Response};
 pub use secret::Secret;
 pub use state::{Clock, Context, DashState, Day, LayoutId, Slot, SlotId, Slots, Widget, overview};
 pub use time::{Date, TimeZone, TimeZoneChange, UtcMillis, UtcSeconds};
-pub use timer::{TIMERS_MAX, Timer, TimerState, Timers};
+pub use timer::{TIMER_NAME_MAX, TIMERS_MAX, Timer, TimerState, Timers};
 pub use update::{
     AppSlot, Battery, CHUNK, Chunk, Held, ID_LEN, Id, Invalid, Kind, Offer, Outcome, Reason,
     Report, SlotState, TAG_MAX, Tag, Using, Verdict, Want, Why,
