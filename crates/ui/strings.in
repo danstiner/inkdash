@@ -54,4 +54,6 @@
     ("cook", "Cook"),
     ("pack_cook_cookbook_failed", "Cookbook failed"),
     ("pack_cook_recipe_failed", "Recipe failed"),
+    // The actions widget's label.
+    ("actions", "Actions"),
 ]
