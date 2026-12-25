@@ -433,8 +433,7 @@ fn the_picker_s_view_and_its_rows_allocate_nothing() {
         categories,
     });
     let sent = ToDevice::Cookbook(Cookbook {
-        rev: 1,
-        partial: false,
+        hash: 1,
         categories: List::from(&categories[..]),
         more_categories: 0,
         recipes: List::from(&recipes[..]),
@@ -474,10 +473,9 @@ fn opening_a_recipe_and_reading_its_pages_allocates_nothing() {
     }; 48];
     let sent = ToDevice::Recipe(Recipe {
         id: RecipeId([3; 16]),
-        rev: 9,
+        hash: 9,
         name: "Pasta",
         meta: "Serves 4",
-        photo: None,
         ingredients: List::from(&ingredients[..]),
         steps: List::from(&steps[..]),
         more: 0,
