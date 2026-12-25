@@ -44,13 +44,16 @@ pub const DURATION_MIN_S: u32 = 60;
 /// The longest timer, in seconds: a day.
 pub const DURATION_MAX_S: u32 = 24 * 60 * 60;
 
+/// Names one version of a cookbook, a recipe or a photo: it changes when the shaped bytes do.
+/// A device sends the one its cache holds, and the add-on sends a copy only if it differs.
+pub type ETag = u32;
+
 /// The recipes to browse, with what was left out.
 ///
 /// Encoded as `[etag, categories, more_categories, recipes, more]`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Cookbook<'a> {
-    /// Changes when the shaped bytes do, so a device that holds this one can be told so.
-    pub etag: u32,
+    pub etag: ETag,
     pub categories: List<'a, Category<'a>, CATEGORIES_MAX>,
     /// The categories left out by the cap.
     pub more_categories: u16,
@@ -80,7 +83,7 @@ pub struct Category<'a>(pub &'a str);
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Recipe<'a> {
     pub id: RecipeId,
-    pub etag: u32,
+    pub etag: ETag,
     /// At most [`TITLE_MAX`] bytes.
     pub name: &'a str,
     /// Servings or yield, then the total time: at most [`TITLE_MAX`] bytes.

@@ -1,19 +1,18 @@
 //! Which cooking page shows. The device's alone, never sent.
 //!
-//! Every switch starts with a tap. A page whose data is held opens at once and asks quietly
-//! for a fresh copy, which the next open shows. Otherwise the tap waits, the control pressed,
-//! and the page opens when its data arrives, or the control lets go when the request ends
-//! without it. One switch waits at a time, and a copy for a switch that ended changes
+//! Every switch starts with a tap. A page the cache holds a copy of opens at once, and a
+//! quiet request fetches a fresh copy for the next open. Otherwise the tap waits, the control
+//! pressed, and the page opens when its copy arrives, or the control lets go when the request
+//! ends without one. One switch waits at a time, and a copy for a switch that ended changes
 //! nothing but the cache.
 //!
-//! The caller keeps the cache and the control's pressed look. It tells of every request that
-//! ends, and of a close: also when another page takes the screen, or a switch still waiting
-//! would open over it.
+//! The caller keeps the cache and the control's pressed look. It passes on every request
+//! that ends, and closes the view when another page takes the screen.
 
 use std::time::Instant;
 
 use protocol::RequestKind;
-use protocol::cooking::RecipeId;
+use protocol::cooking::{ETag, RecipeId};
 
 use crate::requests::{Ended, Requests};
 
@@ -25,11 +24,11 @@ pub enum Page {
 }
 
 impl Page {
-    /// The read that fetches it, unless the device holds this `etag`.
-    fn read(self, held: Option<u32>) -> RequestKind {
+    /// The request that fetches it, unless the add-on's copy is the cached one.
+    fn request(self, cached_etag: Option<ETag>) -> RequestKind {
         match self {
-            Page::Picker => RequestKind::Cookbook { held },
-            Page::Recipe(id) => RequestKind::Recipe { id, held },
+            Page::Picker => RequestKind::Cookbook { cached_etag },
+            Page::Recipe(id) => RequestKind::Recipe { id, cached_etag },
         }
     }
 
@@ -42,17 +41,6 @@ impl Page {
     }
 }
 
-/// What a tap did.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Tap {
-    /// The page is open, from the cache.
-    Opened,
-    /// The control stays pressed until the data arrives or the request ends.
-    Waiting,
-    /// Another switch is waiting, or no request can be made: the tap does nothing.
-    Ignored,
-}
-
 /// The rules' state.
 #[derive(Default)]
 pub struct View {
@@ -63,26 +51,24 @@ pub struct View {
 }
 
 impl View {
-    /// A tap on a control that opens `page`, with the `etag` of the copy the cache holds.
+    /// A tap on a control that opens `page`. `cached_etag` is that of the copy the caller read
+    /// from the cache, if there is one: the page opens on it at once. Without one the tap
+    /// waits. It does nothing while another switch waits, or when no request can be made.
     pub fn tap(
         &mut self,
         page: Page,
-        held: Option<u32>,
+        cached_etag: Option<ETag>,
         requests: &mut Requests,
         now: Instant,
-    ) -> Tap {
+    ) {
         if self.waiting.is_some() {
-            return Tap::Ignored;
+            return;
         }
-        let requested = requests.request(page.read(held), now);
-        if held.is_some() {
+        let requested = requests.request(page.request(cached_etag), now);
+        if cached_etag.is_some() {
             self.shown = Some(page);
-            Tap::Opened
         } else if requested {
             self.waiting = Some(page);
-            Tap::Waiting
-        } else {
-            Tap::Ignored
         }
     }
 
