@@ -699,7 +699,6 @@ fn send_report<S: Read + Write>(ws: &mut WebSocket<S>, report: Report) -> bool {
     }
 }
 
-/// A `Refresh`, encoded on the stack.
 /// Writes each `Act` that waits in `outbox`. One taken out is not put back: `false`, a lost
 /// link, loses it.
 fn send_acts<S: Read + Write>(ws: &mut WebSocket<S>, outbox: Option<&Outbox>) -> bool {
@@ -715,6 +714,7 @@ fn send_acts<S: Read + Write>(ws: &mut WebSocket<S>, outbox: Option<&Outbox>) ->
     true
 }
 
+/// A `Refresh`, encoded on the stack.
 fn send_refresh<S: Read + Write>(ws: &mut WebSocket<S>) -> bool {
     let mut buf = [0; 8];
     let Ok(len) = encode_into(&FromDevice::Refresh, &mut buf) else {
