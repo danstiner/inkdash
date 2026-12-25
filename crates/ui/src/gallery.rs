@@ -107,8 +107,7 @@ fn show_picker(app: &App) {
         categories: 1 << (i % 17) | 1 << (i % 5),
     });
     let book = Cookbook {
-        rev: 1,
-        partial: true,
+        hash: 1,
         categories: categories.as_slice().into(),
         more_categories: 0,
         recipes: recipes.as_slice().into(),

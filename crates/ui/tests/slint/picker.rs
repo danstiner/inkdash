@@ -40,8 +40,7 @@ fn book(categories: usize, recipes: usize, more: u16) -> Cookbook<'static> {
     });
     let long = leak(vec!["W".repeat(32)]);
     Cookbook {
-        rev: 1,
-        partial: false,
+        hash: 1,
         categories: leak((0..categories).map(|_| Category(&long[0])).collect()).into(),
         more_categories: 0,
         recipes: leak(entries.collect()).into(),

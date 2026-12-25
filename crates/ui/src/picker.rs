@@ -27,8 +27,8 @@ pub enum Scope {
 /// What the picker says for `scope`, on `page` (counted from 0, held to the last), or `None`
 /// when `scope` names a category the cookbook does not list. Nothing is allocated.
 ///
-/// A category's index and a row's place hold for one `rev` of the cookbook: a caller that
-/// keeps a scope or a page across a new `rev` starts again from `Home`.
+/// A category's index and a row's place hold for one `hash` of the cookbook: a caller that
+/// keeps a scope or a page across a new `hash` starts again from `Home`.
 pub fn view<'a>(
     book: &Cookbook<'a>,
     pack: Option<Strings<'a>>,
@@ -69,7 +69,6 @@ pub fn view<'a>(
     };
     Some(View {
         title,
-        partial: book.partial,
         back,
         page: page.min(pages - 1),
         pages,
@@ -87,8 +86,6 @@ pub fn view<'a>(
 pub struct View<'a> {
     /// The headline: the question, or the category's name, or "All recipes".
     pub title: &'a str,
-    /// The cookbook may be missing recipes: the page shows `cloud-off`.
-    pub partial: bool,
     /// The list is a category's or every recipe: Back goes home.
     pub back: bool,
     /// The page shown, counted from 0, and how many there are. A pager is wanted over one.

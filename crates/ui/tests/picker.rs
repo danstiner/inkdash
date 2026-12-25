@@ -49,8 +49,7 @@ impl Parts {
 
 fn book<'a>(parts: &'a Parts, entries: &'a [Entry<'a>], more: u16) -> Cookbook<'a> {
     Cookbook {
-        rev: 1,
-        partial: false,
+        hash: 1,
         categories: parts.categories.as_slice().into(),
         more_categories: 0,
         recipes: entries.into(),
@@ -75,12 +74,8 @@ fn home_lists_the_categories_with_their_counts_and_all_recipes_last() {
     let entries = parts.entries();
     let mut book = book(&parts, &entries, 9);
     book.more_categories = 2;
-    book.partial = true;
     let home = view(&book, None, Scope::Home, 0, ROOM).unwrap();
-    assert_eq!(
-        (home.title, home.partial, home.pages),
-        ("What's cooking?", true, 1)
-    );
+    assert_eq!((home.title, home.pages), ("What's cooking?", 1));
     // Recipe 5 is in Bakes and in Mains.
     assert_eq!(
         texts(&home),

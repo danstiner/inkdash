@@ -51,7 +51,7 @@ impl View {
         self.shown.map(|s| s.page)
     }
 
-    /// A tap on a control that opens `page`, with the `rev` of the copy the cache holds.
+    /// A tap on a control that opens `page`, with the `hash` of the copy the cache holds.
     pub fn tap(
         &mut self,
         page: Page,
@@ -65,8 +65,8 @@ impl View {
         }
         // An ask already pending for the page serves this tap too.
         let asked = actions.tap(page.ask(held), now);
-        if let Some(rev) = held {
-            self.open(page, rev);
+        if let Some(hash) = held {
+            self.open(page, hash);
             return Tap::Opened;
         }
         if asked == Err(Refused::Full) {
@@ -76,18 +76,18 @@ impl View {
         Tap::Waiting
     }
 
-    /// A copy of `page` of this `rev` arrived.
-    pub fn arrived(&mut self, page: Page, rev: u32) -> Arrival {
+    /// A copy of `page` of this `hash` arrived.
+    pub fn arrived(&mut self, page: Page, hash: u32) -> Arrival {
         if self.switch == Some(page) {
-            self.open(page, rev);
+            self.open(page, hash);
             return Arrival::Opened;
         }
         if self.failed == Some(page) {
             self.failed = None;
         }
         match &mut self.shown {
-            Some(shown) if shown.page == page && !shown.touched && shown.rev != rev => {
-                shown.rev = rev;
+            Some(shown) if shown.page == page && !shown.touched && shown.hash != hash => {
+                shown.hash = hash;
                 Arrival::Redraw
             }
             _ => Arrival::Stored,
@@ -136,11 +136,11 @@ impl View {
         self.close();
     }
 
-    fn open(&mut self, page: Page, rev: u32) {
+    fn open(&mut self, page: Page, hash: u32) {
         self.switch = None;
         self.shown = Some(Shown {
             page,
-            rev,
+            hash,
             touched: false,
         });
         self.kept = None;
@@ -176,17 +176,17 @@ pub enum Arrival {
     Stored,
 }
 
-/// The page on screen and the `rev` it was drawn from.
+/// The page on screen and the `hash` it was drawn from.
 #[derive(Clone, Copy)]
 struct Shown {
     page: Page,
-    rev: u32,
+    hash: u32,
     /// A touch has come since it opened.
     touched: bool,
 }
 
 impl Page {
-    /// The read that fetches it, unless the device holds `rev`.
+    /// The read that fetches it, unless the device holds `hash`.
     fn ask(self, held: Option<u32>) -> Action {
         match self {
             Page::Picker => Action::Cookbook { held },
