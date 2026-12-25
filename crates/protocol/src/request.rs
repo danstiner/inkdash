@@ -1,7 +1,7 @@
 //! What the device asks the add-on to do, and the answer.
 //!
 //! A kind this build does not know still decodes, so the add-on can answer that it is
-//! [`Unknown`](ActResult::Unknown), and a result this build does not know reads as a
+//! [`Unknown`](RequestResult::Unknown), and a result this build does not know reads as a
 //! failure. Arrays may have no set length, and items after the last known are skipped,
 //! which a later minor may add.
 
@@ -25,26 +25,26 @@ const K_UNKNOWN: u64 = u16::MAX as u64;
 
 /// One request from the device.
 ///
-/// Encoded as `[seq, kind, ...the action's fields]`. Over the envelope it is at most 31 bytes.
+/// Encoded as `[seq, kind, ...the kind's fields]`. Over the envelope it is at most 31 bytes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Act {
+pub struct Request {
     pub seq: u16,
-    pub action: Action,
+    pub kind: RequestKind,
 }
 
 /// What is asked.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Action {
-    /// The cookbook, unless the device already holds this `hash`.
+pub enum RequestKind {
+    /// The cookbook, unless the device already holds this `etag`.
     Cookbook {
         held: Option<u32>,
     },
-    /// A recipe, unless the device already holds this `hash`.
+    /// A recipe, unless the device already holds this `etag`.
     Recipe {
         id: RecipeId,
         held: Option<u32>,
     },
-    /// A recipe's photo, unless the device already holds this `hash`.
+    /// A recipe's photo, unless the device already holds this `etag`.
     Photo {
         id: RecipeId,
         held: Option<u32>,
@@ -71,35 +71,37 @@ pub enum Action {
     Unknown,
 }
 
-impl<C> Encode<C> for Act {
+impl<C> Encode<C> for Request {
     fn encode<W: Write>(
         &self,
         e: &mut Encoder<W>,
         _: &mut C,
     ) -> Result<(), encode::Error<W::Error>> {
-        let (kind, fields) = match self.action {
-            Action::Cookbook { .. } => (K_COOKBOOK, 1),
-            Action::Recipe { .. } => (K_RECIPE, 2),
-            Action::Photo { .. } => (K_PHOTO, 2),
-            Action::StartTimer { .. } => (K_START_TIMER, 3),
-            Action::Pause { .. } => (K_PAUSE, 1),
-            Action::Resume { .. } => (K_RESUME, 1),
-            Action::Dismiss { .. } => (K_DISMISS, 1),
-            Action::Unknown => (K_UNKNOWN, 0),
+        let (kind, fields) = match self.kind {
+            RequestKind::Cookbook { .. } => (K_COOKBOOK, 1),
+            RequestKind::Recipe { .. } => (K_RECIPE, 2),
+            RequestKind::Photo { .. } => (K_PHOTO, 2),
+            RequestKind::StartTimer { .. } => (K_START_TIMER, 3),
+            RequestKind::Pause { .. } => (K_PAUSE, 1),
+            RequestKind::Resume { .. } => (K_RESUME, 1),
+            RequestKind::Dismiss { .. } => (K_DISMISS, 1),
+            RequestKind::Unknown => (K_UNKNOWN, 0),
         };
         e.array(2 + fields)?.u16(self.seq)?.u64(kind)?;
-        match self.action {
-            Action::Unknown => {}
-            Action::Cookbook { held } => {
+        match self.kind {
+            RequestKind::Unknown => {}
+            RequestKind::Cookbook { held } => {
                 e.encode(held)?;
             }
-            Action::Recipe { id, held } | Action::Photo { id, held } => {
+            RequestKind::Recipe { id, held } | RequestKind::Photo { id, held } => {
                 e.encode(id)?.encode(held)?;
             }
-            Action::StartTimer { key, step, seconds } => {
+            RequestKind::StartTimer { key, step, seconds } => {
                 e.u32(key)?.u8(step)?.u32(seconds)?;
             }
-            Action::Pause { id } | Action::Resume { id } | Action::Dismiss { id } => {
+            RequestKind::Pause { id }
+            | RequestKind::Resume { id }
+            | RequestKind::Dismiss { id } => {
                 e.u16(id)?;
             }
         }
@@ -107,54 +109,54 @@ impl<C> Encode<C> for Act {
     }
 }
 
-impl<'b, C> Decode<'b, C> for Act {
+impl<'b, C> Decode<'b, C> for Request {
     fn decode(d: &mut Decoder<'b>, _: &mut C) -> Result<Self, decode::Error> {
         let mut f = Fields::open(d, SHORT)?;
         let seq = f.read(d)?;
-        let action = match f.read::<u64>(d)? {
-            K_COOKBOOK => Action::Cookbook { held: f.read(d)? },
-            K_RECIPE => Action::Recipe {
+        let kind = match f.read::<u64>(d)? {
+            K_COOKBOOK => RequestKind::Cookbook { held: f.read(d)? },
+            K_RECIPE => RequestKind::Recipe {
                 id: f.read(d)?,
                 held: f.read(d)?,
             },
-            K_PHOTO => Action::Photo {
+            K_PHOTO => RequestKind::Photo {
                 id: f.read(d)?,
                 held: f.read(d)?,
             },
-            K_START_TIMER => Action::StartTimer {
+            K_START_TIMER => RequestKind::StartTimer {
                 key: f.read(d)?,
                 step: f.read(d)?,
                 seconds: f.read(d)?,
             },
-            K_PAUSE => Action::Pause { id: f.read(d)? },
-            K_RESUME => Action::Resume { id: f.read(d)? },
-            K_DISMISS => Action::Dismiss { id: f.read(d)? },
-            _ => Action::Unknown,
+            K_PAUSE => RequestKind::Pause { id: f.read(d)? },
+            K_RESUME => RequestKind::Resume { id: f.read(d)? },
+            K_DISMISS => RequestKind::Dismiss { id: f.read(d)? },
+            _ => RequestKind::Unknown,
         };
         f.close(d)?;
-        Ok(Act { seq, action })
+        Ok(Request { seq, kind })
     }
 }
 
-/// The answer to an [`Act`]: `[seq, result]`. With a known result it is at most nine bytes
+/// The answer to a [`Request`]: `[seq, result]`. With a known result it is at most nine bytes
 /// with the envelope.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Acted {
-    /// The [`Act::seq`] this answers.
+pub struct Response {
+    /// The [`Request::seq`] this answers.
     pub seq: u16,
-    pub result: ActResult,
+    pub result: RequestResult,
 }
 
-/// How an action ended, as the number sent. Only `Done` is success, and it means the change is
+/// How a request ended, as the number sent. Only `Done` is success, and it means the change is
 /// already visible: the add-on has sent the bulk message or a state made after it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ActResult {
+pub enum RequestResult {
     Done = 0,
     /// The add-on will not do it, such as a change to the home over a link without TLS.
     NotAllowed = 1,
     /// The add-on does not know the kind.
     Unknown = 2,
-    /// What the action meant is no longer so: a pause after the timer's end.
+    /// What the request meant is no longer so: a pause after the timer's end.
     Changed = 3,
     /// The home refused or failed.
     Home = 4,
@@ -166,9 +168,9 @@ pub enum ActResult {
     Other = u16::MAX as isize,
 }
 
-impl ActResult {
-    fn from_number(n: u64) -> ActResult {
-        use ActResult::*;
+impl RequestResult {
+    fn from_number(n: u64) -> RequestResult {
+        use RequestResult::*;
         let known = [
             Done,
             NotAllowed,
@@ -183,7 +185,7 @@ impl ActResult {
     }
 }
 
-impl<C> Encode<C> for Acted {
+impl<C> Encode<C> for Response {
     fn encode<W: Write>(
         &self,
         e: &mut Encoder<W>,
@@ -194,18 +196,18 @@ impl<C> Encode<C> for Acted {
     }
 }
 
-impl<'b, C> Decode<'b, C> for Acted {
+impl<'b, C> Decode<'b, C> for Response {
     fn decode(d: &mut Decoder<'b>, _: &mut C) -> Result<Self, decode::Error> {
         let mut f = Fields::open(d, SHORT)?;
         let seq = f.read(d)?;
-        let result = ActResult::from_number(f.read(d)?);
+        let result = RequestResult::from_number(f.read(d)?);
         f.close(d)?;
-        Ok(Acted { seq, result })
+        Ok(Response { seq, result })
     }
 }
 
 /// The text of the error for an array short of a field.
-const SHORT: &str = "action is missing a field";
+const SHORT: &str = "request is missing a field";
 
 #[cfg(test)]
 mod tests {
@@ -214,57 +216,54 @@ mod tests {
 
     const ID: RecipeId = RecipeId([0xAB; 16]);
 
-    fn act(action: Action) -> Vec<u8> {
-        encode(&FromDevice::Act(Act {
-            seq: 0x1234,
-            action,
-        }))
+    fn encoded(kind: RequestKind) -> Vec<u8> {
+        encode(&FromDevice::Request(Request { seq: 0x1234, kind }))
     }
 
-    fn read_act(bytes: &[u8]) -> Result<Read<FromDevice<'_>>, crate::Error> {
+    fn read_request(bytes: &[u8]) -> Result<Read<FromDevice<'_>>, crate::Error> {
         decode(bytes)
     }
 
     #[test]
-    fn every_action_fits_one_small_frame_and_round_trips() {
-        let actions = [
-            Action::Cookbook {
+    fn every_request_fits_one_small_frame_and_round_trips() {
+        let kinds = [
+            RequestKind::Cookbook {
                 held: Some(u32::MAX),
             },
-            Action::Recipe {
+            RequestKind::Recipe {
                 id: ID,
                 held: Some(u32::MAX),
             },
-            Action::Photo {
+            RequestKind::Photo {
                 id: ID,
                 held: Some(u32::MAX),
             },
-            Action::StartTimer {
+            RequestKind::StartTimer {
                 key: u32::MAX,
                 step: u8::MAX,
                 seconds: u32::MAX,
             },
-            Action::Pause { id: u16::MAX },
-            Action::Resume { id: u16::MAX },
-            Action::Dismiss { id: u16::MAX },
-            Action::Unknown,
+            RequestKind::Pause { id: u16::MAX },
+            RequestKind::Resume { id: u16::MAX },
+            RequestKind::Dismiss { id: u16::MAX },
+            RequestKind::Unknown,
         ];
-        for action in actions {
-            let sent = Act {
+        for kind in kinds {
+            let sent = Request {
                 seq: u16::MAX,
-                action,
+                kind,
             };
-            let bytes = encode(&FromDevice::Act(sent));
-            assert!(bytes.len() <= FRAME_TARGET, "{action:?}");
+            let bytes = encode(&FromDevice::Request(sent));
+            assert!(bytes.len() <= FRAME_TARGET, "{kind:?}");
             assert_eq!(
-                read_act(&bytes).unwrap(),
-                Read::Message(FromDevice::Act(sent))
+                read_request(&bytes).unwrap(),
+                Read::Message(FromDevice::Request(sent))
             );
         }
     }
 
     #[test]
-    fn actions_encode_to_these_bytes() {
+    fn requests_encode_to_these_bytes() {
         // [1, 0, 4, [seq, kind, ...]]
         let head = [0x84, 0x01, 0x00, 0x04];
         let recipe = [
@@ -273,14 +272,14 @@ mod tests {
             &[0xF6],
         ]
         .concat();
-        let cases: [(Action, &[u8]); 7] = [
+        let cases: [(RequestKind, &[u8]); 7] = [
             (
-                Action::Cookbook { held: Some(7) },
+                RequestKind::Cookbook { held: Some(7) },
                 &[0x83, 0x19, 0x12, 0x34, 0x01, 0x07],
             ),
-            (Action::Recipe { id: ID, held: None }, &recipe),
+            (RequestKind::Recipe { id: ID, held: None }, &recipe),
             (
-                Action::Photo {
+                RequestKind::Photo {
                     id: RecipeId([7; 16]),
                     held: Some(9),
                 },
@@ -290,7 +289,7 @@ mod tests {
                 ],
             ),
             (
-                Action::StartTimer {
+                RequestKind::StartTimer {
                     key: 0xAABB_CCDD,
                     step: 2,
                     seconds: 600,
@@ -301,20 +300,20 @@ mod tests {
                 ],
             ),
             (
-                Action::Pause { id: 3 },
+                RequestKind::Pause { id: 3 },
                 &[0x83, 0x19, 0x12, 0x34, 0x05, 0x03],
             ),
             (
-                Action::Resume { id: 3 },
+                RequestKind::Resume { id: 3 },
                 &[0x83, 0x19, 0x12, 0x34, 0x06, 0x03],
             ),
             (
-                Action::Dismiss { id: 3 },
+                RequestKind::Dismiss { id: 3 },
                 &[0x83, 0x19, 0x12, 0x34, 0x07, 0x03],
             ),
         ];
-        for (action, body) in cases {
-            assert_eq!(act(action), [&head[..], body].concat(), "{action:?}");
+        for (kind, body) in cases {
+            assert_eq!(encoded(kind), [&head[..], body].concat(), "{kind:?}");
         }
     }
 
@@ -328,19 +327,19 @@ mod tests {
         let later = [
             0x84, 0x01, 0x00, 0x04, 0x9F, 0x01, 0x05, 0x03, 0x61, b'x', 0xFF,
         ];
-        for (bytes, action) in [
-            (&unknown[..], Action::Unknown),
-            (&later[..], Action::Pause { id: 3 }),
+        for (bytes, kind) in [
+            (&unknown[..], RequestKind::Unknown),
+            (&later[..], RequestKind::Pause { id: 3 }),
         ] {
             assert_eq!(
-                read_act(bytes).unwrap(),
-                Read::Message(FromDevice::Act(Act { seq: 1, action }))
+                read_request(bytes).unwrap(),
+                Read::Message(FromDevice::Request(Request { seq: 1, kind }))
             );
         }
     }
 
     #[test]
-    fn an_action_missing_a_field_is_refused() {
+    fn a_request_missing_a_field_is_refused() {
         let head = [0x84, 0x01, 0x00, 0x04];
         let with_id = |len: u8, kind: u8| [&[len, 0x01, kind, 0x50][..], &[0xAB; 16]].concat();
         let cases: [(&str, Vec<u8>); 7] = [
@@ -353,23 +352,26 @@ mod tests {
             ("timer without seconds", vec![0x84, 0x01, 0x04, 0x01, 0x02]),
         ];
         for (what, body) in cases {
-            assert!(read_act(&[&head[..], &body].concat()).is_err(), "{what}");
+            assert!(
+                read_request(&[&head[..], &body].concat()).is_err(),
+                "{what}"
+            );
         }
     }
 
     #[test]
     fn each_result_round_trips_with_its_bytes_pinned() {
         let results = [
-            (ActResult::Done, 0),
-            (ActResult::NotAllowed, 1),
-            (ActResult::Unknown, 2),
-            (ActResult::Changed, 3),
-            (ActResult::Home, 4),
-            (ActResult::TimedOut, 5),
-            (ActResult::Unconfirmed, 6),
+            (RequestResult::Done, 0),
+            (RequestResult::NotAllowed, 1),
+            (RequestResult::Unknown, 2),
+            (RequestResult::Changed, 3),
+            (RequestResult::Home, 4),
+            (RequestResult::TimedOut, 5),
+            (RequestResult::Unconfirmed, 6),
         ];
         for (result, number) in results {
-            let sent = ToDevice::Acted(Acted {
+            let sent = ToDevice::Response(Response {
                 seq: 0x1234,
                 result,
             });
@@ -386,18 +388,18 @@ mod tests {
     fn a_result_this_build_does_not_know_reads_as_other() {
         // Result 0x40, with a text after it.
         let bytes = [0x84, 0x01, 0x00, 0x05, 0x83, 0x01, 0x18, 0x40, 0x61, b'x'];
-        let other = Acted {
+        let other = Response {
             seq: 1,
-            result: ActResult::Other,
+            result: RequestResult::Other,
         };
         assert_eq!(
             decode::<ToDevice>(&bytes).unwrap(),
-            Read::Message(ToDevice::Acted(other))
+            Read::Message(ToDevice::Response(other))
         );
-        let sent = encode(&ToDevice::Acted(other));
+        let sent = encode(&ToDevice::Response(other));
         assert_eq!(
             decode::<ToDevice>(&sent).unwrap(),
-            Read::Message(ToDevice::Acted(other))
+            Read::Message(ToDevice::Response(other))
         );
     }
 }

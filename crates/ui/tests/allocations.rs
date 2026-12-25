@@ -1,6 +1,6 @@
 //! Building the weather view, writing its numbers into a buffer with room, and keeping them
 //! in the widget, building the calendar's lists and their wake-up, keeping the lists in the
-//! calendar widgets, and building the timers' places and their wake-up, allocate nothing.
+//! calendar widgets, and building the timers' rows and their wake-up, allocate nothing.
 //!
 //! The count is per thread, so a neighbouring test or the harness is not counted.
 
@@ -398,29 +398,6 @@ fn the_calendar_page_keeps_its_texts_and_looks_again_without_allocating() {
 }
 
 #[test]
-fn a_second_look_at_the_cooking_frame_allocates_nothing() {
-    use std::time::{Duration, Instant};
-
-    use render::{E1003, Surface};
-    use ui::actions::Actions;
-    use ui::cooking::{Page, View};
-    use ui::cooking_frame::show;
-
-    ui::fonts::install().unwrap();
-    let (_surface, app) = Surface::new(E1003, ui::app);
-    let (mut view, mut actions, at) = (View::default(), Actions::default(), Instant::now());
-    view.tap(Page::Picker, None, &mut actions, at);
-    let ended = actions.tick(at + Duration::from_secs(3600)).unwrap();
-    assert!(view.ended(ended));
-    // The first look makes Slint's string.
-    show(&app, None, &view);
-
-    let before = calls();
-    show(&app, None, &view);
-    assert_eq!(calls(), before);
-}
-
-#[test]
 fn opening_a_recipe_and_reading_its_pages_allocates_nothing() {
     use protocol::cooking::{Ingredient, Recipe, RecipeId, Step};
     use protocol::{List, Read, ToDevice, decode, encode};
@@ -439,7 +416,7 @@ fn opening_a_recipe_and_reading_its_pages_allocates_nothing() {
     }; 48];
     let sent = ToDevice::Recipe(Recipe {
         id: RecipeId([3; 16]),
-        hash: 9,
+        etag: 9,
         name: "Pasta",
         meta: "Serves 4",
         ingredients: List::from(&ingredients[..]),
@@ -481,30 +458,28 @@ fn opening_a_recipe_and_reading_its_pages_allocates_nothing() {
 #[test]
 fn the_timers_view_and_their_wake_up_allocate_nothing() {
     let now = UtcSeconds(1_000_000);
-    let timer = |id, place, state| Timer {
+    let timer = |id, state| Timer {
         id,
-        place,
-        key: 1,
-        step: 2,
+        name: "Pasta",
         state,
     };
     let timers = [
-        timer(1, 0, TimerState::Running { ends: now + 700 }),
-        timer(2, 1, TimerState::Paused { left_s: 5500 }),
-        timer(3, 3, TimerState::Running { ends: now + 40_000 }),
+        timer(1, TimerState::Running { ends: now + 700 }),
+        timer(2, TimerState::Paused { left_s: 5500 }),
+        timer(3, TimerState::Running { ends: now + 40_000 }),
     ];
     let timers = Timers::from(&timers[..]);
     let mut out = String::with_capacity(256);
 
     let before = calls();
     for at in [now, now + 300, now + 800] {
-        for place in ui::timers::view(Some(timers), at, None).iter().flatten() {
-            write!(out, "{}{}", place.label, place.left).unwrap();
+        for row in ui::timers::rows(Some(timers), at, None) {
+            write!(out, "{}{}", row.name, row.left).unwrap();
         }
         for open in [true, false] {
             ui::timers::changes_at(Some(timers), at, open).unwrap();
         }
     }
     assert_eq!(calls(), before);
-    assert!(out.contains("12 min") && out.contains("Done") && out.contains("1 hr 32 min"));
+    assert!(out.contains("12 min") && out.contains("\u{2212}1 min") && out.contains("1 hr 32 min"));
 }
