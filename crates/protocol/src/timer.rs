@@ -26,7 +26,7 @@ pub struct Timer {
     /// Its row. The add-on gives the lowest free one and keeps it until the timer is
     /// dismissed, so no row moves.
     pub place: u8,
-    /// The chip that started it: the `key` of its [`StartTimer`](crate::Action::StartTimer).
+    /// The chip that started it: the `key` of its [`StartTimer`](crate::RequestKind::StartTimer).
     pub key: u32,
     /// The recipe step that offered it.
     pub step: u8,
