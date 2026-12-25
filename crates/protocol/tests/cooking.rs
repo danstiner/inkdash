@@ -129,7 +129,7 @@ impl Cb {
             })
             .collect();
         f(&Cookbook {
-            hash: u32::MAX,
+            etag: u32::MAX,
             categories: List::from(&categories[..]),
             more_categories: self.more_categories,
             recipes: List::from(&entries[..]),
@@ -237,7 +237,7 @@ impl Rc {
             .collect();
         f(&Recipe {
             id: ID,
-            hash: u32::MAX,
+            etag: u32::MAX,
             name: &name,
             meta: &meta,
             ingredients: List::from(&ingredients[..]),
@@ -270,7 +270,7 @@ fn a_small_cookbook_is_these_bytes_and_reads_back() {
         categories: 1,
     }];
     let cookbook = Cookbook {
-        hash: 1,
+        etag: 1,
         categories: List::from(&categories[..]),
         more_categories: 2,
         recipes: List::from(&entries[..]),
@@ -305,7 +305,7 @@ fn a_small_recipe_is_these_bytes_and_reads_back() {
     }];
     let recipe = Recipe {
         id: ID,
-        hash: 2,
+        etag: 2,
         name: "Soup",
         meta: "Serves 4",
         ingredients: List::from(&ingredients[..]),
@@ -504,7 +504,7 @@ fn a_heading_step_that_continues_or_has_timers_is_refused() {
     let written = |steps: &[Step]| {
         write(&ToDevice::Recipe(Recipe {
             id: ID,
-            hash: 1,
+            etag: 1,
             name: "Soup",
             meta: "",
             ingredients: List::from(&[][..]),
