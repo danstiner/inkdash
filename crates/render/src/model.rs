@@ -7,6 +7,9 @@ use crate::{Frame, Panel, Rect, Update, Waveform, ends_grey};
 pub trait Controller {
     type Error;
     fn now(&self) -> Duration;
+    /// Whether a waveform runs. A controller that is not available (powered down, say) says no,
+    /// which is not proof that an update it was sent has finished: a caller that has to know
+    /// that must finish its updates (`Runner::settled`) before the controller goes away.
     fn busy(&mut self) -> bool;
     /// Blocks until the waveform has run.
     fn wait(&mut self) -> Result<(), Self::Error>;

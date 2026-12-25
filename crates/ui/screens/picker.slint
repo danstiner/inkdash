@@ -1,56 +1,39 @@
-// The cooking picker in the cooking frame: today's plan, the label BROWSE and the list under it,
-// and the pager. `ui::picker_page::Shown` sets `Picker` from `ui::picker`'s view, which decides
-// what each row says and where the list starts; the page only places what it is given.
-import { CookingPlace, Grid, Palette, Reach, Size, Space } from "../design/tokens.slint";
+// The cooking picker in the cooking frame: one page of a list, and its pager.
+// `ui::picker_screen::Shown` sets `Picker` from `ui::picker`'s view.
+import { CookingPlace as Place, Grid, Palette, Size, Space } from "../design/tokens.slint";
 import { Hit } from "../design/controls.slint";
-import { Icon } from "../design/icons.slint";
 import { Pager } from "../design/navigation.slint";
-import { SectionLabel } from "../design/text.slint";
-import { BodyLarge, BodySecondary, Headline } from "../design/type.slint";
+import { BodyLarge, BodySecondary } from "../design/type.slint";
 import { CookingFrame } from "cooking.slint";
 
-// A row is empty (nothing drawn, no tap), a control, or a note that takes no tap: a list's last
-// "+N more", which counts what the cookbook left out.
-export enum RowKind { none, tap, note }
-
-// A row's words and, at the right, its count; empty for a row with none.
 export struct PickerRow {
-    kind: RowKind,
     text: string,
+    // At the right: how many recipes a category has. Empty for a row with none.
     count: string,
+    // A list's "+N more", which counts what the cookbook left out and takes no tap.
+    note: bool,
 }
 
 export global Picker {
     in property <string> title;
-    // Back shows inside a category.
+    // Back shows inside a category and in all recipes.
     in property <bool> back;
-    // The cookbook may lack recipes: the cloud-off mark follows the title.
+    // The cookbook may lack recipes.
     in property <bool> partial;
-    // Today's plan: the label (empty when nothing is planned), its meals (a fixed model, the
-    // unused rows empty), how many are used, and "+N more" (empty when none).
-    in property <string> plan-label;
-    in property <[PickerRow]> plan;
-    in property <int> plan-count;
-    in property <string> plan-more;
-    // The label over the list, and the list's rows (a fixed model, the unused rows empty); `top`
-    // is the screen y of its first row.
-    in property <string> browse-label;
+    // The page's rows: the first `shown` of a model made at start with a page's room.
     in property <[PickerRow]> rows;
-    in property <length> top;
-    // The pager's page and pages, from 1; it shows over one page.
+    in property <int> shown;
+    // From 1. The pager shows over one page.
     in property <int> page: 1;
     in property <int> pages: 1;
-    callback planned(int);
+    // A tap on the row at this place on the page.
     callback picked(int);
     callback previous();
     callback next();
-    callback went-back();
-    callback closed();
 }
 
-// A row of a list: its words at the left, its count at the right. The row is the control, and
-// presses ink it.
-component ListRow inherits Rectangle {
+// Its words at the left, its count at the right. The row is the control, and a press inks it.
+component Row inherits Rectangle {
     in property <PickerRow> item;
     callback tapped();
     property <bool> down: touch.pressed;
@@ -58,99 +41,54 @@ component ListRow inherits Rectangle {
     background: root.down ? Palette.ink : Palette.paper;
     count := BodySecondary {
         x: parent.width - Space.s - self.width;
+        y: (parent.height - self.height) / 2;
         width: self.preferred-width;
-        height: parent.height;
         text: root.item.count;
         color: root.down ? Palette.paper : Palette.secondary;
-        vertical-alignment: center;
     }
-    if root.item.kind == RowKind.tap: BodyLarge {
+    if !root.item.note: BodyLarge {
         elide: true;
-        wrap: no-wrap;
         x: Space.s;
-        width: count.x - Space.s - self.x;
-        height: parent.height;
+        y: (parent.height - self.height) / 2;
+        width: count.x - 2 * Space.s;
         text: root.item.text;
         color: root.down ? Palette.paper : Palette.ink;
-        vertical-alignment: center;
     }
-    if root.item.kind == RowKind.note: BodySecondary {
+    if root.item.note: BodySecondary {
         elide: true;
         x: Space.s;
-        width: count.x - Space.s - self.x;
-        height: parent.height;
+        y: (parent.height - self.height) / 2;
+        width: parent.width - 2 * Space.s;
         text: root.item.text;
-        vertical-alignment: center;
     }
     touch := Hit {
-        reach: { left: 0, top: 0, right: 0, bottom: 0 };
         box-width: root.width;
         box-height: root.height;
-        enabled: root.visible && root.item.kind == RowKind.tap;
+        enabled: root.visible && !root.item.note;
         clicked => { root.tapped(); }
     }
 }
 
-// Back and Close also call `tapped` with their names, as the gallery's other pages do.
 export component PickerPage inherits Rectangle {
-    callback tapped(string);
-    // The list's y in the frame's main area, which starts where the first label does.
-    property <length> list-y: Picker.top - CookingPlace.weekday-y;
-    title-probe := Headline { visible: false; text: Picker.title; }
-    frame := CookingFrame {
+    callback went-back();
+    callback closed();
+    CookingFrame {
         title: Picker.title;
         back: Picker.back;
-        title-trail: Picker.partial ? Size.icon + Space.s : 0;
-        went-back => {
-            Picker.went-back();
-            root.tapped("back");
-        }
-        closed => {
-            Picker.closed();
-            root.tapped("close");
-        }
-        if Picker.plan-label != "": SectionLabel {
-            elide: true;
+        partial: Picker.partial;
+        went-back => { root.went-back(); }
+        closed => { root.closed(); }
+        for row[i] in Picker.rows: Row {
             x: 0;
-            y: 0;
-            width: CookingPlace.main-width;
-            text: Picker.plan-label;
-        }
-        for meal[i] in Picker.plan: ListRow {
-            x: 0;
-            y: Size.row + i * Size.tap-row;
-            width: CookingPlace.main-width;
-            item: meal;
-            visible: meal.kind != RowKind.none;
-            tapped => { Picker.planned(i); }
-        }
-        if Picker.plan-more != "": BodySecondary {
-            elide: true;
-            x: Space.s;
-            y: Size.row + Picker.plan-count * Size.tap-row;
-            width: CookingPlace.main-width - Space.s;
-            height: Size.row;
-            text: Picker.plan-more;
-            vertical-alignment: center;
-        }
-        if Picker.browse-label != "": SectionLabel {
-            elide: true;
-            x: 0;
-            y: root.list-y - Size.row;
-            width: CookingPlace.main-width;
-            text: Picker.browse-label;
-        }
-        for row[i] in Picker.rows: ListRow {
-            x: 0;
-            y: root.list-y + i * Size.tap-row;
-            width: CookingPlace.main-width;
+            y: i * Size.tap-row;
+            width: Place.main-width;
+            visible: i < Picker.shown;
             item: row;
-            visible: row.kind != RowKind.none;
             tapped => { Picker.picked(i); }
         }
         Pager {
-            x: Grid.centred(CookingPlace.main-width, 2 * Size.control + Size.pager-number);
-            y: CookingPlace.failure-y + Size.row - Size.control - CookingPlace.weekday-y;
+            x: Grid.centred(Place.main-width, self.width);
+            y: Place.main-height - self.height;
             width: 2 * Size.control + Size.pager-number;
             height: Size.control;
             page: Picker.page;
@@ -159,10 +97,5 @@ export component PickerPage inherits Rectangle {
             previous => { Picker.previous(); }
             next => { Picker.next(); }
         }
-    }
-    if Picker.partial: Icon {
-        x: frame.title-x + min(title-probe.preferred-width, CookingPlace.main-width + Grid.margin - frame.title-x - Size.icon - Space.s) + Space.s;
-        y: Grid.margin + Size.header / 2 - self.height / 2;
-        name: "cloud-off";
     }
 }

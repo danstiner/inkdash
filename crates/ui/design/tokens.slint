@@ -15,6 +15,12 @@ export global Palette {
     out property <color> fill: #fff;
     // The battery mark's light grey: approved for that mark and nothing else.
     out property <color> battery: #aaa;
+    // A light fill for a box.
+    out property <color> ground: #eee;
+    // A faint rule.
+    out property <color> track: #ddd;
+    // Quieter text.
+    out property <color> muted: #666;
 }
 
 export global Space {
@@ -29,6 +35,8 @@ export global Space {
 export global Size {
     out property <length> rule: 2px;      // hairlines
     out property <length> stroke: 4px;    // outlines
+    out property <length> shadow: 16px;   // a pop-up's hard shadow, at its right and below it
+    out property <length> notice: 1040px; // a notice's width: a pop-up that stands alone on the screen
     out property <length> touch: 72px;    // the smallest hit area, 8 mm: a minimum only
     out property <length> control: 112px; // a button's default box
     out property <length> tap-row: 72px;  // a row that takes a press
@@ -44,6 +52,9 @@ export global Size {
     out property <length> battery-body: 38px; // the battery mark: its 34 x 18 body and the 4 px nub
     out property <length> battery-tall: 18px;
     out property <length> battery-line: self.stroke-for(34px); // its outline: 2 px
+    out property <length> empty-battery-tall: 64px; // the empty-battery screen's mark: the tray's 38 x 18 mark scaled to 64 px tall
+    out property <length> empty-battery-body: 135px; // its width, 38 px at that scale
+    out property <length> empty-battery-line: 7px;   // its outline, 2 px at that scale
     out property <length> tray-gap: 18px;     // from the battery's nub to the tray's next icon, so each lands on the 4-px columns
     out property <length> bolt-box: 12px;     // the plugged-in bolt's place: its 12 px width
     out property <length> box: 36px;      // a checkbox's square, as tall as body text
@@ -130,6 +141,78 @@ export global CalendarPlace {
     pure public function rows(height: length) -> int {
         return floor((height - Size.row - self.group-gap) / Size.row);
     }
+}
+
+// Where a page's header and children are, whatever its width.
+export global PageFrame {
+    // Close's box reaches this far past the margin, so that its icon ends on it.
+    out property <length> close-overhang: (Size.control - Size.icon) / 2;
+    // The header's middle.
+    out property <length> middle: Grid.margin + Size.header / 2;
+    // The children's area starts here, below the header and its gap.
+    out property <length> content-y: Grid.margin + Size.header + Space.m;
+    // The left of Close's box on a page `width` wide, and how far its tap area reaches left of it.
+    pure public function close-x(width: length) -> length {
+        return width - Grid.margin + self.close-overhang - Size.control;
+    }
+    out property <length> close-reach-left: Space.s / 2;
+    // Header controls reach the screen edge outward, half the gap to a neighbour elsewhere.
+    out property <length> below: (self.content-y - Grid.margin - Size.header / 2 - Size.control / 2) / 2;
+}
+
+// Where the calendar page puts its parts, in px from the screen's top left. The page has no title:
+// the day names head it, and Close is where `Page` puts it.
+export global CalendarPagePlace {
+    // The hour column, as wide as the widest two digits need with room to spare, and the strip
+    // after it for the now line's block.
+    out property <length> hours-x: Grid.margin;
+    out property <length> hours-width: 48px;
+    out property <length> strip-width: 32px;
+    // A label's right edge, inside the column.
+    out property <length> hours-right: self.hours-x + self.hours-width - 4px;
+    // The day columns: four of `day-width`, `day-gap` apart, from `days-x` to the right margin.
+    out property <length> days-x: self.hours-x + self.hours-width + self.strip-width;
+    out property <length> day-width: 420px;
+    out property <length> day-gap: Space.s;
+    pure public function day-x(column: int) -> length {
+        return self.days-x + column * (self.day-width + self.day-gap);
+    }
+    // Where the day names are: a Body box in the header, centred on Close's middle.
+    out property <length> header-y: PageFrame.middle - Type.body.box-height / 2;
+    // The last name stops this far before Close's tap area.
+    out property <length> name-end: PageFrame.close-x(Screen.width) - PageFrame.close-reach-left - Space.s;
+    // The all-day band's two rows, a bar a little shorter than its row.
+    out property <length> band-y: Grid.margin + Size.header;
+    out property <length> band-row: Size.row;
+    out property <int> band-rows: 2;
+    out property <length> bar-height: 48px;
+    out property <length> bar-inset: 12px;
+    // The mark before a tentative title.
+    out property <length> mark: Size.status;
+    // The grid's bottom is the bottom margin, and it is as tall as what lies between the band and
+    // the bottom margin, less a gap of `grid-gap`: 1088 px.
+    out property <length> grid-bottom: Screen.height - Grid.margin;
+    out property <length> grid-gap: 12px;
+    out property <length> grid-room: self.grid-bottom - self.band-y - self.band-rows * self.band-row - self.grid-gap;
+    // A line of text in a box of the grid: no hour is shorter.
+    out property <length> line: 44px;
+    // An event's box is a lane wide, and a whole column wide when it has no neighbour. It stops
+    // `box-gap` short of its end, so back-to-back events do not touch, and has a thin ink bar
+    // down its left, the title after `box-inset` more and the room that is left of it.
+    out property <length> lane-gap: 8px;
+    out property <length> lane-width: (self.day-width - self.lane-gap) / 2;
+    out property <length> box-gap: 4px;
+    out property <length> box-bar: 3px;
+    out property <length> box-inset: 12px;
+    out property <length> box-inset-right: 8px;
+    // A box this tall or taller wraps its title at spaces onto as many whole lines as fit.
+    out property <length> box-wrap: 100px;
+    // The now line: a line across today's column, and a block in the strip, both centred on the
+    // time.
+    out property <length> now-line: 4px;
+    out property <length> now-block-width: 24px;
+    out property <length> now-block-height: 12px;
+    out property <length> now-block-x: self.hours-x + self.hours-width + (self.strip-width - self.now-block-width) / 2;
 }
 
 // Where the weather widget puts its parts in its slot, in px from the slot's left. The slot is
@@ -222,15 +305,15 @@ export global Type {
     out property <[TextStyle]> all: [self.display, self.headline, self.title, self.body-large, self.body, self.body-regular, self.body-emphasized, self.body-secondary, self.label];
 }
 
-// Where the cooking pages' frame puts its parts: the main area on grid columns 0 to 8 and the
-// side column on 9 to 11, which a page's controls and texts are placed in by these x and widths.
+// The cooking pages' frame: the main area on grid columns 0 to 8 and the side column on 9 to 11.
 export global CookingPlace {
     out property <length> main-width: Grid.span(9);
     out property <length> side-x: Grid.left(9);
     out property <length> side-width: Grid.span(3);
-    // The side column's first rows under the band: the weekday, then the date a line under it.
-    out property <length> weekday-y: Grid.margin + Size.header + Space.m;
-    out property <length> date-y: self.weekday-y + Type.body-secondary.line-pitch;
-    // The failure row ends on the bottom margin.
-    out property <length> failure-y: Screen.height - Grid.margin - Size.row;
+    // The time's box ends where Close's tap area starts.
+    out property <length> time-width: PageFrame.close-x(Screen.width) - PageFrame.close-reach-left - self.side-x;
+    out property <length> main-height: Screen.height - Grid.margin - PageFrame.content-y;
+    // The rows a list has room for in the main area: alone, and above its pager.
+    out property <int> rows: floor(self.main-height / Size.tap-row);
+    out property <int> rows-paged: floor((self.main-height - Size.control) / Size.tap-row);
 }

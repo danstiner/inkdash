@@ -17,7 +17,6 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::Duration;
 
-use esp_idf_svc::hal::reset;
 use esp_idf_svc::ota::{EspOta, Slot, SlotState};
 use esp_idf_svc::partition::EspPartition;
 use esp_idf_svc::sys::{self, EspError};
@@ -27,7 +26,7 @@ use link::{Facts, Fault, Handoff, Parts, Routed, SlotTarget, Spare, Tray};
 use protocol::{Held, SlotState as Reported};
 
 use crate::heap;
-use crate::io::Waker;
+use crate::io::Handle;
 
 /// The wait before the first reboot, the longest wait, and the time a pending app has to be
 /// confirmed. The `short-backoff` feature, for
@@ -57,7 +56,8 @@ static CONTACT: AtomicBool = AtomicBool::new(false);
 /// A fact the report carries may have changed since the link last looked.
 static FACTS_CHANGED: AtomicBool = AtomicBool::new(false);
 
-/// Says a reported fact may have changed: the slot is confirmed, or the fonts are settled.
+/// Says a reported fact may have changed: the slot is confirmed, the fonts are settled, or the
+/// device was plugged in or unplugged.
 pub fn facts_changed() {
     FACTS_CHANGED.store(true, Ordering::Release);
 }
@@ -68,6 +68,9 @@ pub fn take_facts_changed() -> bool {
 }
 /// Seconds after boot, plus one, when attempts to reach the add-on began failing; 0 for none.
 static FAILING_SINCE: AtomicU32 = AtomicU32::new(0);
+
+/// Set while the radio is off by request: failed attempts then count for nothing.
+static NOT_TRYING: AtomicBool = AtomicBool::new(false);
 
 /// The reboots in a row without contact, kept in RTC memory that a software reset leaves
 /// alone and flash never sees. The top 24 bits are `RTC_MAGIC` and the low 8 the count; a
@@ -237,11 +240,36 @@ pub fn connected() {
     FAILING_SINCE.store(0, Ordering::Release);
 }
 
+/// The radio is off by request: holds the out-of-reach clock. Until `trying`, a late failure
+/// from an attempt already under way counts nothing either.
+pub fn not_trying() {
+    NOT_TRYING.store(true, Ordering::SeqCst);
+    FAILING_SINCE.store(0, Ordering::SeqCst);
+}
+
+/// The radio is wanted again: attempts count from here.
+pub fn trying() {
+    NOT_TRYING.store(false, Ordering::SeqCst);
+}
+
 /// An attempt to reach the add-on failed (a Wi-Fi join, a connect or a lost link). Starts the
-/// clock if it is not running; time without attempts never counts.
+/// clock if it is not running; time without attempts, or with the radio off, never counts.
 pub fn attempt_failed() {
     let at = uptime().as_secs() as u32 + 1;
-    let _ = FAILING_SINCE.compare_exchange(0, at, Ordering::AcqRel, Ordering::Acquire);
+    let _ = FAILING_SINCE.compare_exchange(0, at, Ordering::SeqCst, Ordering::SeqCst);
+    // `not_trying` may have run between the start and here; it sets the flag before it clears.
+    if NOT_TRYING.load(Ordering::SeqCst) {
+        FAILING_SINCE.store(0, Ordering::SeqCst);
+    }
+}
+
+/// Whether `watch` may still roll this app back: it runs a pending slot and has not yet tried
+/// to confirm it.
+static AWAITS_CONFIRMATION: AtomicBool = AtomicBool::new(false);
+
+/// Whether the app may still be rolled back for want of contact, so the radio must stay on.
+pub fn awaits_confirmation() -> bool {
+    AWAITS_CONFIRMATION.load(Ordering::Acquire)
 }
 
 /// Whether the running slot awaits confirmation, as the bootloader has it.
@@ -250,14 +278,15 @@ pub fn pending() -> Result<bool, EspError> {
 }
 
 /// Confirms a pending slot on proof, and resets when the add-on stays out of reach, as
-/// `link::confirm::decide` says. Tells the UI through `waker` when `link::confirm::offline`
+/// `link::confirm::decide` says. Tells the UI through `handle` when `link::confirm::offline`
 /// changes. `networked`: the device has the settings to reach the add-on. A device without them
 /// has no use for the thread once the slot is confirmed.
-pub fn watch(networked: bool, waker: Waker) -> std::io::Result<()> {
+pub fn watch(networked: bool, handle: Handle) -> std::io::Result<()> {
     let mut pending = pending().unwrap_or_else(|e| {
         log::error!("reading the slot state: {e:?}");
         false
     });
+    AWAITS_CONFIRMATION.store(pending, Ordering::Release);
     if !pending && !networked {
         return Ok(());
     }
@@ -279,12 +308,13 @@ pub fn watch(networked: bool, waker: Waker) -> std::io::Result<()> {
                 };
                 let now = uptime();
                 let step = step();
-                waker.set_offline(offline(seen, now, step, OFFLINE_AFTER));
+                handle.set_offline(offline(seen, now, step, OFFLINE_AFTER));
                 match decide(seen, now, step, FIRST, MAX, CONFIRM_WITHIN) {
                     Decision::Wait => std::thread::sleep(POLL),
                     Decision::Confirm => {
                         confirm();
                         pending = false;
+                        AWAITS_CONFIRMATION.store(false, Ordering::Release);
                         if !networked {
                             return;
                         }
@@ -312,7 +342,7 @@ pub fn watch(networked: bool, waker: Waker) -> std::io::Result<()> {
                                 show(wait(next, FIRST, MAX))
                             );
                         }
-                        reset::restart()
+                        crate::net::restart()
                     }
                 }
             }
@@ -368,7 +398,7 @@ pub fn fail(why: &str) {
                     log::error!("marking the slot invalid: {e}; resetting")
                 }
             }
-            reset::restart()
+            crate::net::restart()
         }
         Ok(false) => log::error!("{why}; nothing pending to roll back"),
         Err(e) => log::error!("{why}; slot state: {e:?}"),
@@ -381,11 +411,13 @@ pub fn fail(why: &str) {
 /// until it is confirmed.
 pub struct Updates {
     tray: UpdateIcon,
+    /// For whether the device is plugged in.
+    handle: Handle,
     target: Routed<SlotTarget<EspSpare>, Handoff>,
 }
 
 impl Updates {
-    pub fn new(waker: Waker) -> Updates {
+    pub fn new(handle: Handle) -> Updates {
         let held = match crate::fonts::facts().0 {
             Held::Header { id, .. } => Some(id),
             _ => None,
@@ -400,7 +432,8 @@ impl Updates {
         // start: a loop of restarts is not an update.
         let barred = link::update_boot::barred(crate::rtc::barren(crate::rtc::reset()));
         Updates {
-            tray: UpdateIcon(waker),
+            tray: UpdateIcon(handle.clone()),
+            handle,
             target: Routed::new(
                 SlotTarget::new(
                     EspSpare { partition: None },
@@ -416,15 +449,18 @@ impl link::Updates for Updates {
     type Target = Routed<SlotTarget<EspSpare>, Handoff>;
 
     fn facts(&mut self) -> Facts {
-        // A bench check-in after a cold reset takes no offer: holding back is what `pending` does.
-        #[cfg(feature = "bench")]
-        if crate::bench_boot::defers_offers() {
-            return Facts { pending: true };
-        }
         // A slot that cannot be read counts as pending: nothing is written without knowing
         // what a rollback would return to.
         let pending = running().map_or(true, |r| r.state() == Reported::Pending);
-        Facts { pending }
+        // Only a check-in boot of a bench build asks, and it has its own rule.
+        #[cfg(feature = "bench")]
+        return crate::bench_boot::facts(pending);
+        // An update starts only while the device is plugged in.
+        #[cfg(not(feature = "bench"))]
+        Facts {
+            pending,
+            plugged_in: self.handle.plugged_in(),
+        }
     }
 
     fn parts(&mut self) -> Parts<'_, Self::Target> {
@@ -449,7 +485,7 @@ impl link::Updates for Updates {
         // first frame is not drawn yet, is not a crash's.
         crate::fonts::settled();
         crate::rtc::request_update();
-        reset::restart()
+        crate::net::restart()
     }
 
     /// The `Outcome` has been flushed, or the flush failed and the add-on sees the link close.
@@ -473,13 +509,13 @@ impl link::Updates for Updates {
         // not.
         #[cfg(feature = "bench")]
         crate::bench_boot::pull_written();
-        reset::restart()
+        crate::net::restart()
     }
 }
 
 /// The tray shows the icon from the start of a download. After an image is written the icon
 /// stays until the restart's first draw.
-struct UpdateIcon(Waker);
+struct UpdateIcon(Handle);
 
 impl Tray for UpdateIcon {
     fn updating(&mut self, on: bool) {

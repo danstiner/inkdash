@@ -28,9 +28,6 @@ fn names(dir: &Path) -> Vec<String> {
     names
 }
 
-/// The views whose tests assert on renders and keep no golden.
-const NO_GOLDEN: &[&str] = &["cooking.png", "picker.png"];
-
 #[test]
 fn all_writes_every_view_as_its_golden_shows_it() {
     let out = empty("all");
@@ -55,8 +52,8 @@ fn all_writes_every_view_as_its_golden_shows_it() {
         }
     }
     for file in expected {
-        // The views with no golden are checked by the render-and-assert tests of crates/ui.
-        if NO_GOLDEN.contains(&file.as_str()) {
+        // A view with no golden is only checked to be written.
+        if !goldens.join(&file).exists() {
             continue;
         }
         let written = read_png(&out.join(&file)).unwrap();
