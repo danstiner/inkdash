@@ -1,13 +1,12 @@
 use protocol::{
-    Context, DashState, LayoutId, Read, Slot, Slots, TimeZone, Timer, TimerState, ToDevice,
-    UtcMillis, UtcSeconds, Widget, decode, encode, overview,
+    Context, DashState, LayoutId, Read, Slot, Slots, TIMER_NAME_MAX, TimeZone, Timer, TimerState,
+    ToDevice, UtcMillis, UtcSeconds, Widget, decode, encode, overview,
 };
 
 const RUNNING: Timer = Timer {
     id: 1,
-    place: 0,
-    key: 0xAABB_CCDD,
-    step: 3,
+    name: "Pasta",
+    key: Some(0xAABB_CCDD),
     state: TimerState::Running {
         ends: UtcSeconds(1_765_273_000),
     },
@@ -15,18 +14,19 @@ const RUNNING: Timer = Timer {
 
 const PAUSED: Timer = Timer {
     id: 300,
-    place: 3,
+    key: None,
     state: TimerState::Paused { left_s: 90 },
     ..RUNNING
 };
 
 /// `[RUNNING, PAUSED]`.
-const TIMERS: [u8; 29] = [
-    0x82, 0x85, 0x01, 0x00, 0x1a, 0xaa, 0xbb, 0xcc, 0xdd, 0x03, 0x1a, 0x69, 0x37, 0xed, 0xa8, 0x86,
-    0x19, 0x01, 0x2c, 0x03, 0x1a, 0xaa, 0xbb, 0xcc, 0xdd, 0x03, 0xf6, 0x18, 0x5a,
+const TIMERS: [u8; 33] = [
+    0x82, 0x84, 0x01, 0x65, b'P', b'a', b's', b't', b'a', 0x1a, 0xaa, 0xbb, 0xcc, 0xdd, 0x1a, 0x69,
+    0x37, 0xed, 0xa8, 0x85, 0x19, 0x01, 0x2c, 0x65, b'P', b'a', b's', b't', b'a', 0xf6, 0xf6, 0x18,
+    0x5a,
 ];
 
-fn state(timers: Option<&[Timer]>) -> DashState<'_> {
+fn state<'a>(timers: Option<&'a [Timer<'a>]>) -> DashState<'a> {
     DashState {
         context: Context {
             now: UtcMillis(1_765_272_900_000),
@@ -69,17 +69,41 @@ fn no_timers_are_left_out_of_the_state() {
 #[test]
 fn a_timer_reads_past_what_a_later_minor_adds_and_needs_its_time() {
     // RUNNING with a null and a text after `ends`.
-    let running = [&[0x87][..], &TIMERS[2..15], &[0xf6, 0x61, b'x']].concat();
+    let running = [&[0x86][..], &TIMERS[2..19], &[0xf6, 0x61, b'x']].concat();
     assert_eq!(minicbor::decode::<Timer>(&running).unwrap(), RUNNING);
     // PAUSED with a text after `left_s`, in an array of no set length.
-    let paused = [&[0x9f][..], &TIMERS[16..], &[0x61, b'x', 0xff]].concat();
+    let paused = [&[0x9f][..], &TIMERS[20..], &[0x61, b'x', 0xff]].concat();
     assert_eq!(minicbor::decode::<Timer>(&paused).unwrap(), PAUSED);
     // PAUSED without `left_s`, and RUNNING without `ends`.
-    let no_left = [&[0x85][..], &TIMERS[16..27]].concat();
-    let no_ends = [&[0x84][..], &TIMERS[2..10]].concat();
+    let no_left = [&[0x84][..], &TIMERS[20..31]].concat();
+    let no_ends = [&[0x83][..], &TIMERS[2..14]].concat();
     for short in [no_left, no_ends] {
         assert!(minicbor::decode::<Timer>(&short).is_err(), "{short:?}");
     }
+}
+
+#[test]
+fn a_name_longer_than_its_bound_is_refused_both_ways() {
+    let name = "x".repeat(TIMER_NAME_MAX + 1);
+    let long = Timer {
+        name: &name,
+        ..PAUSED
+    };
+    assert!(minicbor::to_vec(long).is_err());
+    // A text of 33 bytes where the name is.
+    let bytes = [
+        &[0x85, 0x19, 0x01, 0x2c, 0x78, 0x21][..],
+        name.as_bytes(),
+        &TIMERS[29..],
+    ]
+    .concat();
+    assert!(minicbor::decode::<Timer>(&bytes).is_err());
+    let fits = Timer {
+        name: &name[1..],
+        ..PAUSED
+    };
+    let bytes = minicbor::to_vec(fits).unwrap();
+    assert_eq!(minicbor::decode::<Timer>(&bytes).unwrap(), fits);
 }
 
 #[test]
