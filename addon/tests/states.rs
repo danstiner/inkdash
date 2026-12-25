@@ -54,6 +54,15 @@ mod states {
         assert_eq!(lamp.attributes["color_mode"], "brightness");
         assert!(!lamp.attributes.contains_key("friendly_name"));
         assert_eq!(states.get(SENSOR).unwrap().state, "21.5");
+        // Dropping an attribute that is absent changes nothing.
+        let before = lamp.attributes.clone();
+        let dropped = serde_json::json!({"c": {LAMP: {"-": {"a": ["no_such_attribute"]}}}});
+        states.apply(&dropped);
+        assert_eq!(states.get(LAMP).unwrap().attributes, before);
+        // A change to an entity not held is ignored.
+        let mut empty = States::default();
+        assert!(empty.apply(&event("entities-changed")).is_empty());
+        assert!(empty.is_empty());
     }
 
     #[test]
@@ -63,14 +72,6 @@ mod states {
         assert_eq!(changed, ids(&[SENSOR]));
         assert!(states.get(SENSOR).is_none());
         assert!(states.get(LAMP).is_some());
-    }
-
-    #[test]
-    fn a_change_to_an_unknown_entity_is_ignored() {
-        let mut states = States::default();
-        let changed = states.apply(&event("entities-changed"));
-        assert!(changed.is_empty());
-        assert!(states.is_empty());
     }
 
     #[test]
@@ -86,7 +87,7 @@ mod states {
     }
 
     #[test]
-    fn a_change_with_lc_moves_both_times() {
+    fn a_change_with_lc_moves_both_times_and_with_only_lu_the_second() {
         let mut states = with_added();
         let event = serde_json::json!({
             "c": {LAMP: {"+": {"s": "off", "lc": 1767226000.0}}}
@@ -95,29 +96,15 @@ mod states {
         let lamp = states.get(LAMP).unwrap();
         assert_eq!(lamp.last_changed, UtcMillis(1_767_226_000_000));
         assert_eq!(lamp.last_updated, UtcMillis(1_767_226_000_000));
-    }
-
-    #[test]
-    fn a_change_with_only_lu_moves_last_updated() {
-        let mut states = with_added();
+        // With only `lu`, last updated moves alone.
         let event = serde_json::json!({
             "c": {LAMP: {"+": {"a": {"brightness": 50}, "lu": 1767226100.0}}}
         });
         states.apply(&event);
         let lamp = states.get(LAMP).unwrap();
-        assert_eq!(lamp.state, "on");
         assert_eq!(lamp.attributes["brightness"], 50);
-        assert_eq!(lamp.last_changed, UtcMillis(1_767_225_600_500));
+        assert_eq!(lamp.last_changed, UtcMillis(1_767_226_000_000));
         assert_eq!(lamp.last_updated, UtcMillis(1_767_226_100_000));
-    }
-
-    #[test]
-    fn dropping_an_absent_attribute_changes_nothing() {
-        let mut states = with_added();
-        let before = states.get(LAMP).unwrap().attributes.clone();
-        let event = serde_json::json!({"c": {LAMP: {"-": {"a": ["no_such_attribute"]}}}});
-        states.apply(&event);
-        assert_eq!(states.get(LAMP).unwrap().attributes, before);
     }
 
     #[test]

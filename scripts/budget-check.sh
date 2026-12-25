@@ -5,7 +5,7 @@
 # BUDGET=FILE checks against FILE in place of firmware/perf-budget (the test uses it).
 # The lines are grouped: `device.page.<p>.{cold_us,warm_us,turn_ms}` for each page,
 # `device.pure.*` (`reduce_us` and `diff_us` take the slowest of their cases), `device.load.*`,
-# `device.change.*`, `device.looks.*`, `device.act.tap_to_wire_ms` (the slowest of the check-in
+# `device.change.*`, `device.looks.*`, `device.request.tap_to_wire_ms` (the slowest of the check-in
 # boot's taps) and the memory floors. A page turn takes the slower of its turns. The
 # `.lowest_free_bytes` lines are floors: the lowest free bytes in any phase.
 # A case whose name ends in `+` is logged, not measured.
@@ -19,7 +19,7 @@ measure() {
         # Fields cut from a line are strings; + 0 makes the comparisons numeric.
         function more(name, n) { if (!(name in got) || n + 0 > got[name] + 0) put(name, n) }
         function less(name, n) { if (!(name in got) || n + 0 < got[name] + 0) put(name, n) }
-        /bench: bench \[[a-z_\/]+\]: .* us median of/ {
+        /bench: bench \[[a-z_\/-]+\]: .* us median of/ {
             name = $0; sub(/^.*bench: bench \[/, "", name); sub(/\].*$/, "", name)
             n = $0; sub(/ us median of.*$/, "", n); sub(/^.* /, "", n)
             split(name, part, "/")
@@ -40,9 +40,9 @@ measure() {
             n = $0; sub(/^.*wire /, "", n); sub(/ ms.*$/, "", n)
             put("device.load.whole_ms", n)
         }
-        /bench_boot: act: tap to wire [0-9]+ ms/ {
+        /bench_boot: request: tap to wire [0-9]+ ms/ {
             n = $0; sub(/^.*tap to wire /, "", n); sub(/ ms.*$/, "", n)
-            more("device.act.tap_to_wire_ms", n)
+            more("device.request.tap_to_wire_ms", n)
         }
         /heap: heap \[.*\]: internal free [0-9]+, lowest in phase/ {
             n = $0; sub(/^.*internal free [0-9]+, lowest in phase /, "", n); sub(/,.*$/, "", n)
@@ -75,7 +75,7 @@ seen=$(measure "$log")
     $1 == "M" { got[$2] = $3 }
     END {
         for (name in want) {
-            if (name == "device.act.tap_to_wire_ms" && !(name in got)) { print "note: no tap line: the check-in made no contact; the tap budget is unchecked."; continue }
+            if (name == "device.request.tap_to_wire_ms" && !(name in got)) { print "note: no tap line: the check-in made no contact; the tap budget is unchecked."; continue }
             if (!(name in got)) { print "error: " name " is in firmware/perf-budget and the log has no such line." > "/dev/stderr"; bad = 1; continue }
             floor = (name ~ /\.lowest_free_bytes$/)
             if (floor ? got[name] + 0 < want[name] + 0 : got[name] + 0 > want[name] + 0) {

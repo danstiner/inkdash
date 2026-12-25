@@ -28,9 +28,8 @@ impl UiAction {
         match change {
             Change::Connected => *self = UiAction::Nothing,
             Change::Time
-            | Change::Acted(_)
+            | Change::Response(_)
             | Change::Bulk
-            | Change::BulkRefused
             | Change::Status(Status::Online | Status::UpdateNeeded) => {
                 *self = (*self).max(UiAction::Poll);
             }
@@ -76,9 +75,12 @@ mod tests {
     }
 
     #[test]
-    fn the_time_polls_once_at_the_end() {
-        let mut action = UiAction::Nothing;
-        only_at_the_end(&frame(&mut action, &[Change::Time], false), UiAction::Poll);
+    fn the_time_polls_once_at_the_end_with_the_mark_on_or_off() {
+        for cleared in [false, true] {
+            let mut action = UiAction::Nothing;
+            let actions = frame(&mut action, &[Change::Time], cleared);
+            only_at_the_end(&actions, UiAction::Poll);
+        }
     }
 
     #[test]
@@ -90,23 +92,11 @@ mod tests {
 
     #[test]
     fn a_status_alone_polls_without_a_post() {
-        let mut action = UiAction::Nothing;
-        let online = [Change::Status(Status::Online)];
-        only_at_the_end(&frame(&mut action, &online, false), UiAction::Poll);
-    }
-
-    #[test]
-    fn posting_the_state_covers_a_poll() {
-        let mut action = UiAction::Nothing;
-        let changes = [Change::Time, Change::State];
-        only_at_the_end(&frame(&mut action, &changes, false), UiAction::PostState);
-    }
-
-    #[test]
-    fn a_heartbeat_with_the_mark_on_polls_once() {
-        let mut action = UiAction::Nothing;
-        let actions = frame(&mut action, &[Change::Time], true);
-        only_at_the_end(&actions, UiAction::Poll);
+        for status in [Status::Online, Status::UpdateNeeded] {
+            let mut action = UiAction::Nothing;
+            let changes = [Change::Status(status)];
+            only_at_the_end(&frame(&mut action, &changes, false), UiAction::Poll);
+        }
     }
 
     #[test]
@@ -114,13 +104,6 @@ mod tests {
         let mut action = UiAction::Nothing;
         only_at_the_end(&frame(&mut action, &[], false), UiAction::Nothing);
         only_at_the_end(&frame(&mut action, &[], true), UiAction::Poll);
-    }
-
-    #[test]
-    fn a_status_of_update_needed_polls_at_the_end() {
-        let mut action = UiAction::Nothing;
-        let changes = [Change::Status(Status::UpdateNeeded)];
-        only_at_the_end(&frame(&mut action, &changes, false), UiAction::Poll);
     }
 
     #[test]

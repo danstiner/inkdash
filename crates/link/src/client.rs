@@ -80,7 +80,10 @@ impl Updates for Idle {
     fn restart(&mut self) {}
 
     fn facts(&mut self) -> Facts {
-        Facts { pending: true }
+        Facts {
+            pending: true,
+            plugged_in: false,
+        }
     }
 
     fn parts(&mut self) -> Parts<'_, Idle> {
@@ -255,6 +258,8 @@ fn timed_out(e: &Error) -> bool {
 /// each pass of the read loop and answers `Some` only when a fact may have changed; that report
 /// is sent if it differs from the last one sent.
 ///
+/// A `Refresh` goes out for each ask made on the link's handle (`Link::with_refresh`).
+///
 /// An `Offer` stands until its `Outcome` or the close. On each pass `updates` is asked for the
 /// facts, and when `may_start` allows, the session pulls the image into `updates.target()`.
 /// A pull holds the loop, so the next pass waits for it; state frames that arrive between
@@ -401,9 +406,7 @@ fn run_session<S: Read + Write>(
         {
             return closed("an outcome could not be sent");
         }
-        if let Some(outbox) = &outbox
-            && !outbox.serve(Instant::now(), |frame| send_frame(&mut ws, frame))
-        {
+        if !send_requests(&mut ws, outbox.as_ref()) {
             return closed("an action could not be sent");
         }
         match offers(
@@ -430,6 +433,9 @@ fn run_session<S: Read + Write>(
                 return closed("the report could not be sent");
             }
             sent = Some(now);
+        }
+        if link.take_refresh() && !send_refresh(&mut ws) {
+            return closed("a refresh request could not be sent");
         }
         // A frame heard this pass has already reached `sink`. Its acknowledgement, if it is
         // one, is taken here, and the next batch is built after it.
@@ -630,9 +636,7 @@ impl<S: Read + Write> Peer for Socket<'_, S> {
 
     /// One read, whatever `wait` says: the stream's own timeout bounds it.
     fn recv(&mut self, _wait: Duration) -> Result<Heard<'_>, Lost> {
-        if let Some(outbox) = self.outbox
-            && !outbox.serve(Instant::now(), |frame| send_frame(self.ws, frame))
-        {
+        if !send_requests(self.ws, self.outbox) {
             return Err(Lost);
         }
         loop {
@@ -693,6 +697,30 @@ fn send_report<S: Read + Write>(ws: &mut WebSocket<S>, report: Report) -> bool {
         Ok(()) => true,
         Err(e) => timed_out(&e),
     }
+}
+
+/// Writes each `Request` that waits in `outbox`. One taken out is not put back: `false`, a lost
+/// link, loses it.
+fn send_requests<S: Read + Write>(ws: &mut WebSocket<S>, outbox: Option<&Outbox>) -> bool {
+    let mut buf = [0; protocol::FRAME_TARGET];
+    while let Some(request) = outbox.and_then(Outbox::take) {
+        let Ok(len) = encode_into(&FromDevice::Request(request), &mut buf) else {
+            unreachable!("a request fits {} bytes", buf.len());
+        };
+        if !send_frame(ws, &buf[..len]) {
+            return false;
+        }
+    }
+    true
+}
+
+/// A `Refresh`, encoded on the stack.
+fn send_refresh<S: Read + Write>(ws: &mut WebSocket<S>) -> bool {
+    let mut buf = [0; 8];
+    let Ok(len) = encode_into(&FromDevice::Refresh, &mut buf) else {
+        unreachable!("a refresh fits {} bytes", buf.len());
+    };
+    send_frame(ws, &buf[..len])
 }
 
 /// What `step` needs of the world, so tests need not wait.
