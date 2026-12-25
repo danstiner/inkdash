@@ -423,6 +423,7 @@ fn a_second_look_at_the_cooking_frame_allocates_nothing() {
 #[test]
 fn the_picker_s_view_and_its_rows_allocate_nothing() {
     use protocol::cooking::{Category, Cookbook, Entry, RecipeId};
+    use protocol::{List, Read, ToDevice, decode, encode};
     use ui::picker::{Room, Scope, view};
 
     let categories = [Category("Mains"), Category("Soups")];
@@ -431,13 +432,18 @@ fn the_picker_s_view_and_its_rows_allocate_nothing() {
         name: "Soup",
         categories,
     });
-    let book = Cookbook {
+    let sent = ToDevice::Cookbook(Cookbook {
         rev: 1,
         partial: false,
-        categories: categories.as_slice().into(),
+        categories: List::from(&categories[..]),
         more_categories: 0,
-        recipes: recipes.as_slice().into(),
+        recipes: List::from(&recipes[..]),
         more: 4,
+    });
+    // The cookbook is read in place from its bytes, as the device reads it.
+    let bytes = encode(&sent);
+    let Ok(Read::Message(ToDevice::Cookbook(book))) = decode::<ToDevice>(&bytes) else {
+        panic!("the cookbook reads back");
     };
     let room = Room { rows: 2, paged: 1 };
 

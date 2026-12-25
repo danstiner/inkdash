@@ -143,14 +143,14 @@ pub enum Lead {
     Until(u16),
 }
 
-/// How many events a list leaves out, written through [`Display`](fmt::Display) with the
+/// How many items a list leaves out, written through [`Display`](fmt::Display) with the
 /// pack's pattern: each `{}` is replaced by the number in ASCII digits. A pattern with no `{}`
 /// is written as it is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct More<'a> {
     pattern: &'a str,
-    /// The day's count of events less the rows drawn for that day, at least 1. It counts the
-    /// events of the day that gave up their rows and those the add-on did not send.
+    /// At least 1. For a day's events: the day's count less the rows drawn for it, so the
+    /// events that gave up their rows and those the add-on did not send.
     pub count: usize,
 }
 

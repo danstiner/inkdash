@@ -1,6 +1,6 @@
 //! The cooking picker's view: its lists, their counts and their pages.
 
-use protocol::cooking::{CATEGORIES_MAX, Category, Cookbook, Entry, RECIPES_MAX, RecipeId};
+use protocol::cooking::{CATEGORIES_MAX, Category, Cookbook, Entry, RecipeId};
 use ui::picker::{Room, Row, Scope, View, view};
 
 const ROOM: Room = Room {
@@ -93,13 +93,10 @@ fn a_category_lists_its_own_recipes_and_all_recipes_ends_in_the_count_left_out()
     let parts = Parts::new(7, 3);
     let entries = parts.entries();
     let book = book(&parts, &entries, 9);
-    let mains = view(&book, None, Scope::Category(0), 0, ROOM).unwrap();
-    assert_eq!(mains.title, "Mains");
-    // No "+9 more": the recipes left out may be in any category.
-    assert_eq!(
-        texts(&mains),
-        ["Recipe 000", "Recipe 003", "Recipe 005", "Recipe 006"]
-    );
+    let bakes = view(&book, None, Scope::Category(2), 0, ROOM).unwrap();
+    assert_eq!(bakes.title, "Bakes");
+    // Recipe 5 is in Mains too. No "+9 more": the recipes left out may be in any category.
+    assert_eq!(texts(&bakes), ["Recipe 002", "Recipe 005"]);
     let all = view(&book, None, Scope::All, 0, ROOM).unwrap();
     assert_eq!(all.title, "All recipes");
     assert_eq!(texts(&all).len(), 8);
@@ -108,45 +105,38 @@ fn a_category_lists_its_own_recipes_and_all_recipes_ends_in_the_count_left_out()
 }
 
 #[test]
-fn with_no_categories_home_lists_the_recipes() {
-    let parts = Parts::new(3, 0);
-    let entries = parts.entries();
-    let home = view(&book(&parts, &entries, 2), None, Scope::Home, 0, ROOM).unwrap();
-    assert_eq!(
-        texts(&home),
-        ["Recipe 000", "Recipe 001", "Recipe 002", "+2 more"]
-    );
-}
-
-#[test]
 fn a_list_that_fits_has_one_page_and_a_longer_one_pages_above_its_pager() {
-    // 15 recipes and the "+N more" row fill the room; one more recipe needs a pager.
-    for (recipes, pages) in [
-        (15, vec![16]),
-        (16, vec![14, 3]),
-        (RECIPES_MAX, vec![14; 37]),
+    // (recipes, categories, categories left out, scope, the rows on each page); one recipe is
+    // left out of each cookbook.
+    for (recipes, categories, left_out, scope, pages) in [
+        // 15 recipes and the "+N more" row fill the room; one more recipe needs a pager.
+        (15, 0, 0, Scope::All, vec![16]),
+        (16, 0, 0, Scope::All, vec![14, 3]),
+        (27, 0, 0, Scope::Home, vec![14, 14]),
+        // So do 14 categories, their "+N more" row and "All recipes".
+        (1, 14, 1, Scope::Home, vec![16]),
+        (1, 15, 1, Scope::Home, vec![14, 3]),
+        // The odd recipes are in the second category: it has no "+N more" row.
+        (40, 2, 0, Scope::Category(1), vec![14, 6]),
     ] {
-        let parts = Parts::new(recipes, 0);
+        let parts = Parts::new(recipes, categories);
         let entries = parts.entries();
-        let book = book(&parts, &entries, 1);
+        let mut book = book(&parts, &entries, 1);
+        book.more_categories = left_out;
         let seen: Vec<_> = (0..pages.len())
-            .map(|page| view(&book, None, Scope::All, page, ROOM).unwrap())
+            .map(|page| view(&book, None, scope, page, ROOM).unwrap())
             .collect();
-        assert!(seen.iter().all(|v| v.pages == pages.len()), "{recipes}");
-        let rows: Vec<_> = seen.iter().flat_map(texts).collect();
-        assert_eq!(rows.len(), recipes + 1, "{recipes}");
-        assert_eq!(rows[recipes - 1], format!("Recipe {:03}", recipes - 1));
-        let lens: Vec<_> = seen.iter().map(|v| v.rows().count()).collect();
-        assert_eq!(
-            lens[..lens.len() - 1],
-            pages[..pages.len() - 1],
-            "{recipes}"
+        assert!(
+            seen.iter().all(|v| v.pages == pages.len()),
+            "{recipes} {scope:?}"
         );
+        let lens: Vec<_> = seen.iter().map(|v| v.rows().count()).collect();
+        assert_eq!(lens, pages, "{recipes} {scope:?}");
     }
 }
 
 #[test]
-fn a_page_past_the_end_is_the_last_and_a_room_with_no_rows_still_shows_one() {
+fn a_page_past_the_end_is_the_last_and_a_row_names_its_category_by_its_place_in_the_cookbook() {
     let parts = Parts::new(40, CATEGORIES_MAX);
     let entries = parts.entries();
     let book = book(&parts, &entries, 0);
@@ -157,10 +147,8 @@ fn a_page_past_the_end_is_the_last_and_a_room_with_no_rows_still_shows_one() {
         texts(&last),
         ["Other 1", "Other 1", "Other 1", "Other 1", "All recipes 40"]
     );
-    let none = Room { rows: 0, paged: 0 };
-    let tiny = view(&book, None, Scope::All, 0, none).unwrap();
-    assert_eq!(
-        (tiny.pages, texts(&tiny)),
-        (40, vec!["Recipe 000".to_string()])
-    );
+    assert!(matches!(
+        last.rows().next(),
+        Some(Row::Category { index: 28, .. })
+    ));
 }

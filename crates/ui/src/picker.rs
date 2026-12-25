@@ -26,6 +26,9 @@ pub enum Scope {
 
 /// What the picker says for `scope`, on `page` (counted from 0, held to the last), or `None`
 /// when `scope` names a category the cookbook does not list. Nothing is allocated.
+///
+/// A category's index and a row's place hold for one `rev` of the cookbook: a caller that
+/// keeps a scope or a page across a new `rev` starts again from `Home`.
 pub fn view<'a>(
     book: &Cookbook<'a>,
     pack: Option<Strings<'a>>,
@@ -39,14 +42,23 @@ pub fn view<'a>(
         Scope::All => text(pack, Key::PackCookAll),
         Scope::Category(i) => book.categories.iter().nth(i)?.0,
     };
-    let counts = Counts::of(&book);
-    let total = match scope {
-        Scope::Home if !book.categories.is_empty() => {
-            book.categories.len() + usize::from(book.more_categories > 0) + 1
+    // With no categories, home lists the recipes.
+    let scope = if book.categories.is_empty() {
+        Scope::All
+    } else {
+        scope
+    };
+    let mut counts = [0; CATEGORIES_MAX];
+    for recipe in book.recipes.iter() {
+        for (i, n) in counts.iter_mut().enumerate() {
+            *n += (recipe.categories >> i & 1) as u16;
         }
+    }
+    let total = match scope {
+        Scope::Home => book.categories.len() + usize::from(book.more_categories > 0) + 1,
         // A category's list has no "+N more": the recipes left out may be in any of them.
-        Scope::Category(i) => counts.of[i],
-        Scope::Home | Scope::All => counts.all + usize::from(book.more > 0),
+        Scope::Category(i) => counts[i].into(),
+        Scope::All => book.recipes.len() + usize::from(book.more > 0),
     };
     let (per_page, pages) = if total <= room.rows {
         (room.rows, 1)
@@ -64,7 +76,7 @@ pub fn view<'a>(
         scope,
         counts,
         all: text(pack, Key::PackCookAll),
-        more: text(pack, Key::PackCookMore),
+        more: text(pack, Key::PackCalendarMore),
     })
 }
 
@@ -81,7 +93,8 @@ pub struct View<'a> {
     per_page: usize,
     book: Cookbook<'a>,
     scope: Scope,
-    counts: Counts,
+    /// How many listed recipes are in each category.
+    counts: [u16; CATEGORIES_MAX],
     all: &'a str,
     more: &'a str,
 }
@@ -89,37 +102,31 @@ pub struct View<'a> {
 impl<'a> View<'a> {
     /// The rows of the page, top to bottom.
     pub fn rows(&self) -> impl Iterator<Item = Row<'a>> + '_ {
-        let book = self.book;
-        let scope = self.scope;
-        let categories = scope == Scope::Home && !book.categories.is_empty();
-        let more = |count: u16| Row::More(More::new(self.more, usize::from(count)));
-        let named = book
-            .categories
-            .iter()
-            .enumerate()
-            .filter(move |_| categories)
-            .map(move |(index, c)| Row::Category {
+        let View { book, scope, .. } = *self;
+        let more = |count: u16| (count > 0).then(|| Row::More(More::new(self.more, count.into())));
+        let categories = (scope == Scope::Home).then(|| {
+            let named = book.categories.iter().enumerate();
+            let named = named.map(|(index, c)| Row::Category {
                 index,
                 name: c.0,
-                count: self.counts.of[index],
+                count: self.counts[index].into(),
             });
-        let left_out = (categories && book.more_categories > 0).then(|| more(book.more_categories));
-        let all = categories.then_some(Row::All {
-            label: self.all,
-            count: self.counts.all,
+            let all = Row::All {
+                label: self.all,
+                count: book.recipes.len(),
+            };
+            named.chain(more(book.more_categories)).chain([all])
         });
-        let recipes = book
-            .recipes
-            .iter()
-            .filter(move |e| !categories && holds(scope, e))
-            .map(Row::Recipe);
-        let rest = (!categories && !matches!(scope, Scope::Category(_)) && book.more > 0)
-            .then(|| more(book.more));
-        named
-            .chain(left_out)
-            .chain(all)
-            .chain(recipes)
-            .chain(rest)
+        let recipes = (scope != Scope::Home).then(|| {
+            let listed = book.recipes.iter().filter(move |e| match scope {
+                Scope::Category(i) => e.categories >> i & 1 == 1,
+                _ => true,
+            });
+            let rest = (scope == Scope::All).then(|| more(book.more)).flatten();
+            listed.map(Row::Recipe).chain(rest)
+        });
+        let rows = categories.into_iter().flatten();
+        rows.chain(recipes.into_iter().flatten())
             .skip(self.page * self.per_page)
             .take(self.per_page)
     }
@@ -142,35 +149,4 @@ pub enum Row<'a> {
     Recipe(Entry<'a>),
     /// The last row of a list the cookbook left items out of.
     More(More<'a>),
-}
-
-/// How many listed recipes are in each category and in all.
-#[derive(Clone, Copy, Debug)]
-struct Counts {
-    of: [usize; CATEGORIES_MAX],
-    all: usize,
-}
-
-impl Counts {
-    fn of(book: &Cookbook<'_>) -> Self {
-        let mut counts = Counts {
-            of: [0; CATEGORIES_MAX],
-            all: 0,
-        };
-        for recipe in book.recipes.iter() {
-            counts.all += 1;
-            for (i, n) in counts.of.iter_mut().enumerate() {
-                *n += usize::from(holds(Scope::Category(i), &recipe));
-            }
-        }
-        counts
-    }
-}
-
-/// A recipe is in the list of `scope`.
-fn holds(scope: Scope, entry: &Entry<'_>) -> bool {
-    match scope {
-        Scope::Category(i) => entry.categories >> i & 1 == 1,
-        Scope::Home | Scope::All => true,
-    }
 }
