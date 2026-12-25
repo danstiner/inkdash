@@ -48,6 +48,11 @@ short-backoff = []
 # With bench, splits each page's cold and warm draw into its parts: FEATURES=bench,profile
 # scripts/bench.sh.
 profile = ["bench", "bench/profile", "dep:profile", "profile?/on"]
+# Test builds only: the gallery build that runs the empty-battery screen's steps by itself after a
+# cold boot, with no touch, for the log: the dashboard, the screen, 20 s with the radio and the
+# controller off, a restart, then `power demo: done`: FEATURES=power-demo scripts/flash.sh 90.
+# Never in the default features or a product build.
+power-demo = ["gallery"]
 # A second GC16 after each page change, to clear ghosts.
 clear-ghost = []
 # Test builds only: panics once, 20 s after the UI thread starts, to see the panic's message kept across the

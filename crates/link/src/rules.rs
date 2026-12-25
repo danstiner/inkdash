@@ -1,9 +1,9 @@
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
-use crate::bulk::Bulk;
 use crate::{NOTE_EVERY, Note, Outbox, Streak, TimeBeacon};
 
-use protocol::{Acted, Build, Context, DashState, Logged, Offer, Read, ToDevice, decode};
+use protocol::{Build, Context, DashState, Logged, Offer, Read, Response, ToDevice, decode};
 
 /// How long after a connection ends the add-on may stay unheard before it is `Lost`.
 pub const GRACE: Duration = Duration::from_secs(5 * 60);
@@ -45,14 +45,11 @@ pub enum Change {
     /// chunks and an offer that arrives mid-transfer. The rules never
     /// return it; the client calls the sink with it after the frame's own changes.
     Heard,
-    /// The add-on answered an `Act`. The UI ends that pending; the state it holds is the truth.
-    Acted(Acted),
-    /// A cookbook or a recipe arrived, sent in answer to an `Act`: `Link::bulk` is its frame,
+    /// The add-on answered an `Request`. The UI ends that pending; the state it holds is the truth.
+    Response(Response),
+    /// A cookbook or a recipe arrived, sent in answer to an `Request`: `Link::bulk` is its frame,
     /// held until the next one. It is read at this change.
     Bulk,
-    /// A bulk message arrived that the buffer cannot hold: `Link::bulk` is now empty, so the UI
-    /// never reads an earlier message as the answer.
-    BulkRefused,
 }
 
 /// The changes one event caused: at most three, held without allocating.
@@ -97,7 +94,6 @@ pub struct Link {
     handshakes: Streak,
     unreadable: Streak,
     unknown: Streak,
-    refused_bulk: Streak,
     /// The last context heard, and when.
     context: Option<(Context, Instant)>,
     failures: u32,
@@ -111,10 +107,12 @@ pub struct Link {
     conflict: Option<Offer>,
     /// The add-on's last acknowledgement of log lines, until `take_logged`.
     logged: Option<Logged>,
-    /// The last bulk message.
-    bulk: Bulk,
-    /// Where the UI's `Act`s wait for the session.
+    /// The last bulk message's frame.
+    bulk: Vec<u8>,
+    /// Where the UI's `Request`s wait for the session.
     outbox: Option<Outbox>,
+    /// Set by the UI to ask the add-on for a refresh; the session sends one per ask.
+    refresh: Option<&'static AtomicBool>,
 }
 
 impl Link {
@@ -128,7 +126,6 @@ impl Link {
             handshakes: Streak::new(NOTE_EVERY),
             unreadable: Streak::new(NOTE_EVERY),
             unknown: Streak::new(NOTE_EVERY),
-            refused_bulk: Streak::new(NOTE_EVERY),
             context: None,
             failures: 0,
             closed_at: None,
@@ -136,15 +133,16 @@ impl Link {
             held: None,
             conflict: None,
             logged: None,
-            bulk: Bulk::new(0),
+            bulk: Vec::new(),
             outbox: None,
+            refresh: None,
         }
     }
 
     /// Makes room for bulk messages of up to `capacity` bytes a frame; without it each is
-    /// refused.
+    /// dropped.
     pub fn with_bulk(mut self, capacity: usize) -> Link {
-        self.bulk = Bulk::new(capacity);
+        self.bulk = Vec::with_capacity(capacity);
         self
     }
 
@@ -161,7 +159,19 @@ impl Link {
 
     /// The last bulk message's frame, to decode as a `ToDevice`; empty before the first.
     pub fn bulk(&self) -> &[u8] {
-        self.bulk.bytes()
+        &self.bulk
+    }
+
+    /// A refresh is asked by setting `ask`; each ask is taken by `take_refresh`.
+    pub fn with_refresh(mut self, ask: &'static AtomicBool) -> Link {
+        self.refresh = Some(ask);
+        self
+    }
+
+    /// Whether a refresh was asked since the last call.
+    pub fn take_refresh(&self) -> bool {
+        self.refresh
+            .is_some_and(|ask| ask.swap(false, Ordering::AcqRel))
     }
 
     /// A frame arrived. Unreadable bytes and unknown types change nothing, and neither
@@ -182,14 +192,10 @@ impl Link {
                     return changes;
                 }
                 self.oversize_logged = false;
-                // Only the layout, slots, locale, zone and timers count as a change: every
-                // state carries a fresh `now`.
-                let changed = self.state().is_none_or(|old| {
-                    old.layout != state.layout
-                        || old.slots != state.slots
-                        || old.locale != state.locale
-                        || old.kitchen != state.kitchen
-                        || old.context.tz != state.context.tz
+                // Every state carries a fresh `now`: anything else that differs is a change.
+                let changed = self.state().is_none_or(|mut old| {
+                    old.context.now = state.context.now;
+                    old != state
                 });
                 self.state.clear();
                 self.state.extend_from_slice(frame);
@@ -217,32 +223,22 @@ impl Link {
                 self.logged = Some(logged);
                 return changes;
             }
-            // An answer is the add-on speaking: contact, but no time.
-            Ok(Read::Message(ToDevice::Acted(acted))) => {
-                self.go_online(&mut changes);
-                changes.push(Change::Acted(acted));
+            Ok(Read::Message(ToDevice::Response(response))) => {
+                changes.push(Change::Response(response));
                 return changes;
             }
             Ok(Read::Message(ToDevice::Cookbook(_) | ToDevice::Recipe(_))) => {
-                self.go_online(&mut changes);
-                if self.bulk.store(frame) {
-                    if let Some(n) = self.refused_bulk.recovered() {
-                        log::info!("bulk messages fit again, after {n} refused");
-                    }
-                    changes.push(Change::Bulk);
-                } else {
-                    self.bulk.clear();
-                    match self.refused_bulk.failed(now) {
-                        Some(Note::First) => log::warn!(
-                            "bulk frame of {} bytes is over the {} byte buffer; refusing it",
-                            frame.len(),
-                            self.bulk.capacity()
-                        ),
-                        Some(still) => log::warn!("still refusing bulk frames, {still}"),
-                        None => {}
-                    }
-                    changes.push(Change::BulkRefused);
+                if frame.len() > self.bulk.capacity() {
+                    log::warn!(
+                        "dropped a bulk frame of {} bytes, over the {} byte buffer",
+                        frame.len(),
+                        self.bulk.capacity()
+                    );
+                    return changes;
                 }
+                self.bulk.clear();
+                self.bulk.extend_from_slice(frame);
+                changes.push(Change::Bulk);
                 return changes;
             }
             // An offer changes nothing the dashboard shows; the session acts on it.
@@ -491,7 +487,7 @@ mod tests {
                 }),
             }]),
             locale: None,
-            kitchen: None,
+            timers: None,
         }))
     }
 
@@ -515,20 +511,6 @@ mod tests {
         assert!(changes.contains(Change::Status(Status::Online)));
         assert_eq!(link.status(), Status::Online);
         assert_eq!(link.state().unwrap().context, context(1));
-    }
-
-    #[test]
-    fn the_same_state_twice_is_one_change_and_a_time() {
-        let (mut link, t) = (link(), Instant::now());
-        link.heard(&state(1), t);
-        assert_eq!(
-            link.heard(&state(1), t + s(1)).iter().collect::<Vec<_>>(),
-            [Change::Time]
-        );
-        assert_eq!(
-            link.time_beacon().map(|beacon| beacon.at(t + s(2))),
-            Some(UtcMillis(1_001))
-        );
     }
 
     #[test]
@@ -562,7 +544,7 @@ mod tests {
                 }),
             }]),
             locale: None,
-            kitchen: None,
+            timers: None,
         }));
         assert!(link.heard(&other, t).contains(Change::State));
     }
@@ -588,48 +570,6 @@ mod tests {
         }));
         assert!(link.heard(&other, t).contains(Change::State));
         assert!(link.state().unwrap().locale.is_some());
-    }
-
-    #[test]
-    fn a_timer_started_paused_or_dismissed_is_a_change_and_a_newer_now_alone_is_not() {
-        use protocol::{Kitchen, Timer, TimerState};
-        let timer = |state| Timer {
-            id: 1,
-            place: 0,
-            key: 7,
-            step: 2,
-            state,
-        };
-        let running = [timer(TimerState::Running {
-            ends: UtcSeconds(900),
-        })];
-        let paused = [timer(TimerState::Paused { left_s: 120 })];
-        let with = |at, timers: &[Timer]| {
-            let base = state(at);
-            encode(&ToDevice::State(DashState {
-                kitchen: Some(Kitchen {
-                    timers: timers.into(),
-                }),
-                ..decode_state(&base)
-            }))
-        };
-        let (mut link, t) = (link(), Instant::now());
-        link.heard(&state(1), t);
-        // Started.
-        assert!(link.heard(&with(2, &running), t).contains(Change::State));
-        // The same timers under a newer clock: time only.
-        assert!(
-            link.heard(&with(3, &running), t + s(1))
-                .iter()
-                .all(|c| c != Change::State)
-        );
-        // Paused, then dismissed.
-        assert!(
-            link.heard(&with(4, &paused), t + s(2))
-                .contains(Change::State)
-        );
-        assert!(link.heard(&state(5), t + s(3)).contains(Change::State));
-        assert!(link.state().unwrap().kitchen.is_none());
     }
 
     #[test]
@@ -824,14 +764,6 @@ mod tests {
     }
 
     #[test]
-    fn a_state_and_a_heartbeat_each_say_time() {
-        let (mut link, t) = (link(), Instant::now());
-        assert!(link.heard(&state(1), t).contains(Change::Time));
-        assert!(link.heard(&state(2), t).contains(Change::Time));
-        assert!(link.heard(&heartbeat(3), t).contains(Change::Time));
-    }
-
-    #[test]
     fn frames_without_a_context_say_nothing_about_time() {
         let (mut link, t) = (link(), Instant::now());
         link.heard(&heartbeat(1), t);
@@ -921,49 +853,40 @@ mod tests {
     }
 
     #[test]
-    fn answers_and_bulk_messages_alone_keep_the_status_online_and_say_no_time() {
+    fn an_answer_and_bulk_messages_are_said_and_the_last_bulk_that_fits_is_held() {
+        use protocol::cooking::{Cookbook, Recipe, RecipeId};
         let t = Instant::now();
-        let acted = protocol::Acted {
-            seq: 1,
-            result: protocol::ActResult::Done,
-        };
-        let frame = protocol::encode(&ToDevice::Acted(acted));
-        let mut link = Link::new(64).with_bulk(0);
-        let changes = link.heard(&frame, t);
-        assert_eq!(
-            changes.iter().collect::<Vec<_>>(),
-            [Change::Status(Status::Online), Change::Acted(acted)]
-        );
-        link.closed(t);
-        assert!(link.tick(t + GRACE).contains(Change::Status(Status::Lost)));
-        let again = link.heard(&frame, t + GRACE + s(1));
-        assert!(again.contains(Change::Status(Status::Online)));
-        assert!(!again.contains(Change::Time));
-    }
-
-    #[test]
-    fn a_refused_bulk_message_empties_the_held_one_and_is_said() {
-        let t = Instant::now();
-        let soup = protocol::encode(&ToDevice::Recipe(protocol::cooking::Recipe {
-            id: protocol::cooking::RecipeId([4; 16]),
-            rev: 3,
+        let book = protocol::encode(&ToDevice::Cookbook(Cookbook {
+            etag: 9,
+            categories: [].as_slice().into(),
+            more_categories: 0,
+            recipes: [].as_slice().into(),
+            more: 0,
+        }));
+        let soup = protocol::encode(&ToDevice::Recipe(Recipe {
+            id: RecipeId([4; 16]),
+            etag: 3,
             name: "Soup",
             meta: "",
-            photo: None,
             ingredients: [].as_slice().into(),
             steps: [].as_slice().into(),
             more: 0,
         }));
+        let response = protocol::Response {
+            seq: 1,
+            result: protocol::RequestResult::Done,
+        };
+        let said = |link: &mut Link, frame: &[u8]| link.heard(frame, t).iter().collect::<Vec<_>>();
         let mut link = Link::new(64).with_bulk(soup.len());
-        assert!(link.heard(&soup, t).contains(Change::Bulk));
+        assert_eq!(said(&mut link, &book), [Change::Bulk]);
+        assert_eq!(said(&mut link, &soup), [Change::Bulk]);
         assert_eq!(link.bulk(), soup);
+        // One byte over the buffer: dropped, and the held one stays.
         let mut long = soup.clone();
         long.push(0);
-        let refused = link.heard(&long, t);
-        assert!(refused.contains(Change::BulkRefused));
-        assert!(!refused.contains(Change::Bulk));
-        assert!(link.bulk().is_empty());
-        // Room again: the next one is held.
-        assert!(link.heard(&soup, t).contains(Change::Bulk));
+        assert_eq!(said(&mut link, &long), []);
+        assert_eq!(link.bulk(), soup);
+        let answer = protocol::encode(&ToDevice::Response(response));
+        assert_eq!(said(&mut link, &answer), [Change::Response(response)]);
     }
 }

@@ -28,6 +28,7 @@ export component Widget inherits Rectangle {
         width: parent.width;
         height: parent.height;
         slot: root.slot;
+        reach: root.reach;
     }
     if root.widget == WidgetKind.cook: Cook {
         width: parent.width;

@@ -10,8 +10,8 @@ use std::time::Instant;
 use link::report::{Boot, Facts, REPORT_BYTES, Running, report};
 use link::{Change, Link, Outbox, Status};
 use protocol::{
-    Clock, Context, DashState, Day, FromDevice, Held, LayoutId, Slot, Slots, TimeZone, ToDevice,
-    Using, UtcMillis, UtcSeconds, Why, Widget, encode, encode_into, overview,
+    Clock, Context, DashState, Day, FromDevice, Held, LayoutId, Slot, Slots, TimeZone, Timer,
+    TimerState, ToDevice, Using, UtcMillis, UtcSeconds, Why, Widget, encode, encode_into, overview,
 };
 
 thread_local! {
@@ -72,6 +72,20 @@ fn state(at: i64, tomorrow: i64) -> Vec<u8> {
         weekday: "Tuesday",
         date: "9 December",
     };
+    let timer = |id, state| Timer {
+        id,
+        name: "Pasta",
+        state,
+    };
+    let timers = [
+        timer(
+            0,
+            TimerState::Running {
+                ends: UtcSeconds(0),
+            },
+        ),
+        timer(1, TimerState::Paused { left_s: 90 }),
+    ];
     encode(&ToDevice::State(DashState {
         context: context(at),
         layout: LayoutId::OVERVIEW,
@@ -83,7 +97,7 @@ fn state(at: i64, tomorrow: i64) -> Vec<u8> {
             }),
         }]),
         locale: None,
-        kitchen: None,
+        timers: Some(timers[..].into()),
     }))
 }
 
@@ -127,6 +141,7 @@ fn hearing_frames_allocates_nothing() {
         running,
         locale: Held::Empty,
         using: Using::BuiltIn(Why::NoPack),
+        battery: None,
     };
     let reported = running.and_then(|r| {
         encode_into(
@@ -195,30 +210,29 @@ fn holding_offers_allocates_nothing() {
 }
 
 #[test]
-fn acts_answers_and_bulk_messages_allocate_nothing() {
+fn requests_answers_and_bulk_messages_allocate_nothing() {
     let probe = calls();
     drop(black_box(Box::new(1_u8)));
     assert!(calls() > probe);
 
-    let acted = encode(&ToDevice::Acted(protocol::Acted {
+    let response = encode(&ToDevice::Response(protocol::Response {
         seq: 3,
-        result: protocol::ActResult::Done,
+        result: protocol::RequestResult::Done,
     }));
     let soup = encode(&ToDevice::Recipe(protocol::cooking::Recipe {
         id: protocol::cooking::RecipeId([4; 16]),
-        rev: 3,
+        etag: 3,
         name: "Soup",
         meta: "4 servings",
-        photo: None,
         ingredients: [].as_slice().into(),
         steps: [].as_slice().into(),
         more: 0,
     }));
     let mut link = Link::new(256).with_bulk(soup.len());
     let outbox = Outbox::new();
-    let act = |seq| protocol::Act {
+    let request = |seq| protocol::Request {
         seq,
-        action: protocol::Action::Recipe {
+        kind: protocol::RequestKind::Recipe {
             id: protocol::cooking::RecipeId([4; 16]),
             held: Some(2),
         },
@@ -228,22 +242,16 @@ fn acts_answers_and_bulk_messages_allocate_nothing() {
     let before = calls();
     let mut served = 0;
     for round in 0..3 {
-        for seq in 0..8 {
-            black_box(&outbox)
-                .put(
-                    black_box(act(round * 8 + seq)),
-                    t + std::time::Duration::from_secs(9),
-                )
-                .ok();
+        for seq in 0..4 {
+            let expires = t + std::time::Duration::from_secs(9);
+            assert!(black_box(&outbox).put(black_box(request(round * 4 + seq)), expires));
         }
-        black_box(&outbox).cancel(round * 8);
-        black_box(&outbox).serve(t, |frame| {
-            served += black_box(frame).len().min(1);
-            true
-        });
+        while black_box(&outbox).take().is_some() {
+            served += 1;
+        }
     }
     let answered = black_box(&mut link)
-        .heard(black_box(&acted), t)
+        .heard(black_box(&response), t)
         .iter()
         .count();
     let bulk = black_box(&mut link)
@@ -252,12 +260,11 @@ fn acts_answers_and_bulk_messages_allocate_nothing() {
         .count();
     let allocations = calls() - before;
 
-    // The answer also brings the link online.
-    assert_eq!((answered, bulk), (2, 1));
-    assert_eq!(served, 21);
+    assert_eq!((answered, bulk), (1, 1));
+    assert_eq!(served, 12);
     assert_eq!(link.bulk(), soup);
     assert_eq!(
         allocations, 0,
-        "acts, answers and bulk must not touch the heap"
+        "requests, answers and bulk must not touch the heap"
     );
 }
