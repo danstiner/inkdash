@@ -45,6 +45,11 @@ impl Gestures {
         }
     }
 
+    /// Whether a touch is down, until its lift is reported or 100 ms of silence ends it.
+    pub fn touching(&self) -> bool {
+        self.touch.is_some()
+    }
+
     /// A report the controller sent, already in screen px. `fingers == 0` is
     /// a lift (repeats after the first are ignored); otherwise `at` is the
     /// position, and without one the call counts as `quiet`. A second finger

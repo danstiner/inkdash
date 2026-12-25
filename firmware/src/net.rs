@@ -31,7 +31,7 @@ use log::LevelFilter;
 use protocol::Request;
 
 use crate::io::Handle;
-use crate::live::STATE_BYTES;
+use crate::live::{BULK_BYTES, STATE_BYTES};
 use crate::waking::{self, Waking};
 use crate::{clock, fonts, heap, kept_log, ota, update_boot};
 
@@ -533,7 +533,11 @@ fn hold(settings: &Settings, handle: &Handle, updates: impl link::Updates) -> ! 
                 log::info!("link {}", link::connected_line(first, took, link.addon()));
                 return;
             }
-            Change::Time | Change::Heard | Change::Response(_) | Change::Bulk => return,
+            Change::Time | Change::Heard | Change::Response(_) => return,
+            Change::Bulk => {
+                handle.post_bulk(link.bulk());
+                return;
+            }
             Change::Status(_) | Change::State => {}
         }
         log::info!("link {change:?}");
@@ -566,6 +570,7 @@ fn hold(settings: &Settings, handle: &Handle, updates: impl link::Updates) -> ! 
         sink,
         Link::new(STATE_BYTES)
             .with_refresh(&REFRESH)
+            .with_bulk(BULK_BYTES)
             .with_outbox(OUTBOX.clone()),
     )
 }

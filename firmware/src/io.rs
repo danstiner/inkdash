@@ -24,7 +24,7 @@ use render::{Mailbox, Queue};
 use sht4x::schedule::{Schedule, Step};
 
 use crate::gauge::{self, Monitor};
-use crate::live::Update;
+use crate::live::{BULK_BYTES, Update};
 use crate::touch::{Stamped, Stats, Touch};
 
 /// Above Wi-Fi's 23: a late touch is felt, and Wi-Fi tolerates a few milliseconds. The task
@@ -54,6 +54,8 @@ struct Shared {
     reports: Queue<Stamped>,
     /// What the link thread last posted, for the UI loop.
     mail: Mailbox<Update>,
+    /// The bulk message the link thread last posted, for the UI loop.
+    bulk: Mailbox<Vec<u8>>,
     /// Whether the dashboard says the add-on is out of reach. Beside the mailbox because a post
     /// must carry a whole `Update`, which the watcher has not got.
     offline: AtomicBool,
@@ -106,6 +108,15 @@ impl Handle {
         link::plugged_in(self.battery())
     }
 
+    /// Copies a bulk message into its mailbox, replacing one the UI has not taken. The link
+    /// wakes the UI loop at the end of the frame (`UiAction::Poll`).
+    pub fn post_bulk(&self, frame: &[u8]) {
+        self.shared.bulk.post(|bulk| {
+            bulk.clear();
+            bulk.extend_from_slice(frame);
+        });
+    }
+
     /// Says whether the add-on is out of reach, and wakes the UI loop if that changed.
     pub fn set_offline(&self, offline: bool) {
         if self.shared.offline.swap(offline, Ordering::AcqRel) != offline {
@@ -145,6 +156,7 @@ pub fn pair() -> (Io, Worker) {
         wake: Notification::new(),
         reports: Queue::new(QUEUE),
         mail: Mailbox::new(Update::new()),
+        bulk: Mailbox::new(Vec::with_capacity(BULK_BYTES)),
         offline: AtomicBool::new(false),
         updating: AtomicBool::new(false),
         stats: Stats::default(),
@@ -172,6 +184,11 @@ impl Io {
     /// Swaps the link's last post for `into`, if there is one the UI has not taken.
     pub fn take_update(&self, into: &mut Update) -> bool {
         self.shared.mail.take(into)
+    }
+
+    /// Swaps the link's last bulk message for `into`, if there is one the UI has not taken.
+    pub fn take_bulk(&self, into: &mut Vec<u8>) -> bool {
+        self.shared.bulk.take(into)
     }
 
     /// Whether the add-on is out of reach, as the watcher last said.
