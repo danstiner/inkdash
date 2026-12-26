@@ -1,11 +1,12 @@
 use std::sync::Arc;
 use std::time::Duration;
 
+use addon::requests::{self, Handler};
 use addon::server::{Encoded, Server, Timing, token_matches};
 use futures_util::{SinkExt, StreamExt};
 use protocol::{
-    CURRENT, Context, DashState, Hello, LayoutId, Read, Secret, Slots, TimeZone, ToDevice,
-    UtcMillis, Version, decode, encode,
+    CURRENT, Context, DashState, FromDevice, Hello, LayoutId, Read, RequestKind, RequestResult,
+    Response, Secret, Slots, TimeZone, ToDevice, UtcMillis, Version, decode, encode,
 };
 use tokio::io::{DuplexStream, duplex};
 use tokio::sync::watch;
@@ -116,6 +117,16 @@ fn rig_at(first: Encoded, now: fn() -> Context) -> Rig {
     let server = Server::new(allow as fn(&Hello, &Secret) -> bool, rx, now, TIMING);
     Rig {
         server: Arc::new(server),
+        states,
+    }
+}
+
+/// A rig whose server handles requests with `handler`.
+fn rig_handling(handler: Handler) -> Rig {
+    let Rig { server, states } = rig(None);
+    let server = Arc::into_inner(server).expect("not yet shared");
+    Rig {
+        server: Arc::new(server.requests(handler)),
         states,
     }
 }
@@ -375,6 +386,74 @@ async fn another_major_is_told_and_closed() {
     task.await.unwrap();
 }
 
+async fn request(ws: &mut Client, seq: u8, kind: RequestKind) {
+    let frame = encode(&FromDevice::Request(protocol::Request { seq, kind }));
+    ws.send(Message::Binary(frame.into())).await.unwrap();
+}
+
+fn response(seq: u8, result: RequestResult) -> Vec<u8> {
+    encode(&ToDevice::Response(Response { seq, result }))
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_read_sends_its_frame_before_done_and_no_frame_for_a_current_etag() {
+    let r = rig_handling(requests::sample());
+    let mut ws = r.join("a1b2c3").await;
+    request(&mut ws, 1, RequestKind::Cookbook { etag: None }).await;
+    let frame = binary(&mut ws).await;
+    let Ok(Read::Message(ToDevice::Cookbook(cookbook))) = decode::<ToDevice>(&frame) else {
+        panic!("not a cookbook");
+    };
+    assert!(!cookbook.recipes.is_empty());
+    assert_eq!(binary(&mut ws).await, response(1, RequestResult::Done));
+    let etag = Some(cookbook.etag);
+    request(&mut ws, 2, RequestKind::Cookbook { etag }).await;
+    assert_eq!(binary(&mut ws).await, response(2, RequestResult::Done));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_request_past_its_deadline_gets_its_response_and_the_connection_goes_on() {
+    let r = rig_handling(Box::new(|_| Box::pin(std::future::pending())));
+    let mut ws = r.join("a1b2c3").await;
+    let start = Instant::now();
+    request(&mut ws, 1, RequestKind::Cookbook { etag: None }).await;
+    // A state goes out while the request is in progress.
+    sleep(secs(5)).await;
+    r.states.send(state(1)).unwrap();
+    assert_eq!(binary(&mut ws).await, sent(1));
+    assert_eq!(start.elapsed(), secs(5));
+    assert_eq!(binary(&mut ws).await, response(1, RequestResult::TimedOut));
+    assert_eq!(start.elapsed(), secs(8));
+    request(&mut ws, 2, RequestKind::Pause { id: 1 }).await;
+    assert_eq!(
+        binary(&mut ws).await,
+        response(2, RequestResult::Unconfirmed)
+    );
+    assert_eq!(start.elapsed(), secs(16));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_request_nothing_handles_gets_unknown() {
+    let r = rig(None);
+    let mut ws = r.join("a1b2c3").await;
+    request(&mut ws, 7, RequestKind::Unknown).await;
+    assert_eq!(binary(&mut ws).await, response(7, RequestResult::Unknown));
+}
+
+#[tokio::test(start_paused = true)]
+async fn another_request_replaces_the_one_in_progress() {
+    let r = rig_handling(Box::new(|kind| match kind {
+        RequestKind::Cookbook { .. } => Box::pin(async { (None, RequestResult::Done) }),
+        _ => Box::pin(std::future::pending()),
+    }));
+    let mut ws = r.join("a1b2c3").await;
+    request(&mut ws, 1, RequestKind::Pause { id: 1 }).await;
+    request(&mut ws, 2, RequestKind::Cookbook { etag: None }).await;
+    assert_eq!(binary(&mut ws).await, response(2, RequestResult::Done));
+    // The first gets no response, at its deadline either.
+    assert!(is_heartbeat(&binary(&mut ws).await));
+}
+
 #[test]
 fn the_token_is_compared_in_full() {
     let expected = Secret::new(TOKEN);
@@ -441,15 +520,8 @@ async fn serve_caps_connections_and_frees_slots() {
         upgrade_within: Duration::from_millis(600),
     };
     let allow = |_: &Hello, token: &Secret| token_matches(&Secret::new(TOKEN), token);
-    let serving = tokio::spawn(addon::server::serve(
-        listener,
-        allow,
-        rx,
-        || context(NOW),
-        timing,
-        None,
-        Default::default(),
-    ));
+    let server = Server::new(allow, rx, || context(NOW), timing);
+    let serving = tokio::spawn(addon::server::serve(listener, server));
 
     // Silent connections: the server waits on each for an upgrade that never comes.
     let mut silent = Vec::new();

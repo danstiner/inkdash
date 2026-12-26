@@ -12,6 +12,7 @@ pub mod offer;
 pub mod options;
 pub mod pattern;
 pub mod release;
+pub mod requests;
 pub mod server;
 pub mod shape;
 mod standalone_titlecase;

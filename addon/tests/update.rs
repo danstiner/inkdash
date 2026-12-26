@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 
 use addon::offer::Updates;
 use addon::release;
-use addon::server::{Timing, serve, token_matches};
+use addon::server::{Server, Timing, serve, token_matches};
 use addon::update::Offering;
 use link::{Begin, Facts, Fault, Heard, Lost, Pace, Peer, Pulled, Target};
 use protocol::{
@@ -80,8 +80,7 @@ async fn rig(name: &str, updates: Updates) -> Rig {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
     let (states, rx) = tokio::sync::watch::channel(None);
-    tokio::spawn(serve(
-        listener,
+    let server = Server::new(
         |_: &Hello, token: &Secret| token_matches(&Secret::new(TOKEN), token),
         rx,
         || Context {
@@ -96,9 +95,8 @@ async fn rig(name: &str, updates: Updates) -> Rig {
             quiet_limit: Duration::from_secs(60),
             upgrade_within: Duration::from_secs(5),
         },
-        Some(offering),
-        Default::default(),
-    ));
+    );
+    tokio::spawn(serve(listener, server.offering(offering)));
     Rig {
         addr,
         release: release::read(&dir).unwrap(),

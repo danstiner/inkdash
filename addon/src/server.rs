@@ -5,16 +5,18 @@
 //! included, so the add-on's release log cap keeps trace out.
 
 use std::convert::Infallible;
+use std::future::{self, Future};
 use std::hint::black_box;
 use std::io;
+use std::pin::Pin;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering::Relaxed};
 use std::time::Duration;
 
 use futures_util::{SinkExt, StreamExt};
 use protocol::{
-    ADDON_HEADER, CURRENT, Context, FromDevice, Hello, Read, Report, Secret, ToDevice, decode,
-    encode,
+    ADDON_HEADER, CURRENT, Context, FromDevice, Hello, Read, Report, RequestResult, Secret,
+    ToDevice, decode, encode,
 };
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::TcpListener;
@@ -29,6 +31,7 @@ use tokio_tungstenite::tungstenite::protocol::WebSocketConfig;
 use tokio_tungstenite::tungstenite::{Bytes, Message};
 
 use crate::devicelog::DeviceLogs;
+use crate::requests::{self, Handler};
 use crate::update::{Offering, Reply, Session};
 
 const PATH: &str = "/live";
@@ -157,8 +160,8 @@ pub struct Server<A, C> {
     refusals: Refusals,
     offering: Option<Offering>,
     logs: DeviceLogs,
-    /// Notified when a device asks for the calendars to be read now.
     refresh: Arc<Notify>,
+    requests: Handler,
 }
 
 impl<A, C> Server<A, C>
@@ -177,12 +180,25 @@ where
             offering: None,
             logs: DeviceLogs::default(),
             refresh: Arc::default(),
+            requests: Box::new(|_| Box::pin(async { (None, RequestResult::Unknown) })),
         }
     }
 
     /// Offers images to devices that report in.
     pub fn offering(mut self, offering: Offering) -> Self {
         self.offering = Some(offering);
+        self
+    }
+
+    /// Notifies `refresh` when a device asks for the calendars to be read now.
+    pub fn refresh(mut self, refresh: Arc<Notify>) -> Self {
+        self.refresh = refresh;
+        self
+    }
+
+    /// Handles devices' requests with `handler`. Without one every request is `Unknown`.
+    pub fn requests(mut self, handler: Handler) -> Self {
+        self.requests = handler;
         self
     }
 
@@ -304,6 +320,9 @@ where
             .offering
             .as_ref()
             .map(|o| Session::new(o, &hello.device));
+        // The request in progress: with none, one that never ends.
+        let mut responding: Pin<Box<dyn Future<Output = _> + Send + '_>> =
+            Box::pin(future::pending());
         loop {
             if let Some(bytes) = pending.take()
                 && last_sent.as_deref() != Some(&*bytes)
@@ -340,6 +359,17 @@ where
                                     log::debug!("server: {} asked for a refresh", hello.device);
                                     self.refresh.notify_one();
                                 }
+                                Ok(Read::Message(FromDevice::Request(request))) => {
+                                    // A device makes one request at a time, so another means it
+                                    // gave up on the one in progress and would ignore its
+                                    // response: that one is dropped and gets none.
+                                    responding = Box::pin(requests::respond(
+                                        &self.requests,
+                                        &hello.device,
+                                        request,
+                                        last_heard,
+                                    ));
+                                }
                                 _ => log::debug!("server: {} sent a binary frame", hello.device),
                             }
                             let reply = session
@@ -370,6 +400,17 @@ where
                         return;
                     }
                 }
+                (frame, response) = &mut responding => {
+                    responding = Box::pin(future::pending());
+                    // A read's frame goes before the response that ends its request.
+                    let response = encode(&ToDevice::Response(response));
+                    for frame in frame.into_iter().chain([response]) {
+                        let frame = Message::Binary(frame.into());
+                        if !send(&mut ws, frame, last_heard + quiet_limit).await {
+                            return;
+                        }
+                    }
+                }
                 changed = state.changed(), if state_open => {
                     if changed.is_ok() {
                         pending = state.borrow_and_update().clone();
@@ -391,28 +432,15 @@ where
     }
 }
 
-/// Accepts devices, at most `MAX_CONNECTIONS` at once, and never returns: an `accept` error
-/// doesn't end the add-on. A per-connection error (the peer gave up) is skipped at once; any
-/// other, such as running out of file handles, is logged (once a minute, naming no client) and
-/// waited out for 100 ms before trying again.
-pub async fn serve<A, C>(
-    listener: TcpListener,
-    allow: A,
-    state: watch::Receiver<Encoded>,
-    context: C,
-    timing: Timing,
-    offering: Option<Offering>,
-    refresh: Arc<Notify>,
-) -> Infallible
+/// Accepts devices for `server`, at most `MAX_CONNECTIONS` at once, and never returns: an
+/// `accept` error doesn't end the add-on. A per-connection error (the peer gave up) is skipped
+/// at once; any other, such as running out of file handles, is logged (once a minute, naming no
+/// client) and waited out for 100 ms before trying again.
+pub async fn serve<A, C>(listener: TcpListener, server: Server<A, C>) -> Infallible
 where
     A: Fn(&Hello, &Secret) -> bool + Send + Sync + 'static,
     C: Fn() -> Context + Send + Sync + 'static,
 {
-    let mut server = Server::new(allow, state, context, timing);
-    if let Some(offering) = offering {
-        server = server.offering(offering);
-    }
-    server.refresh = refresh;
     let server = Arc::new(server);
     let slots = Arc::new(Semaphore::new(MAX_CONNECTIONS));
     let started = Instant::now();
