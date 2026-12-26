@@ -33,12 +33,12 @@ mod pages;
 #[cfg(not(feature = "gallery"))]
 #[path = "pages/dashboard.rs"]
 mod pages;
+mod polled_stream;
 mod rtc;
 mod settings;
 mod sleep;
 mod touch;
 mod update_boot;
-mod waking;
 mod wire;
 
 use std::collections::VecDeque;

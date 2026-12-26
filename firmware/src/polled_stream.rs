@@ -1,8 +1,8 @@
 //! The link's stream, whose read also ends when the UI has something to send.
 //!
-//! A pass of the session can sit in a read for the whole read timeout. [`wake`] signals an
-//! event descriptor, and [`Waking`] reads with `poll` over the socket and that descriptor, so
-//! the pass ends at once and the next writes what waits.
+//! A pass of the session can sit in a read for the whole read timeout. [`notify`] signals an
+//! event descriptor, and [`PolledStream`] reads with `poll` over the socket and that
+//! descriptor, so the pass ends at once and the next writes what waits.
 
 use std::io::{self, Read, Write};
 use std::net::TcpStream;
@@ -23,27 +23,27 @@ static EVENT: LazyLock<RawFd> = LazyLock::new(|| {
 });
 
 /// Ends the link's read that waits, or its next one.
-pub fn wake() {
+pub fn notify() {
     let one = 1u64.to_ne_bytes();
     // SAFETY: the descriptor is open for good; `one` is eight readable bytes.
     unsafe { sys::write(*EVENT, one.as_ptr().cast(), one.len()) };
 }
 
-/// A stream whose reads end at the socket's data, a [`wake`], or `timeout`.
-pub struct Waking {
+/// A stream whose reads end at the socket's data, a [`notify`], or `timeout`.
+pub struct PolledStream {
     tcp: TcpStream,
     timeout_ms: i32,
 }
 
-impl Waking {
-    pub fn new(tcp: TcpStream, timeout: Duration) -> Waking {
+impl PolledStream {
+    pub fn new(tcp: TcpStream, timeout: Duration) -> PolledStream {
         let timeout_ms = i32::try_from(timeout.as_millis()).unwrap_or(i32::MAX);
-        Waking { tcp, timeout_ms }
+        PolledStream { tcp, timeout_ms }
     }
 }
 
-impl Read for Waking {
-    /// `WouldBlock` for a wake and for the timeout, as the socket gives for its own timeout.
+impl Read for PolledStream {
+    /// `WouldBlock` for a notify and for the timeout, as the socket gives for its own timeout.
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
         let entry = |fd| sys::pollfd {
             fd,
@@ -69,7 +69,7 @@ impl Read for Waking {
     }
 }
 
-impl Write for Waking {
+impl Write for PolledStream {
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
         #[cfg(feature = "bench")]
         crate::bench_boot::written();
