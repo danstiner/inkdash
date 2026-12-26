@@ -1,4 +1,4 @@
-//! What the cooking picker says: the categories, the recipe lists and their pages. No drawing.
+//! What the cookbook page says: the categories, the recipe lists and their pages. No drawing.
 
 use localepack::Strings;
 use protocol::cooking::{CATEGORIES_MAX, Cookbook, Entry};
@@ -24,7 +24,7 @@ pub enum Scope {
     All,
 }
 
-/// What the picker says for `scope`, on `page` (counted from 0, held to the last), or `None`
+/// What the page says for `scope`, on `page` (counted from 0, held to the last), or `None`
 /// when `scope` names a category the cookbook does not list. Nothing is allocated.
 ///
 /// A category's index and a row's place hold for one `etag` of the cookbook: a caller that

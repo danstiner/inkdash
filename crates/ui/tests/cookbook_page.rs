@@ -1,7 +1,7 @@
-//! The cooking picker's view: its lists, their counts and their pages.
+//! The cookbook page's view: its lists, their counts and their pages.
 
 use protocol::cooking::{Category, Cookbook, Entry, RecipeId};
-use ui::picker::{Room, Row, Scope, View, view};
+use ui::cookbook_page::{Room, Row, Scope, View, view};
 
 const ROOM: Room = Room {
     rows: 16,

@@ -35,10 +35,10 @@ fn a_page_without_a_copy_waits_and_opens_when_it_arrives() {
     view.tap(RECIPE, None, &mut requests, now);
     assert_eq!((view.shown, view.waiting), (None, Some(RECIPE)));
     // One page waits at a time, even when the second is cached.
-    view.tap(Page::Picker, Some(1), &mut requests, now);
+    view.tap(Page::Cookbook, Some(1), &mut requests, now);
     assert_eq!((view.shown, view.waiting), (None, Some(RECIPE)));
     // Another page's copy and response change nothing.
-    assert!(!view.arrived(Page::Picker));
+    assert!(!view.arrived(Page::Cookbook));
     assert!(!view.ended(ended(RequestKind::Cookbook { etag: None }, None)));
     assert_eq!(view.waiting, Some(RECIPE));
 
