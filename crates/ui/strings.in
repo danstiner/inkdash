@@ -49,4 +49,11 @@
     ("pack_timer_min", "{} min"),
     ("pack_timer_hr_min", "{} hr {} min"),
     ("pack_timer_hr", "{} hr"),
+    // The Cook button's word, then the cooking pages' failure row: the cookbook or a recipe
+    // did not come.
+    ("cook", "Cook"),
+    ("pack_cook_cookbook_failed", "Cookbook failed"),
+    ("pack_cook_recipe_failed", "Recipe failed"),
+    // The actions widget's label.
+    ("actions", "Actions"),
 ]

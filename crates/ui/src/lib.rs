@@ -5,6 +5,7 @@ pub mod calendar_screen;
 pub mod calendar_widget;
 pub mod clock;
 pub mod cooking;
+pub mod cooking_frame;
 pub mod dashboard;
 pub mod days;
 pub mod empty_day;

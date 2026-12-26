@@ -305,3 +305,12 @@ export global Type {
     out property <TextStyle> label: { name: "Label", family: self.sans, weight: 500, size: 32px, line-pitch: 40px, box-height: 48px, baseline: 34px, tracking: 1px, caps: true };
     out property <[TextStyle]> all: [self.display, self.headline, self.title, self.body-large, self.body, self.body-regular, self.body-emphasized, self.body-secondary, self.label];
 }
+
+// The cooking pages' frame: the main area on grid columns 0 to 8 and the side column on 9 to 11.
+export global CookingPlace {
+    out property <length> main-width: Grid.span(9);
+    out property <length> side-x: Grid.left(9);
+    out property <length> side-width: Grid.span(3);
+    // The time's box ends where Close's tap area starts.
+    out property <length> time-width: PageFrame.close-x(Screen.width) - PageFrame.close-reach-left - self.side-x;
+}

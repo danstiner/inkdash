@@ -6,6 +6,7 @@ mod calendar_page;
 mod checkbox;
 mod clock;
 mod controls;
+mod cooking_frame;
 mod cuts;
 mod dashboard;
 mod four_bits;
@@ -1056,6 +1057,18 @@ fn main() {
             Case::new(
                 "midnight_and_its_cleanup_are_one_gc16_over_the_digits_and_the_names",
                 runner::midnight_and_its_cleanup_are_one_gc16_over_the_digits_and_the_names,
+            ),
+            Case::new(
+                "long_texts_stay_in_their_areas_and_the_main_area_is_clear",
+                cooking_frame::long_texts_stay_in_their_areas_and_the_main_area_is_clear,
+            ),
+            Case::new(
+                "a_minute_is_du_inside_the_time_s_cut",
+                cooking_frame::a_minute_is_du_inside_the_time_s_cut,
+            ),
+            Case::new(
+                "the_action_buttons_tap_boxes_fill_the_slot_and_go_on_by_its_reach",
+                cooking_frame::the_action_buttons_tap_boxes_fill_the_slot_and_go_on_by_its_reach,
             ),
         ],
     )

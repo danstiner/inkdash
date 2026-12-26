@@ -32,6 +32,12 @@ pub const DOWNLOAD: (&str, &str) = (
     "v1 24 24;s2 M21 15L21 19C21 20.1 20.1 21 19 21L5 21C3.9 21 3 20.1 3 19L3 15M7 10L12 15L17 10M12 15L12 3",
 );
 
+// Lucide's `cooking-pot`, its arcs as cubics.
+pub const COOKING_POT: (&str, &str) = (
+    "cooking-pot",
+    "v1 24 24;s2 M2 12L22 12M20 12L20 20C20 21.105 19.105 22 18 22L6 22C4.895 22 4 21.105 4 20L4 12M4 8L20 4M8.86 6.78L8.41 4.97C8.28 4.455 8.359 3.91 8.631 3.454C8.903 2.999 9.345 2.67 9.86 2.54L11.8 2.06C12.316 1.93 12.862 2.011 13.318 2.285C13.774 2.559 14.102 3.004 14.23 3.52L14.68 5.32",
+);
+
 // The weather conditions' icons that are Lucide's own, on the weather icons' 24 x 28 grid: the
 // drawings are moved down to the middle of the taller box.
 

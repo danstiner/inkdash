@@ -25,7 +25,7 @@ fn a_cached_page_opens_at_once_and_requests_a_fresh_copy_quietly() {
     // The fresh copy is for the next open, and its request failing changes nothing.
     assert!(!view.arrived(RECIPE));
     assert!(!view.ended(ended(sent, None)));
-    assert_eq!(view.shown, Some(RECIPE));
+    assert_eq!((view.shown, view.failed), (Some(RECIPE), None));
 }
 
 #[test]
@@ -57,8 +57,11 @@ fn a_page_that_failed_or_was_closed_does_not_open_when_its_copy_comes_late() {
     view.tap(RECIPE, None, &mut requests, now);
     assert!(view.ended(ended(read, Some(RequestResult::Home))));
     assert!(!view.arrived(RECIPE));
+    // The failure row names the page until the next tap.
+    assert_eq!(view.failed, Some(RECIPE));
 
     view.tap(RECIPE, None, &mut requests, now);
+    assert_eq!(view.failed, None);
     view.close();
     assert!(!view.arrived(RECIPE));
     assert_eq!((view.shown, view.waiting), (None, None));

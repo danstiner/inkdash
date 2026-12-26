@@ -3,16 +3,17 @@ use std::rc::Rc;
 use protocol::UtcSeconds;
 use protocol::calendar::Event as Planned;
 use render::{Direction, Event};
-use slint::{ModelRc, VecModel};
+use slint::{ComponentHandle, ModelRc, VecModel};
 
 use crate::battery_empty;
 use crate::calendar_page;
 use crate::calendar_screen;
 use crate::dashboard::{SAMPLE_MINUTE, SAMPLE_ZONE, Sample, sample_calendar};
-use crate::{App, View};
+use crate::strings::{Key, text};
+use crate::{App, ClockText, Cooking, View};
 
 /// The gallery's pages by name. `fit` and the `sized-*` views are test fixtures with no golden,
-/// and so are `battery-empty` and `calendar-page`.
+/// and so are `battery-empty`, `calendar-page` and `cooking`.
 pub fn views() -> &'static [(&'static str, View)] {
     &[
         ("controls", View::Controls),
@@ -20,6 +21,7 @@ pub fn views() -> &'static [(&'static str, View)] {
         ("dashboard", View::Dashboard),
         ("battery-empty", View::BatteryEmpty),
         ("calendar-page", View::CalendarPage),
+        ("cooking", View::Cooking),
     ]
 }
 
@@ -32,6 +34,7 @@ const SAMPLE_SINCE: &str = "Since 11:15 pm Thu 1 January";
 pub fn show(app: &App, view: View) {
     match view {
         View::Dashboard | View::CalendarPage => show_with(app, view, &mut Sample::new(app)),
+        View::Cooking => show_cooking(app),
         View::BatteryEmpty => battery_empty::show(app, None, Some(SAMPLE_SINCE)),
         _ => app.set_view(view),
     }
@@ -51,6 +54,16 @@ pub fn show_with(app: &App, view: View, sample: &mut Sample) {
         }
         _ => show(app, view),
     }
+}
+
+/// The cooking frame at the sample home's time, with a failure.
+fn show_cooking(app: &App) {
+    app.set_view(View::Cooking);
+    let clock = app.global::<ClockText>();
+    clock.set_hours("9".into());
+    clock.set_rest(":41".into());
+    let failed = text(None, Key::PackCookCookbookFailed);
+    app.global::<Cooking>().set_failure(failed.into());
 }
 
 /// Gives `app` the calendar page's sample: four days from the sample home's first, at
