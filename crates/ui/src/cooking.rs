@@ -1,18 +1,16 @@
-//! Which cooking page shows. The device's alone, never sent.
+//! Which cooking page is open: the picker or one recipe.
 //!
-//! Every switch starts with a tap. A page whose data is held opens at once and asks quietly
-//! for a fresh copy, which the next open shows. Otherwise the tap waits, the control pressed,
-//! and the page opens when its data arrives. When the request ends without it the control
-//! lets go, and the failure row names the page until the next tap or page. One switch waits
-//! at a time, and a copy for a switch that ended changes nothing but the cache.
+//! A tap on a cached page opens it at once and requests a fresh copy for the next open. A tap
+//! on a page that is not cached waits, its control pressed, until the copy arrives or the
+//! request ends. When it ends without a copy the failure row names the page until the next
+//! tap or page. One page waits at a time.
 //!
-//! The caller keeps the cache. It tells of every request that ends, and of a close: also
-//! when another page takes the screen, or a switch still waiting would open over it.
+//! The caller owns the cache and passes on each copy that arrives and each request that ends.
 
 use std::time::Instant;
 
-use protocol::RequestKind;
 use protocol::cooking::RecipeId;
+use protocol::{ETag, RequestKind};
 
 use crate::requests::{Ended, Requests};
 
@@ -24,11 +22,11 @@ pub enum Page {
 }
 
 impl Page {
-    /// The read that fetches it, unless the device holds this `etag`.
-    fn read(self, held: Option<u32>) -> RequestKind {
+    /// The request for the page. `etag` is the cached copy's.
+    fn request(self, etag: Option<ETag>) -> RequestKind {
         match self {
-            Page::Picker => RequestKind::Cookbook { held },
-            Page::Recipe(id) => RequestKind::Recipe { id, held },
+            Page::Picker => RequestKind::Cookbook { etag },
+            Page::Recipe(id) => RequestKind::Recipe { id, etag },
         }
     }
 
@@ -41,54 +39,33 @@ impl Page {
     }
 }
 
-/// What a tap did.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Tap {
-    /// The page is open, from the cache.
-    Opened,
-    /// The control stays pressed until the data arrives or the request ends.
-    Waiting,
-    /// Another switch is waiting, or no request can be made: the tap does nothing.
-    Ignored,
-}
-
-/// The rules' state.
 #[derive(Default)]
 pub struct View {
-    /// The page a tap is waiting to open: its control shows pressed.
+    /// The page a tap waits to open. Its control shows pressed.
     pub waiting: Option<Page>,
-    /// The cooking page that is open.
+    /// The open page.
     pub shown: Option<Page>,
-    /// The page whose switch ended without its data: the failure row names it.
+    /// The page whose wait ended without a copy. The failure row names it.
     pub failed: Option<Page>,
 }
 
 impl View {
-    /// A tap on a control that opens `page`, with the `etag` of the copy the cache holds.
-    pub fn tap(
-        &mut self,
-        page: Page,
-        held: Option<u32>,
-        requests: &mut Requests,
-        now: Instant,
-    ) -> Tap {
+    /// A tap on the control that opens `page`. `etag` is the cached copy's, or `None` when the
+    /// page is not cached. Does nothing while another page waits.
+    pub fn tap(&mut self, page: Page, etag: Option<ETag>, requests: &mut Requests, now: Instant) {
         self.failed = None;
         if self.waiting.is_some() {
-            return Tap::Ignored;
+            return;
         }
-        let asked = requests.ask(page.read(held), now);
-        if held.is_some() {
+        let requested = requests.request(page.request(etag), now);
+        if etag.is_some() {
             self.shown = Some(page);
-            Tap::Opened
-        } else if asked {
+        } else if requested {
             self.waiting = Some(page);
-            Tap::Waiting
-        } else {
-            Tap::Ignored
         }
     }
 
-    /// A copy of `page` arrived, for the cache. Says whether the waiting switch opened on it.
+    /// A copy of `page` arrived. True if it was the waiting page, which is now open.
     pub fn arrived(&mut self, page: Page) -> bool {
         if self.waiting != Some(page) {
             return false;
@@ -98,11 +75,11 @@ impl View {
         true
     }
 
-    /// A request ended. Says whether it was the waiting switch's: the control lets go and the
-    /// failure row names its page. A late one changes nothing.
+    /// A request ended. True if it was the waiting page's, which has now failed.
     ///
-    /// The add-on sends a copy before the answer to its request: pass the copy to
-    /// [`arrived`](Self::arrived) first, or the answer lets go of a page about to open.
+    /// The add-on sends a copy before the response to its request. Call
+    /// [`arrived`](Self::arrived) for the copy first, or the response ends the wait for a page
+    /// that is about to open.
     pub fn ended(&mut self, ended: Ended) -> bool {
         let ours = self.waiting.is_some() && self.waiting == Page::of(&ended.kind);
         if ours {
@@ -111,7 +88,7 @@ impl View {
         ours
     }
 
-    /// Close, or another page takes the screen: the cooking page and a waiting switch end.
+    /// Closes the open page and ends any wait.
     pub fn close(&mut self) {
         *self = View::default();
     }

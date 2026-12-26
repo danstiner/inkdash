@@ -1067,8 +1067,8 @@ fn main() {
                 cooking_frame::a_minute_is_du_inside_the_time_s_cut,
             ),
             Case::new(
-                "the_cook_widget_s_tap_box_is_its_slot_and_goes_on_by_the_slot_s_reach",
-                cooking_frame::the_cook_widget_s_tap_box_is_its_slot_and_goes_on_by_the_slot_s_reach,
+                "the_action_buttons_tap_boxes_fill_the_slot_and_go_on_by_its_reach",
+                cooking_frame::the_action_buttons_tap_boxes_fill_the_slot_and_go_on_by_its_reach,
             ),
         ],
     )

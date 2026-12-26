@@ -253,7 +253,7 @@ pub fn close_is_the_pages_only_control_and_is_where_page_puts_it() -> Result<(),
 
 pub fn the_names_sit_in_their_columns_in_the_header() -> Result<(), String> {
     let (page, p) = looked(&busy());
-    eq(page.names, ["Today", "Tomorrow", "Wed", "Thu"])?;
+    eq(page.names, ["Today", "Tue", "Wed", "Thu"])?;
     for c in 0..4 {
         let column = Rect::new(day_x(c), 0, DAY_WIDTH.min(NAME_END - day_x(c)), BAND_Y);
         let ink = ink_in(&p, column).ok_or("no name")?;
@@ -582,9 +582,9 @@ pub fn a_new_day_name_changes_only_its_header() -> Result<(), String> {
     };
     eq(rig.set(&spec).0, true)?;
     let changed = rig.image().changed_from(&before).ok_or("nothing changed")?;
-    // Wed and Thu became Mer and Jeu: the third and fourth names, nothing else.
+    // Tue, Wed and Thu became Mar, Mer and Jeu: every name after Today, nothing else.
     eq(
-        Rect::new(day_x(2), 56, 1732 - day_x(2), 80).holds(changed),
+        Rect::new(day_x(1), 56, 1732 - day_x(1), 80).holds(changed),
         true,
     )
 }

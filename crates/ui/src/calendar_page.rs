@@ -44,7 +44,6 @@ pub fn view<'a>(
     Some(Page {
         names: std::array::from_fn(|c| match c {
             0 => text(pack, Key::PackCalendarToday),
-            1 => text(pack, Key::PackCalendarTomorrow),
             _ => locale.weekdays[(today.weekday() + c) % 7],
         }),
         days_synced: usize::from(calendar.days)
@@ -66,7 +65,7 @@ pub fn view<'a>(
 /// what is drawn, not the page.
 #[derive(Clone, Copy, Debug)]
 pub struct Page<'a> {
-    /// "Today", "Tomorrow", then the locale's short weekdays.
+    /// "Today", then the locale's short weekdays.
     pub names: [&'a str; COLUMNS],
     /// How many of the columns, from today's, the calendar has. The page says the rest are
     /// not known.
@@ -716,7 +715,7 @@ mod tests {
     #[test]
     fn the_columns_are_the_four_days_from_today() {
         let p = page(MONDAY, 4, &[], 0).unwrap();
-        assert_eq!(p.names, ["Today", "Tomorrow", "Wed", "Thu"]);
+        assert_eq!(p.names, ["Today", "Tue", "Wed", "Thu"]);
         assert_eq!(p.days_synced, 4);
     }
 

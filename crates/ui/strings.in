@@ -54,6 +54,8 @@
     ("cook", "Cook"),
     ("pack_cook_cookbook_failed", "Cookbook failed"),
     ("pack_cook_recipe_failed", "Recipe failed"),
+    // The actions widget's label.
+    ("actions", "Actions"),
     // The cooking picker's title, and its row that lists every recipe.
     ("pack_cook_title", "What's cooking?"),
     ("pack_cook_all", "All recipes"),

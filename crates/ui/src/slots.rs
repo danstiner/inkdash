@@ -98,7 +98,7 @@ pub fn can_draw(slot: usize, kind: WidgetKind) -> bool {
 pub fn clock<'a>(state: &DashState<'a>) -> Option<Clock<'a>> {
     first_drawn(state, |widget| match widget {
         Widget::Clock(clock) => Some(clock),
-        Widget::Weather(_) | Widget::Calendar(_) | Widget::Cook | Widget::Unknown => None,
+        Widget::Weather(_) | Widget::Calendar(_) | Widget::Actions(_) | Widget::Unknown => None,
     })
 }
 
@@ -106,7 +106,7 @@ pub fn clock<'a>(state: &DashState<'a>) -> Option<Clock<'a>> {
 pub fn weather(state: &DashState<'_>) -> Option<Forecast> {
     first_drawn(state, |widget| match widget {
         Widget::Weather(forecast) => Some(forecast),
-        Widget::Clock(_) | Widget::Calendar(_) | Widget::Cook | Widget::Unknown => None,
+        Widget::Clock(_) | Widget::Calendar(_) | Widget::Actions(_) | Widget::Unknown => None,
     })
 }
 
@@ -149,7 +149,7 @@ fn kind_of(widget: &Widget<'_>) -> WidgetKind {
         Widget::Weather(_) => WidgetKind::Weather,
         Widget::Calendar(_) => WidgetKind::Calendar,
         // Nothing draws Cook yet; a kind this build does not know leaves its slot empty.
-        Widget::Cook | Widget::Unknown => WidgetKind::None,
+        Widget::Actions(_) | Widget::Unknown => WidgetKind::None,
     }
 }
 

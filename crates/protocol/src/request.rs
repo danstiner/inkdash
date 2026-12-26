@@ -1,6 +1,6 @@
-//! What the device asks the add-on to do, and the answer.
+//! Requests from the device to the add-on, and their responses.
 //!
-//! A kind this build does not know still decodes, so the add-on can answer that it is
+//! A kind this build does not know still decodes, so the add-on can respond that it is
 //! [`Unknown`](RequestResult::Unknown), and a result this build does not know reads as a
 //! failure. Arrays may have no set length, and items after the last known are skipped,
 //! which a later minor may add.
@@ -25,32 +25,36 @@ const K_UNKNOWN: u64 = u16::MAX as u64;
 
 /// One request from the device.
 ///
-/// Encoded as `[seq, kind, ...the kind's fields]`. Over the envelope it is at most 31 bytes.
+/// Encoded as `[seq, kind, ...the kind's fields]`. Over the envelope it is at most 30 bytes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Request {
-    pub seq: u16,
+    pub seq: u8,
     pub kind: RequestKind,
 }
 
-/// What is asked.
+/// One version of something the add-on sends and the device caches. It changes when the bytes
+/// sent do.
+pub type ETag = u32;
+
+/// What a request is for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RequestKind {
-    /// The cookbook, unless the device already holds this `etag`.
+    /// The cookbook. `etag` is the device's cached copy's: no copy is sent while it is current.
     Cookbook {
-        held: Option<u32>,
+        etag: Option<ETag>,
     },
-    /// A recipe, unless the device already holds this `etag`.
+    /// A recipe, likewise.
     Recipe {
         id: RecipeId,
-        held: Option<u32>,
+        etag: Option<ETag>,
     },
-    /// A recipe's photo, unless the device already holds this `etag`.
+    /// A recipe's photo, likewise.
     Photo {
         id: RecipeId,
-        held: Option<u32>,
+        etag: Option<ETag>,
     },
     /// A kitchen timer from a recipe step's chip, which `key` names. The add-on checks `step`
-    /// and `seconds`: it can answer, and a message refused here gets no answer.
+    /// and `seconds`: it can respond, and a message refused here gets no response.
     StartTimer {
         key: u32,
         step: u8,
@@ -87,14 +91,14 @@ impl<C> Encode<C> for Request {
             RequestKind::Dismiss { .. } => (K_DISMISS, 1),
             RequestKind::Unknown => (K_UNKNOWN, 0),
         };
-        e.array(2 + fields)?.u16(self.seq)?.u64(kind)?;
+        e.array(2 + fields)?.u8(self.seq)?.u64(kind)?;
         match self.kind {
             RequestKind::Unknown => {}
-            RequestKind::Cookbook { held } => {
-                e.encode(held)?;
+            RequestKind::Cookbook { etag } => {
+                e.encode(etag)?;
             }
-            RequestKind::Recipe { id, held } | RequestKind::Photo { id, held } => {
-                e.encode(id)?.encode(held)?;
+            RequestKind::Recipe { id, etag } | RequestKind::Photo { id, etag } => {
+                e.encode(id)?.encode(etag)?;
             }
             RequestKind::StartTimer { key, step, seconds } => {
                 e.u32(key)?.u8(step)?.u32(seconds)?;
@@ -114,14 +118,14 @@ impl<'b, C> Decode<'b, C> for Request {
         let mut f = Fields::open(d, SHORT)?;
         let seq = f.read(d)?;
         let kind = match f.read::<u64>(d)? {
-            K_COOKBOOK => RequestKind::Cookbook { held: f.read(d)? },
+            K_COOKBOOK => RequestKind::Cookbook { etag: f.read(d)? },
             K_RECIPE => RequestKind::Recipe {
                 id: f.read(d)?,
-                held: f.read(d)?,
+                etag: f.read(d)?,
             },
             K_PHOTO => RequestKind::Photo {
                 id: f.read(d)?,
-                held: f.read(d)?,
+                etag: f.read(d)?,
             },
             K_START_TIMER => RequestKind::StartTimer {
                 key: f.read(d)?,
@@ -138,12 +142,12 @@ impl<'b, C> Decode<'b, C> for Request {
     }
 }
 
-/// The answer to a [`Request`]: `[seq, result]`. With a known result it is at most nine bytes
+/// The response to a [`Request`]: `[seq, result]`. With a known result it is at most eight bytes
 /// with the envelope.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Response {
-    /// The [`Request::seq`] this answers.
-    pub seq: u16,
+    /// The [`Request::seq`] this responds to.
+    pub seq: u8,
     pub result: RequestResult,
 }
 
@@ -191,7 +195,7 @@ impl<C> Encode<C> for Response {
         e: &mut Encoder<W>,
         _: &mut C,
     ) -> Result<(), encode::Error<W::Error>> {
-        e.array(2)?.u16(self.seq)?.u64(self.result as u64)?;
+        e.array(2)?.u8(self.seq)?.u64(self.result as u64)?;
         Ok(())
     }
 }
@@ -217,7 +221,7 @@ mod tests {
     const ID: RecipeId = RecipeId([0xAB; 16]);
 
     fn encoded(kind: RequestKind) -> Vec<u8> {
-        encode(&FromDevice::Request(Request { seq: 0x1234, kind }))
+        encode(&FromDevice::Request(Request { seq: 0x34, kind }))
     }
 
     fn read_request(bytes: &[u8]) -> Result<Read<FromDevice<'_>>, crate::Error> {
@@ -228,15 +232,15 @@ mod tests {
     fn every_request_fits_one_small_frame_and_round_trips() {
         let kinds = [
             RequestKind::Cookbook {
-                held: Some(u32::MAX),
+                etag: Some(u32::MAX),
             },
             RequestKind::Recipe {
                 id: ID,
-                held: Some(u32::MAX),
+                etag: Some(u32::MAX),
             },
             RequestKind::Photo {
                 id: ID,
-                held: Some(u32::MAX),
+                etag: Some(u32::MAX),
             },
             RequestKind::StartTimer {
                 key: u32::MAX,
@@ -249,10 +253,7 @@ mod tests {
             RequestKind::Unknown,
         ];
         for kind in kinds {
-            let sent = Request {
-                seq: u16::MAX,
-                kind,
-            };
+            let sent = Request { seq: u8::MAX, kind };
             let bytes = encode(&FromDevice::Request(sent));
             assert!(bytes.len() <= FRAME_TARGET, "{kind:?}");
             assert_eq!(
@@ -266,26 +267,21 @@ mod tests {
     fn requests_encode_to_these_bytes() {
         // [1, 0, 4, [seq, kind, ...]]
         let head = [0x84, 0x01, 0x00, 0x04];
-        let recipe = [
-            &[0x84, 0x19, 0x12, 0x34, 0x02, 0x50][..],
-            &[0xAB; 16],
-            &[0xF6],
-        ]
-        .concat();
+        let recipe = [&[0x84, 0x18, 0x34, 0x02, 0x50][..], &[0xAB; 16], &[0xF6]].concat();
         let cases: [(RequestKind, &[u8]); 7] = [
             (
-                RequestKind::Cookbook { held: Some(7) },
-                &[0x83, 0x19, 0x12, 0x34, 0x01, 0x07],
+                RequestKind::Cookbook { etag: Some(7) },
+                &[0x83, 0x18, 0x34, 0x01, 0x07],
             ),
-            (RequestKind::Recipe { id: ID, held: None }, &recipe),
+            (RequestKind::Recipe { id: ID, etag: None }, &recipe),
             (
                 RequestKind::Photo {
                     id: RecipeId([7; 16]),
-                    held: Some(9),
+                    etag: Some(9),
                 },
                 &[
-                    0x84, 0x19, 0x12, 0x34, 0x03, 0x50, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7,
-                    7, 7, 0x09,
+                    0x84, 0x18, 0x34, 0x03, 0x50, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7,
+                    0x09,
                 ],
             ),
             (
@@ -295,21 +291,20 @@ mod tests {
                     seconds: 600,
                 },
                 &[
-                    0x85, 0x19, 0x12, 0x34, 0x04, 0x1A, 0xAA, 0xBB, 0xCC, 0xDD, 0x02, 0x19, 0x02,
-                    0x58,
+                    0x85, 0x18, 0x34, 0x04, 0x1A, 0xAA, 0xBB, 0xCC, 0xDD, 0x02, 0x19, 0x02, 0x58,
                 ],
             ),
             (
                 RequestKind::Pause { id: 3 },
-                &[0x83, 0x19, 0x12, 0x34, 0x05, 0x03],
+                &[0x83, 0x18, 0x34, 0x05, 0x03],
             ),
             (
                 RequestKind::Resume { id: 3 },
-                &[0x83, 0x19, 0x12, 0x34, 0x06, 0x03],
+                &[0x83, 0x18, 0x34, 0x06, 0x03],
             ),
             (
                 RequestKind::Dismiss { id: 3 },
-                &[0x83, 0x19, 0x12, 0x34, 0x07, 0x03],
+                &[0x83, 0x18, 0x34, 0x07, 0x03],
             ),
         ];
         for (kind, body) in cases {
@@ -345,10 +340,10 @@ mod tests {
         let cases: [(&str, Vec<u8>); 7] = [
             ("empty", vec![0x80]),
             ("no kind", vec![0x81, 0x01]),
-            ("cookbook without held", vec![0x82, 0x01, 0x01]),
+            ("cookbook without etag", vec![0x82, 0x01, 0x01]),
             ("pause without id", vec![0x82, 0x01, 0x05]),
-            ("recipe without held", with_id(0x83, 0x02)),
-            ("photo without held", with_id(0x83, 0x03)),
+            ("recipe without etag", with_id(0x83, 0x02)),
+            ("photo without etag", with_id(0x83, 0x03)),
             ("timer without seconds", vec![0x84, 0x01, 0x04, 0x01, 0x02]),
         ];
         for (what, body) in cases {
@@ -371,15 +366,9 @@ mod tests {
             (RequestResult::Unconfirmed, 6),
         ];
         for (result, number) in results {
-            let sent = ToDevice::Response(Response {
-                seq: 0x1234,
-                result,
-            });
+            let sent = ToDevice::Response(Response { seq: 0x34, result });
             let bytes = encode(&sent);
-            assert_eq!(
-                bytes,
-                [0x84, 0x01, 0x00, 0x05, 0x82, 0x19, 0x12, 0x34, number]
-            );
+            assert_eq!(bytes, [0x84, 0x01, 0x00, 0x05, 0x82, 0x18, 0x34, number]);
             assert_eq!(decode::<ToDevice>(&bytes).unwrap(), Read::Message(sent));
         }
     }
