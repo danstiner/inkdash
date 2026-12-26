@@ -313,4 +313,8 @@ export global CookingPlace {
     out property <length> side-width: Grid.span(3);
     // The time's box ends where Close's tap area starts.
     out property <length> time-width: PageFrame.close-x(Screen.width) - PageFrame.close-reach-left - self.side-x;
+    out property <length> main-height: Screen.height - Grid.margin - PageFrame.content-y;
+    // The rows a list has room for in the main area: alone, and above its pager.
+    out property <int> rows: floor(self.main-height / Size.tap-row);
+    out property <int> rows-paged: floor((self.main-height - Size.control) / Size.tap-row);
 }

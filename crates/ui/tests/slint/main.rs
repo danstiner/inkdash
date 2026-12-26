@@ -6,6 +6,7 @@ mod calendar_page;
 mod checkbox;
 mod clock;
 mod controls;
+mod cookbook;
 mod cooking_frame;
 mod cuts;
 mod dashboard;
@@ -1074,6 +1075,9 @@ fn main() {
                 "the_action_buttons_tap_boxes_fill_the_slot_and_go_on_by_its_reach",
                 cooking_frame::the_action_buttons_tap_boxes_fill_the_slot_and_go_on_by_its_reach,
             ),
+            Case::new("the_rows_and_the_pager_keep_to_the_main_area_and_no_tap_boxes_meet", cookbook::the_rows_and_the_pager_keep_to_the_main_area_and_no_tap_boxes_meet),
+            Case::new("a_page_turn_is_gc16_inside_the_main_area", cookbook::a_page_turn_is_gc16_inside_the_main_area),
+            Case::new("a_press_inks_its_row_a_release_says_which_and_a_note_takes_none", cookbook::a_press_inks_its_row_a_release_says_which_and_a_note_takes_none),
         ],
     )
 }

@@ -175,5 +175,5 @@ pub fn same_pixels_at_four_bits() -> Result<(), String> {
     parts += updates.iter().filter(|u| u.area != E1003.screen()).count();
     same(&updates, p.shown(), &page, &after)?;
     // Every control across the gallery views, and partial updates among the changes.
-    eq((looks, parts > 0, views.len()), (14, true, 6))
+    eq((looks, parts > 0, views.len()), (15, true, 7))
 }

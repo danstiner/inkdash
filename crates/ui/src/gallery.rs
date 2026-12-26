@@ -2,18 +2,21 @@ use std::rc::Rc;
 
 use protocol::UtcSeconds;
 use protocol::calendar::Event as Planned;
+use protocol::cooking::{Cookbook, Entry, RecipeId};
 use render::{Direction, Event};
 use slint::{ComponentHandle, ModelRc, VecModel};
 
 use crate::battery_empty;
 use crate::calendar_page;
 use crate::calendar_screen;
+use crate::cookbook_page;
+use crate::cookbook_screen;
 use crate::dashboard::{SAMPLE_MINUTE, SAMPLE_ZONE, Sample, sample_calendar};
 use crate::strings::{Key, text};
 use crate::{App, ClockText, Cooking, View};
 
 /// The gallery's pages by name. `fit` and the `sized-*` views are test fixtures with no golden,
-/// and so are `battery-empty`, `calendar-page` and `cooking`.
+/// and so are `battery-empty`, `calendar-page`, `cooking` and `cookbook-page`.
 pub fn views() -> &'static [(&'static str, View)] {
     &[
         ("controls", View::Controls),
@@ -22,6 +25,7 @@ pub fn views() -> &'static [(&'static str, View)] {
         ("battery-empty", View::BatteryEmpty),
         ("calendar-page", View::CalendarPage),
         ("cooking", View::Cooking),
+        ("cookbook-page", View::CookbookPage),
     ]
 }
 
@@ -35,6 +39,7 @@ pub fn show(app: &App, view: View) {
     match view {
         View::Dashboard | View::CalendarPage => show_with(app, view, &mut Sample::new(app)),
         View::Cooking => show_cooking(app),
+        View::CookbookPage => show_cookbook_page(app),
         View::BatteryEmpty => battery_empty::show(app, None, Some(SAMPLE_SINCE)),
         _ => app.set_view(view),
     }
@@ -59,11 +64,60 @@ pub fn show_with(app: &App, view: View, sample: &mut Sample) {
 /// The cooking frame at the sample home's time, with a failure.
 fn show_cooking(app: &App) {
     app.set_view(View::Cooking);
+    show_clock(app);
+    let failed = text(None, Key::PackCookCookbookFailed);
+    app.global::<Cooking>().set_failure(failed.into());
+}
+
+/// The sample home's time, for the cooking pages' side column.
+fn show_clock(app: &App) {
     let clock = app.global::<ClockText>();
     clock.set_hours("9".into());
     clock.set_rest(":41".into());
-    let failed = text(None, Key::PackCookCookbookFailed);
-    app.global::<Cooking>().set_failure(failed.into());
+}
+
+/// The cookbook page's first page, of a cookbook long enough for a pager.
+fn show_cookbook_page(app: &App) {
+    const NAMES: [&str; 20] = [
+        "Chicken and leek pie",
+        "Mushroom risotto",
+        "Roast squash soup",
+        "Flatbreads",
+        "Lamb kofta with yoghurt",
+        "Tomato and basil pasta",
+        "Dal with spinach",
+        "Sourdough loaf",
+        "Baked salmon with dill",
+        "Potato gratin",
+        "Lemon drizzle cake",
+        "Beef stew with dumplings",
+        "Green beans with almonds",
+        "Overnight oats",
+        "Pad thai",
+        "Shakshuka",
+        "Apple crumble",
+        "Fish tacos",
+        "Minestrone",
+        "Cheese scones",
+    ];
+    let recipes: [Entry<'_>; 20] = std::array::from_fn(|i| Entry {
+        id: RecipeId([i as u8; 16]),
+        name: NAMES[i],
+        categories: 0,
+    });
+    let book = Cookbook {
+        etag: 1,
+        categories: [][..].into(),
+        more_categories: 0,
+        recipes: recipes.as_slice().into(),
+        more: 0,
+    };
+    app.set_view(View::CookbookPage);
+    show_clock(app);
+    // The device shows the views on one app: the cooking view's failure would stay.
+    app.global::<Cooking>().set_failure("".into());
+    let view = cookbook_page::view(&book, None, 0, cookbook_screen::room(app));
+    cookbook_screen::Shown::new(app).show(app, &view);
 }
 
 /// Gives `app` the calendar page's sample: four days from the sample home's first, at

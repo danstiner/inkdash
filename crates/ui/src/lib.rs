@@ -5,6 +5,7 @@ pub mod calendar_screen;
 pub mod calendar_widget;
 pub mod clock;
 pub mod cookbook_page;
+pub mod cookbook_screen;
 pub mod cooking;
 pub mod cooking_frame;
 pub mod dashboard;

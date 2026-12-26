@@ -40,6 +40,10 @@ device.page.calendar-page.cold_us 1125012
 device.page.calendar-page.warm_us 392484
 device.page.calendar-page.turn_ms 1952
 
+device.page.cookbook-page.cold_us 974185
+device.page.cookbook-page.warm_us 316656
+device.page.cookbook-page.turn_ms 1929
+
 device.page.cooking.cold_us 389184
 device.page.cooking.warm_us 198147
 device.page.cooking.turn_ms 1469
