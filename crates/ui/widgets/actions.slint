@@ -9,8 +9,7 @@ import { OfflineMark } from "status.slint";
 import { Strings } from "strings.slint";
 
 export global Cooking {
-    // What did not come, in words, for the actions widget and the cooking pages' frame; empty
-    // when nothing failed.
+    // What did not come, in words; empty when nothing failed.
     in property <string> failure;
     // The Cook button's page is waiting for its data: the button shows pressed and takes no press.
     in property <bool> pending;
@@ -24,10 +23,8 @@ export global ActionButtons {
     in property <[[ActionKind]]> by-slot;
 }
 
-// The label, then the buttons from the left, each with its word under it. A failure takes the
-// label's place: the slot has no row to spare. A button's tap box goes halfway to its
-// neighbours and from the slot's top to its bottom; the first's and the last's go on to the
-// slot's edges and by its reach.
+// A failure takes the label's place: the slot has no row to spare. The buttons' tap boxes
+// share the whole slot, and the outer ones go on by its reach.
 export component Actions inherits Rectangle {
     in property <int> slot;
     in property <Reach> reach;
@@ -47,7 +44,7 @@ export component Actions inherits Rectangle {
         width: root.width - 2 * Space.xs;
         word: Cooking.failure;
     }
-    // Cook is the only kind: its icon, its word and the page its tap opens.
+    // Cook is the only kind, so its icon, word and page are written out.
     for kind[index] in root.buttons: Rectangle {
         // A cell a pitch wide with the circle in its middle; the first starts left of the slot.
         // Each starts and ends on a whole pixel, so no two tap boxes overlap.

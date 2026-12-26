@@ -34,9 +34,8 @@ export component CookingFrame inherits Rectangle {
         width: Grid.margin + Place.main-width - self.x;
         text: root.title;
     }
-    // The time sits in a Cut, so a minute is black and white, and is clipped to it. Nothing is
-    // beside it, so it is one text from the column's left and not the dashboard clock's fixed
-    // block.
+    // The time sits in a Cut, so a minute is black and white. Nothing is beside it, so it is
+    // plain text, not the dashboard clock's fixed block.
     if ClockText.hours != "": Cut {
         x: Place.side-x;
         y: Grid.margin;
