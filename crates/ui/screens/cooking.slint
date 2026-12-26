@@ -1,0 +1,68 @@
+// The frame the cooking pages share: the main area for the page's children, and the side
+// column with the time and, at its foot, the failure row.
+import { CookingPlace as Place, Grid, PageFrame, Palette, Size, Space, Type } from "../design/tokens.slint";
+import { IconButton } from "../design/controls.slint";
+import { PageClose } from "../design/navigation.slint";
+import { Cut } from "../design/cut.slint";
+import { Headline } from "../design/type.slint";
+import { ClockText } from "../widgets/clock.slint";
+import { Cooking } from "../widgets/actions.slint";
+import { OfflineMark } from "../widgets/status.slint";
+
+export component CookingFrame inherits Rectangle {
+    in property <string> title;
+    // Whether Back shows; the title then starts after it.
+    in property <bool> back: true;
+    callback went-back();
+    callback closed();
+    background: Palette.paper;
+    // A chevron alone, where the design's Back has a word: a recipe's name needs the room.
+    // Like Close's, its icon is on the margin.
+    if root.back: IconButton {
+        x: Grid.margin - PageFrame.close-overhang;
+        y: PageFrame.middle - self.height / 2;
+        width: Size.control;
+        height: Size.control;
+        icon: "chevron-left";
+        reach: { left: self.x, top: self.y, right: Space.s / 2, bottom: PageFrame.below };
+        tapped => { root.went-back(); }
+    }
+    Headline {
+        elide: true;
+        x: root.back ? Grid.margin - PageFrame.close-overhang + Size.control + Space.s : Grid.margin;
+        y: Grid.margin;
+        width: Grid.margin + Place.main-width - self.x;
+        text: root.title;
+    }
+    // The time sits in a Cut, so a minute is black and white. Nothing is beside it, so it is
+    // plain text, not the dashboard clock's fixed block.
+    if ClockText.hours != "": Cut {
+        x: Place.side-x;
+        y: Grid.margin;
+        width: Place.time-width;
+        height: Size.header;
+    }
+    Headline {
+        x: Place.side-x;
+        y: Grid.margin;
+        width: Place.time-width;
+        text: ClockText.hours + ClockText.rest;
+    }
+    PageClose {
+        page-width: root.width;
+        tapped => { root.closed(); }
+    }
+    if Cooking.failure != "": OfflineMark {
+        x: Place.side-x;
+        baseline: root.height - Grid.margin - Size.row + Type.body-secondary.baseline;
+        width: Place.side-width;
+        word: Cooking.failure;
+    }
+    Rectangle {
+        x: Grid.margin;
+        y: PageFrame.content-y;
+        width: Place.main-width;
+        height: Place.main-height;
+        @children
+    }
+}

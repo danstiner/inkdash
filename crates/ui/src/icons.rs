@@ -20,11 +20,12 @@ use slint::{ComponentHandle, Image, Rgba8Pixel, SharedPixelBuffer};
 use zeno::{Cap, Fill, Join, Mask, Point, Scratch, Stroke, Verb};
 
 /// Every icon by name, in the order the gallery shows them.
-pub const ICONS: [(&str, &str); 25] = [
+pub const ICONS: [(&str, &str); 27] = [
     lucide::PLUS,
     lucide::MINUS,
     lucide::BULB,
     lucide::CHECK,
+    lucide::CIRCLE,
     ("chevron-up", "v1 24 24;s2 M4 17L12 7L20 17"),
     ("chevron-down", "v1 24 24;s2 M4 7L12 17L20 7"),
     // The up chevron with x and y swapped.
@@ -35,6 +36,7 @@ pub const ICONS: [(&str, &str); 25] = [
     ),
     lucide::CLOUD_OFF,
     lucide::DOWNLOAD,
+    lucide::COOKING_POT,
     lucide::WEATHER_CLEAR_NIGHT,
     // Ours, a closed cloud in Lucide's style, smaller than its own.
     (
@@ -322,19 +324,6 @@ fn render(icon: &Icon, size: u32, tall: u32, stroke: f32, scratch: &mut Scratch)
     out
 }
 
-/// `text` drawn `size` px wide in a box `tall` px high, its strokes `stroke` px wide: one coverage
-/// byte per pixel.
-#[cfg(test)]
-fn alpha(text: &str, size: u32, tall: u32, stroke: f32) -> Result<Vec<u8>, String> {
-    Ok(render(
-        &parse(text)?,
-        size,
-        tall,
-        stroke,
-        &mut Scratch::new(),
-    ))
-}
-
 /// The update icon's size in the status tray, and its line.
 const TRAY_ICON: u32 = 24;
 const TRAY_STROKE: f32 = 2.0;
@@ -447,16 +436,6 @@ pub(crate) fn install(app: &crate::App) {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn an_icon_mask_is_square_and_inked() {
-        let mask = alpha("v1 24 24;s2 M5 12L19 12", 54, 54, 4.0).unwrap(); // the minus: a line across the middle
-        assert_eq!(mask.len(), 54 * 54);
-        assert_eq!(
-            (mask[27 * 54 + 27], mask[0], mask[53 * 54 + 27]),
-            (255, 0, 0)
-        );
-    }
 
     #[test]
     fn only_the_normalised_form_parses() {

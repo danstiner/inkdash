@@ -1,4 +1,4 @@
-import { Grid, Palette, Reach, Size, Space } from "tokens.slint";
+import { Grid, PageFrame, Palette, Reach, Size, Space } from "tokens.slint";
 import { Icon } from "icons.slint";
 import { Hit, IconButton } from "controls.slint";
 import { Body, Headline } from "type.slint";
@@ -6,12 +6,19 @@ import { Body, Headline } from "type.slint";
 // Navigation fills the rectangle it is given and holds no state. Like the controls, it keeps
 // Size.touch as its smallest, and a disabled chevron is not drawn but keeps its place.
 
+// What a control asks of the app's pages: Rust opens the page, and closes it.
+export global PageEvents {
+    callback open-calendar(slot: int);
+    callback open-cooking();
+    callback close();
+}
+
 // The only close.
 export component CloseButton inherits IconButton {
     icon: "close";
 }
 
-// The only back: a chevron and a word, as wide as they are unless given a width.
+// The back with a word: a chevron and a word, as wide as they are unless given a width.
 export component BackButton inherits Rectangle {
     in property <string> text;
     in property <Reach> reach;
@@ -87,6 +94,16 @@ export component Pager inherits Rectangle {
     }
 }
 
+// Close where a page `page-width` wide puts it: in the header's right end, its icon on the margin.
+export component PageClose inherits CloseButton {
+    in property <length> page-width;
+    x: PageFrame.close-x(root.page-width);
+    y: PageFrame.middle - self.height / 2;
+    width: Size.control;
+    height: Size.control;
+    reach: { left: PageFrame.close-reach-left, top: self.y, right: root.page-width - self.x - self.width, bottom: PageFrame.below };
+}
+
 // The frame of a full-screen page: margins, a header with Back, the title and Close, then the
 // children below it. Back has the first four columns. The title starts at the margin without
 // Back, and at Grid.left(4) with it.
@@ -96,39 +113,30 @@ export component Page inherits Rectangle {
     in property <bool> closable: true;
     callback closed();
     callback went-back();
-    // Close's box reaches this far past the margin, so that its icon ends on it.
-    property <length> close-overhang: (Size.control - Size.icon) / 2;
-    // Header controls reach the screen edge outward, half the gap to a neighbour elsewhere.
-    property <length> below: (self.content-y - Grid.margin - Size.header / 2 - Size.control / 2) / 2;
-    property <length> middle: Grid.margin + Size.header / 2;
     // The children's area: inside the margins, below the header and its gap.
-    out property <length> content-y: Grid.margin + Size.header + Space.m;
+    out property <length> content-y: PageFrame.content-y;
     out property <length> content-width: self.width - 2 * Grid.margin;
     out property <length> content-height: self.height - self.content-y - Grid.margin;
     background: Palette.paper;
     BackButton {
         visible: root.back != "";
         x: Grid.margin;
-        y: root.middle - self.height / 2;
+        y: PageFrame.middle - self.height / 2;
         width: min(self.preferred-width, Grid.span(4));
         height: Size.control;
-        reach: { left: self.x, top: self.y, right: (Grid.left(4) - self.x - self.width) / 2, bottom: root.below };
+        reach: { left: self.x, top: self.y, right: (Grid.left(4) - self.x - self.width) / 2, bottom: PageFrame.below };
         text: root.back;
         tapped => { root.went-back(); }
     }
     Headline {
         x: root.back == "" ? Grid.margin : Grid.left(4);
-        y: root.middle - self.height / 2;
+        y: Grid.margin;
         // To the margin, or to Space.s before Close's hit area.
-        width: (root.closable ? root.width - Grid.margin + root.close-overhang - Size.control - Space.s : root.width - Grid.margin) - self.x;
+        width: (root.closable ? PageFrame.close-x(root.width) - Space.s : root.width - Grid.margin) - self.x;
         text: root.title;
     }
-    if root.closable: CloseButton {
-        x: root.width - Grid.margin + root.close-overhang - Size.control;
-        y: root.middle - self.height / 2;
-        width: Size.control;
-        height: Size.control;
-        reach: { left: Space.s / 2, top: self.y, right: root.width - self.x - self.width, bottom: root.below };
+    if root.closable: PageClose {
+        page-width: root.width;
         tapped => { root.closed(); }
     }
     Rectangle {

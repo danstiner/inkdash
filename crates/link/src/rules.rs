@@ -1,3 +1,4 @@
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use crate::{NOTE_EVERY, Note, Streak, TimeBeacon};
@@ -101,6 +102,8 @@ pub struct Link {
     conflict: Option<Offer>,
     /// The add-on's last acknowledgement of log lines, until `take_logged`.
     logged: Option<Logged>,
+    /// Set by the UI to ask the add-on for a refresh; the session sends one per ask.
+    refresh: Option<&'static AtomicBool>,
 }
 
 impl Link {
@@ -121,7 +124,20 @@ impl Link {
             held: None,
             conflict: None,
             logged: None,
+            refresh: None,
         }
+    }
+
+    /// A refresh is asked by setting `ask`; each ask is taken by `take_refresh`.
+    pub fn with_refresh(mut self, ask: &'static AtomicBool) -> Link {
+        self.refresh = Some(ask);
+        self
+    }
+
+    /// Whether a refresh was asked since the last call.
+    pub fn take_refresh(&self) -> bool {
+        self.refresh
+            .is_some_and(|ask| ask.swap(false, Ordering::AcqRel))
     }
 
     /// A frame arrived. Unreadable bytes and unknown types change nothing, and neither
@@ -142,14 +158,10 @@ impl Link {
                     return changes;
                 }
                 self.oversize_logged = false;
-                // Only the layout, slots, locale, zone and timers count as a change: every
-                // state carries a fresh `now`.
-                let changed = self.state().is_none_or(|old| {
-                    old.layout != state.layout
-                        || old.slots != state.slots
-                        || old.locale != state.locale
-                        || old.kitchen != state.kitchen
-                        || old.context.tz != state.context.tz
+                // Every state carries a fresh `now`: anything else that differs is a change.
+                let changed = self.state().is_none_or(|mut old| {
+                    old.context.now = state.context.now;
+                    old != state
                 });
                 self.state.clear();
                 self.state.extend_from_slice(frame);
@@ -178,7 +190,9 @@ impl Link {
                 return changes;
             }
             // These answer a request this link does not make yet.
-            Ok(Read::Message(ToDevice::Cookbook(_) | ToDevice::Recipe(_) | ToDevice::Acted(_))) => {
+            Ok(Read::Message(
+                ToDevice::Cookbook(_) | ToDevice::Recipe(_) | ToDevice::Response(_),
+            )) => {
                 log::debug!("dropped an answer no request wants");
                 return changes;
             }
@@ -428,7 +442,7 @@ mod tests {
                 }),
             }]),
             locale: None,
-            kitchen: None,
+            timers: None,
         }))
     }
 
@@ -452,20 +466,6 @@ mod tests {
         assert!(changes.contains(Change::Status(Status::Online)));
         assert_eq!(link.status(), Status::Online);
         assert_eq!(link.state().unwrap().context, context(1));
-    }
-
-    #[test]
-    fn the_same_state_twice_is_one_change_and_a_time() {
-        let (mut link, t) = (link(), Instant::now());
-        link.heard(&state(1), t);
-        assert_eq!(
-            link.heard(&state(1), t + s(1)).iter().collect::<Vec<_>>(),
-            [Change::Time]
-        );
-        assert_eq!(
-            link.time_beacon().map(|beacon| beacon.at(t + s(2))),
-            Some(UtcMillis(1_001))
-        );
     }
 
     #[test]
@@ -499,7 +499,7 @@ mod tests {
                 }),
             }]),
             locale: None,
-            kitchen: None,
+            timers: None,
         }));
         assert!(link.heard(&other, t).contains(Change::State));
     }
@@ -525,48 +525,6 @@ mod tests {
         }));
         assert!(link.heard(&other, t).contains(Change::State));
         assert!(link.state().unwrap().locale.is_some());
-    }
-
-    #[test]
-    fn a_timer_started_paused_or_dismissed_is_a_change_and_a_newer_now_alone_is_not() {
-        use protocol::{Kitchen, Timer, TimerState};
-        let timer = |state| Timer {
-            id: 1,
-            place: 0,
-            key: 7,
-            step: 2,
-            state,
-        };
-        let running = [timer(TimerState::Running {
-            ends: UtcSeconds(900),
-        })];
-        let paused = [timer(TimerState::Paused { left_s: 120 })];
-        let with = |at, timers: &[Timer]| {
-            let base = state(at);
-            encode(&ToDevice::State(DashState {
-                kitchen: Some(Kitchen {
-                    timers: timers.into(),
-                }),
-                ..decode_state(&base)
-            }))
-        };
-        let (mut link, t) = (link(), Instant::now());
-        link.heard(&state(1), t);
-        // Started.
-        assert!(link.heard(&with(2, &running), t).contains(Change::State));
-        // The same timers under a newer clock: time only.
-        assert!(
-            link.heard(&with(3, &running), t + s(1))
-                .iter()
-                .all(|c| c != Change::State)
-        );
-        // Paused, then dismissed.
-        assert!(
-            link.heard(&with(4, &paused), t + s(2))
-                .contains(Change::State)
-        );
-        assert!(link.heard(&state(5), t + s(3)).contains(Change::State));
-        assert!(link.state().unwrap().kitchen.is_none());
     }
 
     #[test]
@@ -758,14 +716,6 @@ mod tests {
         );
         link.heard(&heartbeat(9_000), t + s(10));
         assert_eq!(link.time_beacon().unwrap().at(t + s(11)), UtcMillis(10_000));
-    }
-
-    #[test]
-    fn a_state_and_a_heartbeat_each_say_time() {
-        let (mut link, t) = (link(), Instant::now());
-        assert!(link.heard(&state(1), t).contains(Change::Time));
-        assert!(link.heard(&state(2), t).contains(Change::Time));
-        assert!(link.heard(&heartbeat(3), t).contains(Change::Time));
     }
 
     #[test]

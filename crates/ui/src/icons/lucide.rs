@@ -15,6 +15,12 @@ pub const BULB: (&str, &str) = (
 
 pub const CHECK: (&str, &str) = ("check", "v1 24 24;s2 M20 6L9 17L4 12");
 
+// Lucide's `circle`, its arcs as cubics.
+pub const CIRCLE: (&str, &str) = (
+    "circle",
+    "v1 24 24;s2 M22 12C22 17.52 17.52 22 12 22C6.48 22 2 17.52 2 12C2 6.48 6.48 2 12 2C17.52 2 22 6.48 22 12Z",
+);
+
 pub const CLOUD_OFF: (&str, &str) = (
     "cloud-off",
     "v1 24 24;s2 M2 2L22 22M5.78 5.78C2.91 7.27 1.43 10.52 2.2 13.66C2.96 16.79 5.77 19 9 19L17.5 19C17.94 19 18.38 18.94 18.81 18.81M21.53 16.5C22.22 15.1 22.15 13.45 21.32 12.13C20.5 10.8 19.06 10 17.5 10L15.71 10C14.93 7.39 12.7 5.46 10 5.07",
@@ -24,6 +30,12 @@ pub const CLOUD_OFF: (&str, &str) = (
 pub const DOWNLOAD: (&str, &str) = (
     "download",
     "v1 24 24;s2 M21 15L21 19C21 20.1 20.1 21 19 21L5 21C3.9 21 3 20.1 3 19L3 15M7 10L12 15L17 10M12 15L12 3",
+);
+
+// Lucide's `cooking-pot`, its arcs as cubics.
+pub const COOKING_POT: (&str, &str) = (
+    "cooking-pot",
+    "v1 24 24;s2 M2 12L22 12M20 12L20 20C20 21.105 19.105 22 18 22L6 22C4.895 22 4 21.105 4 20L4 12M4 8L20 4M8.86 6.78L8.41 4.97C8.28 4.455 8.359 3.91 8.631 3.454C8.903 2.999 9.345 2.67 9.86 2.54L11.8 2.06C12.316 1.93 12.862 2.011 13.318 2.285C13.774 2.559 14.102 3.004 14.23 3.52L14.68 5.32",
 );
 
 // The weather conditions' icons that are Lucide's own, on the weather icons' 24 x 28 grid: the

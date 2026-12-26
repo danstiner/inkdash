@@ -1,6 +1,6 @@
 //! Building the weather view, writing its numbers into a buffer with room, and keeping them
-//! in the widget, building the calendar's lists and their wake-up, and keeping the lists in
-//! the calendar widgets, allocate nothing.
+//! in the widget, building the calendar's lists and their wake-up, keeping the lists in the
+//! calendar widgets, and building the timers' rows and their wake-up, allocate nothing.
 //!
 //! The count is per thread, so a neighbouring test or the harness is not counted.
 
@@ -10,7 +10,7 @@ use std::fmt::Write;
 
 use protocol::calendar::{Calendar, DAYS_MAX, Event, Events, When};
 use protocol::weather::{Condition, Day, Forecast, Reading};
-use protocol::{DashState, Date, Locale, TimeZone, UtcSeconds};
+use protocol::{DashState, Date, Locale, TimeZone, Timer, TimerState, Timers, UtcSeconds};
 use ui::calendar::{Line, changes_at};
 use ui::weather::view;
 use ui::weather_widget::Shown;
@@ -139,6 +139,20 @@ fn the_weather_widget_keeps_a_view_without_allocating() {
     assert_eq!(calls(), before);
 }
 
+/// A calendar of `days` days from `date`, with the counts its events give in `zone`.
+fn calendar<'a>(date: Date, days: u8, zone: TimeZone, events: &'a [Event<'a>]) -> Calendar<'a> {
+    let mut calendar = Calendar {
+        date,
+        days,
+        event_counts: [0; DAYS_MAX],
+        events: Events::from(events),
+    };
+    for i in 0..usize::from(days) {
+        calendar.event_counts[i] = calendar.day_events(i, zone).count() as u16;
+    }
+    calendar
+}
+
 #[test]
 fn the_calendar_lists_and_their_wake_up_allocate_nothing() {
     let day = Date(20_800);
@@ -167,15 +181,7 @@ fn the_calendar_lists_and_their_wake_up_allocate_nothing() {
         offset_s: 5 * 3600 + 1800,
         next: None,
     };
-    let mut calendar = Calendar {
-        date: day,
-        days: 2,
-        event_counts: [0; DAYS_MAX],
-        events: Events::from(&list[..]),
-    };
-    for i in 0..2 {
-        calendar.event_counts[i] = calendar.day_events(i, zone).count() as u16;
-    }
+    let calendar = calendar(day, 2, zone, &list);
     let mut out = String::with_capacity(4096);
 
     let before = calls();
@@ -220,7 +226,7 @@ fn state_of<'a>(
         ]
         .into(),
         locale: sample.locale,
-        kitchen: None,
+        timers: None,
     }
 }
 
@@ -306,4 +312,174 @@ fn the_calendar_widget_keeps_every_state_without_allocating() {
         look(state, at(*date, 12));
     }
     assert_eq!(calls(), before);
+}
+
+#[test]
+fn the_calendar_page_keeps_its_texts_and_looks_again_without_allocating() {
+    use ui::calendar_page::{self, Page};
+    use ui::calendar_screen::Shown;
+
+    let day = Date(20_808);
+    let at = |hour: i64| UtcSeconds(i64::from(day.0) * 86_400 + hour * 3600);
+    let timed = |hour, minutes| Event {
+        when: When::Timed {
+            start: at(hour),
+            duration_min: minutes,
+        },
+        tentative: false,
+        title: "A meeting",
+    };
+    let all_day = |n: i32, title| Event {
+        when: When::AllDay {
+            date: day.saturating_add(i64::from(n)),
+            days: 1,
+        },
+        tentative: n == 1,
+        title,
+    };
+    // Three all-day events on the first day make a count; the timed ones widen the hours.
+    let list = [
+        all_day(0, "One"),
+        all_day(0, "Three"),
+        all_day(0, "Two"),
+        all_day(1, "Ski trip?"),
+        timed(7, 60),
+        timed(9, 45),
+        timed(9, 30),
+        timed(9, 30),
+        timed(9, 30),
+        // Ends at 10:20, so it turns past in the loop below.
+        timed(10, 20),
+        timed(21, 60),
+    ];
+    let tz = TimeZone {
+        offset_s: 0,
+        next: None,
+    };
+    let calendar = calendar(day, 3, tz, &list);
+    let locale = Locale::FALLBACK;
+    // `minute` past 10:00.
+    let look = |minute: i64| -> Page<'_> {
+        calendar_page::view(
+            Some(&calendar),
+            Some(&locale),
+            None,
+            &tz,
+            at(10) + minute * 60,
+            1088,
+            44,
+        )
+        .unwrap()
+    };
+    let mut shown = Shown::new();
+
+    // A first look keeps its texts in the room made at start, so even it needs no more.
+    let page = look(0);
+    let before = calls();
+    assert!(shown.update(&page, Some(&locale)));
+    assert_eq!(calls(), before);
+
+    // The same page, and the same texts a minute later: nothing is kept anew.
+    for minute in [0, 1] {
+        let page = look(minute);
+        let before = calls();
+        assert!(!shown.update(&page, Some(&locale)));
+        assert_eq!(calls(), before);
+    }
+
+    // A 5-minute mark moves the now line, and an event that ends turns grey: the boxes and the
+    // line are kept anew in their room, with nothing allocated.
+    for minute in [5, 15, 25, 35] {
+        let page = look(minute);
+        let before = calls();
+        assert!(shown.update(&page, Some(&locale)));
+        assert_eq!(calls(), before);
+    }
+}
+
+#[test]
+fn opening_a_recipe_and_reading_its_pages_allocates_nothing() {
+    use protocol::cooking::{Ingredient, Recipe, RecipeId, Step};
+    use protocol::{List, Read, ToDevice, decode, encode};
+    use ui::recipe::{Pages, Ticks, ingredient_height, step_height};
+
+    let ingredients = [Ingredient {
+        heading: false,
+        quantity: "2½ cups",
+        text: "plain flour, sifted",
+    }; 40];
+    let steps = [Step {
+        heading: false,
+        continues: false,
+        text: "Bring a large pot of salted water to the boil.",
+        durations: List::from(&[480, 900][..]),
+    }; 48];
+    let sent = ToDevice::Recipe(Recipe {
+        id: RecipeId([3; 16]),
+        etag: 9,
+        name: "Pasta",
+        meta: "Serves 4",
+        ingredients: List::from(&ingredients[..]),
+        steps: List::from(&steps[..]),
+        more: 0,
+    });
+    // The recipe is read in place from its bytes, as the device reads it.
+    let bytes = encode(&sent);
+    let Ok(Read::Message(ToDevice::Recipe(recipe))) = decode::<ToDevice>(&bytes) else {
+        panic!("the recipe reads back");
+    };
+    let mut pages = Pages::new();
+    let before = calls();
+    for _ in 0..2 {
+        pages.open(
+            &recipe,
+            |i| ingredient_height(i.heading, 2),
+            |s| step_height(s.heading, 5, 1),
+        );
+        let mut seen = 0;
+        for page in 0..pages.ingredients.pages() {
+            let ticks = Ticks::NONE.toggled(1);
+            seen += pages
+                .ingredients_on(&recipe, page, ticks)
+                .filter(|r| r.ticked || !r.text.is_empty())
+                .count();
+        }
+        for page in 0..pages.steps.pages() {
+            seen += pages
+                .steps_on(&recipe, page)
+                .map(|s| s.durations.iter().count())
+                .sum::<usize>();
+        }
+        assert!(seen > 0);
+    }
+    assert_eq!(calls(), before);
+}
+
+#[test]
+fn the_timers_view_and_their_wake_up_allocate_nothing() {
+    let now = UtcSeconds(1_000_000);
+    let timer = |id, state| Timer {
+        id,
+        name: "Pasta",
+        state,
+    };
+    let timers = [
+        timer(1, TimerState::Running { ends: now + 700 }),
+        timer(2, TimerState::Paused { left_s: 5500 }),
+        timer(3, TimerState::Running { ends: now + 40_000 }),
+    ];
+    let timers = Timers::from(&timers[..]);
+    let mut out = String::with_capacity(256);
+
+    let before = calls();
+    for at in [now, now + 300, now + 800] {
+        for row in ui::timers::rows(Some(timers), at, None) {
+            write!(out, "{}{}", row.name, row.left).unwrap();
+        }
+        for open in [true, false] {
+            ui::timers::changes_at(Some(timers), at, open).unwrap();
+        }
+    }
+    assert_eq!(calls(), before);
+    assert!(out.contains("12 min") && out.contains("\u{2212}1 min") && out.contains("1 hr 32 min"));
 }

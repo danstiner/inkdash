@@ -1,0 +1,222 @@
+// The calendar page: four day names across the header with Close at its end, the all-day band
+// under them, then the hour grid. `ui::calendar_screen::Shown` sets `CalendarPageText`, and
+// `CalendarPagePlace` says where each part is. The grid's bottom is fixed and its top follows the
+// hours shown. The events' boxes and the now line are drawn over the rules, inside the grid's
+// area, from `grid-top` down.
+import { CalendarPagePlace as Place, Palette, Size, Space, Type } from "../design/tokens.slint";
+import { Icon } from "../design/icons.slint";
+import { PageClose } from "../design/navigation.slint";
+import { BodyEmphasized, BodyRegular, BodySecondary } from "../design/type.slint";
+
+// A bar of the all-day band across the columns `from` to `to`, in `row` 0 or 1.
+export struct CalendarPageBar {
+    title: string,
+    tentative: bool,
+    from: int,
+    to: int,
+    row: int,
+}
+
+// A box of the hour grid: an event, or the "+N more" of the events that did not fit. `top` and
+// `bottom` are below the grid's top.
+export struct CalendarPageBlock {
+    title: string,
+    column: int,
+    top: length,
+    bottom: length,
+    // The side a box is on, 0 or 1. `half` is set on every box of a group that uses the second
+    // lane, and a box that is not `half` has the whole column.
+    lane: int,
+    half: bool,
+    more: bool,
+    tentative: bool,
+    // The event began on the day before, or runs past midnight.
+    up: bool,
+    down: bool,
+    // The event has ended.
+    past: bool,
+}
+
+export global CalendarPageText {
+    // The four days' names.
+    in property <[string]> names;
+    // How many of the columns, from today's, the calendar has.
+    in property <int> days-synced;
+    // The label of each hour shown, from the first; the grid's end rule has none.
+    in property <[string]> hours;
+    in property <length> hour-px;
+    in property <[CalendarPageBar]> bars;
+    // Each column's "+N more" under its bars, empty for none.
+    in property <[string]> more;
+    in property <[CalendarPageBlock]> blocks;
+    // The now line in today's column, `now-y` below the grid's top, when `now` is set.
+    in property <bool> now: false;
+    in property <length> now-y;
+}
+
+component Bar inherits Rectangle {
+    in property <CalendarPageBar> bar;
+    property <length> text-x: Place.bar-inset + (root.bar.tentative ? Place.mark + Space.xs : 0);
+    x: Place.day-x(root.bar.from);
+    y: Place.band-y + root.bar.row * Place.band-row + (Place.band-row - Place.bar-height) / 2;
+    width: Place.day-x(root.bar.to) + Place.day-width - self.x;
+    height: Place.bar-height;
+    background: Palette.ground;
+    if root.bar.tentative: Icon {
+        x: Place.bar-inset;
+        y: (parent.height - self.height) / 2;
+        name: "circle";
+        size: Place.mark;
+    }
+    BodyRegular {
+        x: root.text-x;
+        y: (parent.height - self.height) / 2;
+        width: parent.width - root.text-x - Place.bar-inset;
+        elide: true;
+        text: root.bar.title;
+    }
+}
+
+// An event's box: grey with a thin ink bar down its left, no outline, and the title after the
+// marks. An ended event's bar and title are grey. A "+N more" is plain text at its top on paper,
+// with no bar and no marks, which, like a box, hides the rules and the now line behind it.
+component Box inherits Rectangle {
+    in property <CalendarPageBlock> block;
+    property <length> step: Place.mark + Space.xs;
+    property <length> marks-x: Place.box-bar + Place.box-inset;
+    // The title starts after the marks the box has.
+    property <length> text-x: root.marks-x + ((root.block.tentative ? 1 : 0) + (root.block.up ? 1 : 0) + (root.block.down ? 1 : 0)) * root.step;
+    // A mark sits in the first line.
+    property <length> mark-y: (Place.line - Place.box-gap - Place.mark) / 2;
+    property <bool> wraps: self.height >= Place.box-wrap;
+    property <int> lines: floor(self.height / Type.body-regular.line-pitch);
+    property <color> tone: root.block.past ? Palette.muted : Palette.ink;
+    x: Place.day-x(root.block.column) + root.block.lane * (Place.lane-width + Place.lane-gap);
+    y: root.block.top;
+    width: root.block.half ? Place.lane-width : Place.day-width;
+    height: root.block.bottom - root.block.top - Place.box-gap;
+    background: root.block.more ? Palette.paper : Palette.ground;
+    Rectangle {
+        x: 0;
+        width: root.block.more ? 0 : Place.box-bar;
+        background: root.tone;
+    }
+    if root.block.tentative: Icon {
+        x: root.marks-x;
+        y: root.mark-y;
+        name: "circle";
+        size: Place.mark;
+        ink: root.tone;
+    }
+    if root.block.up: Icon {
+        x: root.marks-x + (root.block.tentative ? root.step : 0);
+        y: root.mark-y;
+        name: "chevron-up";
+        size: Place.mark;
+        ink: root.tone;
+    }
+    if root.block.down: Icon {
+        x: root.text-x - root.step;
+        y: root.mark-y;
+        name: "chevron-down";
+        size: Place.mark;
+        ink: root.tone;
+    }
+    BodyRegular {
+        x: root.block.more ? Place.bar-inset : root.text-x;
+        y: (Place.line - Place.box-gap - Type.body-regular.box-height) / 2;
+        width: parent.width - self.x - Place.box-inset-right;
+        height: root.wraps ? root.lines * Type.body-regular.line-pitch : Type.body-regular.box-height;
+        wrap: root.wraps ? TextWrap.word-wrap : TextWrap.no-wrap;
+        elide: true;
+        color: root.tone;
+        text: root.block.title;
+    }
+}
+
+export component CalendarPage inherits Rectangle {
+    callback closed();
+    property <int> hours: CalendarPageText.hours.length;
+    // The grid's top and its hour rules' width.
+    property <length> grid-top: Place.grid-bottom - root.hours * CalendarPageText.hour-px;
+    property <length> rules-width: Place.day-x(CalendarPageText.days-synced - 1) + Place.day-width - Place.days-x;
+    background: Palette.paper;
+    // Today's name is bold and ink; the days after it are grey. A day the calendar does not
+    // have keeps its name and has a mark where its band starts: no bars, no rules.
+    for name[c] in CalendarPageText.names: Rectangle {
+        if c == 0: BodyEmphasized {
+            x: Place.day-x(c);
+            y: Place.header-y;
+            width: min(Place.day-width, Place.name-end - self.x);
+            elide: true;
+            text: name;
+        }
+        if c != 0: BodyRegular {
+            x: Place.day-x(c);
+            y: Place.header-y;
+            width: min(Place.day-width, Place.name-end - self.x);
+            elide: true;
+            color: Palette.muted;
+            text: name;
+        }
+        if c >= CalendarPageText.days-synced: Icon {
+            x: Place.day-x(c) + (Place.day-width - self.width) / 2;
+            y: Place.band-y;
+            name: "cloud-off";
+        }
+    }
+    PageClose {
+        page-width: root.width;
+        tapped => { root.closed(); }
+    }
+    for bar in CalendarPageText.bars: Bar { bar: bar; }
+    for more[c] in CalendarPageText.more: Rectangle {
+        if more != "": BodySecondary {
+            x: Place.day-x(c) + Place.bar-inset;
+            y: Place.band-y + Place.band-row;
+            width: Place.day-width - 2 * Place.bar-inset;
+            elide: true;
+            text: more;
+        }
+    }
+    // The hours and their rules are there when some day has a grid.
+    if CalendarPageText.days-synced > 0: Rectangle {
+        for label[i] in CalendarPageText.hours: BodySecondary {
+            x: Place.hours-x;
+            y: root.grid-top + i * CalendarPageText.hour-px + (Size.rule - self.height) / 2;
+            width: Place.hours-right - Place.hours-x;
+            horizontal-alignment: right;
+            color: Palette.muted;
+            text: label;
+        }
+        for i in root.hours + 1: Rectangle {
+            x: Place.days-x;
+            y: i == root.hours ? Place.grid-bottom - Size.rule : root.grid-top + i * CalendarPageText.hour-px;
+            width: root.rules-width;
+            height: Size.rule;
+            background: Palette.track;
+        }
+    }
+    // What is placed from the grid's top: the now line and its block in the strip, over the
+    // rules, and the boxes over them.
+    Rectangle {
+        y: root.grid-top;
+        if CalendarPageText.now: Rectangle {
+            Rectangle {
+                x: Place.day-x(0);
+                y: CalendarPageText.now-y - Place.now-line / 2;
+                width: Place.day-width;
+                height: Place.now-line;
+                background: Palette.ink;
+            }
+            Rectangle {
+                x: Place.now-block-x;
+                y: CalendarPageText.now-y - Place.now-block-height / 2;
+                width: Place.now-block-width;
+                height: Place.now-block-height;
+                background: Palette.ink;
+            }
+        }
+        for block in CalendarPageText.blocks: Box { block: block; }
+    }
+}

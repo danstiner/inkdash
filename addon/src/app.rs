@@ -1,12 +1,13 @@
 //! The add-on's tasks, joined: Home Assistant (or a fixed home), the shaping and the device server.
 
+use std::sync::Arc;
+
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
 use protocol::Secret;
 use tokio::net::TcpListener;
-use tokio::sync::watch;
+use tokio::sync::{Notify, watch};
 
-use crate::actions::Actions;
 use crate::ha::calendar::Answers;
 use crate::ha::states::States;
 use crate::ha::{self, Home};
@@ -74,26 +75,24 @@ where
                 widgets: widgets.calendars.clone(),
                 answers: answers_rx,
             }),
+            actions: widgets.actions.clone(),
         },
         Source::Fixed { widgets, .. } => home::Sources {
             clock: widgets.clock,
+            actions: widgets.actions.clone(),
             ..home::Sources::clock_only()
         },
     };
+    let refresh = Arc::new(Notify::new());
     let context_now = now.clone();
-    // A fixed home has canned handlers; the link has no TLS yet.
-    let actions = match &source {
-        Source::Fixed { .. } => Actions::canned(false),
-        Source::HomeAssistant { .. } => Actions::new(false),
-    };
-    let serving = server::serve_actions(
+    let serving = server::serve(
         listener,
         move |_, given| server::token_matches(&token, given),
         state_rx,
         move || shape::context(&zone_rx.borrow(), context_now()),
         timing,
         offering,
-        actions,
+        refresh.clone(),
     );
     let wall = now.clone();
     let shaping = home::run(home_rx, zone_tx, state_tx, widgets, now);
@@ -115,6 +114,7 @@ where
                     out: answers_tx,
                     retry_first: ha::session::CALENDAR_RETRY_FIRST,
                     wall: Box::new(wall),
+                    refresh,
                 });
                 let ended = ha::run(
                     &url,

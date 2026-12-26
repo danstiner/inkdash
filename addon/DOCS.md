@@ -38,14 +38,15 @@ The positions, drawn as the screen's three rows:
  6 calendar   7 calendar   8 calendar   9 calendar
 ```
 
-- Position 1 takes the clock, position 2 the weather and positions 3 to 9 a calendar. The top row has two slots, the middle row three and the bottom row four. Slots past the end of the list are empty, and a list of more than nine entries stops the add-on at start.
+- Position 1 takes the clock, position 2 the weather and positions 3 to 9 a calendar. Positions 6 to 9 also take the actions widget. The top row has two slots, the middle row three and the bottom row four. Slots past the end of the list are empty, and a list of more than nine entries stops the add-on at start.
 - `clock` takes no settings.
 - `weather` takes an `entity`: a weather entity with a twice-daily forecast, such as `weather.home`.
 - `calendar` takes `calendars`: a list of one or more calendar entities, such as `calendar.family`. Two slots may name the same calendar.
+- `actions` takes `buttons`: a list of one or more button names. The only button is `cook`, which will open the cookbook; until the cookbook is built it does nothing.
 
 Your list replaces the default whole, so a list without a `clock` in its first entry has no clock. Leave the option alone for the clock alone.
 
-A widget at a position that cannot draw it, a calendar with no calendars, an entity ID of the wrong kind and an unknown widget or setting stop the add-on at start. The message names the option, the position and its slot, never the value.
+A widget at a position that cannot draw it, a calendar with no calendars, an actions widget with no buttons, an entity ID of the wrong kind and an unknown widget, button or setting stop the add-on at start. The message names the option, the position and its slot, never the value.
 
 The `widgets` option replaces `weather_entity`. The add-on won't start while `weather_entity` is set, even with a weather widget: move the entity into `widgets`, as the entry at position 2 with `widget: weather` and `entity`, and clear `weather_entity`.
 

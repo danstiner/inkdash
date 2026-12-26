@@ -89,6 +89,13 @@ async fn sign_in_then_the_config_gives_the_time_zone() {
     let (_task, mut home) = start(&fake);
     zone_is(&mut home, "Europe/Berlin").await;
     assert!(home.borrow().connected);
+    // The zone comes with the answer to the second message; the third may still be on its way.
+    let third = async {
+        while fake.seen.lock().unwrap().len() < 3 {
+            sleep(Duration::from_millis(10)).await;
+        }
+    };
+    bounded("the subscription", third).await;
     let seen = fake.seen.lock().unwrap();
     assert!(seen[0]["access_token"] == TOKEN, "the token was not sent");
     let ids: Vec<_> = seen.iter().map(|m| m["id"].as_u64()).collect();
@@ -259,24 +266,14 @@ async fn the_weather_entity_is_subscribed_once_wanted_or_not() {
 }
 
 #[tokio::test]
-async fn a_new_forecast_replaces_the_last() {
-    let fake = Fake::start(vec![Serve]).await;
-    let (_task, _home, mut forecast) = start_forecast(&fake);
-    has_periods(&mut forecast).await;
-    fake.push_forecast("forecast_changed");
-    let got = periods_are(&mut forecast, |p| p.len() == 1).await;
-    assert_eq!(
-        got,
-        [period(1_797_123_600_000, false, Some(-2), Some(Snowy))]
-    );
-}
-
-#[tokio::test]
 async fn a_null_or_empty_forecast_means_none_and_a_new_one_replaces_it() {
     for fixture in ["forecast_null", "forecast_empty"] {
         let fake = Fake::start(vec![Serve]).await;
         let (_task, home, mut forecast) = start_forecast(&fake);
         has_periods(&mut forecast).await;
+        // A changed forecast replaces the one held.
+        fake.push_forecast("forecast_changed");
+        periods_are(&mut forecast, |p| p.len() == 1).await;
         fake.push_forecast(fixture);
         forecast_is(&mut forecast, Option::is_none).await;
         fake.push_forecast("forecast_changed");
@@ -289,8 +286,9 @@ async fn a_null_or_empty_forecast_means_none_and_a_new_one_replaces_it() {
 }
 
 #[tokio::test]
-async fn a_null_or_empty_forecast_at_the_start_is_none() {
-    for fixture in ["forecast_null", "forecast_empty"] {
+async fn a_null_empty_or_missing_forecast_at_the_start_is_none() {
+    // A missing entity is none as well, with no reconnect.
+    for fixture in ["forecast_null", "forecast_empty", "forecast_not_found"] {
         let fake = Fake::start(vec![Serve]).await;
         fake.set_forecast(fixture);
         let (_task, mut home, forecast) = start_forecast(&fake);
@@ -300,18 +298,6 @@ async fn a_null_or_empty_forecast_at_the_start_is_none() {
         assert!(home.borrow().connected);
         assert_eq!(fake.connects.lock().unwrap().len(), 1);
     }
-}
-
-#[tokio::test]
-async fn a_missing_entity_is_no_forecast_and_no_reconnect() {
-    let fake = Fake::start(vec![Serve]).await;
-    fake.set_forecast("forecast_not_found");
-    let (_task, mut home, forecast) = start_forecast(&fake);
-    zone_is(&mut home, "Europe/Berlin").await;
-    sleep(Duration::from_millis(300)).await;
-    assert_eq!(*forecast.borrow(), None);
-    assert!(home.borrow().connected);
-    assert_eq!(fake.connects.lock().unwrap().len(), 1);
 }
 
 #[tokio::test]

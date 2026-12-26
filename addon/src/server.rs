@@ -13,12 +13,12 @@ use std::time::Duration;
 
 use futures_util::{SinkExt, StreamExt};
 use protocol::{
-    ADDON_HEADER, Acted, CURRENT, Context, FromDevice, Hello, Read, Report, Secret, ToDevice,
-    decode, encode,
+    ADDON_HEADER, CURRENT, Context, FromDevice, Hello, Read, Report, Secret, ToDevice, decode,
+    encode,
 };
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::TcpListener;
-use tokio::sync::{Semaphore, watch};
+use tokio::sync::{Notify, Semaphore, watch};
 use tokio::time::{
     Instant, MissedTickBehavior, interval_at, sleep, sleep_until, timeout, timeout_at,
 };
@@ -28,7 +28,6 @@ use tokio_tungstenite::tungstenite::http::{self, StatusCode};
 use tokio_tungstenite::tungstenite::protocol::WebSocketConfig;
 use tokio_tungstenite::tungstenite::{Bytes, Message};
 
-use crate::actions::{Actions, Running};
 use crate::devicelog::DeviceLogs;
 use crate::update::{Offering, Reply, Session};
 
@@ -132,11 +131,15 @@ fn stamped(state: &[u8], context: Context) -> Vec<u8> {
 }
 
 /// The line logged for a device's report: its builds and its locale pack, nothing of the house.
-/// The report's text is fixed words, hex and a tag the decoder checked. The device name and
-/// firmware come from request headers, which cannot hold a line break.
+/// The report's text is fixed words, hex, a tag the decoder checked, and the battery as a percent
+/// and whether it is plugged in, left off when the report has none. The device name and firmware
+/// come from request headers, which cannot hold a line break.
 fn describe(hello: &Hello, report: &Report) -> String {
+    let battery = report
+        .battery
+        .map_or_else(String::new, |b| format!(", {b}"));
     format!(
-        "device {}: firmware {}, {report}",
+        "device {}: firmware {}, {report}{battery}",
         hello.device, hello.firmware
     )
 }
@@ -154,7 +157,8 @@ pub struct Server<A, C> {
     refusals: Refusals,
     offering: Option<Offering>,
     logs: DeviceLogs,
-    actions: Actions,
+    /// Notified when a device asks for the calendars to be read now.
+    refresh: Arc<Notify>,
 }
 
 impl<A, C> Server<A, C>
@@ -172,19 +176,13 @@ where
             refusals: Refusals::default(),
             offering: None,
             logs: DeviceLogs::default(),
-            actions: Actions::default(),
+            refresh: Arc::default(),
         }
     }
 
     /// Offers images to devices that report in.
     pub fn offering(mut self, offering: Offering) -> Self {
         self.offering = Some(offering);
-        self
-    }
-
-    /// Answers devices' actions from this table; without one every action is `Unknown`.
-    pub fn actions(mut self, actions: Actions) -> Self {
-        self.actions = actions;
         self
     }
 
@@ -306,13 +304,7 @@ where
             .offering
             .as_ref()
             .map(|o| Session::new(o, &hello.device));
-        let mut running = Running::new(&self.actions, &hello.device);
-        // Answers wait here until what they promise has gone out.
-        let mut owed: Vec<Acted> = Vec::new();
         loop {
-            if state.has_changed().unwrap_or(false) {
-                pending = state.borrow_and_update().clone();
-            }
             if let Some(bytes) = pending.take()
                 && last_sent.as_deref() != Some(&*bytes)
             {
@@ -321,22 +313,6 @@ where
                     return;
                 }
                 last_sent = Some(bytes);
-            }
-            if !owed.is_empty() {
-                // `Done` comes after the bulk messages and the state it promises.
-                let mut frames: Vec<Vec<u8>> = running.queued();
-                frames.extend(owed.drain(..).map(|a| encode(&ToDevice::Acted(a))));
-                for frame in frames {
-                    if !send(
-                        &mut ws,
-                        Message::Binary(frame.into()),
-                        last_heard + quiet_limit,
-                    )
-                    .await
-                    {
-                        return;
-                    }
-                }
             }
             tokio::select! {
                 frame = ws.next() => {
@@ -360,8 +336,9 @@ where
                                         return;
                                     }
                                 }
-                                Ok(Read::Message(FromDevice::Act(act))) => {
-                                    owed.extend(running.start(act));
+                                Ok(Read::Message(FromDevice::Refresh)) => {
+                                    log::debug!("server: {} asked for a refresh", hello.device);
+                                    self.refresh.notify_one();
                                 }
                                 _ => log::debug!("server: {} sent a binary frame", hello.device),
                             }
@@ -393,7 +370,6 @@ where
                         return;
                     }
                 }
-                acted = running.next(), if !running.is_idle() => owed.push(acted),
                 changed = state.changed(), if state_open => {
                     if changed.is_ok() {
                         pending = state.borrow_and_update().clone();
@@ -426,41 +402,17 @@ pub async fn serve<A, C>(
     context: C,
     timing: Timing,
     offering: Option<Offering>,
+    refresh: Arc<Notify>,
 ) -> Infallible
 where
     A: Fn(&Hello, &Secret) -> bool + Send + Sync + 'static,
     C: Fn() -> Context + Send + Sync + 'static,
 {
-    serve_actions(
-        listener,
-        allow,
-        state,
-        context,
-        timing,
-        offering,
-        Actions::default(),
-    )
-    .await
-}
-
-/// [`serve`], answering actions from `actions`.
-pub async fn serve_actions<A, C>(
-    listener: TcpListener,
-    allow: A,
-    state: watch::Receiver<Encoded>,
-    context: C,
-    timing: Timing,
-    offering: Option<Offering>,
-    actions: Actions,
-) -> Infallible
-where
-    A: Fn(&Hello, &Secret) -> bool + Send + Sync + 'static,
-    C: Fn() -> Context + Send + Sync + 'static,
-{
-    let mut server = Server::new(allow, state, context, timing).actions(actions);
+    let mut server = Server::new(allow, state, context, timing);
     if let Some(offering) = offering {
         server = server.offering(offering);
     }
+    server.refresh = refresh;
     let server = Arc::new(server);
     let slots = Arc::new(Semaphore::new(MAX_CONNECTIONS));
     let started = Instant::now();
@@ -491,7 +443,9 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
-    use protocol::{AppSlot, Held, Id, Invalid, SlotState, Tag, TimeZone, Using, UtcMillis, Why};
+    use protocol::{
+        AppSlot, Battery, Held, Id, Invalid, SlotState, Tag, TimeZone, Using, UtcMillis, Why,
+    };
 
     #[test]
     fn the_largest_log_fits_the_incoming_limit() {
@@ -543,6 +497,7 @@ mod tests {
             app: Id::new([0xab; 16]),
             locale: pack_held(),
             using: Using::Pack,
+            battery: None,
         }
     }
 
@@ -553,6 +508,22 @@ mod tests {
             "device inkdash-a1b2c3: firmware 0.4.0, app abababababababab on ota_1, confirmed; \
              locale en format 1 cdcdcdcdcdcdcdcd, in use"
         );
+        let plugged_in = Report {
+            battery: Some(Battery {
+                soc: None,
+                plugged_in: true,
+            }),
+            ..report()
+        };
+        assert!(describe(&hello(), &plugged_in).ends_with("in use, battery plugged in"));
+        let unplugged = Report {
+            battery: Some(Battery {
+                soc: Some(72),
+                plugged_in: false,
+            }),
+            ..report()
+        };
+        assert!(describe(&hello(), &unplugged).ends_with("in use, battery 72 %"));
     }
 
     #[test]
