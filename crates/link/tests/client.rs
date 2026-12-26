@@ -1,12 +1,13 @@
 use std::collections::VecDeque;
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
+use std::sync::Mutex;
 use std::sync::atomic::AtomicBool;
 use std::thread;
 use std::time::{Duration, Instant};
 
 use link::{
-    Begin, Change, End, Facts, Fault, Link, Outbox, Settings, Status, Stored, Timing, Updates,
+    Begin, Change, End, Facts, Fault, Link, Settings, Status, Stored, TakeRequest, Timing, Updates,
     Wifi, offers, plain, run, session,
 };
 use protocol::{
@@ -1066,8 +1067,11 @@ fn a_failed_download_clears_the_icon_and_does_not_restart() {
     assert_eq!(rig.written, 0);
 }
 
-/// A session that serves `outbox`, with a `Rig` taking updates.
-fn requesting(port: u16, outbox: &'static Outbox) -> thread::JoinHandle<End> {
+/// The requests a test's UI has made, for its session to take.
+type Waiting = Mutex<VecDeque<protocol::Request>>;
+
+/// A session that writes what `take` gives, with a `Rig` taking updates.
+fn requesting(port: u16, take: TakeRequest) -> thread::JoinHandle<End> {
     thread::spawn(move || {
         let (settings, timing) = (settings(port), quick());
         let stream = plain(&settings, &timing).unwrap();
@@ -1079,7 +1083,7 @@ fn requesting(port: u16, outbox: &'static Outbox) -> thread::JoinHandle<End> {
             &mut || None,
             &mut Rig::default(),
             &mut link::Feed::off(),
-            &mut Link::new(4096).with_outbox(outbox),
+            &mut Link::new(4096).with_requests(take),
             &mut |_, _| {},
         )
     })
@@ -1099,16 +1103,16 @@ fn is_request(frame: Option<FromDevice<'static>>, seq: u8) -> bool {
 #[test]
 fn a_request_goes_out_on_the_next_pass_and_never_twice() {
     let (listener, port) = listener();
-    static OUTBOX: Outbox = Outbox::new();
-    let outbox = &OUTBOX;
-    let handle = requesting(port, outbox);
+    static WAITING: Waiting = Mutex::new(VecDeque::new());
+    let put = |seq| WAITING.lock().unwrap().push_back(request(seq));
+    let handle = requesting(port, || WAITING.lock().unwrap().pop_front());
     let (mut ws, _) = accept(&listener);
-    assert!(outbox.put(request(1), Instant::now() + LONG));
+    put(1);
     assert!(is_request(next(&mut ws, LONG), 1));
     // Passes go by (reads of 20 ms), and nothing more is written.
     assert!(next(&mut ws, SHORT).is_none());
-    assert!(outbox.put(request(2), Instant::now() + LONG));
-    assert!(outbox.put(request(3), Instant::now() + LONG));
+    put(2);
+    put(3);
     assert!(is_request(next(&mut ws, LONG), 2));
     assert!(is_request(next(&mut ws, LONG), 3));
     assert!(next(&mut ws, SHORT).is_none());
@@ -1119,9 +1123,9 @@ fn a_request_goes_out_on_the_next_pass_and_never_twice() {
 #[test]
 fn a_request_goes_out_between_an_updates_chunks_and_never_twice() {
     let (listener, port) = listener();
-    static OUTBOX: Outbox = Outbox::new();
-    let outbox = &OUTBOX;
-    let handle = requesting(port, outbox);
+    static WAITING: Waiting = Mutex::new(VecDeque::new());
+    let put = |seq| WAITING.lock().unwrap().push_back(request(seq));
+    let handle = requesting(port, || WAITING.lock().unwrap().pop_front());
     let (mut ws, _) = accept(&listener);
     let size = 2 * CHUNK + 5;
     say(&mut ws, &ToDevice::Offer(offer(1, size)));
@@ -1130,7 +1134,7 @@ fn a_request_goes_out_between_an_updates_chunks_and_never_twice() {
         assert!(matches!(next(&mut ws, LONG), Some(FromDevice::Want(w)) if w.index == index));
         if index == 1 {
             // The pull is waiting for this chunk: the request leaves before it arrives.
-            assert!(outbox.put(request(7), Instant::now() + LONG));
+            put(7);
             assert!(is_request(next(&mut ws, LONG), 7));
         }
         let at = (index * CHUNK) as usize;

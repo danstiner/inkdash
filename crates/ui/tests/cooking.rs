@@ -20,7 +20,7 @@ fn a_cached_page_opens_at_once_and_requests_a_fresh_copy_quietly() {
     view.tap(RECIPE, Some(7), &mut requests, Instant::now());
     assert_eq!((view.shown, view.waiting), (Some(RECIPE), None));
     let etag = Some(7);
-    let sent = requests.take_unsent().unwrap().kind;
+    let sent = requests.take_unsent(Instant::now()).unwrap().kind;
     assert_eq!(sent, RequestKind::Recipe { id: ID, etag });
     // The fresh copy is for the next open, and its request failing changes nothing.
     assert!(!view.arrived(RECIPE));

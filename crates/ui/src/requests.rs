@@ -1,6 +1,7 @@
 //! The requests the device has made of the add-on that have no response yet.
 //!
-//! A tap or an opening page makes a [`Request`], and the link takes it once to send. It is
+//! A tap or an opening page makes a [`Request`], and the link takes it once to send: this
+//! table is the only place a request waits. It is
 //! pending until the add-on's [`Response`] arrives or its timeout passes. The response only
 //! ends the request: the state the device holds is the truth, so a control returns to what the
 //! state says.
@@ -14,7 +15,7 @@ use protocol::{Request, RequestKind, RequestResult, Response};
 
 /// How many requests may be pending at once: a recipe, its photo and two taps. More are
 /// pending only while the link is down, when none would get a response.
-pub const PENDING_MAX: usize = 4;
+const PENDING_MAX: usize = 4;
 /// How long a tap's request is pending. The add-on responds within 10 s of it arriving.
 const TAP_TIMEOUT: Duration = Duration::from_secs(30);
 /// How long a read is pending. The add-on responds within 30 s.
@@ -52,8 +53,8 @@ pub struct Requests {
 }
 
 impl Requests {
-    /// Makes a request at `now`. False when [`PENDING_MAX`] others are pending and this one
-    /// is not made. The same request already pending is not sent twice: its response serves
+    /// Makes a request at `now`. False when as many are pending as the table holds and this
+    /// one is not made. The same request already pending is not sent twice: its response serves
     /// both.
     pub fn request(&mut self, kind: RequestKind, now: Instant) -> bool {
         if self.slots.iter().flatten().any(|p| p.request.kind == kind) {
@@ -78,11 +79,15 @@ impl Requests {
         true
     }
 
-    /// The next request to send, for the link: each is given once. One that ended first is
-    /// never sent.
-    pub fn take_unsent(&mut self) -> Option<Request> {
-        let mut pending = self.slots.iter_mut().flatten();
-        let p = pending.find(|p| p.state == State::Unsent)?;
+    /// The next request to send at `now`, for the link: the oldest, since a pause and a resume
+    /// must arrive in the order they were tapped. Each is given once. One that ended first is
+    /// never sent, nor one whose time has passed: the link may have been down since.
+    pub fn take_unsent(&mut self, now: Instant) -> Option<Request> {
+        let next = self.next_seq;
+        let pending = self.slots.iter_mut().flatten();
+        let unsent = pending.filter(|p| p.state == State::Unsent && p.expires_at > now);
+        // Numbers wrap: the oldest is the furthest behind the next.
+        let p = unsent.max_by_key(|p| next.wrapping_sub(p.request.seq))?;
         p.state = State::Sent;
         Some(p.request)
     }

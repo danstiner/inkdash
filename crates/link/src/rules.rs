@@ -1,9 +1,15 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
-use crate::{NOTE_EVERY, Note, Outbox, Streak, TimeBeacon};
+use crate::{NOTE_EVERY, Note, Streak, TimeBeacon};
 
-use protocol::{Build, Context, DashState, Logged, Offer, Read, Response, ToDevice, decode};
+use protocol::{
+    Build, Context, DashState, Logged, Offer, Read, Request, Response, ToDevice, decode,
+};
+
+/// Gives the next `Request` the UI wants written, and never the same one twice. The session
+/// calls it on the link's thread.
+pub type TakeRequest = fn() -> Option<Request>;
 
 /// How long after a connection ends the add-on may stay unheard before it is `Lost`.
 pub const GRACE: Duration = Duration::from_secs(5 * 60);
@@ -47,8 +53,8 @@ pub enum Change {
     Heard,
     /// The add-on answered a `Request`. The UI ends that pending; the state it holds is the truth.
     Response(Response),
-    /// A cookbook or a recipe arrived, sent in answer to a `Request`: `Link::bulk` is its frame,
-    /// held until the next one. It is read at this change.
+    /// A cookbook or a recipe arrived, sent in answer to a `Request`: `Link::bulk` is its frame.
+    /// The sink copies it at this change: the next one replaces it.
     Bulk,
 }
 
@@ -109,8 +115,7 @@ pub struct Link {
     logged: Option<Logged>,
     /// The last bulk message's frame.
     bulk: Vec<u8>,
-    /// Where the UI's `Request`s wait for the session.
-    outbox: Option<&'static Outbox>,
+    requests: Option<TakeRequest>,
     /// Set by the UI to ask the add-on for a refresh; the session sends one per ask.
     refresh: Option<&'static AtomicBool>,
 }
@@ -134,7 +139,7 @@ impl Link {
             conflict: None,
             logged: None,
             bulk: Vec::new(),
-            outbox: None,
+            requests: None,
             refresh: None,
         }
     }
@@ -146,15 +151,14 @@ impl Link {
         self
     }
 
-    /// Has the session write what the UI puts in `outbox`.
-    pub fn with_outbox(mut self, outbox: &'static Outbox) -> Link {
-        self.outbox = Some(outbox);
+    /// Has the session write each `Request` that `take` gives.
+    pub fn with_requests(mut self, take: TakeRequest) -> Link {
+        self.requests = Some(take);
         self
     }
 
-    /// The outbox the session serves, if one was given.
-    pub fn outbox(&self) -> Option<&'static Outbox> {
-        self.outbox
+    pub(crate) fn requests(&self) -> Option<TakeRequest> {
+        self.requests
     }
 
     /// The last bulk message's frame, to decode as a `ToDevice`; empty before the first.

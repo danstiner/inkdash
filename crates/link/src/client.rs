@@ -14,7 +14,7 @@ use crate::logs::{Feed, Logs};
 use crate::pull::{Heard, Lost, Pace, Peer, Pulled, Target, pull};
 use crate::report::REPORT_BYTES;
 use crate::start::{Facts, may_start};
-use crate::{Change, Link, Outbox};
+use crate::{Change, Link, TakeRequest};
 
 /// What the firmware gives a session for taking offered images.
 pub trait Updates {
@@ -375,7 +375,7 @@ fn run_session<S: Read + Write>(
     let mut sent = report;
     let mut last_heard = opened;
     let mut pinged: Option<Instant> = None;
-    let outbox = link.outbox();
+    let requests = link.requests();
     logs.begin();
     loop {
         let mut heard = false;
@@ -406,14 +406,14 @@ fn run_session<S: Read + Write>(
         {
             return closed("an outcome could not be sent");
         }
-        if !send_requests(&mut ws, outbox) {
+        if !send_requests(&mut ws, requests) {
             return closed("a request could not be sent");
         }
         match offers(
             &mut Socket {
                 ws: &mut ws,
                 heard: Bytes::new(),
-                outbox,
+                requests,
             },
             updates,
             link,
@@ -606,7 +606,7 @@ struct Socket<'a, S> {
     ws: &'a mut WebSocket<S>,
     heard: Bytes,
     /// Written before each read, so a request leaves between an update's chunks.
-    outbox: Option<&'a Outbox>,
+    requests: Option<TakeRequest>,
 }
 
 impl<S: Read + Write> Peer for Socket<'_, S> {
@@ -636,7 +636,7 @@ impl<S: Read + Write> Peer for Socket<'_, S> {
 
     /// One read, whatever `wait` says: the stream's own timeout bounds it.
     fn recv(&mut self, _wait: Duration) -> Result<Heard<'_>, Lost> {
-        if !send_requests(self.ws, self.outbox) {
+        if !send_requests(self.ws, self.requests) {
             return Err(Lost);
         }
         loop {
@@ -699,11 +699,11 @@ fn send_report<S: Read + Write>(ws: &mut WebSocket<S>, report: Report) -> bool {
     }
 }
 
-/// Writes each `Request` that waits in `outbox`. One taken out is not put back: `false`, a lost
-/// link, loses it.
-fn send_requests<S: Read + Write>(ws: &mut WebSocket<S>, outbox: Option<&Outbox>) -> bool {
+/// Writes each `Request` that `take` gives. One taken is not given again: `false`, a lost link,
+/// loses it.
+fn send_requests<S: Read + Write>(ws: &mut WebSocket<S>, take: Option<TakeRequest>) -> bool {
     let mut buf = [0; protocol::FRAME_TARGET];
-    while let Some(request) = outbox.and_then(Outbox::take) {
+    while let Some(request) = take.and_then(|take| take()) {
         let Ok(len) = encode_into(&FromDevice::Request(request), &mut buf) else {
             unreachable!("a request fits {} bytes", buf.len());
         };
