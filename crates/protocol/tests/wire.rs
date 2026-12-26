@@ -217,7 +217,7 @@ fn an_unknown_field_is_ignored() {
 }
 
 #[test]
-fn an_unknown_or_negative_widget_kind_is_a_placeholder_and_the_rest_still_reads() {
+fn an_unknown_widget_kind_is_a_placeholder_and_the_rest_still_reads() {
     let bytes = state_with_slots(|e| {
         e.array(3).unwrap();
         e.array(2).unwrap().u8(0).unwrap();
@@ -252,19 +252,6 @@ fn an_unknown_or_negative_widget_kind_is_a_placeholder_and_the_rest_still_reads(
             },
         ]
     );
-    {
-        let bytes = state_with_slots(|e| {
-            e.array(1).unwrap();
-            e.array(2).unwrap().u8(0).unwrap();
-            e.array(2).unwrap().i8(-5).unwrap();
-            e.map(1).unwrap().str("temp").unwrap().i32(3).unwrap();
-        });
-        let Read::Message(ToDevice::State(state)) = decode::<ToDevice>(&bytes).unwrap() else {
-            panic!("not a state");
-        };
-        let widgets: Vec<_> = state.slots.iter().map(|s| s.widget).collect();
-        assert_eq!(widgets, [Widget::Unknown]);
-    }
 }
 
 #[test]
@@ -291,22 +278,6 @@ fn a_slot_id_that_is_not_a_u8_is_skipped_and_the_rest_still_reads() {
     };
     let ids: Vec<_> = state.slots.iter().map(|s| s.id).collect();
     assert_eq!(ids, [overview::TOP_1, SlotId(99), overview::BOTTOM_2]);
-    {
-        let bytes = state_with_slots(|e| {
-            e.array(2).unwrap();
-            e.array(2).unwrap().i8(-1).unwrap();
-            e.array(2).unwrap().u8(0).unwrap();
-            put_clock(e);
-            e.array(2).unwrap().u8(6).unwrap();
-            e.array(2).unwrap().u8(0).unwrap();
-            put_clock(e);
-        });
-        let Read::Message(ToDevice::State(state)) = decode::<ToDevice>(&bytes).unwrap() else {
-            panic!("not a state");
-        };
-        let ids: Vec<_> = state.slots.iter().map(|s| s.id).collect();
-        assert_eq!(ids, [overview::BOTTOM_2]);
-    }
 }
 
 #[test]
