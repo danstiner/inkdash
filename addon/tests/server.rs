@@ -423,13 +423,13 @@ async fn a_request_past_its_deadline_is_answered_and_the_connection_goes_on() {
     assert_eq!(binary(&mut ws).await, sent(1));
     assert_eq!(start.elapsed(), secs(5));
     assert_eq!(binary(&mut ws).await, response(1, RequestResult::TimedOut));
-    assert_eq!(start.elapsed(), secs(20));
+    assert_eq!(start.elapsed(), secs(8));
     request(&mut ws, 2, RequestKind::Pause { id: 1 }).await;
     assert_eq!(
         binary(&mut ws).await,
         response(2, RequestResult::Unconfirmed)
     );
-    assert_eq!(start.elapsed(), secs(30));
+    assert_eq!(start.elapsed(), secs(16));
 }
 
 #[tokio::test(start_paused = true)]

@@ -30,11 +30,10 @@ impl From<RequestResult> for Answer {
 pub type Handler =
     Box<dyn Fn(RequestKind) -> Pin<Box<dyn Future<Output = Answer> + Send>> + Send + Sync>;
 
-// A device gives up on a request 30 s after sending it (`IN_FLIGHT_TIMEOUT` in
-// `link::request_slot`). These end well before, so every request gets its response, a failure
-// too, with time left to cross. A tap on a timer gets less than a page gets to load.
-const READ_WITHIN: Duration = Duration::from_secs(20);
-const WRITE_WITHIN: Duration = Duration::from_secs(10);
+// A device gives up on a request 10 s after sending it (`IN_FLIGHT_TIMEOUT` in
+// `link::request_slot`). This ends before, so every request gets its response, a failure too,
+// with time left to cross.
+const ANSWER_WITHIN: Duration = Duration::from_secs(8);
 
 /// What to write for `device`'s `request`, which arrived at `arrived`: the frame, if any, then
 /// the response.
@@ -45,18 +44,18 @@ pub async fn answer(
     arrived: Instant,
 ) -> (Option<Vec<u8>>, Response) {
     let Request { seq, kind } = request;
-    let (within, late) = match kind {
+    let late = match kind {
         RequestKind::Cookbook { .. }
         | RequestKind::Recipe { .. }
         | RequestKind::Photo { .. }
-        | RequestKind::Unknown => (READ_WITHIN, RequestResult::TimedOut),
+        | RequestKind::Unknown => RequestResult::TimedOut,
         // A write may already have reached the home.
         RequestKind::StartTimer { .. }
         | RequestKind::Pause { .. }
         | RequestKind::Resume { .. }
-        | RequestKind::Dismiss { .. } => (WRITE_WITHIN, RequestResult::Unconfirmed),
+        | RequestKind::Dismiss { .. } => RequestResult::Unconfirmed,
     };
-    let Answer { frame, result } = timeout_at(arrived + within, handler(kind))
+    let Answer { frame, result } = timeout_at(arrived + ANSWER_WITHIN, handler(kind))
         .await
         .unwrap_or(late.into());
     log::info!("requests: {device} #{seq} {kind:?}: {result:?}");
