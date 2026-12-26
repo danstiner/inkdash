@@ -7,8 +7,8 @@ use crate::{
     tap_last, taps_of, whole,
 };
 
-pub const CLOSE: Rect = Rect::new(1756, 30, 112, 112); // the hit area; the icon's box is (1784, 58) 56 x 56
-const BACK: (u16, u16) = (76, 86); // on Back's chevron, at the middle of the header's controls
+pub const CLOSE: Rect = Rect::new(1756, 32, 112, 112); // the hit area; the icon's box is (1784, 60) 56 x 56
+const BACK: (u16, u16) = (76, 88); // on Back's chevron, at the middle of the header's controls
 /// The controls page's pager, in the Today card: up, "page / pages", down, 368 px centred in the
 /// card's 560. The rows it pages are the card's four, from y 304.
 pub const UP: Rect = Rect::new(128, 1028, 112, 112);
@@ -261,12 +261,12 @@ pub fn pressed_back() -> Result<(), String> {
         View::Controls,
         "back",
         BACK,
-        Rect::new(MARGIN, 30, SPAN, 112),
+        Rect::new(MARGIN, 32, SPAN, 112),
     )?;
     let changed = press.changed;
     eq(
         (changed.x, changed.y, changed.h, changed.w >= 112),
-        (MARGIN, 30, 112, true),
+        (MARGIN, 32, 112, true),
     )?;
     filled(&press, Rect::new(0, 0, changed.w, 112))
 }

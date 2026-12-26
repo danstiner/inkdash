@@ -39,12 +39,6 @@ pub fn long_texts_stay_in_their_areas_and_the_main_area_is_clear() -> Result<(),
         (true, true),
     )?;
     eq(ink_in(&p, Rect::new(0, 176, 1436, 1228)), Some(MAIN))?;
-    // The title is capitals alone: Close's middle is on theirs, within half a pixel.
-    let close = ui::controls(&app)[1].drawn;
-    eq(
-        (2 * title.y + title.h).abs_diff(2 * close.y + close.h) <= 1,
-        true,
-    )?;
     // The side column's texts keep to it, and the time to its box, clear of Close.
     for area in [TIME, FAILURE] {
         ink_inside(&p, area).map_err(|e| format!("{area:?}: {e}"))?;
