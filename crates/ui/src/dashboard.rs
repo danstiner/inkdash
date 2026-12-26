@@ -5,16 +5,16 @@ use std::time::Duration;
 
 use protocol::calendar::{Calendar, Event, Events, When};
 use protocol::weather::Forecast;
-use protocol::{Clock, DashState, Date, Day, TimeZone, UtcMillis, UtcSeconds, Widget};
+use protocol::{Action, Clock, DashState, Date, Day, TimeZone, UtcMillis, UtcSeconds, Widget};
 
-use slint::{ComponentHandle, Model};
+use slint::{ComponentHandle, Model, ModelRc};
 
-use crate::App;
 use crate::calendar_widget::Shown as Calendars;
 use crate::clock::{self, Widest};
-use crate::slots::{self, Layout};
+use crate::slots::{self, Layout, SLOTS};
 use crate::weather::{self, View};
 use crate::weather_widget::Shown;
+use crate::{ActionKind, App};
 
 const MINUTE_S: i64 = 60;
 
@@ -277,6 +277,7 @@ pub fn show(
 ) {
     let layout = Layout::of(seen.state);
     set_slots(app, &layout);
+    set_actions(app, seen.state);
     let (text, shown) = (clock_text(seen, widest), app.global::<crate::ClockText>());
     // The separator and the minutes are one text, and the widest of them is measured for the
     // block. Their widths are measured when the format changes, not at each minute.
@@ -327,6 +328,31 @@ fn set_slots(app: &App, layout: &Layout) {
     for (row, kind) in layout.widgets.iter().enumerate() {
         if model.row_data(row) != Some(*kind) {
             model.set_row_data(row, *kind);
+        }
+    }
+}
+
+/// Gives each slot the buttons its actions widget lists, less the kinds this build does not
+/// know. A slot is given a new list only when its buttons differ, so a state that repeats them
+/// allocates and redraws nothing.
+fn set_actions(app: &App, state: Option<&DashState<'_>>) {
+    let by_slot = app.global::<crate::ActionButtons>().get_by_slot();
+    for slot in 0..SLOTS {
+        let listed = state.and_then(|state| slots::actions(state, slot));
+        let kinds = || {
+            listed
+                .iter()
+                .flat_map(|l| l.iter())
+                .filter_map(|a| match a {
+                    Action::Cook => Some(ActionKind::Cook),
+                    Action::Unknown => None,
+                })
+        };
+        if !by_slot
+            .row_data(slot)
+            .is_some_and(|row| row.iter().eq(kinds()))
+        {
+            by_slot.set_row_data(slot, ModelRc::from(kinds().collect::<Vec<_>>().as_slice()));
         }
     }
 }

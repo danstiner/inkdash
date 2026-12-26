@@ -3,7 +3,7 @@
 
 use protocol::calendar::Calendar;
 use protocol::weather::Forecast;
-use protocol::{Clock, DashState, LayoutId, Widget};
+use protocol::{Actions, Clock, DashState, LayoutId, Widget};
 
 use crate::WidgetKind;
 
@@ -73,17 +73,17 @@ impl Layout {
 /// The kinds each slot can draw, by the slot's number. A new kind is listed in the slots that
 /// draw it.
 const CAN_DRAW: [&[WidgetKind]; SLOTS] = {
-    use WidgetKind::{Calendar as Cal, Clock, Weather};
+    use WidgetKind::{Actions, Calendar as Cal, Clock, Weather};
     [
         &[Clock],
         &[Weather],
         &[Cal],
         &[Cal],
         &[Cal],
-        &[Cal],
-        &[Cal],
-        &[Cal],
-        &[Cal],
+        &[Cal, Actions],
+        &[Cal, Actions],
+        &[Cal, Actions],
+        &[Cal, Actions],
     ]
 };
 
@@ -119,6 +119,15 @@ pub fn calendar<'a>(state: &DashState<'a>, slot: usize) -> Option<Calendar<'a>> 
     }
 }
 
+/// The buttons in `slot`, when the state puts an actions widget there and the slot can draw it.
+pub fn actions<'a>(state: &DashState<'a>, slot: usize) -> Option<Actions<'a>> {
+    let widget = placed(state).get(slot).copied().flatten()?;
+    match widget {
+        Widget::Actions(buttons) if can_draw(slot, WidgetKind::Actions) => Some(buttons),
+        _ => None,
+    }
+}
+
 /// What `pick` takes from the first slot whose widget it takes and whose slot can draw it.
 fn first_drawn<'a, T>(state: &DashState<'a>, pick: impl Fn(Widget<'a>) -> Option<T>) -> Option<T> {
     let mut slots = placed(state).into_iter().enumerate();
@@ -148,8 +157,9 @@ fn kind_of(widget: &Widget<'_>) -> WidgetKind {
         Widget::Clock(_) => WidgetKind::Clock,
         Widget::Weather(_) => WidgetKind::Weather,
         Widget::Calendar(_) => WidgetKind::Calendar,
-        // Nothing draws Cook yet; a kind this build does not know leaves its slot empty.
-        Widget::Actions(_) | Widget::Unknown => WidgetKind::None,
+        Widget::Actions(_) => WidgetKind::Actions,
+        // A kind this build does not know leaves its slot empty.
+        Widget::Unknown => WidgetKind::None,
     }
 }
 
