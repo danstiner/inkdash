@@ -23,13 +23,15 @@ use esp_idf_svc::wifi::{
 };
 use link::report::{Facts, report};
 use link::{
-    Change, Link, NOTE_EVERY, Note, Radio, Running, Settings, Status, Streak, Timing, UiAction,
-    Wifi, Woke,
+    Change, Link, NOTE_EVERY, Note, Radio, RequestSlot, Running, Settings, Status, Streak, Timing,
+    UiAction, Wifi, Woke,
 };
 use log::LevelFilter;
+use protocol::RequestKind;
 
 use crate::io::Handle;
 use crate::live::STATE_BYTES;
+use crate::waking::{self, Waking};
 use crate::{clock, fonts, heap, kept_log, ota, update_boot};
 
 // Stacks are the measured high-water mark times 1.5, rounded up to 8 KB: the net thread used
@@ -430,6 +432,27 @@ static REFRESH: AtomicBool = AtomicBool::new(false);
 /// connection.
 pub fn ask_refresh() {
     REFRESH.store(true, Ordering::Release);
+    waking::wake();
+}
+
+/// The UI's one request of the add-on, which the link writes.
+static REQUEST_SLOT: RequestSlot = RequestSlot::new();
+
+/// Makes a request of the add-on and wakes the link to write it. `false`, and nothing is made,
+/// while another request is pending.
+#[cfg_attr(
+    not(feature = "bench"),
+    expect(dead_code, reason = "the cooking pages call it")
+)]
+pub fn request(kind: RequestKind) -> bool {
+    // Stamped first: the link may write the request before `request` returns.
+    #[cfg(feature = "bench")]
+    crate::bench_boot::tapped();
+    let made = REQUEST_SLOT.request(kind, Instant::now());
+    if made {
+        waking::wake();
+    }
+    made
 }
 
 /// The link thread: runs `link::run` against the settings' address, logs what changes and
@@ -446,7 +469,7 @@ fn hold(settings: &Settings, handle: &Handle, updates: impl link::Updates) -> ! 
     let connect = |s: &Settings| -> io::Result<_> {
         RADIO.wait_until_joined();
         let began = Instant::now();
-        match link::plain(s, &timing) {
+        match link::plain(s, &timing).and_then(Waking::new) {
             Ok(stream) => {
                 crate::ota::connected();
                 if let Some(n) = failing.recovered() {
@@ -542,7 +565,9 @@ fn hold(settings: &Settings, handle: &Handle, updates: impl link::Updates) -> ! 
         // the feed is to ride on the add-on's frames (`Mode::Riding`), so the log wakes nothing.
         link::Feed::new(kept_log::Source::default(), link::Mode::Eager),
         sink,
-        Link::new(STATE_BYTES).with_refresh(&REFRESH),
+        Link::new(STATE_BYTES)
+            .with_refresh(&REFRESH)
+            .with_request_slot(&REQUEST_SLOT),
     )
 }
 
