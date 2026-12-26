@@ -4,7 +4,7 @@ import { CookingPlace as Place, Grid, PageFrame, Palette, Size, Space, Type } fr
 import { IconButton } from "../design/controls.slint";
 import { PageClose } from "../design/navigation.slint";
 import { Cut } from "../design/cut.slint";
-import { Headline } from "../design/type.slint";
+import { Headline, Title } from "../design/type.slint";
 import { ClockText } from "../widgets/clock.slint";
 import { Cooking } from "../widgets/actions.slint";
 import { OfflineMark } from "../widgets/status.slint";
@@ -13,6 +13,8 @@ export component CookingFrame inherits Rectangle {
     in property <string> title;
     // Whether Back shows; the title then starts after it.
     in property <bool> back: true;
+    // A page with a line under its title has it in Title, from the top margin.
+    in property <bool> compact: false;
     callback went-back();
     callback closed();
     background: Palette.paper;
@@ -27,7 +29,14 @@ export component CookingFrame inherits Rectangle {
         reach: { left: self.x, top: self.y, right: Space.s / 2, bottom: PageFrame.below };
         tapped => { root.went-back(); }
     }
-    Headline {
+    if !root.compact: Headline {
+        elide: true;
+        x: root.back ? Grid.margin - PageFrame.close-overhang + Size.control + Space.s : Grid.margin;
+        y: Grid.margin;
+        width: Grid.margin + Place.main-width - self.x;
+        text: root.title;
+    }
+    if root.compact: Title {
         elide: true;
         x: root.back ? Grid.margin - PageFrame.close-overhang + Size.control + Space.s : Grid.margin;
         y: Grid.margin;
