@@ -9,10 +9,12 @@ use protocol::{DashState, RequestKind, UtcMillis, UtcSeconds};
 use slint::ComponentHandle;
 
 use crate::calendar_screen::{self, Shown};
-use crate::cooking_pages::CookingPages;
+use crate::cooking_pages::{self, CookingPages};
 use crate::dashboard::ClockText;
+use crate::recipe_page::Column;
 use crate::{
-    App, CookbookList, PageEvents, View, calendar_page, cooking, cooking_frame, dashboard, slots,
+    App, CookbookList, PageEvents, Recipe, View, calendar_page, cooking, cooking_frame, dashboard,
+    slots,
 };
 
 /// How long an open page may go untouched before it closes.
@@ -27,6 +29,14 @@ enum Ask {
     Cook,
     /// The cookbook page's pager, forward or not.
     Turn(bool),
+    /// The row at this place on the cookbook page's page: its recipe.
+    Pick(usize),
+    /// The open recipe's ingredient at this index.
+    Tick(usize),
+    /// A pager of the recipe page, forward or not.
+    TurnColumn(Column, bool),
+    /// Back, from a recipe to the cookbook page.
+    Back,
     Close,
 }
 
@@ -55,9 +65,9 @@ pub enum Draw {
 }
 
 /// The page over the dashboard, as one app's taps open and close it. A tap on a calendar
-/// widget opens its slot's page, and a tap on the Cook button the cookbook page, by the rules
-/// of [`cooking`]. The page's Close, an hour without a touch, or a slot that no longer holds a
-/// calendar the page may show closes it.
+/// widget opens its slot's page, and a tap on the Cook button the cookbook page, where a tap
+/// on a row opens its recipe, both by the rules of [`cooking`]. The page's Close, an hour
+/// without a touch, or a slot that no longer holds a calendar the page may show closes it.
 ///
 /// Whether the page is open belongs to the device alone and is never sent, so a restart shows
 /// the dashboard. The idle hour is counted on the monotonic clock: a step of the wall clock can
@@ -72,15 +82,15 @@ pub struct Navigation {
     size: (u16, u16),
     cooking: CookingPages,
     /// The cooking page's place as of the last step.
-    placed: (cooking::View, usize),
+    placed: cooking_pages::Place,
     /// When the open page next changes by itself, and the instant of its last look.
     due: Option<UtcSeconds>,
     looked: Option<UtcSeconds>,
 }
 
 impl Navigation {
-    /// No page open. Listens to `app`'s `PageEvents` and its cookbook page. `bulk` is the most
-    /// bytes a cookbook's frame has.
+    /// No page open. Listens to `app`'s `PageEvents` and its cooking pages. `bulk` is the most
+    /// bytes a cookbook's or a recipe's frame has.
     pub fn new(app: &App, bulk: usize) -> Navigation {
         let asked = Rc::new(Cell::new(None));
         let ask = |ask: Ask| {
@@ -93,10 +103,22 @@ impl Navigation {
             open.set(usize::try_from(slot).ok().map(Ask::Calendar));
         });
         events.on_open_cooking(ask(Ask::Cook));
+        events.on_back(ask(Ask::Back));
         events.on_close(ask(Ask::Close));
+        let index = |ask: fn(usize) -> Ask| {
+            let asked = Rc::clone(&asked);
+            move |index: i32| asked.set(usize::try_from(index).ok().map(ask))
+        };
         let list = app.global::<CookbookList>();
+        list.on_picked(index(Ask::Pick));
         list.on_previous(ask(Ask::Turn(false)));
         list.on_next(ask(Ask::Turn(true)));
+        let recipe = app.global::<Recipe>();
+        recipe.on_ticked(index(Ask::Tick));
+        recipe.on_ingredients_previous(ask(Ask::TurnColumn(Column::Ingredients, false)));
+        recipe.on_ingredients_next(ask(Ask::TurnColumn(Column::Ingredients, true)));
+        recipe.on_steps_previous(ask(Ask::TurnColumn(Column::Steps, false)));
+        recipe.on_steps_next(ask(Ask::TurnColumn(Column::Steps, true)));
         let cooking = CookingPages::new(app, bulk);
         Navigation {
             open: None,
@@ -145,8 +167,8 @@ impl Navigation {
     /// Serves what a tap asked since the last step and says what to draw at `now` (`at` on the
     /// monotonic clock), for `state` as `pack` words it. `posted` says the state is new since
     /// the last step: an open page looks again then, and otherwise only when its own time has
-    /// come. `request` makes a request of the add-on and says whether it could; a tap on the
-    /// Cook button calls it.
+    /// come. `request` makes a request of the add-on and says whether it could; a tap that
+    /// opens a cooking page calls it.
     ///
     /// The calendar page opens only with a clock and a calendar it may show.
     pub fn step(
@@ -169,10 +191,15 @@ impl Navigation {
                 }
             }
             Some(Ask::Cook) if was.is_none() => self.cooking.tap(request),
-            Some(Ask::Turn(forward)) if was == Some(Open::Cooking) => {
-                self.cooking.turn(forward, pack);
-            }
             Some(Ask::Close) => self.shut(),
+            Some(ask) if was == Some(Open::Cooking) => match ask {
+                Ask::Turn(forward) => self.cooking.turn(forward, pack),
+                Ask::Pick(row) => self.cooking.pick(row, pack, request),
+                Ask::Tick(index) => self.cooking.ticked(index),
+                Ask::TurnColumn(column, forward) => self.cooking.turn_column(column, forward),
+                Ask::Back => self.cooking.back(),
+                Ask::Calendar(_) | Ask::Cook | Ask::Close => {}
+            },
             _ => {}
         }
         // The page the Cook button waited for has its copy.
@@ -208,8 +235,10 @@ impl Navigation {
             }
             Open::Cooking => {
                 let place = self.cooking.place();
-                let moved = std::mem::replace(&mut self.placed, place) != place;
-                let opened = was.is_none();
+                let old = std::mem::replace(&mut self.placed, place);
+                let moved = old != place;
+                // The cookbook page and a recipe take each other's place whole.
+                let opened = was.is_none() || old.0.shown != place.0.shown;
                 // A state may change how the time in the frame is written.
                 if !opened
                     && !moved
@@ -254,7 +283,10 @@ impl Navigation {
                 self.calendar.apply(app);
             }
             Some((Open::Cooking, _)) => {
-                app.set_view(View::CookbookPage);
+                app.set_view(match self.cooking.view.shown {
+                    Some(cooking::Page::Recipe(_)) => View::RecipePage,
+                    _ => View::CookbookPage,
+                });
                 cooking_frame::show_clock(app, clock);
                 self.cooking.show(app, pack);
             }

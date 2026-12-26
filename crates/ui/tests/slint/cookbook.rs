@@ -47,7 +47,7 @@ fn book(recipes: usize, more: u16) -> Cookbook<'static> {
 fn shown(book: &Cookbook<'static>, at: usize) -> (Surface, ui::App) {
     let (surface, app) = show(View::CookbookPage);
     let said = view(book, None, at, room(&app));
-    Shown::new(&app).show(&app, &said);
+    Shown::new(&app).show(&app, &said, None);
     (surface, app)
 }
 
@@ -83,11 +83,11 @@ pub fn a_page_turn_is_gc16_inside_the_main_area() -> Result<(), String> {
     let mut p = pipeline(View::CookbookPage);
     let room = room(p.next());
     let mut shown = Shown::new(p.next());
-    shown.show(p.next(), &view(&book, None, 0, room));
+    shown.show(p.next(), &view(&book, None, 0, room), None);
     let zones = Zones::default();
     p.first(&zones);
     let second = view(&book, None, 1, room);
-    let sent = p.advance(|app| shown.show(app, &second), &zones);
+    let sent = p.advance(|app| shown.show(app, &second, None), &zones);
     let bleed = 2 * ui::INK_BLEED;
     let grown = Rect::new(
         MAIN.x - bleed,
@@ -121,10 +121,18 @@ pub fn a_press_inks_its_row_a_release_says_which_and_a_note_takes_none() -> Resu
     let controls = ui::controls(&app);
     let inked = controls.iter().find(|c| c.tap == row(1)).ok_or("no row")?;
     surface.press(at.0, at.1);
-    eq(page(&surface).changed_from(&before), Some(inked.drawn))?;
+    let pressed = page(&surface);
+    eq(pressed.changed_from(&before), Some(inked.drawn))?;
     eq(said.borrow().len(), 0)?;
     surface.release(at.0, at.1);
     eq(&page(&surface), &before)?;
+    // A row that waits for its recipe looks pressed, and no row takes a press meanwhile.
+    let cooking = app.global::<ui::Cooking>();
+    list.set_pending(1);
+    cooking.set_pending(true);
+    eq((&page(&surface), ui::controls(&app).len()), (&pressed, 1))?;
+    list.set_pending(-1);
+    cooking.set_pending(false);
     let note = centre(row(3));
     surface.press(note.0, note.1);
     eq(&page(&surface), &before)?;
@@ -150,6 +158,7 @@ pub fn the_cook_button_waits_for_the_cookbook_and_its_page_follows_its_taps() ->
 {
     use std::time::Instant;
 
+    use protocol::cooking::{Ingredient, Recipe};
     use protocol::{RequestKind, ToDevice, UtcSeconds, encode};
     use ui::cooking::Page;
     use ui::navigation::{Draw, Navigation};
@@ -198,6 +207,50 @@ pub fn the_cook_button_waits_for_the_cookbook_and_its_page_follows_its_taps() ->
     eq((list.get_shown(), list.get_page()), (3, 2))?;
     // The minute: the time in the frame.
     eq(step(&mut navigation, 1), Draw::Changed)?;
+
+    // A row waits for its recipe, pressed, and the recipe opens when it has come. A tick
+    // changes it, and Back is the cookbook page as it was left.
+    let id = RecipeId([14; 16]);
+    let recipe = RequestKind::Recipe { id, etag: None };
+    list.invoke_picked(0);
+    eq(step(&mut navigation, 1), Draw::Changed)?;
+    navigation.show(&app, None, &Default::default());
+    eq(
+        (requests.borrow().last().copied(), list.get_pending()),
+        (Some(recipe), 0),
+    )?;
+    let mut came = encode(&ToDevice::Recipe(Recipe {
+        id,
+        etag: 1,
+        name: "Soup",
+        meta: "",
+        ingredients: [Ingredient {
+            heading: false,
+            quantity: "1",
+            text: "leek",
+        }]
+        .as_slice()
+        .into(),
+        steps: [].as_slice().into(),
+        more: 0,
+    }));
+    navigation.ended(recipe, |into| {
+        std::mem::swap(into, &mut came);
+        true
+    });
+    eq(step(&mut navigation, 1), Draw::Opened)?;
+    navigation.show(&app, None, &Default::default());
+    eq(app.get_view(), View::RecipePage)?;
+    app.global::<ui::Recipe>().invoke_ticked(0);
+    eq(step(&mut navigation, 1), Draw::Changed)?;
+    events.invoke_back();
+    eq(step(&mut navigation, 1), Draw::Opened)?;
+    navigation.show(&app, None, &Default::default());
+    eq(
+        (app.get_view(), list.get_page(), list.get_pending()),
+        (View::CookbookPage, 2, -1),
+    )?;
+
     events.invoke_close();
     eq(step(&mut navigation, 1), Draw::Closed)?;
     eq(navigation.cooking(), Default::default())?;
@@ -211,6 +264,6 @@ pub fn the_cook_button_waits_for_the_cookbook_and_its_page_follows_its_taps() ->
     step(&mut navigation, 2);
     eq(
         (navigation.cooking().failed, requests.borrow().len()),
-        (None, 3),
+        (None, 4),
     )
 }

@@ -4,6 +4,7 @@ import { CookingPlace as Place, Palette, Size, Space } from "../design/tokens.sl
 import { Hit } from "../design/controls.slint";
 import { Pager } from "../design/navigation.slint";
 import { BodyLarge, BodySecondary } from "../design/type.slint";
+import { Cooking } from "../widgets/actions.slint";
 import { CookingFrame } from "cooking.slint";
 
 export struct CookbookRow {
@@ -20,6 +21,8 @@ export global CookbookList {
     // From 1. The pager shows over one page.
     in property <int> page: 1;
     in property <int> pages: 1;
+    // The row at this place on the page waits for its recipe and shows pressed; -1 for none.
+    in property <int> pending: -1;
     // A tap on the row at this place on the page.
     callback picked(int);
     callback previous();
@@ -30,8 +33,10 @@ export global CookbookList {
 // rows is more than the screen.
 component Row inherits Rectangle {
     in property <CookbookRow> item;
+    // The row's recipe is waited for: it shows pressed.
+    in property <bool> on;
     callback tapped();
-    property <bool> down: touch.pressed;
+    property <bool> down: touch.pressed || root.on;
     property <length> inked: words.width + 2 * Space.s;
     height: Size.tap-row;
     Rectangle {
@@ -59,7 +64,8 @@ component Row inherits Rectangle {
         reach: { left: 0, top: 0, right: root.width - root.inked, bottom: 0 };
         box-width: root.inked;
         box-height: root.height;
-        enabled: root.visible && !root.item.note;
+        // No row takes a press while a recipe is waited for.
+        enabled: root.visible && !root.item.note && !Cooking.pending;
         clicked => { root.tapped(); }
     }
 }
@@ -73,6 +79,7 @@ export component CookbookPage inherits CookingFrame {
         width: Place.main-width;
         visible: i < CookbookList.shown;
         item: row;
+        on: i == CookbookList.pending;
         tapped => { CookbookList.picked(i); }
     }
     Pager {

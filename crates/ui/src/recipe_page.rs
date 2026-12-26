@@ -78,6 +78,11 @@ impl Page {
         }
     }
 
+    /// The ticks and the page each column is on: what a draw depends on.
+    pub fn place(&self) -> (Ticks, [usize; 2]) {
+        (self.ticks, self.on)
+    }
+
     /// A tap on the ingredient at `index` of the recipe: flips its tick.
     pub fn tick(&mut self, index: usize) {
         self.ticks = self.ticks.toggled(index);

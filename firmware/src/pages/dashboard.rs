@@ -15,7 +15,9 @@
 //!
 //! A tap on the Cook button requests the cookbook (`net::request`) and the button waits, shown
 //! pressed. The loop wakes when the request ends, by its response or for want of time: the
-//! cookbook page opens if the cookbook came, and if not the actions widget says so.
+//! cookbook page opens if the cookbook came, and if not the actions widget says so. A row of
+//! the cookbook page requests its recipe the same way, and the page's frame says so if it
+//! did not come.
 
 use std::time::{Duration, Instant};
 

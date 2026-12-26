@@ -179,7 +179,7 @@ fn show_cookbook_page(app: &App) {
     // The device shows the views on one app: the cooking view's failure would stay.
     app.global::<Cooking>().set_failure("".into());
     let view = cookbook_page::view(&book, None, 0, cookbook_screen::room(app));
-    cookbook_screen::Shown::new(app).show(app, &view);
+    cookbook_screen::Shown::new(app).show(app, &view, None);
 }
 
 /// Gives `app` the calendar page's sample: four days from the sample home's first, at
