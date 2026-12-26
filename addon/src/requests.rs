@@ -8,27 +8,15 @@ use protocol::cooking::{Cookbook, Entry, RecipeId};
 use protocol::{ETag, Request, RequestKind, RequestResult, Response, ToDevice, encode};
 use tokio::time::{Instant, timeout_at};
 
-/// What a handler makes of a request: its result, and a read's frame.
-pub struct Handled {
-    /// A read's encoded cookbook or recipe, written before the response. None when the device's
-    /// copy is current.
-    pub frame: Option<Vec<u8>>,
-    pub result: RequestResult,
-}
-
-impl From<RequestResult> for Handled {
-    fn from(result: RequestResult) -> Handled {
-        Handled {
-            frame: None,
-            result,
-        }
-    }
-}
-
-/// Handles a request of any kind; one it has nothing for is `Unknown`. Its future is dropped at
-/// the request's deadline, with the connection, or when the device makes another request.
-pub type Handler =
-    Box<dyn Fn(RequestKind) -> Pin<Box<dyn Future<Output = Handled> + Send>> + Send + Sync>;
+/// Handles a request of any kind; one it has nothing for is `Unknown`. It gives a read's
+/// encoded cookbook or recipe, to write before the response, and the result. The frame is
+/// `None` for a write, and when the device's copy is current. Its future is dropped at the
+/// request's deadline, with the connection, or when the device makes another request.
+pub type Handler = Box<
+    dyn Fn(RequestKind) -> Pin<Box<dyn Future<Output = (Option<Vec<u8>>, RequestResult)> + Send>>
+        + Send
+        + Sync,
+>;
 
 // A device gives up on a request 10 s after sending it (`IN_FLIGHT_TIMEOUT` in
 // `link::request_slot`). This ends before, so every request gets its response, a failure too,
@@ -55,9 +43,9 @@ pub async fn respond(
         | RequestKind::Resume { .. }
         | RequestKind::Dismiss { .. } => RequestResult::Unconfirmed,
     };
-    let Handled { frame, result } = timeout_at(arrived + RESPOND_WITHIN, handler(kind))
+    let (frame, result) = timeout_at(arrived + RESPOND_WITHIN, handler(kind))
         .await
-        .unwrap_or(late.into());
+        .unwrap_or((None, late));
     log::info!("requests: {device} #{seq} {kind:?}: {result:?}");
     (frame, Response { seq, result })
 }
@@ -82,7 +70,7 @@ pub fn sample() -> Handler {
             match kind {
                 RequestKind::Cookbook {
                     etag: Some(SAMPLE_ETAG),
-                } => RequestResult::Done.into(),
+                } => (None, RequestResult::Done),
                 RequestKind::Cookbook { .. } => {
                     let recipes: [Entry; SAMPLE.len()] = std::array::from_fn(|i| Entry {
                         id: RecipeId([i as u8; 16]),
@@ -96,12 +84,10 @@ pub fn sample() -> Handler {
                         recipes: recipes.as_slice().into(),
                         more: 0,
                     };
-                    Handled {
-                        frame: Some(encode(&ToDevice::Cookbook(cookbook))),
-                        result: RequestResult::Done,
-                    }
+                    let frame = encode(&ToDevice::Cookbook(cookbook));
+                    (Some(frame), RequestResult::Done)
                 }
-                _ => RequestResult::Unknown.into(),
+                _ => (None, RequestResult::Unknown),
             }
         })
     })

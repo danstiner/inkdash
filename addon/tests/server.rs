@@ -443,7 +443,7 @@ async fn a_request_nothing_handles_gets_unknown() {
 #[tokio::test(start_paused = true)]
 async fn another_request_replaces_the_one_in_progress() {
     let r = rig_handling(Box::new(|kind| match kind {
-        RequestKind::Cookbook { .. } => Box::pin(async { RequestResult::Done.into() }),
+        RequestKind::Cookbook { .. } => Box::pin(async { (None, RequestResult::Done) }),
         _ => Box::pin(std::future::pending()),
     }));
     let mut ws = r.join("a1b2c3").await;

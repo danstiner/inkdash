@@ -180,7 +180,7 @@ where
             offering: None,
             logs: DeviceLogs::default(),
             refresh: Arc::default(),
-            requests: Box::new(|_| Box::pin(async { RequestResult::Unknown.into() })),
+            requests: Box::new(|_| Box::pin(async { (None, RequestResult::Unknown) })),
         }
     }
 
