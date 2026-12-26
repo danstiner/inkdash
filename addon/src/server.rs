@@ -5,16 +5,18 @@
 //! included, so the add-on's release log cap keeps trace out.
 
 use std::convert::Infallible;
+use std::future::{self, Future};
 use std::hint::black_box;
 use std::io;
+use std::pin::Pin;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering::Relaxed};
 use std::time::Duration;
 
 use futures_util::{SinkExt, StreamExt};
 use protocol::{
-    ADDON_HEADER, CURRENT, Context, FromDevice, Hello, Read, Report, Secret, ToDevice, decode,
-    encode,
+    ADDON_HEADER, CURRENT, Context, FromDevice, Hello, Read, Report, RequestResult, Secret,
+    ToDevice, decode, encode,
 };
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::TcpListener;
@@ -29,6 +31,7 @@ use tokio_tungstenite::tungstenite::protocol::WebSocketConfig;
 use tokio_tungstenite::tungstenite::{Bytes, Message};
 
 use crate::devicelog::DeviceLogs;
+use crate::requests::{self, Handler};
 use crate::update::{Offering, Reply, Session};
 
 const PATH: &str = "/live";
@@ -158,6 +161,7 @@ pub struct Server<A, C> {
     offering: Option<Offering>,
     logs: DeviceLogs,
     refresh: Arc<Notify>,
+    requests: Handler,
 }
 
 impl<A, C> Server<A, C>
@@ -176,6 +180,7 @@ where
             offering: None,
             logs: DeviceLogs::default(),
             refresh: Arc::default(),
+            requests: Box::new(|_| Box::pin(async { RequestResult::Unknown.into() })),
         }
     }
 
@@ -188,6 +193,12 @@ where
     /// Notifies `refresh` when a device asks for the calendars to be read now.
     pub fn refresh(mut self, refresh: Arc<Notify>) -> Self {
         self.refresh = refresh;
+        self
+    }
+
+    /// Answers devices' requests with `handler`. Without one every request is `Unknown`.
+    pub fn requests(mut self, handler: Handler) -> Self {
+        self.requests = handler;
         self
     }
 
@@ -309,6 +320,11 @@ where
             .offering
             .as_ref()
             .map(|o| Session::new(o, &hello.device));
+        // The request in progress: with none, one that never ends.
+        let mut answering: Pin<Box<dyn Future<Output = _> + Send + '_>> =
+            Box::pin(future::pending());
+        // The response to the request that ended, until it is written.
+        let mut owed = None;
         loop {
             if let Some(bytes) = pending.take()
                 && last_sent.as_deref() != Some(&*bytes)
@@ -318,6 +334,12 @@ where
                     return;
                 }
                 last_sent = Some(bytes);
+            }
+            if let Some(response) = owed.take() {
+                let frame = Message::Binary(encode(&ToDevice::Response(response)).into());
+                if !send(&mut ws, frame, last_heard + quiet_limit).await {
+                    return;
+                }
             }
             tokio::select! {
                 frame = ws.next() => {
@@ -344,6 +366,17 @@ where
                                 Ok(Read::Message(FromDevice::Refresh)) => {
                                     log::debug!("server: {} asked for a refresh", hello.device);
                                     self.refresh.notify_one();
+                                }
+                                Ok(Read::Message(FromDevice::Request(request))) => {
+                                    // A device makes one request at a time, so another means it
+                                    // gave up on the one in progress and would ignore its
+                                    // response: that one is dropped unanswered.
+                                    answering = Box::pin(requests::answer(
+                                        &self.requests,
+                                        &hello.device,
+                                        request,
+                                        last_heard,
+                                    ));
                                 }
                                 _ => log::debug!("server: {} sent a binary frame", hello.device),
                             }
@@ -374,6 +407,18 @@ where
                     if !flushed.is_ok_and(|r| r.is_ok()) {
                         return;
                     }
+                }
+                (frame, response) = &mut answering => {
+                    answering = Box::pin(future::pending());
+                    if let Some(frame) = frame {
+                        let frame = Message::Binary(frame.into());
+                        if !send(&mut ws, frame, last_heard + quiet_limit).await {
+                            return;
+                        }
+                    }
+                    // `Done` says the change shows: a state published by now goes out first.
+                    pending = state.borrow_and_update().clone();
+                    owed = Some(response);
                 }
                 changed = state.changed(), if state_open => {
                     if changed.is_ok() {

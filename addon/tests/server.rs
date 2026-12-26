@@ -1,14 +1,15 @@
 use std::sync::Arc;
 use std::time::Duration;
 
+use addon::requests::Handler;
 use addon::server::{Encoded, Server, Timing, token_matches};
 use futures_util::{SinkExt, StreamExt};
 use protocol::{
-    CURRENT, Context, DashState, Hello, LayoutId, Read, Secret, Slots, TimeZone, ToDevice,
-    UtcMillis, Version, decode, encode,
+    CURRENT, Context, DashState, FromDevice, Hello, LayoutId, Read, RequestKind, RequestResult,
+    Response, Secret, Slots, TimeZone, ToDevice, UtcMillis, Version, decode, encode,
 };
 use tokio::io::{DuplexStream, duplex};
-use tokio::sync::watch;
+use tokio::sync::{Notify, watch};
 use tokio::task::JoinHandle;
 use tokio::time::{Instant, sleep};
 use tokio_tungstenite::tungstenite::http::{Request, StatusCode};
@@ -116,6 +117,16 @@ fn rig_at(first: Encoded, now: fn() -> Context) -> Rig {
     let server = Server::new(allow as fn(&Hello, &Secret) -> bool, rx, now, TIMING);
     Rig {
         server: Arc::new(server),
+        states,
+    }
+}
+
+/// A rig whose server answers requests with `handler`.
+fn rig_answering(handler: Handler) -> Rig {
+    let Rig { server, states } = rig(None);
+    let server = Arc::into_inner(server).expect("not yet shared");
+    Rig {
+        server: Arc::new(server.requests(handler)),
         states,
     }
 }
@@ -373,6 +384,81 @@ async fn another_major_is_told_and_closed() {
         assert!(matches!(frame, Message::Close(_)), "{frame:?}");
     }
     task.await.unwrap();
+}
+
+async fn request(ws: &mut Client, seq: u8, kind: RequestKind) {
+    let frame = encode(&FromDevice::Request(protocol::Request { seq, kind }));
+    ws.send(Message::Binary(frame.into())).await.unwrap();
+}
+
+fn response(seq: u8, result: RequestResult) -> Vec<u8> {
+    encode(&ToDevice::Response(Response { seq, result }))
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_request_past_its_deadline_is_answered_and_the_connection_goes_on() {
+    let r = rig_answering(Box::new(|_| Box::pin(std::future::pending())));
+    let mut ws = r.join("a1b2c3").await;
+    let start = Instant::now();
+    request(&mut ws, 1, RequestKind::Cookbook { etag: None }).await;
+    // A state goes out while the request is in progress.
+    sleep(secs(5)).await;
+    r.states.send(state(1)).unwrap();
+    assert_eq!(binary(&mut ws).await, sent(1));
+    assert_eq!(start.elapsed(), secs(5));
+    assert_eq!(binary(&mut ws).await, response(1, RequestResult::TimedOut));
+    assert_eq!(start.elapsed(), secs(20));
+    request(&mut ws, 2, RequestKind::Pause { id: 1 }).await;
+    assert_eq!(
+        binary(&mut ws).await,
+        response(2, RequestResult::Unconfirmed)
+    );
+    assert_eq!(start.elapsed(), secs(30));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_request_nothing_handles_is_answered_unknown() {
+    let r = rig(None);
+    let mut ws = r.join("a1b2c3").await;
+    request(&mut ws, 7, RequestKind::Unknown).await;
+    assert_eq!(binary(&mut ws).await, response(7, RequestResult::Unknown));
+}
+
+#[tokio::test(start_paused = true)]
+async fn another_request_replaces_the_one_in_progress() {
+    let r = rig_answering(Box::new(|kind| match kind {
+        RequestKind::Cookbook { .. } => Box::pin(async { RequestResult::Done.into() }),
+        _ => Box::pin(std::future::pending()),
+    }));
+    let mut ws = r.join("a1b2c3").await;
+    request(&mut ws, 1, RequestKind::Pause { id: 1 }).await;
+    request(&mut ws, 2, RequestKind::Cookbook { etag: None }).await;
+    assert_eq!(binary(&mut ws).await, response(2, RequestResult::Done));
+    // The first gets no response, at its deadline either.
+    assert!(is_heartbeat(&binary(&mut ws).await));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_state_published_by_a_requests_end_goes_out_before_its_response() {
+    let gate = Arc::new(Notify::new());
+    let ends = gate.clone();
+    let r = rig_answering(Box::new(move |_| {
+        let ends = ends.clone();
+        Box::pin(async move {
+            ends.notified().await;
+            RequestResult::Done.into()
+        })
+    }));
+    let mut ws = r.join("a1b2c3").await;
+    // The connection takes whichever of the two it sees first, so once proves nothing.
+    for n in 1..=16 {
+        request(&mut ws, n, RequestKind::Pause { id: 1 }).await;
+        sleep(secs(1)).await;
+        r.states.send(state(n.into())).unwrap();
+        gate.notify_one();
+        assert_eq!(binary(&mut ws).await, sent(n.into()));
+        assert_eq!(binary(&mut ws).await, response(n, RequestResult::Done));
+    }
 }
 
 #[test]
