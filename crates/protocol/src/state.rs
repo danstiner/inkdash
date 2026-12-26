@@ -2,6 +2,7 @@ use minicbor::decode::{self, Decoder};
 use minicbor::encode::{self, Encoder, Write};
 use minicbor::{Decode, Encode};
 
+use crate::action::Actions;
 use crate::calendar::Calendar;
 use crate::locale::Locale;
 use crate::time::{TimeZone, UtcMillis, UtcSeconds};
@@ -39,8 +40,8 @@ pub enum Widget<'a> {
     Clock(Clock<'a>),
     Weather(Forecast),
     Calendar(Calendar<'a>),
-    /// The Cook button. It has no data: the timers ride in the state's own field.
-    Cook,
+    /// Round buttons side by side.
+    Actions(Actions<'a>),
     Unknown,
 }
 
@@ -48,7 +49,7 @@ const KIND_CLOCK: u64 = 0;
 const KIND_WEATHER: u64 = 1;
 const KIND_CALENDAR: u64 = 2;
 // 3 is left for the todo list.
-const KIND_COOK: u64 = 4;
+const KIND_ACTIONS: u64 = 4;
 /// What `Unknown` is written as. No reader knows it, so it reads back as `Unknown`.
 const KIND_UNKNOWN: u64 = u16::MAX as u64;
 
@@ -109,10 +110,8 @@ impl<'b, C> Decode<'b, C> for Widget<'b> {
             Widget::Weather(d.decode()?)
         } else if kind == i128::from(KIND_CALENDAR) {
             Widget::Calendar(d.decode()?)
-        } else if kind == i128::from(KIND_COOK) {
-            // Skipped, so a later minor may give it a body.
-            d.skip()?;
-            Widget::Cook
+        } else if kind == i128::from(KIND_ACTIONS) {
+            Widget::Actions(d.decode()?)
         } else {
             d.skip()?;
             Widget::Unknown
@@ -134,7 +133,7 @@ impl<C> Encode<C> for Widget<'_> {
             Widget::Clock(clock) => e.u64(KIND_CLOCK)?.encode(clock)?,
             Widget::Weather(forecast) => e.u64(KIND_WEATHER)?.encode(forecast)?,
             Widget::Calendar(calendar) => e.u64(KIND_CALENDAR)?.encode(calendar)?,
-            Widget::Cook => e.u64(KIND_COOK)?.null()?,
+            Widget::Actions(actions) => e.u64(KIND_ACTIONS)?.encode(actions)?,
             Widget::Unknown => e.u64(KIND_UNKNOWN)?.null()?,
         };
         Ok(())
