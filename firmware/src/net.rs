@@ -31,7 +31,7 @@ use protocol::RequestKind;
 
 use crate::io::Handle;
 use crate::live::STATE_BYTES;
-use crate::polled_stream::{self, PolledStream};
+use crate::polled_tcp_stream::{self, PolledTcpStream};
 use crate::{clock, fonts, heap, kept_log, ota, update_boot};
 
 // Stacks are the measured high-water mark times 1.5, rounded up to 8 KB: the net thread used
@@ -432,7 +432,7 @@ static REFRESH: AtomicBool = AtomicBool::new(false);
 /// connection.
 pub fn ask_refresh() {
     REFRESH.store(true, Ordering::Release);
-    polled_stream::notify();
+    polled_tcp_stream::notify();
 }
 
 /// The UI's one request of the add-on, which the link writes.
@@ -450,7 +450,7 @@ pub fn request(kind: RequestKind) -> bool {
     crate::bench_boot::tapped();
     let made = REQUEST_SLOT.request(kind, Instant::now());
     if made {
-        polled_stream::notify();
+        polled_tcp_stream::notify();
     }
     made
 }
@@ -469,7 +469,9 @@ fn hold(settings: &Settings, handle: &Handle, updates: impl link::Updates) -> ! 
     let connect = |s: &Settings| -> io::Result<_> {
         RADIO.wait_until_joined();
         let began = Instant::now();
-        match link::plain(s, &timing).map(|tcp| PolledStream::new(tcp, timing.read)) {
+        // Polled, so a request or a refresh the UI asks for ends the session's read and leaves
+        // at once. The read would otherwise sit out its whole timeout first.
+        match link::plain(s, &timing).map(|tcp| PolledTcpStream::new(tcp, timing.read)) {
             Ok(stream) => {
                 crate::ota::connected();
                 if let Some(n) = failing.recovered() {

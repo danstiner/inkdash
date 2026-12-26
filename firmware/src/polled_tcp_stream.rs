@@ -1,8 +1,9 @@
-//! The link's stream, whose read also ends when the UI has something to send.
+//! A TCP stream with an interruptible blocking read.
 //!
-//! A pass of the session can sit in a read for the whole read timeout. [`notify`] signals an
-//! event descriptor, and [`PolledStream`] reads with `poll` over the socket and that
-//! descriptor, so the pass ends at once and the next writes what waits.
+//! [`notify`] signals an event descriptor, and [`PolledTcpStream`] reads with `poll` over the
+//! socket and that descriptor, so a read that waits ends at once with `WouldBlock`. The
+//! descriptor stays signalled until a read takes it, so a notify between two reads interrupts
+//! the next one. Every stream shares the one descriptor.
 
 use std::io::{self, Read, Write};
 use std::net::TcpStream;
@@ -14,7 +15,7 @@ use esp_idf_svc::io::vfs::MountedEventfs;
 use esp_idf_svc::sys;
 
 static EVENT: LazyLock<RawFd> = LazyLock::new(|| {
-    // Never unmounted: the descriptor lives as long as the firmware runs.
+    // Room for this one descriptor. Never unmounted: it lives as long as the firmware runs.
     std::mem::forget(MountedEventfs::mount(1).expect("the event descriptors mount"));
     // SAFETY: plain integers in and out.
     let fd = unsafe { sys::eventfd(0, 0) };
@@ -22,27 +23,28 @@ static EVENT: LazyLock<RawFd> = LazyLock::new(|| {
     fd
 });
 
-/// Ends the link's read that waits, or its next one.
+/// Interrupts a waiting read.
 pub fn notify() {
+    // Added to the descriptor's count: any count above zero makes it readable.
     let one = 1u64.to_ne_bytes();
     // SAFETY: the descriptor is open for good; `one` is eight readable bytes.
     unsafe { sys::write(*EVENT, one.as_ptr().cast(), one.len()) };
 }
 
 /// A stream whose reads end at the socket's data, a [`notify`], or `timeout`.
-pub struct PolledStream {
+pub struct PolledTcpStream {
     tcp: TcpStream,
     timeout_ms: i32,
 }
 
-impl PolledStream {
-    pub fn new(tcp: TcpStream, timeout: Duration) -> PolledStream {
+impl PolledTcpStream {
+    pub fn new(tcp: TcpStream, timeout: Duration) -> PolledTcpStream {
         let timeout_ms = i32::try_from(timeout.as_millis()).unwrap_or(i32::MAX);
-        PolledStream { tcp, timeout_ms }
+        PolledTcpStream { tcp, timeout_ms }
     }
 }
 
-impl Read for PolledStream {
+impl Read for PolledTcpStream {
     /// `WouldBlock` for a notify and for the timeout, as the socket gives for its own timeout.
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
         let entry = |fd| sys::pollfd {
@@ -69,7 +71,7 @@ impl Read for PolledStream {
     }
 }
 
-impl Write for PolledStream {
+impl Write for PolledTcpStream {
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
         #[cfg(feature = "bench")]
         crate::bench_boot::written();

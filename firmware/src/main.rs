@@ -33,7 +33,7 @@ mod pages;
 #[cfg(not(feature = "gallery"))]
 #[path = "pages/dashboard.rs"]
 mod pages;
-mod polled_stream;
+mod polled_tcp_stream;
 mod rtc;
 mod settings;
 mod sleep;
