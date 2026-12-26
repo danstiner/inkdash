@@ -469,7 +469,7 @@ fn hold(settings: &Settings, handle: &Handle, updates: impl link::Updates) -> ! 
     let connect = |s: &Settings| -> io::Result<_> {
         RADIO.wait_until_joined();
         let began = Instant::now();
-        match link::plain(s, &timing).and_then(Waking::new) {
+        match link::plain(s, &timing).map(|tcp| Waking::new(tcp, timing.read)) {
             Ok(stream) => {
                 crate::ota::connected();
                 if let Some(n) = failing.recovered() {

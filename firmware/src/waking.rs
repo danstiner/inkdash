@@ -8,89 +8,64 @@ use std::io::{self, Read, Write};
 use std::net::TcpStream;
 use std::os::fd::{AsRawFd, RawFd};
 use std::sync::LazyLock;
+use std::time::Duration;
 
 use esp_idf_svc::io::vfs::MountedEventfs;
 use esp_idf_svc::sys;
 
-/// The event descriptor, or none if the system could not make one: a read then ends with the
-/// socket alone, and what waits leaves with the read timeout.
-static EVENT: LazyLock<Option<RawFd>> = LazyLock::new(|| {
-    event()
-        .inspect_err(|e| log::error!("link wake: {e}; the link sends at its read timeout"))
-        .ok()
-});
-
-fn event() -> io::Result<RawFd> {
+static EVENT: LazyLock<RawFd> = LazyLock::new(|| {
     // Never unmounted: the descriptor lives as long as the firmware runs.
-    std::mem::forget(MountedEventfs::mount(1).map_err(io::Error::other)?);
+    std::mem::forget(MountedEventfs::mount(1).expect("the event descriptors mount"));
     // SAFETY: plain integers in and out.
     let fd = unsafe { sys::eventfd(0, 0) };
-    if fd < 0 {
-        return Err(io::Error::last_os_error());
-    }
-    Ok(fd)
-}
+    assert!(fd >= 0, "eventfd: {}", io::Error::last_os_error());
+    fd
+});
 
 /// Ends the link's read that waits, or its next one.
 pub fn wake() {
-    let Some(fd) = *EVENT else { return };
     let one = 1u64.to_ne_bytes();
-    // SAFETY: `fd` is open for good; `one` is eight readable bytes.
-    unsafe { sys::write(fd, one.as_ptr().cast(), one.len()) };
+    // SAFETY: the descriptor is open for good; `one` is eight readable bytes.
+    unsafe { sys::write(*EVENT, one.as_ptr().cast(), one.len()) };
 }
 
-/// A stream whose reads end at the socket's data, a [`wake`], or the socket's read timeout.
+/// A stream whose reads end at the socket's data, a [`wake`], or `timeout`.
 pub struct Waking {
     tcp: TcpStream,
-    /// The read timeout for `poll`, in milliseconds; -1 for none.
     timeout_ms: i32,
 }
 
 impl Waking {
-    /// `tcp` has its read timeout set already.
-    pub fn new(tcp: TcpStream) -> io::Result<Waking> {
-        // Rounded up: a wait is never shorter than the timeout the socket was given.
-        let timeout_ms = tcp.read_timeout()?.map_or(-1, |t| {
-            t.as_micros().div_ceil(1000).min(i32::MAX as u128) as i32
-        });
-        Ok(Waking { tcp, timeout_ms })
+    pub fn new(tcp: TcpStream, timeout: Duration) -> Waking {
+        let timeout_ms = i32::try_from(timeout.as_millis()).unwrap_or(i32::MAX);
+        Waking { tcp, timeout_ms }
     }
+}
 
-    /// Waits for the socket or the event; whether it was the socket.
-    fn socket_ready(&self) -> io::Result<bool> {
+impl Read for Waking {
+    /// `WouldBlock` for a wake and for the timeout, as the socket gives for its own timeout.
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
         let entry = |fd| sys::pollfd {
             fd,
             events: sys::POLLIN as i16,
             revents: 0,
         };
-        // `poll` skips a negative descriptor.
-        let mut fds = [entry(self.tcp.as_raw_fd()), entry(EVENT.unwrap_or(-1))];
+        let mut fds = [entry(self.tcp.as_raw_fd()), entry(*EVENT)];
         // SAFETY: `fds` is two initialised entries.
         if unsafe { sys::poll(fds.as_mut_ptr(), 2, self.timeout_ms) } < 0 {
             return Err(io::Error::last_os_error());
         }
         // Any event on the socket, an error or a hang-up too, is for its read to report.
         if fds[0].revents != 0 {
-            return Ok(true);
+            return self.tcp.read(buf);
         }
         if fds[1].revents != 0 {
             let mut count = [0u8; 8];
             // SAFETY: the descriptor is open for good; `count` is eight writable bytes. The
             // read clears the event.
-            unsafe { sys::read(fds[1].fd, count.as_mut_ptr().cast(), count.len()) };
+            unsafe { sys::read(*EVENT, count.as_mut_ptr().cast(), count.len()) };
         }
-        Ok(false)
-    }
-}
-
-impl Read for Waking {
-    /// `WouldBlock` for a wake and for the timeout, as the socket gives for the timeout.
-    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
-        if self.socket_ready()? {
-            self.tcp.read(buf)
-        } else {
-            Err(io::ErrorKind::WouldBlock.into())
-        }
+        Err(io::ErrorKind::WouldBlock.into())
     }
 }
 
