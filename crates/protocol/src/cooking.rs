@@ -54,7 +54,7 @@ pub struct Cookbook<'a> {
     pub categories: List<'a, Category<'a>, CATEGORIES_MAX>,
     /// The categories left out by the cap.
     pub more_categories: u16,
-    /// In the order they are shown, A to Z. Each names the categories it is in by bit.
+    /// In the order they are shown. Each names the categories it is in by bit.
     pub recipes: List<'a, Entry<'a>, RECIPES_MAX>,
     /// The recipes left out by a cap or an id that is no UUID.
     pub more: u16,

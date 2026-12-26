@@ -1,4 +1,4 @@
-//! Which cooking page is open: the picker or one recipe.
+//! Which cooking page is open: the cookbook or one recipe.
 //!
 //! A tap on a cached page opens it at once and requests a fresh copy for the next open. A tap
 //! on a page that is not cached waits, its control pressed, until the copy arrives or the
@@ -17,7 +17,7 @@ use crate::requests::{Ended, Requests};
 /// A cooking page.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Page {
-    Picker,
+    Cookbook,
     Recipe(RecipeId),
 }
 
@@ -25,14 +25,14 @@ impl Page {
     /// The request for the page. `etag` is the cached copy's.
     fn request(self, etag: Option<ETag>) -> RequestKind {
         match self {
-            Page::Picker => RequestKind::Cookbook { etag },
+            Page::Cookbook => RequestKind::Cookbook { etag },
             Page::Recipe(id) => RequestKind::Recipe { id, etag },
         }
     }
 
     fn of(kind: &RequestKind) -> Option<Page> {
         match *kind {
-            RequestKind::Cookbook { .. } => Some(Page::Picker),
+            RequestKind::Cookbook { .. } => Some(Page::Cookbook),
             RequestKind::Recipe { id, .. } => Some(Page::Recipe(id)),
             _ => None,
         }

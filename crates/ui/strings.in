@@ -56,4 +56,6 @@
     ("pack_cook_recipe_failed", "Recipe failed"),
     // The actions widget's label.
     ("actions", "Actions"),
+    // The cookbook page's title.
+    ("pack_cook_title", "What's cooking?"),
 ]
