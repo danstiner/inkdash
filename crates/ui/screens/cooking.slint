@@ -30,7 +30,7 @@ export component CookingFrame inherits Rectangle {
     Headline {
         elide: true;
         x: root.back ? Grid.margin - PageFrame.close-overhang + Size.control + Space.s : Grid.margin;
-        y: PageFrame.middle - self.height / 2;
+        y: Grid.margin;
         width: Grid.margin + Place.main-width - self.x;
         text: root.title;
     }
@@ -45,7 +45,7 @@ export component CookingFrame inherits Rectangle {
     }
     Headline {
         x: Place.side-x;
-        y: PageFrame.middle - self.height / 2;
+        y: Grid.margin;
         width: Place.time-width;
         text: ClockText.hours + ClockText.rest;
     }
