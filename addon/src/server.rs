@@ -196,7 +196,7 @@ where
         self
     }
 
-    /// Answers devices' requests with `handler`. Without one every request is `Unknown`.
+    /// Handles devices' requests with `handler`. Without one every request is `Unknown`.
     pub fn requests(mut self, handler: Handler) -> Self {
         self.requests = handler;
         self
@@ -321,7 +321,7 @@ where
             .as_ref()
             .map(|o| Session::new(o, &hello.device));
         // The request in progress: with none, one that never ends.
-        let mut answering: Pin<Box<dyn Future<Output = _> + Send + '_>> =
+        let mut responding: Pin<Box<dyn Future<Output = _> + Send + '_>> =
             Box::pin(future::pending());
         loop {
             if let Some(bytes) = pending.take()
@@ -362,8 +362,8 @@ where
                                 Ok(Read::Message(FromDevice::Request(request))) => {
                                     // A device makes one request at a time, so another means it
                                     // gave up on the one in progress and would ignore its
-                                    // response: that one is dropped unanswered.
-                                    answering = Box::pin(requests::answer(
+                                    // response: that one is dropped and gets none.
+                                    responding = Box::pin(requests::respond(
                                         &self.requests,
                                         &hello.device,
                                         request,
@@ -400,8 +400,8 @@ where
                         return;
                     }
                 }
-                (frame, response) = &mut answering => {
-                    answering = Box::pin(future::pending());
+                (frame, response) = &mut responding => {
+                    responding = Box::pin(future::pending());
                     // A read's frame goes before the response that ends its request.
                     let response = encode(&ToDevice::Response(response));
                     for frame in frame.into_iter().chain([response]) {

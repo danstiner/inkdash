@@ -1,4 +1,4 @@
-//! A device's requests: what answers one, and by when.
+//! A device's requests: what handles one, and by when its response goes.
 
 use std::future::Future;
 use std::pin::Pin;
@@ -8,36 +8,36 @@ use protocol::cooking::{Cookbook, Entry, RecipeId};
 use protocol::{ETag, Request, RequestKind, RequestResult, Response, ToDevice, encode};
 use tokio::time::{Instant, timeout_at};
 
-/// How a handler answers a request.
-pub struct Answer {
+/// What a handler makes of a request: its result, and a read's frame.
+pub struct Handled {
     /// A read's encoded cookbook or recipe, written before the response. None when the device's
     /// copy is current.
     pub frame: Option<Vec<u8>>,
     pub result: RequestResult,
 }
 
-impl From<RequestResult> for Answer {
-    fn from(result: RequestResult) -> Answer {
-        Answer {
+impl From<RequestResult> for Handled {
+    fn from(result: RequestResult) -> Handled {
+        Handled {
             frame: None,
             result,
         }
     }
 }
 
-/// Answers a request of any kind; one it has nothing for is `Unknown`. Its future is dropped at
+/// Handles a request of any kind; one it has nothing for is `Unknown`. Its future is dropped at
 /// the request's deadline, with the connection, or when the device makes another request.
 pub type Handler =
-    Box<dyn Fn(RequestKind) -> Pin<Box<dyn Future<Output = Answer> + Send>> + Send + Sync>;
+    Box<dyn Fn(RequestKind) -> Pin<Box<dyn Future<Output = Handled> + Send>> + Send + Sync>;
 
 // A device gives up on a request 10 s after sending it (`IN_FLIGHT_TIMEOUT` in
 // `link::request_slot`). This ends before, so every request gets its response, a failure too,
 // with time left to cross.
-const ANSWER_WITHIN: Duration = Duration::from_secs(8);
+const RESPOND_WITHIN: Duration = Duration::from_secs(8);
 
 /// What to write for `device`'s `request`, which arrived at `arrived`: the frame, if any, then
 /// the response.
-pub async fn answer(
+pub async fn respond(
     handler: &Handler,
     device: &str,
     request: Request,
@@ -55,7 +55,7 @@ pub async fn answer(
         | RequestKind::Resume { .. }
         | RequestKind::Dismiss { .. } => RequestResult::Unconfirmed,
     };
-    let Answer { frame, result } = timeout_at(arrived + ANSWER_WITHIN, handler(kind))
+    let Handled { frame, result } = timeout_at(arrived + RESPOND_WITHIN, handler(kind))
         .await
         .unwrap_or(late.into());
     log::info!("requests: {device} #{seq} {kind:?}: {result:?}");
@@ -96,7 +96,7 @@ pub fn sample() -> Handler {
                         recipes: recipes.as_slice().into(),
                         more: 0,
                     };
-                    Answer {
+                    Handled {
                         frame: Some(encode(&ToDevice::Cookbook(cookbook))),
                         result: RequestResult::Done,
                     }

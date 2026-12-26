@@ -121,8 +121,8 @@ fn rig_at(first: Encoded, now: fn() -> Context) -> Rig {
     }
 }
 
-/// A rig whose server answers requests with `handler`.
-fn rig_answering(handler: Handler) -> Rig {
+/// A rig whose server handles requests with `handler`.
+fn rig_handling(handler: Handler) -> Rig {
     let Rig { server, states } = rig(None);
     let server = Arc::into_inner(server).expect("not yet shared");
     Rig {
@@ -397,7 +397,7 @@ fn response(seq: u8, result: RequestResult) -> Vec<u8> {
 
 #[tokio::test(start_paused = true)]
 async fn a_read_sends_its_frame_before_done_and_no_frame_for_a_current_etag() {
-    let r = rig_answering(requests::sample());
+    let r = rig_handling(requests::sample());
     let mut ws = r.join("a1b2c3").await;
     request(&mut ws, 1, RequestKind::Cookbook { etag: None }).await;
     let frame = binary(&mut ws).await;
@@ -412,8 +412,8 @@ async fn a_read_sends_its_frame_before_done_and_no_frame_for_a_current_etag() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn a_request_past_its_deadline_is_answered_and_the_connection_goes_on() {
-    let r = rig_answering(Box::new(|_| Box::pin(std::future::pending())));
+async fn a_request_past_its_deadline_gets_its_response_and_the_connection_goes_on() {
+    let r = rig_handling(Box::new(|_| Box::pin(std::future::pending())));
     let mut ws = r.join("a1b2c3").await;
     let start = Instant::now();
     request(&mut ws, 1, RequestKind::Cookbook { etag: None }).await;
@@ -433,7 +433,7 @@ async fn a_request_past_its_deadline_is_answered_and_the_connection_goes_on() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn a_request_nothing_handles_is_answered_unknown() {
+async fn a_request_nothing_handles_gets_unknown() {
     let r = rig(None);
     let mut ws = r.join("a1b2c3").await;
     request(&mut ws, 7, RequestKind::Unknown).await;
@@ -442,7 +442,7 @@ async fn a_request_nothing_handles_is_answered_unknown() {
 
 #[tokio::test(start_paused = true)]
 async fn another_request_replaces_the_one_in_progress() {
-    let r = rig_answering(Box::new(|kind| match kind {
+    let r = rig_handling(Box::new(|kind| match kind {
         RequestKind::Cookbook { .. } => Box::pin(async { RequestResult::Done.into() }),
         _ => Box::pin(std::future::pending()),
     }));
