@@ -99,25 +99,26 @@ fn set_buttons(app: &ui::App, slot: usize, buttons: usize) {
         .set_by_slot(ModelRc::from(slots.as_slice()));
 }
 
-pub fn the_action_buttons_tap_boxes_share_the_slot_and_go_on_by_its_reach() -> Result<(), String> {
+pub fn the_action_buttons_tap_boxes_fill_the_slot_and_go_on_by_its_reach() -> Result<(), String> {
     let (surface, app) = actions(1);
     let button = ui::controls(&app)[0];
-    eq(button.drawn, Rect::new(32 + 146, 32 + 56, 112, 112))?;
+    // Its circle, 12 px inside the control, starts with the label 8 px into the slot.
+    eq(button.drawn, Rect::new(32 - 4, 32 + 56, 112, 112))?;
     eq(button.tap, SLOT)?;
     // The longest failure stays in the slot, in the label's place.
     app.global::<Cooking>()
         .set_failure("W".repeat(80).as_str().into());
     ink_inside(&page(&surface), SLOT).map(|_| ())?;
 
-    // Three: each a third of the slot, edge to edge.
+    // Three fill the slot: each tap box goes halfway to the next circle, edge to edge.
     let (_surface, app) = actions(3);
     let taps: Vec<_> = ui::controls(&app).iter().map(|c| c.tap).collect();
     eq(
         taps,
         vec![
-            Rect::new(32, 32, 135, 224),
-            Rect::new(32 + 135, 32, 134, 224),
-            Rect::new(32 + 269, 32, 135, 224),
+            Rect::new(32, 32, 127, 224),
+            Rect::new(32 + 127, 32, 150, 224),
+            Rect::new(32 + 277, 32, 127, 224),
         ],
     )?;
 

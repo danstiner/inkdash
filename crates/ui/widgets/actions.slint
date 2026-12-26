@@ -24,14 +24,17 @@ export global ActionButtons {
     in property <[[ActionKind]]> by-slot;
 }
 
-// The label, then the buttons, which share the slot's width, each with its word under it. A
-// failure takes the label's place: the slot has no row to spare. A button's tap box is its share
-// of the slot, top to bottom, as far as the slot's reach goes.
+// The label, then the buttons from the left, each with its word under it. A failure takes the
+// label's place: the slot has no row to spare. A button's tap box goes halfway to its
+// neighbours and from the slot's top to its bottom; the first's and the last's go on to the
+// slot's edges and by its reach.
 export component Actions inherits Rectangle {
     in property <int> slot;
     in property <Reach> reach;
     property <[ActionKind]> buttons: ActionButtons.by-slot[root.slot];
-    property <length> share: root.width / max(1, root.buttons.length);
+    // Three fill the slot: the first circle starts where the label does and the third ends as
+    // far from the other edge.
+    property <length> pitch: (root.width - 2 * Space.xs - Size.circle) / 2;
     if Cooking.failure == "": SectionLabel {
         x: Space.xs;
         y: 0;
@@ -46,10 +49,11 @@ export component Actions inherits Rectangle {
     }
     // Cook is the only kind: its icon, its word and the page its tap opens.
     for kind[index] in root.buttons: Rectangle {
-        // Each share starts and ends on a whole pixel, so no two tap boxes overlap.
-        x: Size.nearest(index * root.share);
+        // A cell a pitch wide with the circle in its middle; the first starts left of the slot.
+        // Each starts and ends on a whole pixel, so no two tap boxes overlap.
+        x: Size.nearest(Space.xs + Size.circle / 2 + (index - 0.5) * root.pitch);
         y: Size.row;
-        width: Size.nearest((index + 1) * root.share) - self.x;
+        width: Size.nearest(Space.xs + Size.circle / 2 + (index + 0.5) * root.pitch) - self.x;
         height: parent.height - self.y;
         CircleButton {
             x: Size.nearest((parent.width - self.width) / 2);
@@ -60,9 +64,9 @@ export component Actions inherits Rectangle {
             on: Cooking.pending;
             pending: Cooking.pending;
             reach: {
-                left: self.x + (index == 0 ? root.reach.left : 0),
+                left: self.x + (index == 0 ? parent.x + root.reach.left : 0),
                 top: Size.row + root.reach.top,
-                right: parent.width - self.x - self.width + (index == root.buttons.length - 1 ? root.reach.right : 0),
+                right: parent.width - self.x - self.width + (index == root.buttons.length - 1 ? root.width - parent.x - parent.width + root.reach.right : 0),
                 bottom: parent.height - self.height + root.reach.bottom,
             };
             tapped => { PageEvents.open-cooking(); }
