@@ -11,6 +11,9 @@
 //! A session sends the device's log to the add-on when given a `Feed` over a `Logs` source,
 //! one batch at a time and none during a pull.
 //!
+//! A session writes the UI's request from a `RequestSlot`, one at a time, and ends it at its
+//! response. A cookbook or recipe frame goes to its consumer as it is heard.
+//!
 //! The last state is kept as bytes, so this crate allocates nothing per frame.
 //!
 //! This crate logs no host and no token, but tungstenite traces the upgrade request, token
@@ -28,6 +31,7 @@ mod pack;
 mod pull;
 mod radio;
 pub mod report;
+mod request_slot;
 mod rules;
 mod slot;
 mod start;
@@ -44,6 +48,7 @@ pub use logs::{ALLOWANCE, Feed, Logs, Mode, NoLogs, Taken};
 pub use pack::{Handoff, PackTarget, Routed};
 pub use pull::{Begin, Fault, Heard, Lost, Pace, Peer, Pulled, Target, pull};
 pub use radio::{Radio, Running, Woke};
+pub use request_slot::{Ended, RequestSlot};
 pub use rules::{Change, Changes, GRACE, Link, Status, backoff};
 pub use slot::{BLOCK, Phases, SECTOR, SlotTarget, Spare};
 pub use start::{Facts, PlugWatcher, may_start, plugged_in};

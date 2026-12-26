@@ -14,7 +14,7 @@ use crate::logs::{Feed, Logs};
 use crate::pull::{Heard, Lost, Pace, Peer, Pulled, Target, pull};
 use crate::report::REPORT_BYTES;
 use crate::start::{Facts, may_start};
-use crate::{Change, Link};
+use crate::{Change, Link, RequestSlot};
 
 /// What the firmware gives a session for taking offered images.
 pub trait Updates {
@@ -260,6 +260,9 @@ fn timed_out(e: &Error) -> bool {
 ///
 /// A `Refresh` goes out for each ask made on the link's handle (`Link::with_refresh`).
 ///
+/// The request made in the link's slot (`Link::with_request_slot`) is written once, between a
+/// pull's chunks too. In flight when the session ends, it has ended with it.
+///
 /// An `Offer` stands until its `Outcome` or the close. On each pass `updates` is asked for the
 /// facts, and when `may_start` allows, the session pulls the image into `updates.target()`.
 /// A pull holds the loop, so the next pass waits for it; state frames that arrive between
@@ -287,6 +290,9 @@ pub fn session<S: Read + Write>(
     let end = run_session(
         stream, settings, timing, report, changed, updates, logs, link, sink,
     );
+    if link.request_slot().is_some_and(|s| s.closed()) {
+        sink(Change::RequestEnded, link);
+    }
     match end {
         End::Closed => link.closed(Instant::now()),
         End::Refused => link.refused(Instant::now()),
@@ -377,6 +383,10 @@ fn run_session<S: Read + Write>(
     let mut pinged: Option<Instant> = None;
     logs.begin();
     loop {
+        // Before the read: a read the UI woke leads here, and so does the session's start.
+        if !send_request(&mut ws, link.request_slot()) {
+            return closed("a request could not be sent");
+        }
         let mut heard = false;
         match ws.read() {
             Ok(Message::Close(_)) => return closed("the add-on closed it"),
@@ -409,6 +419,7 @@ fn run_session<S: Read + Write>(
             &mut Socket {
                 ws: &mut ws,
                 heard: Bytes::new(),
+                request_slot: link.request_slot(),
             },
             updates,
             link,
@@ -600,6 +611,7 @@ fn log_verdict(offer: &Offer, verdict: Verdict, took: Duration) {
 struct Socket<'a, S> {
     ws: &'a mut WebSocket<S>,
     heard: Bytes,
+    request_slot: Option<&'static RequestSlot>,
 }
 
 impl<S: Read + Write> Peer for Socket<'_, S> {
@@ -630,6 +642,10 @@ impl<S: Read + Write> Peer for Socket<'_, S> {
     /// One read, whatever `wait` says: the stream's own timeout bounds it.
     fn recv(&mut self, _wait: Duration) -> Result<Heard<'_>, Lost> {
         loop {
+            // A pull holds the session's loop, so a request leaves between its chunks here.
+            if !send_request(self.ws, self.request_slot) {
+                return Err(Lost);
+            }
             let read = self.ws.read();
             // The read queued a pong for any ping.
             if self.ws.flush().is_err_and(|e| !timed_out(&e)) {
@@ -694,6 +710,18 @@ fn send_refresh<S: Read + Write>(ws: &mut WebSocket<S>) -> bool {
     let mut buf = [0; 8];
     let Ok(len) = encode_into(&FromDevice::Refresh, &mut buf) else {
         unreachable!("a refresh fits {} bytes", buf.len());
+    };
+    send_frame(ws, &buf[..len])
+}
+
+/// Writes the slot's `Request`, if it is unsent, encoded on the stack.
+fn send_request<S: Read + Write>(ws: &mut WebSocket<S>, slot: Option<&RequestSlot>) -> bool {
+    let Some(request) = slot.and_then(|s| s.take_unsent(Instant::now())) else {
+        return true;
+    };
+    let mut buf = [0; protocol::FRAME_TARGET];
+    let Ok(len) = encode_into(&FromDevice::Request(request), &mut buf) else {
+        unreachable!("a request fits {} bytes", buf.len());
     };
     send_frame(ws, &buf[..len])
 }

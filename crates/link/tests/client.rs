@@ -1,13 +1,14 @@
 use std::collections::VecDeque;
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
+use std::sync::Mutex;
 use std::sync::atomic::AtomicBool;
 use std::thread;
 use std::time::{Duration, Instant};
 
 use link::{
-    Begin, Change, End, Facts, Fault, Link, Settings, Status, Stored, Timing, Updates, Wifi,
-    offers, plain, run, session,
+    Begin, Change, End, Facts, Fault, Link, RequestSlot, Settings, Status, Stored, Timing, Updates,
+    Wifi, offers, plain, run, session,
 };
 use protocol::{
     AppSlot, CHUNK, Chunk, Clock, Context, DashState, Day, FromDevice, Held, Id, LayoutId, Offer,
@@ -1066,6 +1067,52 @@ fn a_failed_download_clears_the_icon_and_does_not_restart() {
 }
 
 #[test]
+fn a_request_is_written_between_an_updates_chunks() {
+    static SLOT: RequestSlot = RequestSlot::new();
+    let (listener, port) = listener();
+    let handle = thread::spawn(move || {
+        let (settings, timing) = (settings(port), quick());
+        let stream = plain(&settings, &timing).unwrap();
+        session(
+            stream,
+            &settings,
+            &timing,
+            None,
+            &mut || None,
+            &mut Rig::default(),
+            &mut link::Feed::off(),
+            &mut Link::new(4096).with_request_slot(&SLOT),
+            &mut |_, _| {},
+        )
+    });
+    let (mut ws, _) = accept(&listener);
+    let size = 2 * CHUNK + 5;
+    say(&mut ws, &ToDevice::Offer(offer(1, size)));
+    let image: Vec<u8> = (0..size).map(|i| (i % 251) as u8).collect();
+    for index in 0..3 {
+        assert!(matches!(next(&mut ws, LONG), Some(FromDevice::Want(w)) if w.index == index));
+        if index == 1 {
+            // The pull is waiting for this chunk: the request leaves before it arrives.
+            let pause = protocol::RequestKind::Pause { id: 1 };
+            assert!(SLOT.request(pause, Instant::now()));
+            assert!(matches!(next(&mut ws, LONG), Some(FromDevice::Request(r)) if r.kind == pause));
+        }
+        let at = (index * CHUNK) as usize;
+        let data = &image[at..(at + CHUNK as usize).min(image.len())];
+        say(
+            &mut ws,
+            &ToDevice::Chunk(Chunk {
+                kind: protocol::Kind::App,
+                index,
+                data,
+            }),
+        );
+    }
+    ws.close(None).ok();
+    handle.join().unwrap();
+}
+
+#[test]
 fn an_ask_to_refresh_is_sent_once() {
     static ASK: AtomicBool = AtomicBool::new(true);
     let (listener, port) = listener();
@@ -1089,4 +1136,81 @@ fn an_ask_to_refresh_is_sent_once() {
     assert_eq!(next(&mut ws, SHORT), None);
     ws.close(None).ok();
     handle.join().unwrap();
+}
+
+#[test]
+fn a_request_is_written_once_and_its_result_or_its_connections_end_reaches_the_slot() {
+    static SLOT: RequestSlot = RequestSlot::new();
+    static DELIVERED: Mutex<Vec<u8>> = Mutex::new(Vec::new());
+    fn deliver(frame: &[u8]) {
+        DELIVERED.lock().unwrap().extend_from_slice(frame);
+    }
+    let pause = |id| protocol::RequestKind::Pause { id };
+    let request = |ws: &mut WebSocket<TcpStream>| match next(ws, LONG) {
+        Some(FromDevice::Request(request)) => request,
+        other => panic!("not a request: {other:?}"),
+    };
+    let (listener, port) = listener();
+    let connect = || {
+        thread::spawn(move || {
+            let (settings, timing) = (settings(port), quick());
+            let stream = plain(&settings, &timing).unwrap();
+            let mut changes = Vec::new();
+            session(
+                stream,
+                &settings,
+                &timing,
+                None,
+                &mut || None,
+                &mut link::Idle,
+                &mut link::Feed::off(),
+                &mut Link::new(4096).with_request_slot(&SLOT).with_bulk(deliver),
+                &mut |c, _| changes.push(c),
+            );
+            changes
+        })
+    };
+    // Made with the link down: written when it comes up.
+    assert!(SLOT.request(pause(1), Instant::now()));
+    let handle = connect();
+    let (mut ws, _) = accept(&listener);
+    let first = request(&mut ws);
+    assert_eq!(first.kind, pause(1));
+
+    let book = encode(&ToDevice::Cookbook(protocol::cooking::Cookbook {
+        etag: 9,
+        categories: [].as_slice().into(),
+        more_categories: 0,
+        recipes: [].as_slice().into(),
+        more: 0,
+    }));
+    ws.send(Message::Binary(book.clone().into())).unwrap();
+    let result = protocol::RequestResult::NotAllowed;
+    let seq = first.seq;
+    say(
+        &mut ws,
+        &ToDevice::Response(protocol::Response { seq, result }),
+    );
+    let ended = loop {
+        if let Some(ended) = SLOT.take_ended(Instant::now()) {
+            break ended;
+        }
+        thread::sleep(Duration::from_millis(5));
+    };
+    assert_eq!((ended.kind, ended.result), (pause(1), Some(result)));
+    // The frame was delivered before its response ended the request.
+    assert_eq!(*DELIVERED.lock().unwrap(), book);
+
+    // The connection ends with the second in flight: it has ended, and the UI is told.
+    assert!(SLOT.request(pause(2), Instant::now()));
+    assert_eq!(request(&mut ws).kind, pause(2));
+    ws.close(None).ok();
+    let changes = handle.join().unwrap();
+    let ends = changes.iter().filter(|c| **c == Change::RequestEnded);
+    assert_eq!(
+        (ends.count(), changes.last()),
+        (2, Some(&Change::RequestEnded))
+    );
+    let ended = SLOT.take_ended(Instant::now()).unwrap();
+    assert_eq!((ended.kind, ended.result), (pause(2), None));
 }
