@@ -1,12 +1,12 @@
 //! Which cooking page is open: the cookbook or one recipe.
 //!
 //! A tap on a cached page opens it at once and requests a fresh copy for the next open. A tap
-//! on a page that is not cached waits, its control pressed, until the copy arrives or the
-//! request ends. When it ends without a copy the failure row names the page until the next
-//! tap or page. One page waits at a time.
+//! on a page that is not cached waits, its control pressed, until its request ends. The page
+//! opens then if its copy came; if not, the failure row names the page until the next tap or
+//! page. One page waits at a time.
 //!
-//! The caller owns the cache and the pending requests. It makes each request, passes on each
-//! copy that arrives, and says when the waiting page's request has ended.
+//! The caller owns the cache and makes the requests. It passes on each request that ends, and
+//! says whether the page's copy came with it.
 
 use protocol::cooking::RecipeId;
 use protocol::{ETag, RequestKind};
@@ -60,32 +60,21 @@ impl View {
         }
     }
 
-    /// A copy of `page` arrived. True if it was the waiting page, which is now open.
-    pub fn arrived(&mut self, page: Page) -> bool {
-        if self.waiting != Some(page) {
-            return false;
-        }
-        self.waiting = None;
-        self.shown = Some(page);
-        true
-    }
-
-    /// The request the waiting page waits for, for the caller to ask whether it is pending.
-    pub fn waits_for(&self) -> Option<RequestKind> {
-        self.waiting.map(|page| page.request(None))
-    }
-
-    /// The request of [`waits_for`](Self::waits_for) is no longer pending. True if a page still
-    /// waited, which has now failed.
+    /// The request of `kind` ended. True if it was the waiting page's: the page is now open if
+    /// `copy` says its copy is held, and has failed if not.
     ///
-    /// The add-on sends a copy before the response that ends its request, and the two can land
-    /// between the caller's looks. Ask whether the request is pending first, then pass on a copy
-    /// that arrived, then call this: the other order fails a page whose copy has come.
-    pub fn ended(&mut self) -> bool {
-        let Some(page) = self.waiting.take() else {
+    /// `copy` is asked here, after the request ended, and not before: the add-on sends the copy
+    /// before the response, so by now it has come if it ever will.
+    pub fn ended(&mut self, kind: RequestKind, copy: impl FnOnce(Page) -> bool) -> bool {
+        let Some(page) = self.waiting.filter(|page| page.request(None) == kind) else {
             return false;
         };
-        self.failed = Some(page);
+        self.waiting = None;
+        if copy(page) {
+            self.shown = Some(page);
+        } else {
+            self.failed = Some(page);
+        }
         true
     }
 

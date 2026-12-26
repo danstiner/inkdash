@@ -14,7 +14,7 @@ use crate::logs::{Feed, Logs};
 use crate::pull::{Heard, Lost, Pace, Peer, Pulled, Target, pull};
 use crate::report::REPORT_BYTES;
 use crate::start::{Facts, may_start};
-use crate::{Change, Link, Requests};
+use crate::{Change, Link, RequestSlot};
 
 /// What the firmware gives a session for taking offered images.
 pub trait Updates {
@@ -260,9 +260,8 @@ fn timed_out(e: &Error) -> bool {
 ///
 /// A `Refresh` goes out for each ask made on the link's handle (`Link::with_refresh`).
 ///
-/// The requests made in the link's table (`Link::with_requests`) are written one at a time, the
-/// next once the one before has ended, between a pull's chunks too. One in flight when the session
-/// ends has ended with it, and is not written again.
+/// The request made in the link's slot (`Link::with_request_slot`) is written once, between a
+/// pull's chunks too. In flight when the session ends, it has ended with it.
 ///
 /// An `Offer` stands until its `Outcome` or the close. On each pass `updates` is asked for the
 /// facts, and when `may_start` allows, the session pulls the image into `updates.target()`.
@@ -291,8 +290,8 @@ pub fn session<S: Read + Write>(
     let end = run_session(
         stream, settings, timing, report, changed, updates, logs, link, sink,
     );
-    if link.requests().is_some_and(|r| r.closed()) {
-        sink(Change::Answer, link);
+    if link.request_slot().is_some_and(|s| s.closed()) {
+        sink(Change::RequestEnded, link);
     }
     match end {
         End::Closed => link.closed(Instant::now()),
@@ -384,8 +383,8 @@ fn run_session<S: Read + Write>(
     let mut pinged: Option<Instant> = None;
     logs.begin();
     loop {
-        // Before the read: the pass a response ends leads here, and so does a read the UI woke.
-        if !send_request(&mut ws, link.requests()) {
+        // Before the read: a read the UI woke leads here, and so does the session's start.
+        if !send_request(&mut ws, link.request_slot()) {
             return closed("a request could not be sent");
         }
         let mut heard = false;
@@ -420,7 +419,7 @@ fn run_session<S: Read + Write>(
             &mut Socket {
                 ws: &mut ws,
                 heard: Bytes::new(),
-                requests: link.requests(),
+                request_slot: link.request_slot(),
             },
             updates,
             link,
@@ -612,7 +611,7 @@ fn log_verdict(offer: &Offer, verdict: Verdict, took: Duration) {
 struct Socket<'a, S> {
     ws: &'a mut WebSocket<S>,
     heard: Bytes,
-    requests: Option<&'static Requests>,
+    request_slot: Option<&'static RequestSlot>,
 }
 
 impl<S: Read + Write> Peer for Socket<'_, S> {
@@ -644,7 +643,7 @@ impl<S: Read + Write> Peer for Socket<'_, S> {
     fn recv(&mut self, _wait: Duration) -> Result<Heard<'_>, Lost> {
         loop {
             // A pull holds the session's loop, so a request leaves between its chunks here.
-            if !send_request(self.ws, self.requests) {
+            if !send_request(self.ws, self.request_slot) {
                 return Err(Lost);
             }
             let read = self.ws.read();
@@ -715,9 +714,9 @@ fn send_refresh<S: Read + Write>(ws: &mut WebSocket<S>) -> bool {
     send_frame(ws, &buf[..len])
 }
 
-/// Writes the next `Request`, if one may go now, encoded on the stack.
-fn send_request<S: Read + Write>(ws: &mut WebSocket<S>, requests: Option<&Requests>) -> bool {
-    let Some(request) = requests.and_then(|r| r.take(Instant::now())) else {
+/// Writes the slot's `Request`, if it is unsent, encoded on the stack.
+fn send_request<S: Read + Write>(ws: &mut WebSocket<S>, slot: Option<&RequestSlot>) -> bool {
+    let Some(request) = slot.and_then(|s| s.take_unsent(Instant::now())) else {
         return true;
     };
     let mut buf = [0; protocol::FRAME_TARGET];

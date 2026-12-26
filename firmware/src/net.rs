@@ -511,7 +511,7 @@ fn hold(settings: &Settings, handle: &Handle, updates: impl link::Updates) -> ! 
                 log::info!("link {}", link::connected_line(first, took, link.addon()));
                 return;
             }
-            Change::Time | Change::Heard | Change::Answer => return,
+            Change::Time | Change::Heard | Change::RequestEnded => return,
             Change::Status(_) | Change::State => {}
         }
         log::info!("link {change:?}");

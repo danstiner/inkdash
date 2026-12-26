@@ -8,6 +8,10 @@ const ID: RecipeId = RecipeId([1; 16]);
 const RECIPE: Page = Page::Recipe(ID);
 const READ: RequestKind = RequestKind::Recipe { id: ID, etag: None };
 
+fn no_copy(_: Page) -> bool {
+    panic!("asked for a copy")
+}
+
 #[test]
 fn a_cached_page_opens_at_once_and_requests_a_fresh_copy_quietly() {
     let mut view = View::default();
@@ -15,50 +19,51 @@ fn a_cached_page_opens_at_once_and_requests_a_fresh_copy_quietly() {
     view.tap(RECIPE, Some(7), |kind| requested.replace(kind).is_none());
     assert_eq!((view.shown, view.waiting), (Some(RECIPE), None));
     let etag = Some(7);
-    assert_eq!(requested, Some(RequestKind::Recipe { id: ID, etag }));
+    let fresh = RequestKind::Recipe { id: ID, etag };
+    assert_eq!(requested, Some(fresh));
     // The fresh copy is for the next open, and its request failing changes nothing.
-    assert!(!view.arrived(RECIPE));
-    assert_eq!(view.waits_for(), None);
-    assert!(!view.ended());
+    assert!(!view.ended(fresh, no_copy));
     assert_eq!((view.shown, view.failed), (Some(RECIPE), None));
 }
 
 #[test]
-fn a_page_without_a_copy_waits_and_opens_when_it_arrives() {
+fn a_page_without_a_copy_waits_and_opens_when_its_request_ends_with_one() {
     let mut view = View::default();
     view.tap(RECIPE, None, |_| true);
     assert_eq!((view.shown, view.waiting), (None, Some(RECIPE)));
-    assert_eq!(view.waits_for(), Some(READ));
     // One page waits at a time, even when the second is cached: it requests nothing.
     view.tap(Page::Cookbook, Some(1), |_| panic!("requested"));
     assert_eq!((view.shown, view.waiting), (None, Some(RECIPE)));
-    // Another page's copy changes nothing.
-    assert!(!view.arrived(Page::Cookbook));
+    // Another request ending changes nothing.
+    assert!(!view.ended(RequestKind::Cookbook { etag: None }, no_copy));
     assert_eq!(view.waiting, Some(RECIPE));
 
-    assert!(view.arrived(RECIPE));
-    assert_eq!((view.shown, view.waiting), (Some(RECIPE), None));
-    // The response after the copy changes nothing.
-    assert!(!view.ended());
-    assert_eq!(view.failed, None);
+    assert!(view.ended(READ, |page| page == RECIPE));
+    assert_eq!(
+        (view.shown, view.waiting, view.failed),
+        (Some(RECIPE), None, None)
+    );
 }
 
 #[test]
-fn a_page_that_failed_or_was_closed_does_not_open_when_its_copy_comes_late() {
+fn a_page_whose_request_ends_without_a_copy_has_failed() {
     let mut view = View::default();
-    // With no room for its request the page does not wait.
+    // With no request made, the page does not wait.
     view.tap(RECIPE, None, |_| false);
     assert_eq!(view.waiting, None);
 
     view.tap(RECIPE, None, |_| true);
-    assert!(view.ended());
-    assert!(!view.arrived(RECIPE));
+    assert!(view.ended(READ, |_| false));
     // The failure row names the page until the next tap.
-    assert_eq!(view.failed, Some(RECIPE));
+    assert_eq!(
+        (view.shown, view.waiting, view.failed),
+        (None, None, Some(RECIPE))
+    );
 
     view.tap(RECIPE, None, |_| true);
     assert_eq!(view.failed, None);
+    // Closed, its request ending opens nothing.
     view.close();
-    assert!(!view.arrived(RECIPE));
+    assert!(!view.ended(READ, no_copy));
     assert_eq!((view.shown, view.waiting), (None, None));
 }

@@ -7,7 +7,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use link::{
-    Begin, Change, End, Facts, Fault, Link, Requests, Settings, Status, Stored, Timing, Updates,
+    Begin, Change, End, Facts, Fault, Link, RequestSlot, Settings, Status, Stored, Timing, Updates,
     Wifi, offers, plain, run, session,
 };
 use protocol::{
@@ -1068,7 +1068,7 @@ fn a_failed_download_clears_the_icon_and_does_not_restart() {
 
 #[test]
 fn a_request_is_written_between_an_updates_chunks() {
-    static REQUESTS: Requests = Requests::new();
+    static SLOT: RequestSlot = RequestSlot::new();
     let (listener, port) = listener();
     let handle = thread::spawn(move || {
         let (settings, timing) = (settings(port), quick());
@@ -1081,7 +1081,7 @@ fn a_request_is_written_between_an_updates_chunks() {
             &mut || None,
             &mut Rig::default(),
             &mut link::Feed::off(),
-            &mut Link::new(4096).with_requests(&REQUESTS),
+            &mut Link::new(4096).with_request_slot(&SLOT),
             &mut |_, _| {},
         )
     });
@@ -1094,7 +1094,7 @@ fn a_request_is_written_between_an_updates_chunks() {
         if index == 1 {
             // The pull is waiting for this chunk: the request leaves before it arrives.
             let pause = protocol::RequestKind::Pause { id: 1 };
-            assert!(REQUESTS.request(pause, Instant::now()));
+            assert!(SLOT.request(pause, Instant::now()));
             assert!(matches!(next(&mut ws, LONG), Some(FromDevice::Request(r)) if r.kind == pause));
         }
         let at = (index * CHUNK) as usize;
@@ -1139,8 +1139,8 @@ fn an_ask_to_refresh_is_sent_once() {
 }
 
 #[test]
-fn requests_are_written_one_at_a_time_and_never_again_on_the_next_connection() {
-    static REQUESTS: Requests = Requests::new();
+fn a_request_is_written_once_and_its_result_or_its_connections_end_reaches_the_slot() {
+    static SLOT: RequestSlot = RequestSlot::new();
     static DELIVERED: Mutex<Vec<u8>> = Mutex::new(Vec::new());
     fn deliver(frame: &[u8]) {
         DELIVERED.lock().unwrap().extend_from_slice(frame);
@@ -1164,20 +1164,18 @@ fn requests_are_written_one_at_a_time_and_never_again_on_the_next_connection() {
                 &mut || None,
                 &mut link::Idle,
                 &mut link::Feed::off(),
-                &mut Link::new(4096).with_requests(&REQUESTS).with_bulk(deliver),
+                &mut Link::new(4096).with_request_slot(&SLOT).with_bulk(deliver),
                 &mut |c, _| changes.push(c),
             );
             changes
         })
     };
     // Made with the link down: written when it comes up.
-    let now = Instant::now();
-    assert!(REQUESTS.request(pause(1), now) && REQUESTS.request(pause(2), now));
+    assert!(SLOT.request(pause(1), Instant::now()));
     let handle = connect();
     let (mut ws, _) = accept(&listener);
     let first = request(&mut ws);
     assert_eq!(first.kind, pause(1));
-    assert_eq!(next(&mut ws, SHORT), None, "two were in flight");
 
     let book = encode(&ToDevice::Cookbook(protocol::cooking::Cookbook {
         etag: 9,
@@ -1187,26 +1185,32 @@ fn requests_are_written_one_at_a_time_and_never_again_on_the_next_connection() {
         more: 0,
     }));
     ws.send(Message::Binary(book.clone().into())).unwrap();
+    let result = protocol::RequestResult::NotAllowed;
+    let seq = first.seq;
     say(
         &mut ws,
-        &ToDevice::Response(protocol::Response {
-            seq: first.seq,
-            result: protocol::RequestResult::Done,
-        }),
+        &ToDevice::Response(protocol::Response { seq, result }),
     );
-    assert_eq!(request(&mut ws).kind, pause(2));
+    let ended = loop {
+        if let Some(ended) = SLOT.take_ended(Instant::now()) {
+            break ended;
+        }
+        thread::sleep(Duration::from_millis(5));
+    };
+    assert_eq!((ended.kind, ended.result), (pause(1), Some(result)));
+    // The frame was delivered before its response ended the request.
+    assert_eq!(*DELIVERED.lock().unwrap(), book);
+
     // The connection ends with the second in flight: it has ended, and the UI is told.
+    assert!(SLOT.request(pause(2), Instant::now()));
+    assert_eq!(request(&mut ws).kind, pause(2));
     ws.close(None).ok();
     let changes = handle.join().unwrap();
-    assert_eq!(*DELIVERED.lock().unwrap(), book);
-    let answers = changes.iter().filter(|c| **c == Change::Answer).count();
-    assert_eq!((answers, changes.last()), (3, Some(&Change::Answer)));
-    assert!(!REQUESTS.is_pending(pause(2), Instant::now()));
-
-    assert!(REQUESTS.request(pause(3), Instant::now()));
-    let handle = connect();
-    let (mut ws, _) = accept(&listener);
-    assert_eq!(request(&mut ws).kind, pause(3));
-    ws.close(None).ok();
-    handle.join().unwrap();
+    let ends = changes.iter().filter(|c| **c == Change::RequestEnded);
+    assert_eq!(
+        (ends.count(), changes.last()),
+        (2, Some(&Change::RequestEnded))
+    );
+    let ended = SLOT.take_ended(Instant::now()).unwrap();
+    assert_eq!((ended.kind, ended.result), (pause(2), None));
 }

@@ -1,7 +1,7 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
-use crate::{NOTE_EVERY, Note, Requests, Streak, TimeBeacon};
+use crate::{NOTE_EVERY, Note, RequestSlot, Streak, TimeBeacon};
 
 use protocol::{Build, Context, DashState, Logged, Offer, Read, ToDevice, decode};
 
@@ -45,10 +45,10 @@ pub enum Change {
     /// chunks and an offer that arrives mid-transfer. The rules never
     /// return it; the client calls the sink with it after the frame's own changes.
     Heard,
-    /// A request has its answer, so the UI looks: a bulk frame was delivered (`Link::with_bulk`),
-    /// or a request ended, by its response or with its connection (`Requests::is_pending`). One
-    /// that times out says nothing: the UI wakes for that itself (`Requests::expires_at`).
-    Answer,
+    /// The UI's request ended, by its response or with its connection: `RequestSlot::take_ended`
+    /// has it. One that times out says nothing: the UI wakes for that itself
+    /// (`RequestSlot::expires_at`).
+    RequestEnded,
 }
 
 /// The changes one event caused: at most three, held without allocating.
@@ -108,7 +108,7 @@ pub struct Link {
     logged: Option<Logged>,
     /// Set by the UI to ask the add-on for a refresh; the session sends one per ask.
     refresh: Option<&'static AtomicBool>,
-    requests: Option<&'static Requests>,
+    request_slot: Option<&'static RequestSlot>,
     bulk: Option<fn(&[u8])>,
 }
 
@@ -131,7 +131,7 @@ impl Link {
             conflict: None,
             logged: None,
             refresh: None,
-            requests: None,
+            request_slot: None,
             bulk: None,
         }
     }
@@ -142,9 +142,9 @@ impl Link {
         self
     }
 
-    /// The session writes the requests made in `requests`, and their responses end them there.
-    pub fn with_requests(mut self, requests: &'static Requests) -> Link {
-        self.requests = Some(requests);
+    /// The session writes the request made in `request_slot`, and its response ends it there.
+    pub fn with_request_slot(mut self, request_slot: &'static RequestSlot) -> Link {
+        self.request_slot = Some(request_slot);
         self
     }
 
@@ -155,8 +155,8 @@ impl Link {
         self
     }
 
-    pub(crate) fn requests(&self) -> Option<&'static Requests> {
-        self.requests
+    pub(crate) fn request_slot(&self) -> Option<&'static RequestSlot> {
+        self.request_slot
     }
 
     /// Whether a refresh was asked since the last call.
@@ -215,9 +215,8 @@ impl Link {
                 return changes;
             }
             Ok(Read::Message(ToDevice::Response(response))) => {
-                if self.requests.is_some_and(|r| r.response(response)) {
-                    log::debug!("request {} ended: {:?}", response.seq, response.result);
-                    changes.push(Change::Answer);
+                if self.request_slot.is_some_and(|s| s.response(response)) {
+                    changes.push(Change::RequestEnded);
                 } else {
                     // Its request timed out, or went with an earlier connection.
                     log::debug!("dropped a response no request waits for");
@@ -225,12 +224,10 @@ impl Link {
                 return changes;
             }
             // A late one is delivered too: it names what it is, so it is still worth caching.
+            // It says nothing to the UI: the response that follows it does.
             Ok(Read::Message(ToDevice::Cookbook(_) | ToDevice::Recipe(_))) => {
                 match self.bulk {
-                    Some(deliver) => {
-                        deliver(frame);
-                        changes.push(Change::Answer);
-                    }
+                    Some(deliver) => deliver(frame),
                     None => log::debug!("dropped a bulk frame nothing takes"),
                 }
                 return changes;
