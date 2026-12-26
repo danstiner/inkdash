@@ -1,10 +1,10 @@
 // The frame the cooking pages share: the main area for the page's children, and the side
-// column with the clock and, at its foot, the failure row.
+// column with the time and, at its foot, the failure row.
 import { CookingPlace as Place, Grid, PageFrame, Palette, Size, Space, Type } from "../design/tokens.slint";
 import { IconButton } from "../design/controls.slint";
 import { PageClose } from "../design/navigation.slint";
 import { Cut } from "../design/cut.slint";
-import { BodySecondary, Headline } from "../design/type.slint";
+import { Headline } from "../design/type.slint";
 import { ClockText } from "../widgets/clock.slint";
 import { Cooking } from "../widgets/actions.slint";
 import { OfflineMark } from "../widgets/status.slint";
@@ -48,20 +48,6 @@ export component CookingFrame inherits Rectangle {
         y: PageFrame.middle - self.height / 2;
         width: Place.time-width;
         text: ClockText.hours + ClockText.rest;
-    }
-    BodySecondary {
-        elide: true;
-        x: Place.side-x;
-        y: PageFrame.content-y;
-        width: Place.side-width;
-        text: ClockText.weekday;
-    }
-    BodySecondary {
-        elide: true;
-        x: Place.side-x;
-        y: PageFrame.content-y + Type.body-secondary.line-pitch;
-        width: Place.side-width;
-        text: ClockText.date;
     }
     PageClose {
         page-width: root.width;

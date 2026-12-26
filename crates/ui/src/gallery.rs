@@ -62,8 +62,6 @@ fn show_cooking(app: &App) {
     let clock = app.global::<ClockText>();
     clock.set_hours("9".into());
     clock.set_rest(":41".into());
-    clock.set_weekday("Thursday".into());
-    clock.set_date("1 January".into());
     let failed = text(None, Key::PackCookCookbookFailed);
     app.global::<Cooking>().set_failure(failed.into());
 }
