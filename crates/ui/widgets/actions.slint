@@ -1,6 +1,6 @@
 // The actions widget for a bottom slot: round buttons under a label. `ui::cooking_frame::show`
 // sets `Cooking`.
-import { Reach, Size, Space, Type } from "../design/tokens.slint";
+import { Size, Space, Type } from "../design/tokens.slint";
 import { CircleButton } from "../design/controls.slint";
 import { PageEvents } from "../design/navigation.slint";
 import { SectionLabel } from "../design/text.slint";
@@ -23,11 +23,9 @@ export global ActionButtons {
     in property <[[ActionKind]]> by-slot;
 }
 
-// A failure takes the label's place: the slot has no row to spare. The buttons' tap boxes
-// share the whole slot, and the outer ones go on by its reach.
+// A failure takes the label's place: the slot has no row to spare.
 export component Actions inherits Rectangle {
     in property <int> slot;
-    in property <Reach> reach;
     property <[ActionKind]> buttons: ActionButtons.by-slot[root.slot];
     // Three fill the slot: the first circle starts where the label does and the third ends as
     // far from the other edge.
@@ -46,8 +44,10 @@ export component Actions inherits Rectangle {
     }
     // Cook is the only kind, so its icon, word and page are written out.
     for kind[index] in root.buttons: Rectangle {
-        // A cell a pitch wide with the circle in its middle; the first starts left of the slot.
-        // Each starts and ends on a whole pixel, so no two tap boxes overlap.
+        // A button's tap box, the same wherever it stands: a pitch wide with the circle in its
+        // middle, so half the way to a neighbour, and down to the foot of its word. The first
+        // starts left of the slot and the third ends right of it, by less than the slot's reach.
+        // Each starts and ends on a whole pixel, so no two overlap.
         x: Size.nearest(Space.xs + Size.circle / 2 + (index - 0.5) * root.pitch);
         y: Size.row;
         width: Size.nearest(Space.xs + Size.circle / 2 + (index + 0.5) * root.pitch) - self.x;
@@ -61,10 +61,9 @@ export component Actions inherits Rectangle {
             on: Cooking.pending;
             pending: Cooking.pending;
             reach: {
-                left: self.x + (index == 0 ? parent.x + root.reach.left : 0),
-                top: Size.row + root.reach.top,
-                right: parent.width - self.x - self.width + (index == root.buttons.length - 1 ? root.width - parent.x - parent.width + root.reach.right : 0),
-                bottom: parent.height - self.height + root.reach.bottom,
+                left: self.x,
+                right: parent.width - self.x - self.width,
+                bottom: parent.height - self.height,
             };
             tapped => { PageEvents.open-cooking(); }
         }

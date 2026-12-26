@@ -1072,8 +1072,8 @@ fn main() {
                 cooking_frame::a_minute_is_du_inside_the_time_s_cut,
             ),
             Case::new(
-                "the_action_buttons_tap_boxes_fill_the_slot_and_go_on_by_its_reach",
-                cooking_frame::the_action_buttons_tap_boxes_fill_the_slot_and_go_on_by_its_reach,
+                "an_action_button_has_the_same_tap_box_wherever_it_stands",
+                cooking_frame::an_action_button_has_the_same_tap_box_wherever_it_stands,
             ),
             Case::new("the_rows_and_the_pager_keep_to_the_main_area_and_no_tap_boxes_meet", cookbook::the_rows_and_the_pager_keep_to_the_main_area_and_no_tap_boxes_meet),
             Case::new("a_page_turn_is_gc16_inside_the_main_area", cookbook::a_page_turn_is_gc16_inside_the_main_area),
