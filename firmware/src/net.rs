@@ -8,7 +8,6 @@
 use std::cell::{Cell, RefCell};
 use std::io;
 use std::net::ToSocketAddrs;
-use std::sync::LazyLock;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Sender, channel};
 use std::time::{Duration, Instant};
@@ -24,15 +23,13 @@ use esp_idf_svc::wifi::{
 };
 use link::report::{Facts, report};
 use link::{
-    Change, Link, NOTE_EVERY, Note, Outbox, Radio, Running, Settings, Status, Streak, Timing,
-    UiAction, Wifi, Woke,
+    Change, Link, NOTE_EVERY, Note, Radio, Running, Settings, Status, Streak, Timing, UiAction,
+    Wifi, Woke,
 };
 use log::LevelFilter;
-use protocol::Request;
 
 use crate::io::Handle;
 use crate::live::STATE_BYTES;
-use crate::waking::{self, Waking};
 use crate::{clock, fonts, heap, kept_log, ota, update_boot};
 
 // Stacks are the measured high-water mark times 1.5, rounded up to 8 KB: the net thread used
@@ -433,25 +430,6 @@ static REFRESH: AtomicBool = AtomicBool::new(false);
 /// connection.
 pub fn ask_refresh() {
     REFRESH.store(true, Ordering::Release);
-    waking::wake();
-}
-
-/// What the UI asks of the add-on, for the link to write.
-static OUTBOX: LazyLock<Outbox> = LazyLock::new(Outbox::new);
-
-/// Sends the add-on `request`: the link writes it at once, and never after `expires`. `false`
-/// when as many wait as the outbox holds.
-#[cfg_attr(
-    not(feature = "bench"),
-    expect(dead_code, reason = "the cooking pages call it")
-)]
-pub fn request(request: Request, expires: Instant) -> bool {
-    // Stamped first: the link may write the `Request` before `put` returns.
-    #[cfg(feature = "bench")]
-    crate::bench_boot::tapped();
-    let put = OUTBOX.put(request, expires);
-    waking::wake();
-    put
 }
 
 /// The link thread: runs `link::run` against the settings' address, logs what changes and
@@ -468,7 +446,7 @@ fn hold(settings: &Settings, handle: &Handle, updates: impl link::Updates) -> ! 
     let connect = |s: &Settings| -> io::Result<_> {
         RADIO.wait_until_joined();
         let began = Instant::now();
-        match link::plain(s, &timing).and_then(Waking::new) {
+        match link::plain(s, &timing) {
             Ok(stream) => {
                 crate::ota::connected();
                 if let Some(n) = failing.recovered() {
@@ -533,7 +511,7 @@ fn hold(settings: &Settings, handle: &Handle, updates: impl link::Updates) -> ! 
                 log::info!("link {}", link::connected_line(first, took, link.addon()));
                 return;
             }
-            Change::Time | Change::Heard | Change::Response(_) | Change::Bulk => return,
+            Change::Time | Change::Heard | Change::RequestEnded => return,
             Change::Status(_) | Change::State => {}
         }
         log::info!("link {change:?}");
@@ -564,9 +542,7 @@ fn hold(settings: &Settings, handle: &Handle, updates: impl link::Updates) -> ! 
         // the feed is to ride on the add-on's frames (`Mode::Riding`), so the log wakes nothing.
         link::Feed::new(kept_log::Source::default(), link::Mode::Eager),
         sink,
-        Link::new(STATE_BYTES)
-            .with_refresh(&REFRESH)
-            .with_outbox(OUTBOX.clone()),
+        Link::new(STATE_BYTES).with_refresh(&REFRESH),
     )
 }
 

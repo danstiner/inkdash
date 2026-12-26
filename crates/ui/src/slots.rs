@@ -3,7 +3,7 @@
 
 use protocol::calendar::Calendar;
 use protocol::weather::Forecast;
-use protocol::{Clock, DashState, LayoutId, Widget};
+use protocol::{Actions, Clock, DashState, LayoutId, Widget};
 
 use crate::WidgetKind;
 
@@ -73,17 +73,17 @@ impl Layout {
 /// The kinds each slot can draw, by the slot's number. A new kind is listed in the slots that
 /// draw it.
 const CAN_DRAW: [&[WidgetKind]; SLOTS] = {
-    use WidgetKind::{Calendar as Cal, Clock, Weather};
+    use WidgetKind::{Actions, Calendar as Cal, Clock, Weather};
     [
         &[Clock],
         &[Weather],
         &[Cal],
         &[Cal],
         &[Cal],
-        &[Cal],
-        &[Cal],
-        &[Cal],
-        &[Cal],
+        &[Cal, Actions],
+        &[Cal, Actions],
+        &[Cal, Actions],
+        &[Cal, Actions],
     ]
 };
 
@@ -98,7 +98,7 @@ pub fn can_draw(slot: usize, kind: WidgetKind) -> bool {
 pub fn clock<'a>(state: &DashState<'a>) -> Option<Clock<'a>> {
     first_drawn(state, |widget| match widget {
         Widget::Clock(clock) => Some(clock),
-        Widget::Weather(_) | Widget::Calendar(_) | Widget::Cook | Widget::Unknown => None,
+        Widget::Weather(_) | Widget::Calendar(_) | Widget::Actions(_) | Widget::Unknown => None,
     })
 }
 
@@ -106,17 +106,31 @@ pub fn clock<'a>(state: &DashState<'a>) -> Option<Clock<'a>> {
 pub fn weather(state: &DashState<'_>) -> Option<Forecast> {
     first_drawn(state, |widget| match widget {
         Widget::Weather(forecast) => Some(forecast),
-        Widget::Clock(_) | Widget::Calendar(_) | Widget::Cook | Widget::Unknown => None,
+        Widget::Clock(_) | Widget::Calendar(_) | Widget::Actions(_) | Widget::Unknown => None,
     })
 }
 
 /// The calendar in `slot`, when the state puts one there and the slot can draw it.
 pub fn calendar<'a>(state: &DashState<'a>, slot: usize) -> Option<Calendar<'a>> {
-    let widget = placed(state).get(slot).copied().flatten()?;
-    match widget {
-        Widget::Calendar(calendar) if can_draw(slot, WidgetKind::Calendar) => Some(calendar),
+    match drawn(state, slot)? {
+        Widget::Calendar(calendar) => Some(calendar),
         _ => None,
     }
+}
+
+/// The buttons of the actions widget in `slot`, when the state puts one there and the slot can
+/// draw it.
+pub fn actions<'a>(state: &DashState<'a>, slot: usize) -> Option<Actions<'a>> {
+    match drawn(state, slot)? {
+        Widget::Actions(buttons) => Some(buttons),
+        _ => None,
+    }
+}
+
+/// The widget in `slot`, when the slot can draw its kind.
+fn drawn<'a>(state: &DashState<'a>, slot: usize) -> Option<Widget<'a>> {
+    let widget = placed(state).get(slot).copied().flatten()?;
+    can_draw(slot, kind_of(&widget)).then_some(widget)
 }
 
 /// What `pick` takes from the first slot whose widget it takes and whose slot can draw it.
@@ -148,8 +162,9 @@ fn kind_of(widget: &Widget<'_>) -> WidgetKind {
         Widget::Clock(_) => WidgetKind::Clock,
         Widget::Weather(_) => WidgetKind::Weather,
         Widget::Calendar(_) => WidgetKind::Calendar,
-        // Nothing draws Cook yet; a kind this build does not know leaves its slot empty.
-        Widget::Cook | Widget::Unknown => WidgetKind::None,
+        Widget::Actions(_) => WidgetKind::Actions,
+        // A kind this build does not know leaves its slot empty.
+        Widget::Unknown => WidgetKind::None,
     }
 }
 

@@ -4,6 +4,8 @@ pub mod calendar_page;
 pub mod calendar_screen;
 pub mod calendar_widget;
 pub mod clock;
+pub mod cookbook_page;
+pub mod cookbook_screen;
 pub mod cooking;
 pub mod cooking_frame;
 pub mod dashboard;
@@ -14,10 +16,7 @@ pub mod fonts;
 pub mod gallery;
 pub mod icons;
 pub mod navigation;
-pub mod picker;
-pub mod picker_screen;
 pub mod recipe;
-pub mod requests;
 pub mod slots;
 pub mod strings;
 pub mod timers;
@@ -108,6 +107,12 @@ pub fn app_with(pack: Option<localepack::Strings<'_>>) -> App {
     app.set_widgets(ModelRc::new(VecModel::from(
         slots::Layout::FRESH.widgets.to_vec(),
     )));
+    // A row for each slot, which `dashboard::show` fills.
+    app.global::<ActionButtons>()
+        .set_by_slot(ModelRc::new(VecModel::from(vec![
+            ModelRc::default();
+            slots::SLOTS
+        ])));
     app
 }
 

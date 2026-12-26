@@ -2,21 +2,21 @@ use std::rc::Rc;
 
 use protocol::UtcSeconds;
 use protocol::calendar::Event as Planned;
-use protocol::cooking::{Category, Cookbook, Entry, RecipeId};
+use protocol::cooking::{Cookbook, Entry, RecipeId};
 use render::{Direction, Event};
 use slint::{ComponentHandle, ModelRc, VecModel};
 
 use crate::battery_empty;
 use crate::calendar_page;
 use crate::calendar_screen;
+use crate::cookbook_page;
+use crate::cookbook_screen;
 use crate::dashboard::{SAMPLE_MINUTE, SAMPLE_ZONE, Sample, sample_calendar};
-use crate::picker::{self, Scope};
-use crate::picker_screen;
 use crate::strings::{Key, text};
 use crate::{App, ClockText, Cooking, View};
 
 /// The gallery's pages by name. `fit` and the `sized-*` views are test fixtures with no golden,
-/// and so are `battery-empty`, `calendar-page`, `cooking` and `picker`.
+/// and so are `battery-empty`, `calendar-page`, `cooking` and `cookbook-page`.
 pub fn views() -> &'static [(&'static str, View)] {
     &[
         ("controls", View::Controls),
@@ -25,7 +25,7 @@ pub fn views() -> &'static [(&'static str, View)] {
         ("battery-empty", View::BatteryEmpty),
         ("calendar-page", View::CalendarPage),
         ("cooking", View::Cooking),
-        ("picker", View::Picker),
+        ("cookbook-page", View::CookbookPage),
     ]
 }
 
@@ -39,7 +39,7 @@ pub fn show(app: &App, view: View) {
     match view {
         View::Dashboard | View::CalendarPage => show_with(app, view, &mut Sample::new(app)),
         View::Cooking => show_cooking(app),
-        View::Picker => show_picker(app),
+        View::CookbookPage => show_cookbook_page(app),
         View::BatteryEmpty => battery_empty::show(app, None, Some(SAMPLE_SINCE)),
         _ => app.set_view(view),
     }
@@ -69,58 +69,55 @@ fn show_cooking(app: &App) {
     app.global::<Cooking>().set_failure(failed.into());
 }
 
-/// The sample home's time and day, for the cooking pages' side column.
+/// The sample home's time, for the cooking pages' side column.
 fn show_clock(app: &App) {
     let clock = app.global::<ClockText>();
     clock.set_hours("9".into());
     clock.set_rest(":41".into());
-    clock.set_weekday("Thursday".into());
-    clock.set_date("1 January".into());
 }
 
-/// The picker's first page, of a cookbook with enough categories for a pager.
-fn show_picker(app: &App) {
-    const NAMES: [&str; 17] = [
-        "Mains",
-        "Soups",
-        "Bakes",
-        "Sides",
-        "Puddings",
-        "Breakfast",
-        "Salads",
-        "Preserves",
-        "Drinks",
-        "Snacks",
-        "Sauces",
-        "Pasta",
-        "Curries",
-        "Roasts",
-        "Stews",
-        "Bread",
-        "Cakes",
+/// The cookbook page's first page, of a cookbook long enough for a pager.
+fn show_cookbook_page(app: &App) {
+    const NAMES: [&str; 20] = [
+        "Chicken and leek pie",
+        "Mushroom risotto",
+        "Roast squash soup",
+        "Flatbreads",
+        "Lamb kofta with yoghurt",
+        "Tomato and basil pasta",
+        "Dal with spinach",
+        "Sourdough loaf",
+        "Baked salmon with dill",
+        "Potato gratin",
+        "Lemon drizzle cake",
+        "Beef stew with dumplings",
+        "Green beans with almonds",
+        "Overnight oats",
+        "Pad thai",
+        "Shakshuka",
+        "Apple crumble",
+        "Fish tacos",
+        "Minestrone",
+        "Cheese scones",
     ];
-    let categories = NAMES.map(Category);
-    // The page shows only how many each category has.
-    let recipes: [Entry<'_>; 60] = std::array::from_fn(|i| Entry {
+    let recipes: [Entry<'_>; 20] = std::array::from_fn(|i| Entry {
         id: RecipeId([i as u8; 16]),
-        name: "",
-        categories: 1 << (i % 17) | 1 << (i % 5),
+        name: NAMES[i],
+        categories: 0,
     });
     let book = Cookbook {
         etag: 1,
-        categories: categories.as_slice().into(),
+        categories: [][..].into(),
         more_categories: 0,
         recipes: recipes.as_slice().into(),
         more: 0,
     };
-    app.set_view(View::Picker);
+    app.set_view(View::CookbookPage);
     show_clock(app);
     // The device shows the views on one app: the cooking view's failure would stay.
     app.global::<Cooking>().set_failure("".into());
-    let room = picker_screen::room(app);
-    if let Some(view) = picker::view(&book, None, Scope::Home, 0, room) {
-        picker_screen::Shown::new(app).show(app, &view);
-    }
+    let view = cookbook_page::view(&book, None, 0, cookbook_screen::room(app));
+    cookbook_screen::Shown::new(app).show(app, &view);
 }
 
 /// Gives `app` the calendar page's sample: four days from the sample home's first, at

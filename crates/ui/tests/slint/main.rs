@@ -6,6 +6,7 @@ mod calendar_page;
 mod checkbox;
 mod clock;
 mod controls;
+mod cookbook;
 mod cooking_frame;
 mod cuts;
 mod dashboard;
@@ -15,7 +16,6 @@ mod icons;
 mod looks;
 mod navigation;
 mod offline;
-mod picker;
 mod reach;
 mod runner;
 mod text;
@@ -494,6 +494,10 @@ fn main() {
             Case::new(
                 "the_same_state_twice_changes_no_row",
                 dashboard::the_same_state_twice_changes_no_row,
+            ),
+            Case::new(
+                "a_bottom_slot_draws_the_buttons_the_state_lists",
+                dashboard::a_bottom_slot_draws_the_buttons_the_state_lists,
             ),
             Case::new(
                 "the_slots_take_their_widgets_in_protocol_order",
@@ -1068,12 +1072,12 @@ fn main() {
                 cooking_frame::a_minute_is_du_inside_the_time_s_cut,
             ),
             Case::new(
-                "the_cook_widget_s_tap_box_is_its_slot_and_goes_on_by_the_slot_s_reach",
-                cooking_frame::the_cook_widget_s_tap_box_is_its_slot_and_goes_on_by_the_slot_s_reach,
+                "the_action_buttons_tap_boxes_fill_the_slot_and_go_on_by_its_reach",
+                cooking_frame::the_action_buttons_tap_boxes_fill_the_slot_and_go_on_by_its_reach,
             ),
-            Case::new("the_rows_and_the_pager_keep_to_the_main_area_and_no_tap_boxes_meet", picker::the_rows_and_the_pager_keep_to_the_main_area_and_no_tap_boxes_meet),
-            Case::new("a_page_turn_is_gc16_inside_the_main_area", picker::a_page_turn_is_gc16_inside_the_main_area),
-            Case::new("a_press_inks_its_row_a_release_says_which_and_a_note_takes_none", picker::a_press_inks_its_row_a_release_says_which_and_a_note_takes_none),
+            Case::new("the_rows_and_the_pager_keep_to_the_main_area_and_no_tap_boxes_meet", cookbook::the_rows_and_the_pager_keep_to_the_main_area_and_no_tap_boxes_meet),
+            Case::new("a_page_turn_is_gc16_inside_the_main_area", cookbook::a_page_turn_is_gc16_inside_the_main_area),
+            Case::new("a_press_inks_its_row_a_release_says_which_and_a_note_takes_none", cookbook::a_press_inks_its_row_a_release_says_which_and_a_note_takes_none),
         ],
     )
 }

@@ -1,9 +1,9 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
-use crate::{NOTE_EVERY, Note, Outbox, Streak, TimeBeacon};
+use crate::{NOTE_EVERY, Note, RequestSlot, Streak, TimeBeacon};
 
-use protocol::{Build, Context, DashState, Logged, Offer, Read, Response, ToDevice, decode};
+use protocol::{Build, Context, DashState, Logged, Offer, Read, ToDevice, decode};
 
 /// How long after a connection ends the add-on may stay unheard before it is `Lost`.
 pub const GRACE: Duration = Duration::from_secs(5 * 60);
@@ -45,11 +45,10 @@ pub enum Change {
     /// chunks and an offer that arrives mid-transfer. The rules never
     /// return it; the client calls the sink with it after the frame's own changes.
     Heard,
-    /// The add-on answered an `Request`. The UI ends that pending; the state it holds is the truth.
-    Response(Response),
-    /// A cookbook or a recipe arrived, sent in answer to an `Request`: `Link::bulk` is its frame,
-    /// held until the next one. It is read at this change.
-    Bulk,
+    /// The UI's request ended, by its response or with its connection: `RequestSlot::take_ended`
+    /// has it. One that times out says nothing: the UI wakes for that itself
+    /// (`RequestSlot::expires_at`).
+    RequestEnded,
 }
 
 /// The changes one event caused: at most three, held without allocating.
@@ -107,12 +106,10 @@ pub struct Link {
     conflict: Option<Offer>,
     /// The add-on's last acknowledgement of log lines, until `take_logged`.
     logged: Option<Logged>,
-    /// The last bulk message's frame.
-    bulk: Vec<u8>,
-    /// Where the UI's `Request`s wait for the session.
-    outbox: Option<Outbox>,
     /// Set by the UI to ask the add-on for a refresh; the session sends one per ask.
     refresh: Option<&'static AtomicBool>,
+    request_slot: Option<&'static RequestSlot>,
+    bulk: Option<fn(&[u8])>,
 }
 
 impl Link {
@@ -133,39 +130,33 @@ impl Link {
             held: None,
             conflict: None,
             logged: None,
-            bulk: Vec::new(),
-            outbox: None,
             refresh: None,
+            request_slot: None,
+            bulk: None,
         }
-    }
-
-    /// Makes room for bulk messages of up to `capacity` bytes a frame; without it each is
-    /// dropped.
-    pub fn with_bulk(mut self, capacity: usize) -> Link {
-        self.bulk = Vec::with_capacity(capacity);
-        self
-    }
-
-    /// Has the session write what the UI puts in `outbox`.
-    pub fn with_outbox(mut self, outbox: Outbox) -> Link {
-        self.outbox = Some(outbox);
-        self
-    }
-
-    /// The outbox the session serves, if one was given.
-    pub fn outbox(&self) -> Option<&Outbox> {
-        self.outbox.as_ref()
-    }
-
-    /// The last bulk message's frame, to decode as a `ToDevice`; empty before the first.
-    pub fn bulk(&self) -> &[u8] {
-        &self.bulk
     }
 
     /// A refresh is asked by setting `ask`; each ask is taken by `take_refresh`.
     pub fn with_refresh(mut self, ask: &'static AtomicBool) -> Link {
         self.refresh = Some(ask);
         self
+    }
+
+    /// The session writes the request made in `request_slot`, and its response ends it there.
+    pub fn with_request_slot(mut self, request_slot: &'static RequestSlot) -> Link {
+        self.request_slot = Some(request_slot);
+        self
+    }
+
+    /// Each cookbook and recipe frame is given to `deliver` as it is heard, on the link's
+    /// thread, in the websocket's own message: the link keeps no copy, and without this drops it.
+    pub fn with_bulk(mut self, deliver: fn(&[u8])) -> Link {
+        self.bulk = Some(deliver);
+        self
+    }
+
+    pub(crate) fn request_slot(&self) -> Option<&'static RequestSlot> {
+        self.request_slot
     }
 
     /// Whether a refresh was asked since the last call.
@@ -224,21 +215,21 @@ impl Link {
                 return changes;
             }
             Ok(Read::Message(ToDevice::Response(response))) => {
-                changes.push(Change::Response(response));
+                if self.request_slot.is_some_and(|s| s.response(response)) {
+                    changes.push(Change::RequestEnded);
+                } else {
+                    // Its request timed out, or went with an earlier connection.
+                    log::debug!("dropped a response no request waits for");
+                }
                 return changes;
             }
+            // A late one is delivered too: it names what it is, so it is still worth caching.
+            // It says nothing to the UI: the response that follows it does.
             Ok(Read::Message(ToDevice::Cookbook(_) | ToDevice::Recipe(_))) => {
-                if frame.len() > self.bulk.capacity() {
-                    log::warn!(
-                        "dropped a bulk frame of {} bytes, over the {} byte buffer",
-                        frame.len(),
-                        self.bulk.capacity()
-                    );
-                    return changes;
+                match self.bulk {
+                    Some(deliver) => deliver(frame),
+                    None => log::debug!("dropped a bulk frame nothing takes"),
                 }
-                self.bulk.clear();
-                self.bulk.extend_from_slice(frame);
-                changes.push(Change::Bulk);
                 return changes;
             }
             // An offer changes nothing the dashboard shows; the session acts on it.
@@ -850,43 +841,5 @@ mod tests {
         link.heard(&offer(2), Instant::now());
         link.refused(Instant::now());
         assert!(link.take_conflict().is_none());
-    }
-
-    #[test]
-    fn an_answer_and_bulk_messages_are_said_and_the_last_bulk_that_fits_is_held() {
-        use protocol::cooking::{Cookbook, Recipe, RecipeId};
-        let t = Instant::now();
-        let book = protocol::encode(&ToDevice::Cookbook(Cookbook {
-            etag: 9,
-            categories: [].as_slice().into(),
-            more_categories: 0,
-            recipes: [].as_slice().into(),
-            more: 0,
-        }));
-        let soup = protocol::encode(&ToDevice::Recipe(Recipe {
-            id: RecipeId([4; 16]),
-            etag: 3,
-            name: "Soup",
-            meta: "",
-            ingredients: [].as_slice().into(),
-            steps: [].as_slice().into(),
-            more: 0,
-        }));
-        let response = protocol::Response {
-            seq: 1,
-            result: protocol::RequestResult::Done,
-        };
-        let said = |link: &mut Link, frame: &[u8]| link.heard(frame, t).iter().collect::<Vec<_>>();
-        let mut link = Link::new(64).with_bulk(soup.len());
-        assert_eq!(said(&mut link, &book), [Change::Bulk]);
-        assert_eq!(said(&mut link, &soup), [Change::Bulk]);
-        assert_eq!(link.bulk(), soup);
-        // One byte over the buffer: dropped, and the held one stays.
-        let mut long = soup.clone();
-        long.push(0);
-        assert_eq!(said(&mut link, &long), []);
-        assert_eq!(link.bulk(), soup);
-        let answer = protocol::encode(&ToDevice::Response(response));
-        assert_eq!(said(&mut link, &answer), [Change::Response(response)]);
     }
 }

@@ -8,7 +8,7 @@ use std::hint::black_box;
 use std::time::Instant;
 
 use link::report::{Boot, Facts, REPORT_BYTES, Running, report};
-use link::{Change, Link, Outbox, Status};
+use link::{Change, Link, Status};
 use protocol::{
     Clock, Context, DashState, Day, FromDevice, Held, LayoutId, Slot, Slots, TimeZone, Timer,
     TimerState, ToDevice, Using, UtcMillis, UtcSeconds, Why, Widget, encode, encode_into, overview,
@@ -207,64 +207,4 @@ fn holding_offers_allocates_nothing() {
     assert_eq!(dropped.map(|o| o.id), Some(protocol::Id::new([1; 16])));
     assert!(after.is_none());
     assert_eq!(allocations, 0, "holding an offer must not touch the heap");
-}
-
-#[test]
-fn requests_answers_and_bulk_messages_allocate_nothing() {
-    let probe = calls();
-    drop(black_box(Box::new(1_u8)));
-    assert!(calls() > probe);
-
-    let response = encode(&ToDevice::Response(protocol::Response {
-        seq: 3,
-        result: protocol::RequestResult::Done,
-    }));
-    let soup = encode(&ToDevice::Recipe(protocol::cooking::Recipe {
-        id: protocol::cooking::RecipeId([4; 16]),
-        etag: 3,
-        name: "Soup",
-        meta: "4 servings",
-        ingredients: [].as_slice().into(),
-        steps: [].as_slice().into(),
-        more: 0,
-    }));
-    let mut link = Link::new(256).with_bulk(soup.len());
-    let outbox = Outbox::new();
-    let request = |seq| protocol::Request {
-        seq,
-        kind: protocol::RequestKind::Recipe {
-            id: protocol::cooking::RecipeId([4; 16]),
-            held: Some(2),
-        },
-    };
-    let t = Instant::now();
-
-    let before = calls();
-    let mut served = 0;
-    for round in 0..3 {
-        for seq in 0..4 {
-            let expires = t + std::time::Duration::from_secs(9);
-            assert!(black_box(&outbox).put(black_box(request(round * 4 + seq)), expires));
-        }
-        while black_box(&outbox).take().is_some() {
-            served += 1;
-        }
-    }
-    let answered = black_box(&mut link)
-        .heard(black_box(&response), t)
-        .iter()
-        .count();
-    let bulk = black_box(&mut link)
-        .heard(black_box(&soup), t)
-        .iter()
-        .count();
-    let allocations = calls() - before;
-
-    assert_eq!((answered, bulk), (1, 1));
-    assert_eq!(served, 12);
-    assert_eq!(link.bulk(), soup);
-    assert_eq!(
-        allocations, 0,
-        "requests, answers and bulk must not touch the heap"
-    );
 }

@@ -38,7 +38,6 @@ mod settings;
 mod sleep;
 mod touch;
 mod update_boot;
-mod waking;
 mod wire;
 
 use std::collections::VecDeque;

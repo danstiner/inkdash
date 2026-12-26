@@ -5,8 +5,8 @@ use crate::{Change, Status};
 
 /// What the UI needs from the link: built up over a frame's changes, done at its end. It is
 /// `Nothing` after each `Heard`, so nothing carries over from one frame to the next. Every
-/// frame's changes are followed by `Heard`; a status from `Link::tick` is not part of a frame and
-/// is done at once.
+/// frame's changes are followed by `Heard`; a status from `Link::tick` and a request's end, which
+/// a closing connection says with no frame, are done at once.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
 pub enum UiAction {
     #[default]
@@ -27,14 +27,11 @@ impl UiAction {
     pub fn link_update(&mut self, change: Change) -> UiAction {
         match change {
             Change::Connected => *self = UiAction::Nothing,
-            Change::Time
-            | Change::Response(_)
-            | Change::Bulk
-            | Change::Status(Status::Online | Status::UpdateNeeded) => {
+            Change::Time | Change::Status(Status::Online | Status::UpdateNeeded) => {
                 *self = (*self).max(UiAction::Poll);
             }
             Change::State => *self = UiAction::PostState,
-            Change::Status(Status::Lost | Status::NeverHeard) => {
+            Change::Status(Status::Lost | Status::NeverHeard) | Change::RequestEnded => {
                 *self = (*self).max(UiAction::Poll);
                 return std::mem::take(self);
             }
@@ -113,6 +110,12 @@ mod tests {
             action.link_update(Change::Status(Status::Lost)),
             UiAction::Poll
         );
+    }
+
+    #[test]
+    fn a_request_ending_polls_at_once_for_a_closing_connection_sends_no_heard() {
+        let mut action = UiAction::Nothing;
+        assert_eq!(action.link_update(Change::RequestEnded), UiAction::Poll);
     }
 
     #[test]

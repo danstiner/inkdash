@@ -147,8 +147,9 @@ export global CalendarPlace {
 export global PageFrame {
     // Close's box reaches this far past the margin, so that its icon ends on it.
     out property <length> close-overhang: (Size.control - Size.icon) / 2;
-    // The header's middle.
-    out property <length> middle: Grid.margin + Size.header / 2;
+    // The middle of the header's controls. They start at the top margin, as the title's box
+    // does, which puts them about level with a Headline's capitals: those sit high in the box.
+    out property <length> middle: Grid.margin + Size.control / 2;
     // The children's area starts here, below the header and its gap.
     out property <length> content-y: Grid.margin + Size.header + Space.m;
     // The left of Close's box on a page `width` wide, and how far its tap area reaches left of it.
@@ -157,7 +158,7 @@ export global PageFrame {
     }
     out property <length> close-reach-left: Space.s / 2;
     // Header controls reach the screen edge outward, half the gap to a neighbour elsewhere.
-    out property <length> below: (self.content-y - Grid.margin - Size.header / 2 - Size.control / 2) / 2;
+    out property <length> below: (self.content-y - self.middle - Size.control / 2) / 2;
 }
 
 // Where the calendar page puts its parts, in px from the screen's top left. The page has no title:
