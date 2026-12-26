@@ -14,10 +14,10 @@ use protocol::{Request, RequestKind, RequestResult, Response};
 
 /// How long a request may wait to be sent, which is while the link is down. A tap sent later
 /// than this would act after its user gave up on it.
-const UNSENT_TIMEOUT: Duration = Duration::from_secs(10);
+const UNSENT_TIMEOUT: Duration = Duration::from_secs(3);
 /// How long a request may be in flight. The add-on is to answer every request in less, a
 /// failure too, so this passes only when the answer is lost.
-const IN_FLIGHT_TIMEOUT: Duration = Duration::from_secs(30);
+const IN_FLIGHT_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// A request that has ended, for the UI.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -34,7 +34,7 @@ enum State {
     Pending {
         request: Request,
         /// Taken by the session: it is never given again.
-        in_flight: bool,
+        sent: bool,
         /// When it times out: unsent, then anew in flight.
         expires_at: Instant,
     },
@@ -48,17 +48,17 @@ struct Slot {
 }
 
 impl Slot {
-    /// Ends the pending request without a result, if `which` says so of whether it is in flight.
+    /// Ends the pending request without a result, if `which` says so of whether it was sent.
     fn end(&mut self, which: impl FnOnce(bool, Instant) -> bool) -> bool {
         let State::Pending {
             request,
-            in_flight,
+            sent,
             expires_at,
         } = self.state
         else {
             return false;
         };
-        let ends = which(in_flight, expires_at);
+        let ends = which(sent, expires_at);
         if ends {
             self.state = State::Ended(Ended {
                 kind: request.kind,
@@ -101,7 +101,7 @@ impl RequestSlot {
         slot.next_seq = seq.wrapping_add(1);
         slot.state = State::Pending {
             request: Request { seq, kind },
-            in_flight: false,
+            sent: false,
             expires_at: now + UNSENT_TIMEOUT,
         };
         true
@@ -133,13 +133,13 @@ impl RequestSlot {
         slot.time_out(now);
         let State::Pending {
             request,
-            in_flight: in_flight @ false,
+            sent: sent @ false,
             expires_at,
         } = &mut slot.state
         else {
             return None;
         };
-        *in_flight = true;
+        *sent = true;
         *expires_at = now + IN_FLIGHT_TIMEOUT;
         Some(*request)
     }
@@ -149,7 +149,7 @@ impl RequestSlot {
         let mut slot = self.lock();
         let State::Pending {
             request,
-            in_flight: true,
+            sent: true,
             ..
         } = slot.state
         else {
@@ -167,7 +167,7 @@ impl RequestSlot {
 
     /// The connection ended: so has the request in flight, whose response cannot come.
     pub(crate) fn closed(&self) -> bool {
-        self.lock().end(|in_flight, _| in_flight)
+        self.lock().end(|sent, _| sent)
     }
 }
 
@@ -223,24 +223,24 @@ mod tests {
         let (slot, now) = (RequestSlot::new(), Instant::now());
         let after = |s| now + Duration::from_secs(s);
         slot.request(pause(1), now);
-        assert_eq!(slot.expires_at(), Some(after(10)));
+        assert_eq!(slot.expires_at(), Some(after(3)));
         // Sent late, it still has its whole time in flight.
-        let sent = slot.take_unsent(after(9)).unwrap();
-        assert_eq!(slot.expires_at(), Some(after(39)));
-        assert_eq!(slot.take_ended(after(38)), None);
-        assert_eq!(slot.take_ended(after(39)), ended(pause(1), None));
+        let sent = slot.take_unsent(after(2)).unwrap();
+        assert_eq!(slot.expires_at(), Some(after(12)));
+        assert_eq!(slot.take_ended(after(11)), None);
+        assert_eq!(slot.take_ended(after(12)), ended(pause(1), None));
 
         // One not sent in time is never written.
-        slot.request(pause(2), after(39));
-        assert_eq!(slot.take_ended(after(48)), None);
-        assert_eq!(slot.take_unsent(after(49)), None);
-        assert_eq!(slot.take_ended(after(49)), ended(pause(2), None));
+        slot.request(pause(2), after(12));
+        assert_eq!(slot.take_ended(after(14)), None);
+        assert_eq!(slot.take_unsent(after(15)), None);
+        assert_eq!(slot.take_ended(after(15)), ended(pause(2), None));
 
         // The first one's response, come late, does not end the one then in flight.
-        slot.request(pause(3), after(49));
-        slot.take_unsent(after(49)).unwrap();
+        slot.request(pause(3), after(15));
+        slot.take_unsent(after(15)).unwrap();
         assert!(!slot.response(response(sent, RequestResult::Done)));
-        assert_eq!(slot.take_ended(after(49)), None);
+        assert_eq!(slot.take_ended(after(15)), None);
     }
 
     #[test]
