@@ -16,7 +16,7 @@ use esp_idf_svc::hal::peripherals::Peripherals;
 use esp_idf_svc::hal::task::thread::ThreadSpawnConfiguration;
 use link::Pulled;
 use link::bench_boot::{self as rules, Boot, CheckIn, Decision, Run, Why};
-use protocol::Verdict;
+use protocol::{RequestKind, Verdict};
 
 use crate::{board, fonts, heap, io, ota, rtc, settings};
 
@@ -61,7 +61,15 @@ pub fn check_in(boot: Boot) -> anyhow::Result<()> {
         }
     };
     ota::watch(provisioned, handle)?;
+    let mut tapped = false;
     loop {
+        // One tap, two seconds after the report, to time it to the wire.
+        if !tapped && since(&REPORTED).is_some_and(|s| s >= Duration::from_secs(2)) {
+            tapped = true;
+            if !crate::net::request(RequestKind::Cookbook { etag: None }) {
+                log::error!("request: not made");
+            }
+        }
         let seen = CheckIn {
             boot,
             provisioned,
@@ -105,6 +113,25 @@ fn restart(why: Why) -> ! {
 /// Uptime in milliseconds, plus one, of an event; 0 for none yet. (A 32-bit word: the chip has no
 /// 64-bit atomics.)
 type Stamp = AtomicU32;
+
+/// When the tap's request was made, as a [`Stamp`].
+static TAPPED: Stamp = Stamp::new(0);
+
+/// A request is about to be made.
+pub fn tapped() {
+    let now = ota::uptime().as_millis().min(u128::from(u32::MAX - 1)) as u32;
+    TAPPED.store(now + 1, Ordering::Release);
+}
+
+/// The link wrote to the socket: the first write after a tap is its request. (A log batch or a
+/// pong written first takes the stamp and shows a shorter time.)
+pub fn written() {
+    let at = TAPPED.swap(0, Ordering::AcqRel);
+    if at != 0 {
+        let waited = ota::uptime().saturating_sub(Duration::from_millis(u64::from(at - 1)));
+        log::info!("request: tap to wire {} ms", waited.as_millis());
+    }
+}
 
 /// When the first report was made, and when contact confirmed the app.
 static REPORTED: Stamp = Stamp::new(0);
