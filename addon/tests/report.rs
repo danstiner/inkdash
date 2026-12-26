@@ -6,7 +6,7 @@
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
-use addon::server::{Encoded, Timing, serve};
+use addon::server::{Encoded, Server, Timing, serve};
 use link::Link;
 use link::report::{Boot, Facts, Running, report};
 use protocol::{Context, Held, Id, Secret, Tag, TimeZone, Using, UtcMillis};
@@ -51,8 +51,7 @@ async fn a_devices_report_is_logged_at_info() {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let port = listener.local_addr().unwrap().port();
     let (_states, rx) = watch::channel::<Encoded>(None);
-    tokio::spawn(serve(
-        listener,
+    let server = Server::new(
         |_, token| addon::server::token_matches(&Secret::new(TOKEN), token),
         rx,
         || Context {
@@ -63,9 +62,8 @@ async fn a_devices_report_is_logged_at_info() {
             },
         },
         TIMING,
-        None,
-        Default::default(),
-    ));
+    );
+    tokio::spawn(serve(listener, server));
 
     let sha: [u8; 32] = std::array::from_fn(|i| i as u8 + 1);
     let facts = Facts {

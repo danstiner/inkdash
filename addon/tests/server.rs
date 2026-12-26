@@ -441,15 +441,8 @@ async fn serve_caps_connections_and_frees_slots() {
         upgrade_within: Duration::from_millis(600),
     };
     let allow = |_: &Hello, token: &Secret| token_matches(&Secret::new(TOKEN), token);
-    let serving = tokio::spawn(addon::server::serve(
-        listener,
-        allow,
-        rx,
-        || context(NOW),
-        timing,
-        None,
-        Default::default(),
-    ));
+    let server = Server::new(allow, rx, || context(NOW), timing);
+    let serving = tokio::spawn(addon::server::serve(listener, server));
 
     // Silent connections: the server waits on each for an upgrade that never comes.
     let mut silent = Vec::new();

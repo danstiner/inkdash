@@ -11,7 +11,7 @@ use tokio::sync::{Notify, watch};
 use crate::ha::calendar::Answers;
 use crate::ha::states::States;
 use crate::ha::{self, Home};
-use crate::server::{self, Timing};
+use crate::server::{self, Server, Timing};
 use crate::update::Offering;
 use crate::widgets::Widgets;
 use crate::{home, shape};
@@ -85,15 +85,17 @@ where
     };
     let refresh = Arc::new(Notify::new());
     let context_now = now.clone();
-    let serving = server::serve(
-        listener,
+    let mut server = Server::new(
         move |_, given| server::token_matches(&token, given),
         state_rx,
         move || shape::context(&zone_rx.borrow(), context_now()),
         timing,
-        offering,
-        refresh.clone(),
-    );
+    )
+    .refresh(refresh.clone());
+    if let Some(offering) = offering {
+        server = server.offering(offering);
+    }
+    let serving = server::serve(listener, server);
     let wall = now.clone();
     let shaping = home::run(home_rx, zone_tx, state_tx, widgets, now);
     let client = async {

@@ -157,7 +157,6 @@ pub struct Server<A, C> {
     refusals: Refusals,
     offering: Option<Offering>,
     logs: DeviceLogs,
-    /// Notified when a device asks for the calendars to be read now.
     refresh: Arc<Notify>,
 }
 
@@ -183,6 +182,12 @@ where
     /// Offers images to devices that report in.
     pub fn offering(mut self, offering: Offering) -> Self {
         self.offering = Some(offering);
+        self
+    }
+
+    /// Notifies `refresh` when a device asks for the calendars to be read now.
+    pub fn refresh(mut self, refresh: Arc<Notify>) -> Self {
+        self.refresh = refresh;
         self
     }
 
@@ -391,28 +396,15 @@ where
     }
 }
 
-/// Accepts devices, at most `MAX_CONNECTIONS` at once, and never returns: an `accept` error
-/// doesn't end the add-on. A per-connection error (the peer gave up) is skipped at once; any
-/// other, such as running out of file handles, is logged (once a minute, naming no client) and
-/// waited out for 100 ms before trying again.
-pub async fn serve<A, C>(
-    listener: TcpListener,
-    allow: A,
-    state: watch::Receiver<Encoded>,
-    context: C,
-    timing: Timing,
-    offering: Option<Offering>,
-    refresh: Arc<Notify>,
-) -> Infallible
+/// Accepts devices for `server`, at most `MAX_CONNECTIONS` at once, and never returns: an
+/// `accept` error doesn't end the add-on. A per-connection error (the peer gave up) is skipped
+/// at once; any other, such as running out of file handles, is logged (once a minute, naming no
+/// client) and waited out for 100 ms before trying again.
+pub async fn serve<A, C>(listener: TcpListener, server: Server<A, C>) -> Infallible
 where
     A: Fn(&Hello, &Secret) -> bool + Send + Sync + 'static,
     C: Fn() -> Context + Send + Sync + 'static,
 {
-    let mut server = Server::new(allow, state, context, timing);
-    if let Some(offering) = offering {
-        server = server.offering(offering);
-    }
-    server.refresh = refresh;
     let server = Arc::new(server);
     let slots = Arc::new(Semaphore::new(MAX_CONNECTIONS));
     let started = Instant::now();

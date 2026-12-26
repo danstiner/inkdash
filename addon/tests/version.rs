@@ -5,7 +5,7 @@ use std::sync::mpsc::channel;
 use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 
-use addon::server::{Timing, VERSION, token_matches};
+use addon::server::{Server, Timing, VERSION, token_matches};
 use link::{Change, Link};
 use protocol::{Build, Context, Hello, Secret, TimeZone, UtcMillis};
 use tokio::sync::watch;
@@ -51,8 +51,7 @@ async fn each_end_learns_the_others_build() {
         upgrade_within: Duration::from_secs(5),
     };
     let allow = |_: &Hello, token: &Secret| token_matches(&Secret::new(TOKEN), token);
-    let serving = tokio::spawn(addon::server::serve(
-        listener,
+    let server = Server::new(
         allow,
         rx,
         || Context {
@@ -63,9 +62,8 @@ async fn each_end_learns_the_others_build() {
             },
         },
         timing,
-        None,
-        Default::default(),
-    ));
+    );
+    let serving = tokio::spawn(addon::server::serve(listener, server));
 
     let (tx, builds) = channel();
     std::thread::spawn(move || {
