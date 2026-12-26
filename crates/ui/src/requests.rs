@@ -1,7 +1,8 @@
 //! The requests the device has made of the add-on that have no response yet.
 //!
 //! A tap or an opening page makes a [`Request`], and the link takes it once to send: this
-//! table is the only place a request waits. It is
+//! table is the only place a request waits. One is in flight at a time: the next is sent when
+//! the one before has its response or has timed out. It is
 //! pending until the add-on's [`Response`] arrives or its timeout passes. The response only
 //! ends the request: the state the device holds is the truth, so a control returns to what the
 //! state says.
@@ -13,10 +14,10 @@ use std::time::{Duration, Instant};
 
 use protocol::{Request, RequestKind, RequestResult, Response};
 
-/// How many requests may be pending at once: a recipe, its photo and two taps. More are
-/// pending only while the link is down, when none would get a response.
+/// How many requests may be pending at once: the one in flight and three taps behind it.
 const PENDING_MAX: usize = 4;
-/// How long a tap's request is pending. The add-on responds within 10 s of it arriving.
+/// How long a tap's request is pending, from the tap. The add-on responds within 10 s of it
+/// arriving.
 const TAP_TIMEOUT: Duration = Duration::from_secs(30);
 /// How long a read is pending. The add-on responds within 30 s.
 const READ_TIMEOUT: Duration = Duration::from_secs(40);
@@ -66,9 +67,7 @@ impl Requests {
         let seq = self.next_seq;
         self.next_seq = seq.wrapping_add(1);
         let timeout = match kind {
-            RequestKind::Cookbook { .. }
-            | RequestKind::Recipe { .. }
-            | RequestKind::Photo { .. } => READ_TIMEOUT,
+            RequestKind::Cookbook { .. } | RequestKind::Recipe { .. } => READ_TIMEOUT,
             _ => TAP_TIMEOUT,
         };
         *slot = Some(PendingRequest {
@@ -79,11 +78,16 @@ impl Requests {
         true
     }
 
-    /// The next request to send at `now`, for the link: the oldest, since a pause and a resume
-    /// must arrive in the order they were tapped. Each is given once. One that ended first is
-    /// never sent, nor one whose time has passed: the link may have been down since.
+    /// The next request to send at `now`, for the link: the oldest, and none while one is in
+    /// flight, so the add-on gets them in the order they were made. Each is given once. One
+    /// that ended first is never sent, nor one whose time has passed: the link may have been
+    /// down since.
     pub fn take_unsent(&mut self, now: Instant) -> Option<Request> {
         let next = self.next_seq;
+        let live = || self.slots.iter().flatten().filter(|p| p.expires_at > now);
+        if live().any(|p| p.state == State::Sent) {
+            return None;
+        }
         let pending = self.slots.iter_mut().flatten();
         let unsent = pending.filter(|p| p.state == State::Unsent && p.expires_at > now);
         // Numbers wrap: the oldest is the furthest behind the next.

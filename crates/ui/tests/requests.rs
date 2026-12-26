@@ -36,25 +36,26 @@ fn a_request_is_sent_once_and_ends_at_its_response() {
 }
 
 #[test]
-fn requests_are_sent_oldest_first_and_never_past_their_time() {
+fn one_request_is_in_flight_and_the_rest_go_oldest_first() {
     const RESUME: RequestKind = RequestKind::Resume { id: 1 };
     let cookbook = RequestKind::Cookbook { etag: None };
     let now = Instant::now();
+    let done = |seq| Response {
+        seq,
+        result: RequestResult::Done,
+    };
     let mut requests = Requests::default();
     assert!(requests.request(cookbook, now));
     let sent = requests.take_unsent(now).unwrap();
+    // The pause waits for the cookbook's response, which frees the first slot for the resume.
     assert!(requests.request(PAUSE, now));
-    // The cookbook's response frees the first slot, and the resume takes it.
-    let result = RequestResult::Done;
-    requests
-        .response(Response {
-            seq: sent.seq,
-            result,
-        })
-        .unwrap();
+    assert_eq!(requests.take_unsent(now), None);
+    requests.response(done(sent.seq)).unwrap();
     assert!(requests.request(RESUME, now));
-    assert_eq!(requests.take_unsent(now).unwrap().kind, PAUSE);
-    // The link was down until the resume's time had passed.
+    let pause = requests.take_unsent(now).unwrap();
+    assert_eq!(pause.kind, PAUSE);
+    // The link was down until the resume's time had passed: it is never sent.
+    requests.response(done(pause.seq)).unwrap();
     assert_eq!(requests.take_unsent(now + Duration::from_secs(30)), None);
 }
 
@@ -70,13 +71,16 @@ fn a_request_with_no_response_times_out() {
     assert!(requests.request(PAUSE, now));
     assert!(requests.request(recipe, now));
     requests.take_unsent(now).unwrap();
-    let read = requests.take_unsent(now).unwrap();
+    // The recipe waits behind the tap.
+    assert_eq!(requests.take_unsent(now), None);
 
     // The tap times out first, and the loop wakes for each.
     assert_eq!(requests.expires_at(), Some(after(30)));
     assert_eq!(requests.tick(after(29)), None);
     let ended = requests.tick(after(30)).unwrap();
     assert_eq!((ended.kind, ended.result), (PAUSE, None));
+    // The recipe goes out then, and its time still counts from when it was made.
+    let read = requests.take_unsent(after(30)).unwrap();
     assert_eq!(requests.tick(after(39)), None);
     let ended = requests.tick(after(40)).unwrap();
     assert_eq!((ended.kind, ended.result), (recipe, None));
