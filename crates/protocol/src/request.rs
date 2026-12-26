@@ -12,9 +12,10 @@ use minicbor::{Decode, Encode};
 use crate::cooking::RecipeId;
 use crate::list::Fields;
 
-// Kind 0 is kept for the todo list's tick. Kind 3 is free.
+// Kind 0 is kept for the todo list's tick.
 const K_COOKBOOK: u64 = 1;
 const K_RECIPE: u64 = 2;
+const K_PHOTO: u64 = 3;
 const K_START_TIMER: u64 = 4;
 const K_PAUSE: u64 = 5;
 const K_RESUME: u64 = 6;
@@ -42,9 +43,13 @@ pub enum RequestKind {
     Cookbook {
         etag: Option<ETag>,
     },
-    /// A recipe, likewise. Its photo is asked for here too, by a field after `etag` that a later
-    /// minor adds: without it no photo is sent.
+    /// A recipe, likewise.
     Recipe {
+        id: RecipeId,
+        etag: Option<ETag>,
+    },
+    /// A recipe's photo, likewise.
+    Photo {
         id: RecipeId,
         etag: Option<ETag>,
     },
@@ -79,6 +84,7 @@ impl<C> Encode<C> for Request {
         let (kind, fields) = match self.kind {
             RequestKind::Cookbook { .. } => (K_COOKBOOK, 1),
             RequestKind::Recipe { .. } => (K_RECIPE, 2),
+            RequestKind::Photo { .. } => (K_PHOTO, 2),
             RequestKind::StartTimer { .. } => (K_START_TIMER, 3),
             RequestKind::Pause { .. } => (K_PAUSE, 1),
             RequestKind::Resume { .. } => (K_RESUME, 1),
@@ -91,7 +97,7 @@ impl<C> Encode<C> for Request {
             RequestKind::Cookbook { etag } => {
                 e.encode(etag)?;
             }
-            RequestKind::Recipe { id, etag } => {
+            RequestKind::Recipe { id, etag } | RequestKind::Photo { id, etag } => {
                 e.encode(id)?.encode(etag)?;
             }
             RequestKind::StartTimer { key, step, seconds } => {
@@ -114,6 +120,10 @@ impl<'b, C> Decode<'b, C> for Request {
         let kind = match f.read::<u64>(d)? {
             K_COOKBOOK => RequestKind::Cookbook { etag: f.read(d)? },
             K_RECIPE => RequestKind::Recipe {
+                id: f.read(d)?,
+                etag: f.read(d)?,
+            },
+            K_PHOTO => RequestKind::Photo {
                 id: f.read(d)?,
                 etag: f.read(d)?,
             },
@@ -228,6 +238,10 @@ mod tests {
                 id: ID,
                 etag: Some(u32::MAX),
             },
+            RequestKind::Photo {
+                id: ID,
+                etag: Some(u32::MAX),
+            },
             RequestKind::StartTimer {
                 key: u32::MAX,
                 step: u8::MAX,
@@ -254,12 +268,22 @@ mod tests {
         // [1, 0, 4, [seq, kind, ...]]
         let head = [0x84, 0x01, 0x00, 0x04];
         let recipe = [&[0x84, 0x18, 0x34, 0x02, 0x50][..], &[0xAB; 16], &[0xF6]].concat();
-        let cases: [(RequestKind, &[u8]); 6] = [
+        let cases: [(RequestKind, &[u8]); 7] = [
             (
                 RequestKind::Cookbook { etag: Some(7) },
                 &[0x83, 0x18, 0x34, 0x01, 0x07],
             ),
             (RequestKind::Recipe { id: ID, etag: None }, &recipe),
+            (
+                RequestKind::Photo {
+                    id: RecipeId([7; 16]),
+                    etag: Some(9),
+                },
+                &[
+                    0x84, 0x18, 0x34, 0x03, 0x50, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7,
+                    0x09,
+                ],
+            ),
             (
                 RequestKind::StartTimer {
                     key: 0xAABB_CCDD,
@@ -312,13 +336,14 @@ mod tests {
     #[test]
     fn a_request_missing_a_field_is_refused() {
         let head = [0x84, 0x01, 0x00, 0x04];
-        let recipe = [&[0x83, 0x01, 0x02, 0x50][..], &[0xAB; 16]].concat();
-        let cases: [(&str, Vec<u8>); 6] = [
+        let with_id = |len: u8, kind: u8| [&[len, 0x01, kind, 0x50][..], &[0xAB; 16]].concat();
+        let cases: [(&str, Vec<u8>); 7] = [
             ("empty", vec![0x80]),
             ("no kind", vec![0x81, 0x01]),
             ("cookbook without etag", vec![0x82, 0x01, 0x01]),
             ("pause without id", vec![0x82, 0x01, 0x05]),
-            ("recipe without etag", recipe),
+            ("recipe without etag", with_id(0x83, 0x02)),
+            ("photo without etag", with_id(0x83, 0x03)),
             ("timer without seconds", vec![0x84, 0x01, 0x04, 0x01, 0x02]),
         ];
         for (what, body) in cases {
