@@ -9,7 +9,7 @@ use protocol::{
     Response, Secret, Slots, TimeZone, ToDevice, UtcMillis, Version, decode, encode,
 };
 use tokio::io::{DuplexStream, duplex};
-use tokio::sync::{Notify, watch};
+use tokio::sync::watch;
 use tokio::task::JoinHandle;
 use tokio::time::{Instant, sleep};
 use tokio_tungstenite::tungstenite::http::{Request, StatusCode};
@@ -452,29 +452,6 @@ async fn another_request_replaces_the_one_in_progress() {
     assert_eq!(binary(&mut ws).await, response(2, RequestResult::Done));
     // The first gets no response, at its deadline either.
     assert!(is_heartbeat(&binary(&mut ws).await));
-}
-
-#[tokio::test(start_paused = true)]
-async fn a_state_published_by_a_requests_end_goes_out_before_its_response() {
-    let gate = Arc::new(Notify::new());
-    let ends = gate.clone();
-    let r = rig_answering(Box::new(move |_| {
-        let ends = ends.clone();
-        Box::pin(async move {
-            ends.notified().await;
-            RequestResult::Done.into()
-        })
-    }));
-    let mut ws = r.join("a1b2c3").await;
-    // The connection takes whichever of the two it sees first, so once proves nothing.
-    for n in 1..=16 {
-        request(&mut ws, n, RequestKind::Pause { id: 1 }).await;
-        sleep(secs(1)).await;
-        r.states.send(state(n.into())).unwrap();
-        gate.notify_one();
-        assert_eq!(binary(&mut ws).await, sent(n.into()));
-        assert_eq!(binary(&mut ws).await, response(n, RequestResult::Done));
-    }
 }
 
 #[test]

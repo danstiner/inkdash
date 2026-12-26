@@ -323,8 +323,6 @@ where
         // The request in progress: with none, one that never ends.
         let mut answering: Pin<Box<dyn Future<Output = _> + Send + '_>> =
             Box::pin(future::pending());
-        // The response to the request that ended, until it is written.
-        let mut owed = None;
         loop {
             if let Some(bytes) = pending.take()
                 && last_sent.as_deref() != Some(&*bytes)
@@ -334,12 +332,6 @@ where
                     return;
                 }
                 last_sent = Some(bytes);
-            }
-            if let Some(response) = owed.take() {
-                let frame = Message::Binary(encode(&ToDevice::Response(response)).into());
-                if !send(&mut ws, frame, last_heard + quiet_limit).await {
-                    return;
-                }
             }
             tokio::select! {
                 frame = ws.next() => {
@@ -410,15 +402,14 @@ where
                 }
                 (frame, response) = &mut answering => {
                     answering = Box::pin(future::pending());
-                    if let Some(frame) = frame {
+                    // A read's frame goes before the response that ends its request.
+                    let response = encode(&ToDevice::Response(response));
+                    for frame in frame.into_iter().chain([response]) {
                         let frame = Message::Binary(frame.into());
                         if !send(&mut ws, frame, last_heard + quiet_limit).await {
                             return;
                         }
                     }
-                    // `Done` says the change shows: a state published by now goes out first.
-                    pending = state.borrow_and_update().clone();
-                    owed = Some(response);
                 }
                 changed = state.changed(), if state_open => {
                     if changed.is_ok() {

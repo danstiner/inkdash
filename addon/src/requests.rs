@@ -30,9 +30,9 @@ impl From<RequestResult> for Answer {
 pub type Handler =
     Box<dyn Fn(RequestKind) -> Pin<Box<dyn Future<Output = Answer> + Send>> + Send + Sync>;
 
-// A device gives up on a request 30 s after sending it. These end well before, so every
-// request gets its response, a failure too, with time left to cross. A tap on a timer gets
-// less than a page gets to load.
+// A device gives up on a request 30 s after sending it (`IN_FLIGHT_TIMEOUT` in
+// `link::request_slot`). These end well before, so every request gets its response, a failure
+// too, with time left to cross. A tap on a timer gets less than a page gets to load.
 const READ_WITHIN: Duration = Duration::from_secs(20);
 const WRITE_WITHIN: Duration = Duration::from_secs(10);
 
