@@ -32,13 +32,15 @@
     ("pack_empty_day_quote_8", "To do nothing at all is the most difficult thing in the world."),
     ("pack_empty_day_quote_8_author", "Oscar Wilde"),
     // The calendar's lists: the two labels, the title of an event with none, the last row of
-    // a list that ran out, where `{}` is the number of events left, and what follows the title of
-    // an event that began on an earlier day, where `{}` is the time it ends.
+    // a list that ran out, where `{}` is the number of events left, what follows the title of
+    // an event that began on an earlier day, where `{}` is the time it ends, and what a day with
+    // no events says.
     ("pack_calendar_today", "Today"),
     ("pack_calendar_tomorrow", "Tomorrow"),
     ("pack_calendar_no_title", "No title"),
     ("pack_calendar_more", "+{} more"),
     ("pack_calendar_until", " until {}"),
+    ("pack_calendar_nothing", "Nothing planned"),
     // The empty-battery screen: its heading, what to do, and when it began, where `{}` is the
     // time, weekday and date written for the house.
     ("pack_battery_empty", "Battery empty"),

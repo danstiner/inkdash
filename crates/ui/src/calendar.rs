@@ -14,6 +14,9 @@ use crate::strings::{Key, text};
 /// empty day's quote and its author take `quote_rows`, or `None`
 /// when there is nothing it may show: no calendar, or one gone stale.
 ///
+/// A day with no events says so in one row. When tomorrow has none to list either, the day's
+/// quote follows, where its rows fit under that row.
+///
 /// A day of the calendar is the local date at `now` plus its index, so the days are placed by
 /// date arithmetic alone. A calendar that does not cover today gives an empty TODAY.
 ///
@@ -45,16 +48,12 @@ pub fn view<'a>(
     };
     let over_by = hour_before(zone, now);
     let plan = Plan::of(&calendar, i, zone, over_by, rows);
-    let used = if plan.count == 0 {
-        // The quote is shown only where all its rows are.
-        if rows >= quote_rows {
-            today.push(Line::Quote(empty_day::quote(pack, zone.date_at(now))));
-        }
-        quote_rows
-    } else {
+    if plan.count > 0 {
         plan.fill(&mut today, &calendar, i, zone, over_by, pack);
-        today.len
-    };
+    } else if rows > 0 {
+        today.push(Line::Nothing(text(pack, Key::PackCalendarNothing)));
+    }
+    let used = today.len;
     // Nothing of tomorrow is over, so it gives up no row.
     let tomorrow = (plan.is_whole() && rows >= used + 2 && i + 1 < usize::from(calendar.days))
         .then(|| {
@@ -65,6 +64,10 @@ pub fn view<'a>(
             list
         })
         .filter(|list| list.len > 0);
+    // The quote is shown only where all its rows are, under the line that says the day is empty.
+    if plan.count == 0 && tomorrow.is_none() && rows > quote_rows {
+        today.push(Line::Quote(empty_day::quote(pack, zone.date_at(now))));
+    }
     Some(View { today, tomorrow })
 }
 
@@ -114,7 +117,10 @@ pub enum Line<'a> {
     Event(Row<'a>),
     /// The last line of a list that ran out of rows.
     More(More<'a>),
-    /// The quote of an empty day, which takes the rows the caller gives `view`.
+    /// What a day with no events says.
+    Nothing(&'a str),
+    /// The quote of a day with no events when tomorrow has none either. It takes the rows the
+    /// caller gives `view`, at the foot of the widget.
     Quote(Quote<'a>),
 }
 
@@ -598,6 +604,7 @@ mod tests {
                 out
             }
             Line::More(more) => more.to_string(),
+            Line::Nothing(text) => text.into(),
             Line::Quote(quote) => format!("{} / {}", quote.text, quote.author),
         }
     }
@@ -693,9 +700,9 @@ mod tests {
         // At midnight it is the new day's alone.
         let events = [timed(at(0, 0), 0, "Ping")];
         let c = calendar(D().saturating_add(-1), 2, &events[..], &UTC);
-        // The day before has nothing, so it has the day's quote.
+        // The day before has nothing.
         let before = today_at(&c, &UTC, utc(2026, 6, 9, 12, 0), ROWS);
-        assert!(before.len() == 1 && before[0].contains(" / "), "{before:?}");
+        assert_eq!(before, ["Nothing planned"]);
         assert_eq!(today_at(&c, &UTC, at(8, 0), ROWS), ["00:00 Ping"]);
     }
 
@@ -1221,17 +1228,24 @@ mod tests {
     }
 
     #[test]
-    fn an_empty_day_shows_the_days_quote_and_tomorrow_when_it_fits() {
+    fn an_empty_day_says_so_and_has_its_quote_only_when_tomorrow_is_empty_too() {
+        let now = at(7, 0);
+        let quote = written(Line::Quote(empty_day::quote(None, D())));
+        // Nothing today or tomorrow: the quote, where its rows fit under the line.
+        let empty = calendar(D(), 2, &[], &UTC);
+        assert_eq!(
+            today_at(&empty, &UTC, now, 1 + QUOTE_ROWS),
+            ["Nothing planned", quote.as_str()]
+        );
+        assert_eq!(today_at(&empty, &UTC, now, QUOTE_ROWS), ["Nothing planned"]);
+        assert_eq!(tomorrow_at(&empty, &UTC, now, ROWS), None);
+        // Something tomorrow: no quote.
         let events = [timed(utc(2026, 6, 11, 9, 0), 60, "T")];
         let c = calendar(D(), 2, &events[..], &UTC);
-        let now = at(7, 0);
-        let v = view(Some(&c), &UTC, now, None, ROWS, QUOTE_ROWS).unwrap();
-        let quote = empty_day::quote(None, D());
-        assert_eq!(v.today.lines().collect::<Vec<_>>(), [Line::Quote(quote)]);
-        assert_eq!(lines(&v.tomorrow.unwrap()), ["09:00 T"]);
-        // The quote's rows and tomorrow's two do not fit in six rows, but do in seven.
-        assert!(tomorrow_at(&c, &UTC, now, QUOTE_ROWS + 1).is_none());
-        assert!(tomorrow_at(&c, &UTC, now, QUOTE_ROWS + 2).is_some());
+        assert_eq!(today_at(&c, &UTC, now, ROWS), ["Nothing planned"]);
+        // The line takes one row, so tomorrow's two fit in three.
+        assert_eq!(tomorrow_at(&c, &UTC, now, 2), None);
+        assert_eq!(tomorrow_at(&c, &UTC, now, 3), Some(vec!["09:00 T".into()]));
         // A day the add-on left everything out of is not an empty day.
         let mut counted = calendar(D(), 1, &[], &UTC);
         counted.event_counts[0] = 4;
@@ -1298,12 +1312,8 @@ mod tests {
         let events = [timed(at(9, 0), 60, "A")];
         let c = calendar(D(), 1, &events[..], &UTC);
         assert!(today_at(&c, &UTC, at(7, 0), 0).is_empty());
-        // A day with nothing shows its quote only where it has all its rows.
         let empty = calendar(D(), 1, &[], &UTC);
-        for rows in 0..QUOTE_ROWS {
-            assert!(today_at(&empty, &UTC, at(7, 0), rows).is_empty(), "{rows}");
-            assert_eq!(tomorrow_at(&empty, &UTC, at(7, 0), rows), None);
-        }
+        assert!(today_at(&empty, &UTC, at(7, 0), 0).is_empty());
         assert_eq!(today_at(&empty, &UTC, at(7, 0), QUOTE_ROWS).len(), 1);
         // More rows than a list holds are cut to what it holds.
         let v = view(Some(&c), &UTC, at(7, 0), None, 1000, QUOTE_ROWS).unwrap();

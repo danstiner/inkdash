@@ -281,7 +281,7 @@ impl Panel {
 struct Day {
     shown: bool,
     label: String,
-    /// The "+N more" line, which a day has or not.
+    /// The line under the rows, which a day has or not: "+N more", or what an empty day says.
     more: Maybe,
     /// An empty day's quote and its author.
     quote: Maybe,
@@ -357,6 +357,11 @@ impl Day {
                 Line::More(count) => {
                     writer.more.clear();
                     let _ = write!(writer.more, "{count}");
+                    has_more = true;
+                }
+                // Drawn where a "+N more" would be: a day has one or the other.
+                Line::Nothing(text) => {
+                    set(writer.more, text);
                     has_more = true;
                 }
                 Line::Quote(q) => quote = Some((q.text, q.author)),

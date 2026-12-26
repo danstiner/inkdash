@@ -8,8 +8,9 @@ import { SectionLabel } from "../design/text.slint";
 import { Hit } from "../design/controls.slint";
 import { PageEvents } from "../design/navigation.slint";
 
-// One day's texts, and how many rows it has. A part that is not `shown` takes no room: the day itself, its "+N more" line
-// and its quote. An empty day's quote and its author take the place of the rows.
+// One day's texts, and how many rows it has. A part that is not `shown` takes no room: the day
+// itself, the line under its rows, which is a "+N more" or what an empty day says, and its
+// quote. Only today has a quote, and it stands at the foot of the slot with its author.
 export struct CalendarDay {
     shown: bool,
     rows: int,
@@ -87,7 +88,7 @@ component ActionLabel inherits SectionLabel {
     }
 }
 
-// A day under its label: its rows and the "+N more" line under them, or its quote.
+// A day under its label: its rows and the line under them, a "+N more" or what an empty day says.
 component Day inherits Rectangle {
     in property <CalendarDay> day;
     in property <[CalendarRow]> rows;
@@ -105,22 +106,6 @@ component Day inherits Rectangle {
         text: root.day.more;
         vertical-alignment: center;
     }
-    // An empty day's quote, wrapped and cut short with an ellipsis after its lines, and its author.
-    if root.day.quote-shown: BodyLarge {
-        x: 0;
-        y: Size.row;
-        width: parent.width;
-        height: CalendarPlace.quote-lines * Type.body-large.line-pitch;
-        elide: true;
-        text: root.day.quote;
-    }
-    if root.day.quote-shown: BodySecondary {
-        x: 0;
-        y: Size.row + CalendarPlace.quote-lines * Type.body-large.line-pitch + Space.xs;
-        width: parent.width;
-        elide: true;
-        text: root.day.author;
-    }
 }
 
 export component Calendar inherits Rectangle {
@@ -130,10 +115,11 @@ export component Calendar inherits Rectangle {
     in property <Reach> reach;
     property <CalendarDay> today: CalendarText.today[root.slot];
     property <CalendarDay> tomorrow: CalendarText.tomorrow[root.slot];
-    // Where TOMORROW starts: under TODAY's label and its rows with their "+N more" line, or its
-    // quote, and the gap. No item has this height, so a change of it moves only what draws.
-    property <int> today-lines: root.today.quote-shown ? CalendarPlace.quote-rows : root.today.rows + (root.today.more-shown ? 1 : 0);
+    // Where TOMORROW starts: under TODAY's label and its rows with the line under them, and the
+    // gap. No item has this height, so a change of it moves only what draws.
+    property <int> today-lines: root.today.rows + (root.today.more-shown ? 1 : 0);
     property <length> tomorrow-y: (root.today.shown ? (1 + root.today-lines) * Size.row : 0) + (root.tomorrow.shown ? CalendarPlace.group-gap : 0);
+    property <length> author-y: root.height - Type.body-secondary.box-height;
     Day {
         x: CalendarPlace.inset;
         y: 0;
@@ -162,6 +148,24 @@ export component Calendar inherits Rectangle {
             bottom: root.height - Size.row + root.reach.bottom,
         };
         tapped => { PageEvents.open-calendar(root.slot); }
+    }
+    // The quote of a day with nothing, at the foot of the slot. It is as tall as its lines, so
+    // a short one is just over its author too, and is cut short with an ellipsis after its lines.
+    // Aligning it to the bottom of a taller box instead cuts a quote that fills the box.
+    if root.today.quote-shown: BodyLarge {
+        x: CalendarPlace.inset;
+        y: root.author-y - Space.xs - self.height;
+        width: parent.width - 2 * CalendarPlace.inset;
+        height: min(CalendarPlace.quote-lines, round(self.preferred-height / Type.body-large.line-pitch)) * Type.body-large.line-pitch;
+        elide: true;
+        text: root.today.quote;
+    }
+    if root.today.quote-shown: BodySecondary {
+        x: CalendarPlace.inset;
+        y: root.author-y;
+        width: parent.width - 2 * CalendarPlace.inset;
+        elide: true;
+        text: root.today.author;
     }
     if root.tomorrow.shown: SectionLabel {
         x: CalendarPlace.inset;

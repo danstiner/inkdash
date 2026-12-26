@@ -1,5 +1,6 @@
 //! The calendar widget as the dashboard draws it: where its rows are, what it does with a long
-//! title, a tentative event, the end of an event that began earlier, the time column, and an empty day's quote.
+//! title, a tentative event, the end of an event that began earlier, the time column, and an
+//! empty day.
 
 use golden::{Image, eq};
 use protocol::calendar::{Calendar, DAYS_MAX, Event, Events, When};
@@ -351,38 +352,43 @@ pub fn the_lead_column_fits_a_12_hour_time() -> Result<(), String> {
     Ok(())
 }
 
-/// An empty day draws its quote, wrapped, with its author under it: each of the quotes stays
-/// inside its five rows and fits its three lines whole, with no ellipsis: text that runs on
-/// after a quote that was cut short would not change what is drawn, and after a whole one it
-/// does.
-pub fn an_empty_day_draws_the_quote() -> Result<(), String> {
+/// A day with nothing says so under its label, and with nothing tomorrow either it draws its
+/// quote at the foot of the slot, wrapped, just over its author. Each of the quotes fits its
+/// three lines whole, with no ellipsis: text that runs on after a quote that was cut short would
+/// not change what is drawn, and after a whole one it does.
+pub fn an_empty_day_says_so_and_draws_its_quote_at_the_foot() -> Result<(), String> {
     /// Body Large's line pitch.
     const PITCH: u16 = 64;
     let mut board = board(MIDDLE_1);
-    let place = board.app.global::<ui::CalendarPlace>();
-    let (rows, lines) = (
-        place.get_quote_rows() as u16,
-        place.get_quote_lines() as u16,
-    );
-    eq((rows, lines), (5, 3))?;
-    let end = ROW * (1 + rows);
-    // The quote's lines, then the author's row.
-    let quote = band(&board, ROW, lines * PITCH);
-    let author = band(&board, quote.bottom(), end - quote.bottom());
+    let lines = board.app.global::<ui::CalendarPlace>().get_quote_lines() as u16;
+    eq(lines, 3)?;
+    // The author's row ends the slot, and the quote's lines end 8 px over it.
+    let author = band(&board, board.slot.h - ROW, ROW);
+    let quote = band(&board, author.y - 8 - lines * PITCH, lines * PITCH);
     let mut heights = Vec::new();
     for date in 0..8 {
         let home = home(MIDDLE_1, calendar(1, date, kept(Vec::new())));
         board.say(&home, i64::from(date) * 24 * 60 + 12 * 60);
         let crop = board.crop();
         ink_inside(&page(&board.surface), board.slot)?;
-        // Nothing past the quote's rows, and the author is under the quote.
-        eq(ink_in(&crop, band(&board, end, board.slot.h - end)), None)?;
+        // The line under the label, then nothing down to the quote.
+        let line = ink_in(&crop, band(&board, ROW, ROW)).ok_or("no line")?;
+        eq((date, line.x >= board.inset()), (date, true))?;
+        eq(
+            ink_in(&crop, band(&board, 2 * ROW, quote.y - 2 * ROW)),
+            None,
+        )?;
         let by = ink_in(&crop, author).ok_or("no author")?;
         eq((date, by.x >= board.inset()), (date, true))?;
+        // The quote's last line is the one over the author, however short the quote.
         let text = ink_in(&crop, quote).ok_or("no quote")?;
         eq(
-            (date, text.right() <= board.slot.w - board.inset()),
-            (date, true),
+            (
+                date,
+                text.right() <= board.slot.w - board.inset(),
+                text.bottom() + PITCH > quote.bottom(),
+            ),
+            (date, true, true),
         )?;
         heights.push(text.h);
         // The quote is whole: a longer text changes the lines, as it would not if the quote

@@ -790,8 +790,8 @@ fn main() {
                 calendar::the_lead_column_fits_a_12_hour_time,
             ),
             Case::new(
-                "an_empty_day_draws_the_quote",
-                calendar::an_empty_day_draws_the_quote,
+                "an_empty_day_says_so_and_draws_its_quote_at_the_foot",
+                calendar::an_empty_day_says_so_and_draws_its_quote_at_the_foot,
             ),
             Case::new(
                 "a_day_that_gains_and_loses_rows_updates_only_the_slot",
