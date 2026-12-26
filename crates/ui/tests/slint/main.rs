@@ -640,8 +640,8 @@ fn main() {
                 battery::the_mark_is_light_grey_with_a_two_pixel_outline,
             ),
             Case::new(
-                "the_mark_is_a_large_empty_outline_in_light_grey",
-                battery_empty::the_mark_is_a_large_empty_outline_in_light_grey,
+                "the_mark_is_a_large_empty_outline_in_ink",
+                battery_empty::the_mark_is_a_large_empty_outline_in_ink,
             ),
             Case::new(
                 "the_notice_is_in_the_pop_up_frame",

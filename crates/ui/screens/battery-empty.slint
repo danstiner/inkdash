@@ -1,7 +1,7 @@
 // The screen for an empty, unplugged battery: a notice in a pop-up's frame, still and centred on
 // blank paper. It replaces every other view: a page left behind it would go stale.
 // `ui::battery_empty::show` sets `EmptyBattery`.
-import { Palette, Screen, Size, Space } from "../design/tokens.slint";
+import { Screen, Size, Space } from "../design/tokens.slint";
 import { BodyLarge, BodySecondary, Headline } from "../design/type.slint";
 import { Icon } from "../design/icons.slint";
 import { Popup } from "../design/popup.slint";
@@ -36,7 +36,6 @@ export component BatteryEmpty inherits Rectangle {
             size: Size.empty-battery-body;
             tall: Size.empty-battery-tall;
             stroke: Size.empty-battery-line;
-            ink: Palette.battery;
         }
         heading := Headline {
             y: root.pad + root.heading-y;
