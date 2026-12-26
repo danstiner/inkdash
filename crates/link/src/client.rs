@@ -3,8 +3,8 @@ use std::net::{TcpStream, ToSocketAddrs};
 use std::time::{Duration, Instant};
 
 use protocol::{
-    ADDON_HEADER, Build, CURRENT, FromDevice, Hello, Offer, Outcome, Reason, Report, Request,
-    Secret, Verdict, encode_into,
+    ADDON_HEADER, Build, CURRENT, FromDevice, Hello, Offer, Outcome, Reason, Report, Secret,
+    Verdict, encode_into,
 };
 use tungstenite::handshake::client::{ClientHandshake, generate_key};
 use tungstenite::protocol::WebSocketConfig;
@@ -14,7 +14,7 @@ use crate::logs::{Feed, Logs};
 use crate::pull::{Heard, Lost, Pace, Peer, Pulled, Target, pull};
 use crate::report::REPORT_BYTES;
 use crate::start::{Facts, may_start};
-use crate::{Change, Link};
+use crate::{Change, Link, Requests};
 
 /// What the firmware gives a session for taking offered images.
 pub trait Updates {
@@ -261,7 +261,7 @@ fn timed_out(e: &Error) -> bool {
 /// A `Refresh` goes out for each ask made on the link's handle (`Link::with_refresh`).
 ///
 /// The requests made in the link's table (`Link::with_requests`) are written one at a time, the
-/// next once the one before has ended, and none during a pull. One in flight when the session
+/// next once the one before has ended, between a pull's chunks too. One in flight when the session
 /// ends has ended with it, and is not written again.
 ///
 /// An `Offer` stands until its `Outcome` or the close. On each pass `updates` is asked for the
@@ -385,9 +385,7 @@ fn run_session<S: Read + Write>(
     logs.begin();
     loop {
         // Before the read: the pass a response ends leads here, and so does a read the UI woke.
-        if let Some(request) = link.requests().and_then(|r| r.take(Instant::now()))
-            && !send_request(&mut ws, request)
-        {
+        if !send_request(&mut ws, link.requests()) {
             return closed("a request could not be sent");
         }
         let mut heard = false;
@@ -422,6 +420,7 @@ fn run_session<S: Read + Write>(
             &mut Socket {
                 ws: &mut ws,
                 heard: Bytes::new(),
+                requests: link.requests(),
             },
             updates,
             link,
@@ -613,6 +612,7 @@ fn log_verdict(offer: &Offer, verdict: Verdict, took: Duration) {
 struct Socket<'a, S> {
     ws: &'a mut WebSocket<S>,
     heard: Bytes,
+    requests: Option<&'static Requests>,
 }
 
 impl<S: Read + Write> Peer for Socket<'_, S> {
@@ -643,6 +643,10 @@ impl<S: Read + Write> Peer for Socket<'_, S> {
     /// One read, whatever `wait` says: the stream's own timeout bounds it.
     fn recv(&mut self, _wait: Duration) -> Result<Heard<'_>, Lost> {
         loop {
+            // A pull holds the session's loop, so a request leaves between its chunks here.
+            if !send_request(self.ws, self.requests) {
+                return Err(Lost);
+            }
             let read = self.ws.read();
             // The read queued a pong for any ping.
             if self.ws.flush().is_err_and(|e| !timed_out(&e)) {
@@ -711,8 +715,11 @@ fn send_refresh<S: Read + Write>(ws: &mut WebSocket<S>) -> bool {
     send_frame(ws, &buf[..len])
 }
 
-/// A `Request`, encoded on the stack.
-fn send_request<S: Read + Write>(ws: &mut WebSocket<S>, request: Request) -> bool {
+/// Writes the next `Request`, if one may go now, encoded on the stack.
+fn send_request<S: Read + Write>(ws: &mut WebSocket<S>, requests: Option<&Requests>) -> bool {
+    let Some(request) = requests.and_then(|r| r.take(Instant::now())) else {
+        return true;
+    };
     let mut buf = [0; protocol::FRAME_TARGET];
     let Ok(len) = encode_into(&FromDevice::Request(request), &mut buf) else {
         unreachable!("a request fits {} bytes", buf.len());
