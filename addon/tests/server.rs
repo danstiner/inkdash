@@ -1,7 +1,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use addon::requests::Handler;
+use addon::requests::{self, Handler};
 use addon::server::{Encoded, Server, Timing, token_matches};
 use futures_util::{SinkExt, StreamExt};
 use protocol::{
@@ -393,6 +393,22 @@ async fn request(ws: &mut Client, seq: u8, kind: RequestKind) {
 
 fn response(seq: u8, result: RequestResult) -> Vec<u8> {
     encode(&ToDevice::Response(Response { seq, result }))
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_read_sends_its_frame_before_done_and_no_frame_for_a_current_etag() {
+    let r = rig_answering(requests::sample());
+    let mut ws = r.join("a1b2c3").await;
+    request(&mut ws, 1, RequestKind::Cookbook { etag: None }).await;
+    let frame = binary(&mut ws).await;
+    let Ok(Read::Message(ToDevice::Cookbook(cookbook))) = decode::<ToDevice>(&frame) else {
+        panic!("not a cookbook");
+    };
+    assert!(!cookbook.recipes.is_empty());
+    assert_eq!(binary(&mut ws).await, response(1, RequestResult::Done));
+    let etag = Some(cookbook.etag);
+    request(&mut ws, 2, RequestKind::Cookbook { etag }).await;
+    assert_eq!(binary(&mut ws).await, response(2, RequestResult::Done));
 }
 
 #[tokio::test(start_paused = true)]

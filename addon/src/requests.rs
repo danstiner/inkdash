@@ -4,7 +4,8 @@ use std::future::Future;
 use std::pin::Pin;
 use std::time::Duration;
 
-use protocol::{Request, RequestKind, RequestResult, Response};
+use protocol::cooking::{Cookbook, Entry, RecipeId};
+use protocol::{ETag, Request, RequestKind, RequestResult, Response, ToDevice, encode};
 use tokio::time::{Instant, timeout_at};
 
 /// How a handler answers a request.
@@ -60,4 +61,49 @@ pub async fn answer(
         .unwrap_or(late.into());
     log::info!("requests: {device} #{seq} {kind:?}: {result:?}");
     (frame, Response { seq, result })
+}
+
+/// Changes when `SAMPLE` does.
+const SAMPLE_ETAG: ETag = 1;
+/// In the order shown.
+const SAMPLE: [&str; 6] = [
+    "Mushroom risotto",
+    "Chicken tikka masala",
+    "Lentil soup",
+    "Banana bread",
+    "Fish tacos",
+    "Shakshuka",
+];
+
+/// A fixed home's handler. It has no recipes, so its cookbook is a sample: the cookbook page
+/// can be opened on a device with no Home Assistant behind it.
+pub fn sample() -> Handler {
+    Box::new(|kind| {
+        Box::pin(async move {
+            match kind {
+                RequestKind::Cookbook {
+                    etag: Some(SAMPLE_ETAG),
+                } => RequestResult::Done.into(),
+                RequestKind::Cookbook { .. } => {
+                    let recipes: [Entry; SAMPLE.len()] = std::array::from_fn(|i| Entry {
+                        id: RecipeId([i as u8; 16]),
+                        name: SAMPLE[i],
+                        categories: 0,
+                    });
+                    let cookbook = Cookbook {
+                        etag: SAMPLE_ETAG,
+                        categories: [][..].into(),
+                        more_categories: 0,
+                        recipes: recipes.as_slice().into(),
+                        more: 0,
+                    };
+                    Answer {
+                        frame: Some(encode(&ToDevice::Cookbook(cookbook))),
+                        result: RequestResult::Done,
+                    }
+                }
+                _ => RequestResult::Unknown.into(),
+            }
+        })
+    })
 }

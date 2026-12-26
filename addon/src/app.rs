@@ -14,7 +14,7 @@ use crate::ha::{self, Home};
 use crate::server::{self, Server, Timing};
 use crate::update::Offering;
 use crate::widgets::Widgets;
-use crate::{home, shape};
+use crate::{home, requests, shape};
 
 /// Where the home's time zone comes from.
 pub enum Source {
@@ -25,7 +25,7 @@ pub enum Source {
         widgets: Widgets,
     },
     /// No Home Assistant: the home stays as given, and the screen shows the clock if `widgets`
-    /// has one. It has no weather or calendars to show.
+    /// has one. It has no weather or calendars to show, and its cookbook is a sample.
     Fixed { home: Home, widgets: Widgets },
 }
 
@@ -94,6 +94,9 @@ where
     .refresh(refresh.clone());
     if let Some(offering) = offering {
         server = server.offering(offering);
+    }
+    if let Source::Fixed { .. } = source {
+        server = server.requests(requests::sample());
     }
     let serving = server::serve(listener, server);
     let wall = now.clone();
