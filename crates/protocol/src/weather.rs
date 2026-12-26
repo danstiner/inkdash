@@ -100,7 +100,7 @@ impl Condition {
         ]
     };
 
-    fn from_number(n: i128) -> Option<Condition> {
+    fn from_number(n: u64) -> Option<Condition> {
         Self::ALL.get(usize::try_from(n).ok()?).copied()
     }
 }
@@ -128,7 +128,7 @@ mod condition {
             d.null()?;
             return Ok(None);
         }
-        Condition::from_number(i128::from(d.int()?))
+        Condition::from_number(d.u64()?)
             .map(Some)
             .ok_or_else(|| decode::Error::message("unknown condition"))
     }
