@@ -106,6 +106,12 @@ pub fn app_with(pack: Option<localepack::Strings<'_>>) -> App {
     app.set_widgets(ModelRc::new(VecModel::from(
         slots::Layout::FRESH.widgets.to_vec(),
     )));
+    // A row for each slot, which `dashboard::show` fills.
+    app.global::<ActionButtons>()
+        .set_by_slot(ModelRc::new(VecModel::from(vec![
+            ModelRc::default();
+            slots::SLOTS
+        ])));
     app
 }
 
