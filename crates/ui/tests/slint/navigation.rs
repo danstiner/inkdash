@@ -7,8 +7,8 @@ use crate::{
     tap_last, taps_of, whole,
 };
 
-pub const CLOSE: Rect = Rect::new(1756, 40, 112, 112); // the hit area; the icon's box is (1784, 68) 56 x 56
-const BACK: (u16, u16) = (76, 96); // on Back's chevron, at the header's middle
+pub const CLOSE: Rect = Rect::new(1756, 30, 112, 112); // the hit area; the icon's box is (1784, 58) 56 x 56
+const BACK: (u16, u16) = (76, 86); // on Back's chevron, at the middle of the header's controls
 /// The controls page's pager, in the Today card: up, "page / pages", down, 368 px centred in the
 /// card's 560. The rows it pages are the card's four, from y 304.
 pub const UP: Rect = Rect::new(128, 1028, 112, 112);
@@ -27,6 +27,16 @@ pub fn a_page_keeps_its_bounds_at_any_size() -> Result<(), String> {
         eq(p.crop(Rect::new(0, h - MARGIN, 1872, 1440 - h)).ink(), None)?; // the bottom margin and below
         eq(p.crop(Rect::new(w - MARGIN, 0, 1908 - w, 1404)).ink(), None)?; // the right margin and beyond
         eq(p.crop(Rect::new(0, 160, 1872, 24)).ink(), None)?; // header to children
+        // The title starts with a capital at x = 656: the middle of Close and Back is on the
+        // capital's middle, within half a pixel.
+        let capital = p
+            .crop(Rect::new(656, MARGIN, 60, 128))
+            .ink()
+            .ok_or("no title")?;
+        eq(
+            (2 * (MARGIN + capital.y) + capital.h).abs_diff(2 * CLOSE.y + CLOSE.h) <= 1,
+            true,
+        )?;
         // The children's area runs from margin to margin and ends on the bottom margin: the bar.
         eq(
             p.crop(Rect::new(0, h - 88, 1872, 56)).ink(),
@@ -261,12 +271,12 @@ pub fn pressed_back() -> Result<(), String> {
         View::Controls,
         "back",
         BACK,
-        Rect::new(MARGIN, 40, SPAN, 112),
+        Rect::new(MARGIN, 30, SPAN, 112),
     )?;
     let changed = press.changed;
     eq(
         (changed.x, changed.y, changed.h, changed.w >= 112),
-        (MARGIN, 40, 112, true),
+        (MARGIN, 30, 112, true),
     )?;
     filled(&press, Rect::new(0, 0, changed.w, 112))
 }

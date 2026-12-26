@@ -233,16 +233,16 @@ pub fn a_hidden_or_absent_control_is_not_listed() -> Result<(), String> {
     let back = list.first().ok_or("no controls")?;
     eq(
         (back.drawn.x, back.drawn.y, back.drawn.h),
-        (MARGIN, 40, 112),
+        (MARGIN, 30, 112),
     )?;
-    // Back reaches the screen's corner, half way to the title at x = 656, and 16 px down.
+    // Back reaches the screen's corner, half way to the title at x = 656, and 21 px down.
     eq(
         back.tap,
-        Rect::new(0, 0, (back.drawn.right() + 656) / 2, 168),
+        Rect::new(0, 0, (back.drawn.right() + 656) / 2, 163),
     )?;
     let close = ControlBox {
         drawn: CLOSE,
-        tap: Rect::new(1748, 0, 124, 168),
+        tap: Rect::new(1748, 0, 124, 163),
     };
     eq(list[1], close)?;
     let hidden = [
