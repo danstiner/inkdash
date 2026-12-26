@@ -1,5 +1,5 @@
 use addon::options::Options;
-use addon::widgets::WIDGET_NAMES;
+use addon::widgets::{BUTTON_NAMES, WIDGET_NAMES};
 
 fn config() -> String {
     std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/config.yaml")).unwrap()
@@ -84,6 +84,8 @@ fn the_widgets_schema_is_a_list_of_entries_that_may_be_empty() {
             "entity: str?",
             "calendars:",
             "- str?",
+            "buttons:",
+            &format!("- list({})?", BUTTON_NAMES.join("|")),
         ]
     );
     // The default is the clock alone, and a user's list replaces it whole.

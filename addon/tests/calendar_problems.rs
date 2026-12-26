@@ -87,6 +87,7 @@ async fn a_calendar_two_widgets_show_is_one_problem() {
         clock: true,
         weather: None,
         calendars: Some(CalendarSource { widgets, answers }),
+        actions: Vec::new(),
     };
     let task = tokio::spawn(run(home, zone, state, widgets, move || {
         start + begun.elapsed()
