@@ -495,6 +495,10 @@ fn main() {
                 dashboard::the_same_state_twice_changes_no_row,
             ),
             Case::new(
+                "a_bottom_slot_draws_the_buttons_the_state_lists",
+                dashboard::a_bottom_slot_draws_the_buttons_the_state_lists,
+            ),
+            Case::new(
                 "the_slots_take_their_widgets_in_protocol_order",
                 dashboard::the_slots_take_their_widgets_in_protocol_order,
             ),

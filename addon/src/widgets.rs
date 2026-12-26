@@ -5,7 +5,7 @@
 //! name. They never repeat a value the option held: an entity's ID, or any other text, can say
 //! where the home is.
 
-use protocol::{SlotId, overview};
+use protocol::{Action, SlotId, overview};
 use serde_json::{Map, Value};
 
 use crate::ha::states::EntityId;
@@ -19,6 +19,16 @@ pub struct Widgets {
     pub weather: Option<EntityId>,
     /// The calendar widgets, in the order of their slots.
     pub calendars: Vec<CalendarWidget>,
+    /// The actions widgets, in the order of their slots.
+    pub actions: Vec<ActionsWidget>,
+}
+
+/// An actions widget: the slot it fills and its buttons, left to right.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ActionsWidget {
+    pub slot: SlotId,
+    /// At least one, each once.
+    pub buttons: Vec<Action>,
 }
 
 /// A calendar widget: the slot it fills and the calendars it shows.
@@ -36,6 +46,7 @@ impl Default for Widgets {
             clock: true,
             weather: None,
             calendars: Vec::new(),
+            actions: Vec::new(),
         }
     }
 }
@@ -60,6 +71,7 @@ impl Widgets {
             clock: false,
             weather: None,
             calendars: Vec::new(),
+            actions: Vec::new(),
         };
         for (position, (entry, slot)) in entries.iter().zip(&SLOTS).enumerate() {
             match Widget::read(position, slot, entry)? {
@@ -69,6 +81,10 @@ impl Widgets {
                 Some(Widget::Calendar(calendars)) => widgets.calendars.push(CalendarWidget {
                     slot: slot.id,
                     calendars,
+                }),
+                Some(Widget::Actions(buttons)) => widgets.actions.push(ActionsWidget {
+                    slot: slot.id,
+                    buttons,
                 }),
             }
         }
@@ -95,12 +111,16 @@ impl std::fmt::Debug for Widgets {
             .field("weather_set", &self.weather.is_some())
             .field("calendar_widgets", &self.calendars.len())
             .field("calendars", &self.calendar_entities().len())
+            .field("actions_widgets", &self.actions.len())
             .finish()
     }
 }
 
 /// The widgets the option names, as `config.yaml`'s schema lists them.
-pub const WIDGET_NAMES: [&str; 3] = ["clock", "weather", "calendar"];
+pub const WIDGET_NAMES: [&str; 4] = ["clock", "weather", "calendar", "actions"];
+
+/// The buttons an actions widget names, as `config.yaml`'s schema lists them.
+pub const BUTTON_NAMES: [&str; 1] = ["cook"];
 
 /// How many slots the screen has: the most entries the option takes.
 pub const SLOT_COUNT: usize = SLOTS.len();
@@ -111,6 +131,8 @@ enum Takes {
     Clock,
     Weather,
     Calendar,
+    /// A bottom slot: a calendar or the actions widget.
+    CalendarOrActions,
 }
 
 /// A slot of the screen.
@@ -133,17 +155,25 @@ const SLOTS: [Slot; 9] = [
         Takes::Calendar,
     ),
     Slot::new("the third middle slot", overview::MIDDLE_3, Takes::Calendar),
-    Slot::new("the first bottom slot", overview::BOTTOM_1, Takes::Calendar),
+    Slot::new(
+        "the first bottom slot",
+        overview::BOTTOM_1,
+        Takes::CalendarOrActions,
+    ),
     Slot::new(
         "the second bottom slot",
         overview::BOTTOM_2,
-        Takes::Calendar,
+        Takes::CalendarOrActions,
     ),
-    Slot::new("the third bottom slot", overview::BOTTOM_3, Takes::Calendar),
+    Slot::new(
+        "the third bottom slot",
+        overview::BOTTOM_3,
+        Takes::CalendarOrActions,
+    ),
     Slot::new(
         "the fourth bottom slot",
         overview::BOTTOM_4,
-        Takes::Calendar,
+        Takes::CalendarOrActions,
     ),
 ];
 
@@ -162,6 +192,7 @@ enum Widget {
     Clock,
     Weather(EntityId),
     Calendar(Vec<EntityId>),
+    Actions(Vec<Action>),
 }
 
 impl Widget {
@@ -187,16 +218,20 @@ impl Widget {
             None | Some(Value::Null) => None,
             Some(Value::String(w)) if w.is_empty() => None,
             Some(Value::String(w)) => Some(w.as_str()),
-            Some(_) => return Err(at("must name a widget: clock, weather or calendar")),
+            Some(_) => return Err(at(NEEDS_WIDGET)),
         };
         let (entity, calendars) = (setting(entry, "entity"), setting(entry, "calendars"));
+        let buttons = setting(entry, "buttons");
         let Some(widget) = widget else {
-            return if entity.is_none() && calendars.is_none() {
+            return if entity.is_none() && calendars.is_none() && buttons.is_none() {
                 Ok(None)
             } else {
                 Err(at("has settings but no widget"))
             };
         };
+        if buttons.is_some() && widget != "actions" {
+            return Err(at("has buttons, which only the actions widget takes"));
+        }
         match (widget, slot.takes) {
             ("clock", Takes::Clock) => {
                 if entity.is_some() || calendars.is_some() {
@@ -215,7 +250,7 @@ impl Widget {
                     || at(NEEDS_ENTITY),
                 )?)))
             }
-            ("calendar", Takes::Calendar) => {
+            ("calendar", Takes::Calendar | Takes::CalendarOrActions) => {
                 if entity.is_some() {
                     return Err(at("a calendar takes calendars and no entity"));
                 }
@@ -235,17 +270,40 @@ impl Widget {
                 }
                 Ok(Some(Widget::Calendar(ids)))
             }
-            ("clock" | "weather" | "calendar", _) => Err(at(match slot.takes {
+            ("actions", Takes::CalendarOrActions) => {
+                if entity.is_some() || calendars.is_some() {
+                    return Err(at("the actions widget takes buttons and nothing else"));
+                }
+                let Some(Value::Array(list)) = buttons else {
+                    return Err(at(NEEDS_BUTTONS));
+                };
+                let mut actions = Vec::new();
+                for item in list {
+                    let action = match item.as_str() {
+                        Some("cook") => Action::Cook,
+                        _ => return Err(at(NEEDS_BUTTONS)),
+                    };
+                    if !actions.contains(&action) {
+                        actions.push(action);
+                    }
+                }
+                Ok(Some(Widget::Actions(actions)))
+            }
+            ("clock" | "weather" | "calendar" | "actions", _) => Err(at(match slot.takes {
                 Takes::Clock => "takes only the clock",
                 Takes::Weather => "takes only the weather",
                 Takes::Calendar => "takes only a calendar",
+                Takes::CalendarOrActions => "takes only a calendar or the actions widget",
             })),
-            _ => Err(at("must name a widget: clock, weather or calendar")),
+            _ => Err(at(NEEDS_WIDGET)),
         }
     }
 }
 
-const SETTINGS: [&str; 3] = ["widget", "entity", "calendars"];
+const SETTINGS: [&str; 4] = ["widget", "entity", "calendars", "buttons"];
+
+const NEEDS_WIDGET: &str = "must name a widget: clock, weather, calendar or actions";
+const NEEDS_BUTTONS: &str = "needs buttons, a list of button names such as cook";
 
 const NEEDS_ENTITY: &str =
     "needs entity, a weather entity's ID such as weather.home; it takes a twice-daily forecast";
@@ -376,6 +434,39 @@ mod tests {
         let mut entries = vec![json!({}); position];
         entries.push(entry);
         Value::Array(entries)
+    }
+
+    #[test]
+    fn the_actions_widget_is_read_in_a_bottom_slot_with_its_buttons_each_once() {
+        let actions = json!({"widget": "actions", "buttons": ["cook", "cook"]});
+        assert_eq!(
+            read(at(6, actions.clone())).unwrap().actions,
+            [ActionsWidget {
+                slot: overview::BOTTOM_2,
+                buttons: vec![Action::Cook],
+            }]
+        );
+        let middle = read(at(4, actions)).err().unwrap();
+        assert!(middle.contains("only a calendar"), "{middle}");
+        for (entry, why) in [
+            (json!({"widget": "actions"}), "needs buttons"),
+            (
+                json!({"widget": "actions", "buttons": ["bake"]}),
+                "needs buttons",
+            ),
+            (
+                json!({"widget": "actions", "buttons": ["cook"], "entity": "weather.hidden_house"}),
+                "nothing else",
+            ),
+            (
+                json!({"widget": "clock", "buttons": ["cook"]}),
+                "only the actions widget",
+            ),
+        ] {
+            let message = read(at(6, entry)).err().unwrap();
+            assert!(message.contains(why), "{message}");
+            assert!(!message.contains("hidden"), "{message}");
+        }
     }
 
     #[test]
