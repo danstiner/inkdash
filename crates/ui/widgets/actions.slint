@@ -23,8 +23,9 @@ export global ActionButtons {
     in property <[[ActionKind]]> by-slot;
 }
 
-// A failure takes the label's place: the slot has no row to spare. The buttons' tap boxes
-// share the whole slot, and the outer ones go on by its reach.
+// A failure takes the label's place: the slot has no row to spare. A button's tap box is a
+// third of the slot, however many buttons there are: the first goes on by the slot's reach at
+// its left, and the third at its right.
 export component Actions inherits Rectangle {
     in property <int> slot;
     in property <Reach> reach;
@@ -63,7 +64,7 @@ export component Actions inherits Rectangle {
             reach: {
                 left: self.x + (index == 0 ? parent.x + root.reach.left : 0),
                 top: Size.row + root.reach.top,
-                right: parent.width - self.x - self.width + (index == root.buttons.length - 1 ? root.width - parent.x - parent.width + root.reach.right : 0),
+                right: parent.width - self.x - self.width + (index == 2 ? root.width - parent.x - parent.width + root.reach.right : 0),
                 bottom: parent.height - self.height + root.reach.bottom,
             };
             tapped => { PageEvents.open-cooking(); }

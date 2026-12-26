@@ -92,12 +92,13 @@ fn set_buttons(app: &ui::App, slot: usize, buttons: usize) {
         .set_by_slot(ModelRc::from(slots.as_slice()));
 }
 
-pub fn the_action_buttons_tap_boxes_fill_the_slot_and_go_on_by_its_reach() -> Result<(), String> {
+pub fn an_action_buttons_tap_box_is_a_third_of_the_slot() -> Result<(), String> {
     let (surface, app) = actions(1);
     let button = ui::controls(&app)[0];
     // Its circle, 12 px inside the control, starts with the label 8 px into the slot.
     eq(button.drawn, Rect::new(32 - 4, 32 + 56, 112, 112))?;
-    eq(button.tap, SLOT)?;
+    // One button alone has the tap box it has as the first of three.
+    eq(button.tap, Rect::new(32, 32, 127, 224))?;
     // The longest failure stays in the slot, in the label's place.
     app.global::<Cooking>()
         .set_failure("W".repeat(80).as_str().into());
@@ -122,9 +123,9 @@ pub fn the_action_buttons_tap_boxes_fill_the_slot_and_go_on_by_its_reach() -> Re
     eq(
         (
             tap.x < BOTTOM_4.x,
-            tap.right() > BOTTOM_4.right(),
+            tap.right(),
             tap.bottom() > BOTTOM_4.bottom(),
         ),
-        (true, true, true),
+        (true, BOTTOM_4.x + 127, true),
     )
 }
