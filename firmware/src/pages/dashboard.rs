@@ -12,6 +12,10 @@
 //! A tap on a calendar widget opens its page over the dashboard. While it is open the loop wakes
 //! for the earlier of the page's next change by itself and its idle close, and the dashboard
 //! draws nothing; closing draws the dashboard again, whole.
+//!
+//! A tap on the Cook button requests the cookbook (`net::request`) and the button waits, shown
+//! pressed. The loop wakes when the request ends, by its response or for want of time: the
+//! cookbook page opens if the cookbook came, and if not the actions widget says so.
 
 use std::time::{Duration, Instant};
 
@@ -30,7 +34,8 @@ use crate::clock;
 use crate::device::Device;
 use crate::fonts;
 use crate::io::Io;
-use crate::live::Update;
+use crate::live::{BULK_BYTES, Update};
+use crate::net;
 use crate::ota;
 use crate::sleep;
 
@@ -95,6 +100,8 @@ pub struct Live {
     cleaned: Option<Date>,
     /// The page open over the dashboard.
     navigation: Navigation,
+    /// What the Cook button on the panel shows.
+    cook: ui::cooking::View,
 }
 
 impl Live {
@@ -102,7 +109,7 @@ impl Live {
         let widest = Widest::new(runner.next().measure_clock_digits());
         let weather = Shown::new();
         let calendars = Calendars::new(runner.next(), fonts::strings());
-        let navigation = Navigation::new(runner.next());
+        let navigation = Navigation::new(runner.next(), BULK_BYTES);
         Live {
             held: Update::new(),
             stated: false,
@@ -120,6 +127,7 @@ impl Live {
             looked: None,
             cleaned: None,
             navigation,
+            cook: ui::cooking::View::default(),
         }
     }
 
@@ -189,13 +197,19 @@ impl Live {
             }
             Turn::Same => false,
         };
+        if let Some(ended) = net::take_ended() {
+            log::info!("request {:?} ended: {:?}", ended.kind, ended.result);
+            self.navigation.ended(ended.kind, |into| io.take_bulk(into));
+        }
         let draw = self.navigation.step(
             state.as_ref(),
             now.map(UtcMillis::seconds),
             at,
             fonts::strings(),
             posted,
+            net::request,
         );
+        let cook = self.navigation.cooking();
         match draw {
             Draw::Dashboard => {}
             Draw::Closed => {
@@ -207,13 +221,17 @@ impl Live {
                 let navigation = &mut self.navigation;
                 let t = Instant::now();
                 runner.controller().refresh_temperature();
+                let clock = dashboard::clock_text(&seen, &mut self.widest);
+                let show = |app: &ui::App| navigation.show(app, fonts::strings(), &clock);
                 if draw == Draw::Opened {
-                    // Once per open: the page shows what is held now, and a changed state
-                    // redraws it.
-                    crate::net::ask_refresh();
-                    crate::redraw(runner, |app| navigation.show(app));
+                    // Once per open: the calendar page shows what is held now, and a changed
+                    // state redraws it. A cooking page shows none of the state.
+                    if cook.shown.is_none() {
+                        net::ask_refresh();
+                    }
+                    crate::redraw(runner, show);
                 } else {
-                    runner.change(|app| navigation.show(app));
+                    runner.change(show);
                 }
                 log::debug!("page: render {} ms", t.elapsed().as_millis());
                 return;
@@ -223,7 +241,8 @@ impl Live {
             offline != self.offline || updating != self.updating || battery != self.battery;
         let timed = self.stated
             && dashboard::needs_draw(self.due, self.looked, now.map(UtcMillis::seconds));
-        if !posted && !timed && !marked && !restoring {
+        let cooked = cook != self.cook;
+        if !posted && !timed && !marked && !cooked && !restoring {
             return;
         }
         let layout = Layout::of(state.as_ref());
@@ -241,7 +260,14 @@ impl Live {
         let calendar = self
             .calendars
             .update(&seen, &layout, &|text| runner.next().body_width(text));
-        if text == self.drawn && !marked && !weather && !relaid && !calendar && !restoring {
+        if text == self.drawn
+            && !marked
+            && !cooked
+            && !weather
+            && !relaid
+            && !calendar
+            && !restoring
+        {
             if posted {
                 log::debug!("state: unchanged");
             }
@@ -280,6 +306,7 @@ impl Live {
         self.offline = offline;
         self.updating = updating;
         self.battery = battery;
+        self.cook = cook;
         let device = runner.controller();
         device.refresh_temperature();
         let (widest, shown, calendars) = (&mut self.widest, &mut self.weather, &mut self.calendars);
@@ -289,6 +316,7 @@ impl Live {
                 app.set_view(View::Dashboard);
             }
             dashboard::show(app, &seen, widest, shown, calendars);
+            ui::cooking_frame::show(app, fonts::strings(), &cook);
         };
         if restoring {
             crate::redraw(runner, draw);
@@ -312,6 +340,9 @@ impl Live {
         if marked {
             log::debug!("status marks: render {ms} ms");
         }
+        if cooked {
+            log::debug!("cook button: render {ms} ms");
+        }
         if midnight {
             // One pass: the digits and the names, and with them everything left in DU or black
             // and white since the last night.
@@ -332,7 +363,7 @@ impl Live {
     /// itself, by the clock as it is now, and while the empty-battery screen shows, until a
     /// wake. A change that is due waits no time, and with none due the wait ends only with a
     /// wake. It is never longer than `IDLE`. While a page is open, the earlier of its next
-    /// change and its idle close.
+    /// change and its idle close. A request that has not ended ends the wait when it times out.
     pub fn wait(&self) -> Duration {
         // The screen's refresh is waited for, so that the controller goes off once it is done.
         if self.hold.settling() {
@@ -341,14 +372,14 @@ impl Live {
         if self.hold.showing() {
             return IDLE;
         }
-        let now = clock::now();
-        if let Some(wait) = self.navigation.wait(now, Instant::now()) {
-            return wait.min(IDLE);
-        }
-        match (self.due, now) {
-            (Some(due), Some(now)) => dashboard::wait_until(due, now).min(IDLE),
+        let (now, at) = (clock::now(), Instant::now());
+        let wait = match (self.navigation.wait(now, at), self.due, now) {
+            (Some(wait), _, _) => wait,
+            (None, Some(due), Some(now)) => dashboard::wait_until(due, now),
             _ => IDLE,
-        }
+        };
+        let request = net::request_expires_at().map(|ends| ends.saturating_duration_since(at));
+        request.map_or(wait, |request| request.min(wait)).min(IDLE)
     }
 }
 

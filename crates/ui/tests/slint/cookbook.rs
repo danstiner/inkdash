@@ -1,5 +1,5 @@
 //! The cookbook page, drawn: its rows and pager keep to the main area, a page turn changes the
-//! list alone, and a tap says which row.
+//! list alone, and a tap says which row. And how the Cook button opens it.
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -141,4 +141,76 @@ pub fn a_press_inks_its_row_a_release_says_which_and_a_note_takes_none() -> Resu
     surface.press(at.0, at.1);
     surface.release(at.0, at.1);
     eq(*turned.borrow(), 1)
+}
+
+/// The Cook button makes one request and waits. Its page opens when the request ends and the
+/// cookbook has come, then follows its pager, the minute and Close. A request that ends
+/// without a cookbook leaves a failure, which the next tap takes away.
+pub fn the_cook_button_waits_for_the_cookbook_and_its_page_follows_its_taps() -> Result<(), String>
+{
+    use std::time::Instant;
+
+    use protocol::{RequestKind, ToDevice, UtcSeconds, encode};
+    use ui::cooking::Page;
+    use ui::navigation::{Draw, Navigation};
+
+    let (_surface, app) = show(View::Dashboard);
+    let mut navigation = Navigation::new(&app, 64 * 1024);
+    let events = app.global::<ui::PageEvents>();
+    let list = app.global::<CookbookList>();
+    let kind = RequestKind::Cookbook { etag: None };
+    let at = Instant::now();
+    let requests = RefCell::new(Vec::new());
+    let step = |navigation: &mut Navigation, minute: i64| {
+        let now = Some(UtcSeconds(minute * 60));
+        navigation.step(None, now, at, None, false, |kind| {
+            requests.borrow_mut().push(kind);
+            true
+        })
+    };
+
+    // A tap makes the request, and a second tap none while the first waits.
+    for _ in 0..2 {
+        events.invoke_open_cooking();
+        eq(step(&mut navigation, 0), Draw::Dashboard)?;
+    }
+    eq(
+        (requests.borrow().clone(), navigation.cooking().waiting),
+        (vec![kind], Some(Page::Cookbook)),
+    )?;
+
+    // Seventeen recipes: fourteen rows over a pager, then three.
+    let mut came = encode(&ToDevice::Cookbook(book(17, 0)));
+    navigation.ended(kind, |into| {
+        std::mem::swap(into, &mut came);
+        true
+    });
+    eq(step(&mut navigation, 0), Draw::Opened)?;
+    navigation.show(&app, None, &Default::default());
+    eq(
+        (app.get_view(), list.get_shown(), list.get_page()),
+        (View::CookbookPage, 14, 1),
+    )?;
+    eq(step(&mut navigation, 0), Draw::Same)?;
+    list.invoke_next();
+    eq(step(&mut navigation, 0), Draw::Changed)?;
+    navigation.show(&app, None, &Default::default());
+    eq((list.get_shown(), list.get_page()), (3, 2))?;
+    // The minute: the time in the frame.
+    eq(step(&mut navigation, 1), Draw::Changed)?;
+    events.invoke_close();
+    eq(step(&mut navigation, 1), Draw::Closed)?;
+    eq(navigation.cooking(), Default::default())?;
+
+    events.invoke_open_cooking();
+    step(&mut navigation, 2);
+    navigation.ended(kind, |_| false);
+    eq(step(&mut navigation, 2), Draw::Dashboard)?;
+    eq(navigation.cooking().failed, Some(Page::Cookbook))?;
+    events.invoke_open_cooking();
+    step(&mut navigation, 2);
+    eq(
+        (navigation.cooking().failed, requests.borrow().len()),
+        (None, 3),
+    )
 }

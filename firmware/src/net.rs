@@ -23,8 +23,8 @@ use esp_idf_svc::wifi::{
 };
 use link::report::{Facts, report};
 use link::{
-    Change, Link, NOTE_EVERY, Note, Radio, RequestSlot, Running, Settings, Status, Streak, Timing,
-    UiAction, Wifi, Woke,
+    Change, Ended, Link, NOTE_EVERY, Note, Radio, RequestSlot, Running, Settings, Status, Streak,
+    Timing, UiAction, Wifi, Woke,
 };
 use log::LevelFilter;
 use protocol::RequestKind;
@@ -440,10 +440,6 @@ static REQUEST_SLOT: RequestSlot = RequestSlot::new();
 
 /// Makes a request of the add-on and wakes the link to write it. `false`, and nothing is made,
 /// while another request is pending.
-#[cfg_attr(
-    not(feature = "bench"),
-    expect(dead_code, reason = "the cooking pages call it")
-)]
 pub fn request(kind: RequestKind) -> bool {
     // Stamped first: the link may write the request before `request` returns.
     #[cfg(feature = "bench")]
@@ -453,6 +449,16 @@ pub fn request(kind: RequestKind) -> bool {
         polled_tcp_stream::notify();
     }
     made
+}
+
+/// The request, once it has ended: by its response, with its connection, or for want of time.
+pub fn take_ended() -> Option<Ended> {
+    REQUEST_SLOT.take_ended(Instant::now())
+}
+
+/// When the request times out, if it has not ended: the UI loop sleeps no longer.
+pub fn request_expires_at() -> Option<Instant> {
+    REQUEST_SLOT.expires_at()
 }
 
 /// The link thread: runs `link::run` against the settings' address, logs what changes and
@@ -569,7 +575,11 @@ fn hold(settings: &Settings, handle: &Handle, updates: impl link::Updates) -> ! 
         sink,
         Link::new(STATE_BYTES)
             .with_refresh(&REFRESH)
-            .with_request_slot(&REQUEST_SLOT),
+            .with_request_slot(&REQUEST_SLOT)
+            .with_bulk({
+                let handle = handle.clone();
+                move |frame| handle.post_bulk(frame)
+            }),
     )
 }
 

@@ -84,6 +84,9 @@ impl IntoIterator for Changes {
     }
 }
 
+/// Takes a cookbook's or a recipe's frame.
+type Deliver = Box<dyn Fn(&[u8]) + Send>;
+
 /// The rules. It keeps the last state as bytes, in a buffer made once by `new`.
 pub struct Link {
     status: Status,
@@ -109,7 +112,7 @@ pub struct Link {
     /// Set by the UI to ask the add-on for a refresh; the session sends one per ask.
     refresh: Option<&'static AtomicBool>,
     request_slot: Option<&'static RequestSlot>,
-    bulk: Option<fn(&[u8])>,
+    bulk: Option<Deliver>,
 }
 
 impl Link {
@@ -150,8 +153,8 @@ impl Link {
 
     /// Each cookbook and recipe frame is given to `deliver` as it is heard, on the link's
     /// thread, in the websocket's own message: the link keeps no copy, and without this drops it.
-    pub fn with_bulk(mut self, deliver: fn(&[u8])) -> Link {
-        self.bulk = Some(deliver);
+    pub fn with_bulk(mut self, deliver: impl Fn(&[u8]) + Send + 'static) -> Link {
+        self.bulk = Some(Box::new(deliver));
         self
     }
 
@@ -226,7 +229,7 @@ impl Link {
             // A late one is delivered too: it names what it is, so it is still worth caching.
             // It says nothing to the UI: the response that follows it does.
             Ok(Read::Message(ToDevice::Cookbook(_) | ToDevice::Recipe(_))) => {
-                match self.bulk {
+                match &self.bulk {
                     Some(deliver) => deliver(frame),
                     None => log::debug!("dropped a bulk frame nothing takes"),
                 }
