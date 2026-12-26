@@ -1067,7 +1067,7 @@ fn a_failed_download_clears_the_icon_and_does_not_restart() {
 }
 
 /// A session that serves `outbox`, with a `Rig` taking updates.
-fn requesting(port: u16, outbox: Outbox) -> thread::JoinHandle<End> {
+fn requesting(port: u16, outbox: &'static Outbox) -> thread::JoinHandle<End> {
     thread::spawn(move || {
         let (settings, timing) = (settings(port), quick());
         let stream = plain(&settings, &timing).unwrap();
@@ -1085,22 +1085,23 @@ fn requesting(port: u16, outbox: Outbox) -> thread::JoinHandle<End> {
     })
 }
 
-fn request(seq: u16) -> protocol::Request {
+fn request(seq: u8) -> protocol::Request {
     protocol::Request {
         seq,
-        kind: RequestKind::Cookbook { held: None },
+        kind: RequestKind::Cookbook { etag: None },
     }
 }
 
-fn is_request(frame: Option<FromDevice<'static>>, seq: u16) -> bool {
+fn is_request(frame: Option<FromDevice<'static>>, seq: u8) -> bool {
     matches!(frame, Some(FromDevice::Request(a)) if a == request(seq))
 }
 
 #[test]
 fn a_request_goes_out_on_the_next_pass_and_never_twice() {
     let (listener, port) = listener();
-    let outbox = Outbox::new();
-    let handle = requesting(port, outbox.clone());
+    static OUTBOX: Outbox = Outbox::new();
+    let outbox = &OUTBOX;
+    let handle = requesting(port, outbox);
     let (mut ws, _) = accept(&listener);
     assert!(outbox.put(request(1), Instant::now() + LONG));
     assert!(is_request(next(&mut ws, LONG), 1));
@@ -1118,8 +1119,9 @@ fn a_request_goes_out_on_the_next_pass_and_never_twice() {
 #[test]
 fn a_request_goes_out_between_an_updates_chunks_and_never_twice() {
     let (listener, port) = listener();
-    let outbox = Outbox::new();
-    let handle = requesting(port, outbox.clone());
+    static OUTBOX: Outbox = Outbox::new();
+    let outbox = &OUTBOX;
+    let handle = requesting(port, outbox);
     let (mut ws, _) = accept(&listener);
     let size = 2 * CHUNK + 5;
     say(&mut ws, &ToDevice::Offer(offer(1, size)));

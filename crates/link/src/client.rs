@@ -375,7 +375,7 @@ fn run_session<S: Read + Write>(
     let mut sent = report;
     let mut last_heard = opened;
     let mut pinged: Option<Instant> = None;
-    let outbox = link.outbox().cloned();
+    let outbox = link.outbox();
     logs.begin();
     loop {
         let mut heard = false;
@@ -406,14 +406,14 @@ fn run_session<S: Read + Write>(
         {
             return closed("an outcome could not be sent");
         }
-        if !send_requests(&mut ws, outbox.as_ref()) {
-            return closed("an action could not be sent");
+        if !send_requests(&mut ws, outbox) {
+            return closed("a request could not be sent");
         }
         match offers(
             &mut Socket {
                 ws: &mut ws,
                 heard: Bytes::new(),
-                outbox: outbox.as_ref(),
+                outbox,
             },
             updates,
             link,
@@ -605,7 +605,7 @@ fn log_verdict(offer: &Offer, verdict: Verdict, took: Duration) {
 struct Socket<'a, S> {
     ws: &'a mut WebSocket<S>,
     heard: Bytes,
-    /// Written before each read, so an action leaves between an update's chunks.
+    /// Written before each read, so a request leaves between an update's chunks.
     outbox: Option<&'a Outbox>,
 }
 

@@ -75,9 +75,11 @@ where
                 widgets: widgets.calendars.clone(),
                 answers: answers_rx,
             }),
+            actions: widgets.actions.clone(),
         },
         Source::Fixed { widgets, .. } => home::Sources {
             clock: widgets.clock,
+            actions: widgets.actions.clone(),
             ..home::Sources::clock_only()
         },
     };

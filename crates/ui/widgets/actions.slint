@@ -1,0 +1,79 @@
+// The actions widget for a bottom slot: round buttons under a label. `ui::cooking_frame::show`
+// sets `Cooking`.
+import { Reach, Size, Space, Type } from "../design/tokens.slint";
+import { CircleButton } from "../design/controls.slint";
+import { PageEvents } from "../design/navigation.slint";
+import { SectionLabel } from "../design/text.slint";
+import { Body } from "../design/type.slint";
+import { OfflineMark } from "status.slint";
+import { Strings } from "strings.slint";
+
+export global Cooking {
+    // What did not come, in words; empty when nothing failed.
+    in property <string> failure;
+    // The Cook button's page is waiting for its data: the button shows pressed and takes no press.
+    in property <bool> pending;
+}
+
+// One variant per button the device can draw.
+export enum ActionKind { cook }
+
+export global ActionButtons {
+    // Each slot's buttons, left to right, by the slot's number.
+    in property <[[ActionKind]]> by-slot;
+}
+
+// A failure takes the label's place: the slot has no row to spare. The buttons' tap boxes
+// share the whole slot, and the outer ones go on by its reach.
+export component Actions inherits Rectangle {
+    in property <int> slot;
+    in property <Reach> reach;
+    property <[ActionKind]> buttons: ActionButtons.by-slot[root.slot];
+    // Three fill the slot: the first circle starts where the label does and the third ends as
+    // far from the other edge.
+    property <length> pitch: (root.width - 2 * Space.xs - Size.circle) / 2;
+    if Cooking.failure == "": SectionLabel {
+        x: Space.xs;
+        y: 0;
+        width: parent.width - 2 * Space.xs;
+        text: Strings.actions;
+    }
+    if Cooking.failure != "": OfflineMark {
+        x: Space.xs;
+        baseline: (Size.row - Type.body-secondary.box-height) / 2 + Type.body-secondary.baseline;
+        width: root.width - 2 * Space.xs;
+        word: Cooking.failure;
+    }
+    // Cook is the only kind, so its icon, word and page are written out.
+    for kind[index] in root.buttons: Rectangle {
+        // A cell a pitch wide with the circle in its middle; the first starts left of the slot.
+        // Each starts and ends on a whole pixel, so no two tap boxes overlap.
+        x: Size.nearest(Space.xs + Size.circle / 2 + (index - 0.5) * root.pitch);
+        y: Size.row;
+        width: Size.nearest(Space.xs + Size.circle / 2 + (index + 0.5) * root.pitch) - self.x;
+        height: parent.height - self.y;
+        CircleButton {
+            x: Size.nearest((parent.width - self.width) / 2);
+            y: 0;
+            width: Size.control;
+            height: Size.control;
+            icon: "cooking-pot";
+            on: Cooking.pending;
+            pending: Cooking.pending;
+            reach: {
+                left: self.x + (index == 0 ? parent.x + root.reach.left : 0),
+                top: Size.row + root.reach.top,
+                right: parent.width - self.x - self.width + (index == root.buttons.length - 1 ? root.width - parent.x - parent.width + root.reach.right : 0),
+                bottom: parent.height - self.height + root.reach.bottom,
+            };
+            tapped => { PageEvents.open-cooking(); }
+        }
+        Body {
+            x: 0;
+            y: Size.control;
+            width: parent.width;
+            text: Strings.cook;
+            horizontal-alignment: center;
+        }
+    }
+}

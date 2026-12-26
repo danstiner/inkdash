@@ -327,7 +327,7 @@ pub fn every_gallery_control_presses_and_taps_on_the_model() -> Result<(), Strin
         }
     }
     // The controls page's controls less the pager's down, plus the calendar page's Close and
-    // the cooking frame's Back and Close and the picker's Close.
+    // the cooking frame's Back and Close and the cookbook page's Close.
     eq(seen, 14)
 }
 

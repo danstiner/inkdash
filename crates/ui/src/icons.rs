@@ -36,7 +36,7 @@ pub const ICONS: [(&str, &str); 27] = [
     ),
     lucide::CLOUD_OFF,
     lucide::DOWNLOAD,
-    lucide::CHEF_HAT,
+    lucide::COOKING_POT,
     lucide::WEATHER_CLEAR_NIGHT,
     // Ours, a closed cloud in Lucide's style, smaller than its own.
     (

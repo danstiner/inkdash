@@ -45,9 +45,9 @@ pub enum Change {
     /// chunks and an offer that arrives mid-transfer. The rules never
     /// return it; the client calls the sink with it after the frame's own changes.
     Heard,
-    /// The add-on answered an `Request`. The UI ends that pending; the state it holds is the truth.
+    /// The add-on answered a `Request`. The UI ends that pending; the state it holds is the truth.
     Response(Response),
-    /// A cookbook or a recipe arrived, sent in answer to an `Request`: `Link::bulk` is its frame,
+    /// A cookbook or a recipe arrived, sent in answer to a `Request`: `Link::bulk` is its frame,
     /// held until the next one. It is read at this change.
     Bulk,
 }
@@ -110,7 +110,7 @@ pub struct Link {
     /// The last bulk message's frame.
     bulk: Vec<u8>,
     /// Where the UI's `Request`s wait for the session.
-    outbox: Option<Outbox>,
+    outbox: Option<&'static Outbox>,
     /// Set by the UI to ask the add-on for a refresh; the session sends one per ask.
     refresh: Option<&'static AtomicBool>,
 }
@@ -147,14 +147,14 @@ impl Link {
     }
 
     /// Has the session write what the UI puts in `outbox`.
-    pub fn with_outbox(mut self, outbox: Outbox) -> Link {
+    pub fn with_outbox(mut self, outbox: &'static Outbox) -> Link {
         self.outbox = Some(outbox);
         self
     }
 
     /// The outbox the session serves, if one was given.
-    pub fn outbox(&self) -> Option<&Outbox> {
-        self.outbox.as_ref()
+    pub fn outbox(&self) -> Option<&'static Outbox> {
+        self.outbox
     }
 
     /// The last bulk message's frame, to decode as a `ToDevice`; empty before the first.

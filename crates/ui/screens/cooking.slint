@@ -1,12 +1,12 @@
 // The frame the cooking pages share: the main area for the page's children, and the side
-// column with the clock and, at its foot, the failure row.
+// column with the time and, at its foot, the failure row.
 import { CookingPlace as Place, Grid, PageFrame, Palette, Size, Space, Type } from "../design/tokens.slint";
 import { IconButton } from "../design/controls.slint";
 import { PageClose } from "../design/navigation.slint";
 import { Cut } from "../design/cut.slint";
-import { BodySecondary, Headline } from "../design/type.slint";
+import { Headline } from "../design/type.slint";
 import { ClockText } from "../widgets/clock.slint";
-import { Cooking } from "../widgets/cook.slint";
+import { Cooking } from "../widgets/actions.slint";
 import { OfflineMark } from "../widgets/status.slint";
 
 export component CookingFrame inherits Rectangle {
@@ -30,13 +30,12 @@ export component CookingFrame inherits Rectangle {
     Headline {
         elide: true;
         x: root.back ? Grid.margin - PageFrame.close-overhang + Size.control + Space.s : Grid.margin;
-        y: PageFrame.middle - self.height / 2;
+        y: Grid.margin;
         width: Grid.margin + Place.main-width - self.x;
         text: root.title;
     }
-    // The time sits in a Cut, so a minute is black and white, and is clipped to it. Nothing is
-    // beside it, so it is one text from the column's left and not the dashboard clock's fixed
-    // block.
+    // The time sits in a Cut, so a minute is black and white. Nothing is beside it, so it is
+    // plain text, not the dashboard clock's fixed block.
     if ClockText.hours != "": Cut {
         x: Place.side-x;
         y: Grid.margin;
@@ -45,23 +44,9 @@ export component CookingFrame inherits Rectangle {
     }
     Headline {
         x: Place.side-x;
-        y: PageFrame.middle - self.height / 2;
+        y: Grid.margin;
         width: Place.time-width;
         text: ClockText.hours + ClockText.rest;
-    }
-    BodySecondary {
-        elide: true;
-        x: Place.side-x;
-        y: PageFrame.content-y;
-        width: Place.side-width;
-        text: ClockText.weekday;
-    }
-    BodySecondary {
-        elide: true;
-        x: Place.side-x;
-        y: PageFrame.content-y + Type.body-secondary.line-pitch;
-        width: Place.side-width;
-        text: ClockText.date;
     }
     PageClose {
         page-width: root.width;

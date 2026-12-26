@@ -2,6 +2,7 @@ use minicbor::decode::{self, Decoder};
 use minicbor::encode::{self, Encoder, Write};
 use minicbor::{Decode, Encode};
 
+use crate::action::Actions;
 use crate::calendar::Calendar;
 use crate::locale::Locale;
 use crate::time::{TimeZone, UtcMillis, UtcSeconds};
@@ -39,8 +40,8 @@ pub enum Widget<'a> {
     Clock(Clock<'a>),
     Weather(Forecast),
     Calendar(Calendar<'a>),
-    /// The Cook button. It has no data: the timers ride in the state's own field.
-    Cook,
+    /// Round buttons side by side.
+    Actions(Actions<'a>),
     Unknown,
 }
 
@@ -48,7 +49,7 @@ const KIND_CLOCK: u64 = 0;
 const KIND_WEATHER: u64 = 1;
 const KIND_CALENDAR: u64 = 2;
 // 3 is left for the todo list.
-const KIND_COOK: u64 = 4;
+const KIND_ACTIONS: u64 = 4;
 /// What `Unknown` is written as. No reader knows it, so it reads back as `Unknown`.
 const KIND_UNKNOWN: u64 = u16::MAX as u64;
 
@@ -98,24 +99,19 @@ impl<'b, C> Decode<'b, C> for Widget<'b> {
         if !has_item(d, len, 0)? {
             return Err(decode::Error::message("widget has no kind"));
         }
-        // Any integer, so a negative kind from a later minor is a kind to skip, not a fault.
-        let kind = i128::from(d.int()?);
+        let kind = d.u64()?;
         if !has_item(d, len, 1)? {
             return Err(decode::Error::message("widget has no body"));
         }
-        let widget = if kind == i128::from(KIND_CLOCK) {
-            Widget::Clock(d.decode()?)
-        } else if kind == i128::from(KIND_WEATHER) {
-            Widget::Weather(d.decode()?)
-        } else if kind == i128::from(KIND_CALENDAR) {
-            Widget::Calendar(d.decode()?)
-        } else if kind == i128::from(KIND_COOK) {
-            // Skipped, so a later minor may give it a body.
-            d.skip()?;
-            Widget::Cook
-        } else {
-            d.skip()?;
-            Widget::Unknown
+        let widget = match kind {
+            KIND_CLOCK => Widget::Clock(d.decode()?),
+            KIND_WEATHER => Widget::Weather(d.decode()?),
+            KIND_CALENDAR => Widget::Calendar(d.decode()?),
+            KIND_ACTIONS => Widget::Actions(d.decode()?),
+            _ => {
+                d.skip()?;
+                Widget::Unknown
+            }
         };
         // Anything a later minor added after the body.
         skip_rest(d, len, 2)?;
@@ -134,7 +130,7 @@ impl<C> Encode<C> for Widget<'_> {
             Widget::Clock(clock) => e.u64(KIND_CLOCK)?.encode(clock)?,
             Widget::Weather(forecast) => e.u64(KIND_WEATHER)?.encode(forecast)?,
             Widget::Calendar(calendar) => e.u64(KIND_CALENDAR)?.encode(calendar)?,
-            Widget::Cook => e.u64(KIND_COOK)?.null()?,
+            Widget::Actions(actions) => e.u64(KIND_ACTIONS)?.encode(actions)?,
             Widget::Unknown => e.u64(KIND_UNKNOWN)?.null()?,
         };
         Ok(())
@@ -183,20 +179,11 @@ pub struct Slot<'a> {
     pub widget: Widget<'a>,
 }
 
-/// Any CBOR integer, negative or beyond 64 bits included.
-struct AnyInt(i128);
-
-impl<'b, C> Decode<'b, C> for AnyInt {
-    fn decode(d: &mut Decoder<'b>, _: &mut C) -> Result<Self, decode::Error> {
-        Ok(AnyInt(i128::from(d.int()?)))
-    }
-}
-
 /// A slot as read: its id is wide until it is known to fit a `u8`.
 #[derive(Decode)]
 struct RawSlot<'a> {
     #[n(0)]
-    id: AnyInt,
+    id: u64,
     #[b(1)]
     widget: Widget<'a>,
 }
@@ -204,7 +191,7 @@ struct RawSlot<'a> {
 impl<'a> RawSlot<'a> {
     fn known(self) -> Option<Slot<'a>> {
         Some(Slot {
-            id: SlotId(u8::try_from(self.id.0).ok()?),
+            id: SlotId(u8::try_from(self.id).ok()?),
             widget: self.widget,
         })
     }
@@ -214,9 +201,9 @@ impl<'a> RawSlot<'a> {
 /// Built in memory to send, or left encoded in the received bytes.
 ///
 /// Reading checks every slot once, then walks the bytes again on demand, so a received
-/// state allocates nothing. A slot whose id is not in `0..=255`, negative included, is passed over: `iter`
-/// never yields it. Every id that fits is yielded, whether or not the layout has that
-/// position; the layout ignores the ones it lacks.
+/// state allocates nothing. A slot whose id is over 255 is passed over: `iter` never yields
+/// it. Every id that fits is yielded, whether or not the layout has that position; the layout
+/// ignores the ones it lacks.
 ///
 /// The encoded form can only come from `decode`, which checks every slot, so walking it
 /// never meets a fault.

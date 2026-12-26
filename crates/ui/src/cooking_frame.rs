@@ -13,7 +13,7 @@ pub fn show(app: &App, pack: Option<Strings<'_>>, view: &View) {
     let cooking = app.global::<Cooking>();
     let failure = match view.failed {
         None => "",
-        Some(Page::Picker) => text(pack, Key::PackCookCookbookFailed),
+        Some(Page::Cookbook) => text(pack, Key::PackCookCookbookFailed),
         Some(Page::Recipe(_)) => text(pack, Key::PackCookRecipeFailed),
     };
     if cooking.get_failure() != failure {

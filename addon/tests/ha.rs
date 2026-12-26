@@ -89,6 +89,13 @@ async fn sign_in_then_the_config_gives_the_time_zone() {
     let (_task, mut home) = start(&fake);
     zone_is(&mut home, "Europe/Berlin").await;
     assert!(home.borrow().connected);
+    // The zone comes with the answer to the second message; the third may still be on its way.
+    let third = async {
+        while fake.seen.lock().unwrap().len() < 3 {
+            sleep(Duration::from_millis(10)).await;
+        }
+    };
+    bounded("the subscription", third).await;
     let seen = fake.seen.lock().unwrap();
     assert!(seen[0]["access_token"] == TOKEN, "the token was not sent");
     let ids: Vec<_> = seen.iter().map(|m| m["id"].as_u64()).collect();
