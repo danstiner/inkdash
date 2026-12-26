@@ -56,6 +56,7 @@ fn english() -> Locale<'static> {
         weekdays: ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"],
         digits: None,
         weekdays_in_time: None,
+        weekdays_long: None,
     }
 }
 
@@ -70,6 +71,7 @@ fn korean() -> Locale<'static> {
         weekdays: ["월", "화", "수", "목", "금", "토", "일"],
         digits: None,
         weekdays_in_time: None,
+        weekdays_long: None,
     }
 }
 
@@ -84,6 +86,7 @@ fn taiwan() -> Locale<'static> {
         weekdays: ["週一", "週二", "週三", "週四", "週五", "週六", "週日"],
         digits: None,
         weekdays_in_time: None,
+        weekdays_long: None,
     }
 }
 
@@ -98,6 +101,7 @@ fn persian() -> Locale<'static> {
         weekdays: ["د", "س", "چ", "پ", "ج", "ش", "ی"],
         digits: Some(EASTERN_ARABIC),
         weekdays_in_time: None,
+        weekdays_long: None,
     }
 }
 
@@ -219,6 +223,17 @@ fn a_time_writes_its_own_weekday_names_when_the_locale_has_them() {
     assert_eq!(time(Some(&l), 545, Some(0)), "Mo 9:05 AM");
     l.weekdays_in_time = Some(["Mo.", "Di.", "Mi.", "Do.", "Fr.", "Sa.", "So."]);
     assert_eq!(time(Some(&l), 545, Some(0)), "Mo. 9:05 AM");
+    // The long names are for a label alone: a time does not write them.
+    l.weekdays_long = Some([
+        "Montag",
+        "Dienstag",
+        "Mittwoch",
+        "Donnerstag",
+        "Freitag",
+        "Samstag",
+        "Sonntag",
+    ]);
+    assert_eq!(time(Some(&l), 545, Some(0)), "Mo. 9:05 AM");
     let bytes = minicbor::to_vec(l).unwrap();
     assert_eq!(minicbor::decode::<Locale>(&bytes).unwrap(), l);
 }
@@ -263,7 +278,7 @@ fn locales_round_trip() {
 fn a_later_minor_may_add_to_a_locale_a_time_format_and_a_period() {
     let mut out = Vec::new();
     let mut e = Encoder::new(&mut out);
-    e.array(5).unwrap(); // locale
+    e.array(6).unwrap(); // locale
     e.array(5).unwrap(); // time format
     e.str("{h}:{mm} {p}")
         .unwrap()
@@ -287,6 +302,7 @@ fn a_later_minor_may_add_to_a_locale_a_time_format_and_a_period() {
     }
     e.null().unwrap(); // digits
     e.null().unwrap(); // weekdays in a time
+    e.null().unwrap(); // long weekdays
     e.str("locale extra").unwrap();
     let l: Locale = minicbor::decode(&out).unwrap();
     assert_eq!(l, english());

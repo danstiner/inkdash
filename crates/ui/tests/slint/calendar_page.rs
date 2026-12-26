@@ -253,7 +253,7 @@ pub fn close_is_the_pages_only_control_and_is_where_page_puts_it() -> Result<(),
 
 pub fn the_names_sit_in_their_columns_in_the_header() -> Result<(), String> {
     let (page, p) = looked(&busy());
-    eq(page.names, ["Today", "Tue", "Wed", "Thu"])?;
+    eq(page.names, ["Today", "Tuesday", "Wednesday", "Thursday"])?;
     for c in 0..4 {
         let column = Rect::new(day_x(c), 0, DAY_WIDTH.min(NAME_END - day_x(c)), BAND_Y);
         let ink = ink_in(&p, column).ok_or("no name")?;
@@ -275,7 +275,7 @@ pub fn the_last_name_stops_before_closes_tap_area() -> Result<(), String> {
     let mut rig = Rig::new();
     rig.set(&Spec {
         locale: Some(Locale {
-            weekdays: [long; 7],
+            weekdays_long: Some([long; 7]),
             ..Locale::FALLBACK
         }),
         ..busy()
@@ -575,14 +575,16 @@ pub fn a_new_day_name_changes_only_its_header() -> Result<(), String> {
     let before = rig.image();
     let spec = Spec {
         locale: Some(Locale {
-            weekdays: ["Lun", "Mar", "Mer", "Jeu", "Ven", "Sam", "Dim"],
+            weekdays_long: Some([
+                "Lundi", "Mardi", "Mercredi", "Jeudi", "Vendredi", "Samedi", "Dimanche",
+            ]),
             ..Locale::FALLBACK
         }),
         ..busy()
     };
     eq(rig.set(&spec).0, true)?;
     let changed = rig.image().changed_from(&before).ok_or("nothing changed")?;
-    // Tue, Wed and Thu became Mar, Mer and Jeu: every name after Today, nothing else.
+    // Tuesday to Thursday became Mardi to Jeudi: every name after Today, nothing else.
     eq(
         Rect::new(day_x(1), 56, 1732 - day_x(1), 80).holds(changed),
         true,

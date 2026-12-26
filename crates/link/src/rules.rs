@@ -556,6 +556,7 @@ mod tests {
                 weekdays: ["Mo", "Tu", "We", "Th", "Fr", "Sa", "Su"],
                 digits: None,
                 weekdays_in_time: None,
+                weekdays_long: None,
             }),
             ..decode_state(&state(1))
         }));
