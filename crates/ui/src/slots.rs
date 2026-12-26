@@ -112,20 +112,25 @@ pub fn weather(state: &DashState<'_>) -> Option<Forecast> {
 
 /// The calendar in `slot`, when the state puts one there and the slot can draw it.
 pub fn calendar<'a>(state: &DashState<'a>, slot: usize) -> Option<Calendar<'a>> {
-    let widget = placed(state).get(slot).copied().flatten()?;
-    match widget {
-        Widget::Calendar(calendar) if can_draw(slot, WidgetKind::Calendar) => Some(calendar),
+    match drawn(state, slot)? {
+        Widget::Calendar(calendar) => Some(calendar),
         _ => None,
     }
 }
 
-/// The buttons in `slot`, when the state puts an actions widget there and the slot can draw it.
+/// The buttons of the actions widget in `slot`, when the state puts one there and the slot can
+/// draw it.
 pub fn actions<'a>(state: &DashState<'a>, slot: usize) -> Option<Actions<'a>> {
-    let widget = placed(state).get(slot).copied().flatten()?;
-    match widget {
-        Widget::Actions(buttons) if can_draw(slot, WidgetKind::Actions) => Some(buttons),
+    match drawn(state, slot)? {
+        Widget::Actions(buttons) => Some(buttons),
         _ => None,
     }
+}
+
+/// The widget in `slot`, when the slot can draw its kind.
+fn drawn<'a>(state: &DashState<'a>, slot: usize) -> Option<Widget<'a>> {
+    let widget = placed(state).get(slot).copied().flatten()?;
+    can_draw(slot, kind_of(&widget)).then_some(widget)
 }
 
 /// What `pick` takes from the first slot whose widget it takes and whose slot can draw it.
