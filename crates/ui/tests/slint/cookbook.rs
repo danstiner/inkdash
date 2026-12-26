@@ -1,16 +1,16 @@
-//! The picker page, drawn: its rows and pager keep to the main area, a page turn changes the
+//! The cookbook page, drawn: its rows and pager keep to the main area, a page turn changes the
 //! list alone, and a tap says which row.
 
 use std::cell::RefCell;
 use std::rc::Rc;
 
 use golden::{Image, eq};
-use protocol::cooking::{Category, Cookbook, Entry, RecipeId};
+use protocol::cooking::{Cookbook, Entry, RecipeId};
 use render::{Rect, Surface, Waveform, Zones};
 use slint::ComponentHandle;
-use ui::picker::{Scope, view};
-use ui::picker_screen::{Shown, room};
-use ui::{Picker, View};
+use ui::cookbook_page::view;
+use ui::cookbook_screen::{Shown, room};
+use ui::{CookbookList, View};
 
 use crate::looks::pipeline;
 use crate::{centre, ink_in, page, show};
@@ -26,32 +26,27 @@ fn leak<T>(items: Vec<T>) -> &'static [T] {
     Box::leak(items.into_boxed_slice())
 }
 
-/// A cookbook of `recipes` spread over `categories`, with `more` recipes left out.
-fn book(categories: usize, recipes: usize, more: u16) -> Cookbook<'static> {
+/// A cookbook of `recipes`, with `more` recipes left out.
+fn book(recipes: usize, more: u16) -> Cookbook<'static> {
     let names = leak((0..recipes).map(|i| format!("Recipe {i:02}")).collect());
     let entries = (0..recipes).map(|i| Entry {
         id: RecipeId([i as u8; 16]),
         name: &names[i],
-        categories: if categories == 0 {
-            0
-        } else {
-            1 << (i % categories)
-        },
+        categories: 0,
     });
-    let long = leak(vec!["W".repeat(32)]);
     Cookbook {
         etag: 1,
-        categories: leak((0..categories).map(|_| Category(&long[0])).collect()).into(),
+        categories: [][..].into(),
         more_categories: 0,
         recipes: leak(entries.collect()).into(),
         more,
     }
 }
 
-/// The picker with `scope` of `book` on it, at `page`.
-fn shown(book: &Cookbook<'static>, scope: Scope, at: usize) -> (Surface, ui::App) {
-    let (surface, app) = show(View::Picker);
-    let said = view(book, None, scope, at, room(&app)).expect("a view");
+/// The cookbook page with `book` on it, at page `at`.
+fn shown(book: &Cookbook<'static>, at: usize) -> (Surface, ui::App) {
+    let (surface, app) = show(View::CookbookPage);
+    let said = view(book, None, at, room(&app));
     Shown::new(&app).show(&app, &said);
     (surface, app)
 }
@@ -59,7 +54,7 @@ fn shown(book: &Cookbook<'static>, scope: Scope, at: usize) -> (Surface, ui::App
 pub fn the_rows_and_the_pager_keep_to_the_main_area_and_no_tap_boxes_meet() -> Result<(), String> {
     // A list that just fits, and one row more: fourteen rows over the pager's Next.
     for (recipes, rows, pager) in [(16, 16, 0), (17, 14, 1)] {
-        let (surface, app) = shown(&book(0, recipes, 0), Scope::Home, 0);
+        let (surface, app) = shown(&book(recipes, 0), 0);
         let p = page(&surface);
         let controls = ui::controls(&app);
         let inside: Vec<_> = controls.iter().filter(|c| MAIN.holds(c.tap)).collect();
@@ -84,14 +79,14 @@ pub fn the_rows_and_the_pager_keep_to_the_main_area_and_no_tap_boxes_meet() -> R
 }
 
 pub fn a_page_turn_is_gc16_inside_the_main_area() -> Result<(), String> {
-    let book = book(0, 17, 0);
-    let mut p = pipeline(View::Picker);
+    let book = book(17, 0);
+    let mut p = pipeline(View::CookbookPage);
     let room = room(p.next());
     let mut shown = Shown::new(p.next());
-    shown.show(p.next(), &view(&book, None, Scope::Home, 0, room).unwrap());
+    shown.show(p.next(), &view(&book, None, 0, room));
     let zones = Zones::default();
     p.first(&zones);
-    let second = view(&book, None, Scope::Home, 1, room).unwrap();
+    let second = view(&book, None, 1, room);
     let sent = p.advance(|app| shown.show(app, &second), &zones);
     let bleed = 2 * ui::INK_BLEED;
     let grown = Rect::new(
@@ -113,11 +108,11 @@ pub fn a_page_turn_is_gc16_inside_the_main_area() -> Result<(), String> {
 
 pub fn a_press_inks_its_row_a_release_says_which_and_a_note_takes_none() -> Result<(), String> {
     // Three recipes and "+9 more"; then a paged list, for its Next.
-    let (surface, app) = shown(&book(0, 3, 9), Scope::Home, 0);
+    let (surface, app) = shown(&book(3, 9), 0);
     let said = Rc::new(RefCell::new(Vec::new()));
-    let picker = app.global::<Picker>();
+    let list = app.global::<CookbookList>();
     let log = said.clone();
-    picker.on_picked(move |i| log.borrow_mut().push(i));
+    list.on_picked(move |i| log.borrow_mut().push(i));
     let before = page(&surface);
     eq(ink_in(&before, row(3)).is_some(), true)?;
     eq(ui::controls(&app).len(), 1 + 3)?;
@@ -136,10 +131,10 @@ pub fn a_press_inks_its_row_a_release_says_which_and_a_note_takes_none() -> Resu
     surface.release(note.0, note.1);
     eq(said.borrow().clone(), vec![1])?;
 
-    let (surface, app) = shown(&book(0, 17, 0), Scope::Home, 0);
+    let (surface, app) = shown(&book(17, 0), 0);
     let turned = Rc::new(RefCell::new(0));
     let log = turned.clone();
-    app.global::<Picker>()
+    app.global::<CookbookList>()
         .on_next(move || *log.borrow_mut() += 1);
     let next = ui::controls(&app).last().ok_or("no pager")?.tap;
     let at = centre(next);

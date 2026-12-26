@@ -16,6 +16,7 @@ use crate::ha::forecast::Period;
 use crate::ha::states::State;
 use crate::text::display;
 use crate::weather;
+use crate::widgets::ActionsWidget;
 
 /// The clock's labels for today and tomorrow. It owns the text that [`Clock`] borrows.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -197,12 +198,14 @@ pub fn calendar_days(zone: &TimeZone, now: Timestamp) -> usize {
 }
 
 /// The state to send: the overview layout, with the clock in the top row's wide slot, the weather
-/// in the slot beside it and the calendars in their slots, each where it is given.
+/// in the slot beside it, and the calendars and the actions widgets in their slots, each where it
+/// is given.
 pub fn state<'a>(
     context: Context,
     clock: Option<Clock<'a>>,
     weather: Option<Forecast>,
     calendars: Vec<(SlotId, Calendar<'a>)>,
+    actions: &'a [ActionsWidget],
 ) -> DashState<'a> {
     let mut slots = Vec::new();
     slots.extend(clock.map(|clock| Slot {
@@ -216,6 +219,10 @@ pub fn state<'a>(
     slots.extend(calendars.into_iter().map(|(id, calendar)| Slot {
         id,
         widget: Widget::Calendar(calendar),
+    }));
+    slots.extend(actions.iter().map(|w| Slot {
+        id: w.slot,
+        widget: Widget::Actions(w.buttons.as_slice().into()),
     }));
     DashState {
         context,
@@ -248,6 +255,8 @@ pub fn next_change(zone: &TimeZone, now: Timestamp) -> Timestamp {
 
 #[cfg(test)]
 mod tests {
+    use protocol::Action;
+
     use super::*;
 
     // Zones are named for their rules only.
@@ -269,7 +278,7 @@ mod tests {
         let z = zone("America/New_York");
         let now = at("2025-12-09T03:00:00Z");
         let l = ClockLabels::at(&z, now);
-        let s = state(context(&z, now), Some(l.clock()), None, Vec::new());
+        let s = state(context(&z, now), Some(l.clock()), None, Vec::new(), &[]);
         assert_eq!(s.context, context(&z, now));
         assert_eq!(s.layout, LayoutId::OVERVIEW);
         assert_eq!(
@@ -281,7 +290,7 @@ mod tests {
         );
         // The weather follows the clock, in Top 2.
         let f = forecast(&z, now, &[], None);
-        let s = state(context(&z, now), Some(l.clock()), Some(f), Vec::new());
+        let s = state(context(&z, now), Some(l.clock()), Some(f), Vec::new(), &[]);
         assert_eq!(
             s.slots.iter().collect::<Vec<_>>(),
             [
@@ -294,6 +303,19 @@ mod tests {
                     widget: Widget::Weather(f),
                 },
             ]
+        );
+        // An actions widget is in the slot the option gave it, with its buttons.
+        let actions = [ActionsWidget {
+            slot: overview::BOTTOM_2,
+            buttons: vec![Action::Cook],
+        }];
+        let s = state(context(&z, now), None, None, Vec::new(), &actions);
+        assert_eq!(
+            s.slots.iter().collect::<Vec<_>>(),
+            [Slot {
+                id: overview::BOTTOM_2,
+                widget: Widget::Actions([Action::Cook][..].into()),
+            }]
         );
     }
 

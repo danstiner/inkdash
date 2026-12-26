@@ -130,7 +130,7 @@ export component Page inherits Rectangle {
     }
     Headline {
         x: root.back == "" ? Grid.margin : Grid.left(4);
-        y: PageFrame.middle - self.height / 2;
+        y: Grid.margin;
         // To the margin, or to Space.s before Close's hit area.
         width: (root.closable ? PageFrame.close-x(root.width) - Space.s : root.width - Grid.margin) - self.x;
         text: root.title;

@@ -1,25 +1,21 @@
-// The cooking picker in the cooking frame: one page of a list, and its pager.
-// `ui::picker_screen::Shown` sets `Picker` from `ui::picker`'s view.
+// The cookbook page in the cooking frame: one page of the recipe list, and its pager.
+// `ui::cookbook_screen::Shown` sets `CookbookList` from `ui::cookbook_page`'s view.
 import { CookingPlace as Place, Palette, Size, Space } from "../design/tokens.slint";
 import { Hit } from "../design/controls.slint";
 import { Pager } from "../design/navigation.slint";
 import { BodyLarge, BodySecondary } from "../design/type.slint";
 import { CookingFrame } from "cooking.slint";
 
-export struct PickerRow {
+export struct CookbookRow {
     text: string,
-    // At the right: how many recipes a category has. Empty for a row with none.
-    count: string,
-    // A list's "+N more", which counts what the cookbook left out and takes no tap.
+    // The list's "+N more", which counts what the cookbook left out and takes no tap.
     note: bool,
 }
 
-export global Picker {
+export global CookbookList {
     in property <string> title;
-    // Back shows inside a category and in all recipes.
-    in property <bool> back;
     // The page's rows: the first `shown` of a model made at start with a page's room.
-    in property <[PickerRow]> rows;
+    in property <[CookbookRow]> rows;
     in property <int> shown;
     // From 1. The pager shows over one page.
     in property <int> page: 1;
@@ -30,21 +26,14 @@ export global Picker {
     callback next();
 }
 
-// Its words at the left, its count at the right. The whole row takes the tap, and a press inks
-// the words alone: every control's look is drawn twice after each turn, and a page of whole
+// The whole row takes the tap, and a press inks the words alone: every control's look is drawn twice after each turn, and a page of whole
 // rows is more than the screen.
 component Row inherits Rectangle {
-    in property <PickerRow> item;
+    in property <CookbookRow> item;
     callback tapped();
     property <bool> down: touch.pressed;
     property <length> inked: words.width + 2 * Space.s;
     height: Size.tap-row;
-    count := BodySecondary {
-        x: parent.width - Space.s - self.width;
-        y: (parent.height - self.height) / 2;
-        width: self.preferred-width;
-        text: root.item.count;
-    }
     Rectangle {
         x: 0;
         width: root.inked;
@@ -55,7 +44,7 @@ component Row inherits Rectangle {
         wrap: no-wrap;
         x: Space.s;
         y: (parent.height - self.height) / 2;
-        width: min(self.preferred-width, count.x - 2 * Space.s);
+        width: min(self.preferred-width, parent.width - 2 * Space.s);
         text: root.item.note ? "" : root.item.text;
         color: root.down ? Palette.paper : Palette.ink;
     }
@@ -75,25 +64,25 @@ component Row inherits Rectangle {
     }
 }
 
-export component PickerPage inherits CookingFrame {
-    title: Picker.title;
-    back: Picker.back;
-    for row[i] in Picker.rows: Row {
+export component CookbookPage inherits CookingFrame {
+    title: CookbookList.title;
+    back: false;
+    for row[i] in CookbookList.rows: Row {
         x: 0;
         y: i * Size.tap-row;
         width: Place.main-width;
-        visible: i < Picker.shown;
+        visible: i < CookbookList.shown;
         item: row;
-        tapped => { Picker.picked(i); }
+        tapped => { CookbookList.picked(i); }
     }
     Pager {
         x: 0;
         y: Place.main-height - self.height;
         width: Place.main-width;
         height: Size.control;
-        page: Picker.page;
-        pages: Picker.pages;
-        previous => { Picker.previous(); }
-        next => { Picker.next(); }
+        page: CookbookList.page;
+        pages: CookbookList.pages;
+        previous => { CookbookList.previous(); }
+        next => { CookbookList.next(); }
     }
 }

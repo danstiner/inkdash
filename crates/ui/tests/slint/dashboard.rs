@@ -201,6 +201,31 @@ fn kinds_after(state: &protocol::DashState<'_>) -> Vec<ui::WidgetKind> {
     app.get_widgets().iter().collect()
 }
 
+/// A bottom slot draws the actions widget with the buttons this build knows; a middle slot
+/// does not draw it, and a state without it takes the buttons away.
+pub fn a_bottom_slot_draws_the_buttons_the_state_lists() -> Result<(), String> {
+    use protocol::overview::{BOTTOM_2, MIDDLE_1, TOP_1};
+    use protocol::{Action, Widget};
+    use slint::Model;
+    const LISTED: [Action; 3] = [Action::Cook, Action::Unknown, Action::Cook];
+    let actions = Widget::Actions(LISTED[..].into());
+    let (_surface, app) = show(View::Dashboard);
+    let mut kept = crate::Kept::new(&app);
+    let state = placed(&[(BOTTOM_2, actions), (MIDDLE_1, actions)]);
+    crate::say(&app, &crate::clock::seen(&state, 0), &mut kept);
+    let kinds: Vec<_> = app.get_widgets().iter().collect();
+    eq(
+        (kinds[6], kinds[2]),
+        (ui::WidgetKind::Actions, ui::WidgetKind::None),
+    )?;
+    // Two Cook buttons, none for the kind this build does not know.
+    eq(ui::controls(&app).len(), 2)?;
+    let (clock, _) = the_sample_widgets();
+    let state = placed(&[(TOP_1, clock)]);
+    crate::say(&app, &crate::clock::seen(&state, 0), &mut kept);
+    eq(ui::controls(&app).len(), 0)
+}
+
 /// Each slot draws the kind the state puts there; the slots it leaves out are empty.
 pub fn the_state_names_each_slots_widget() -> Result<(), String> {
     use protocol::overview::{TOP_1, TOP_2};

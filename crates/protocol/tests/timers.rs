@@ -1,6 +1,6 @@
 use protocol::{
-    Context, DashState, LayoutId, Read, Slot, Slots, TIMER_NAME_MAX, TimeZone, Timer, TimerState,
-    ToDevice, UtcMillis, UtcSeconds, Widget, decode, encode, overview,
+    Action, Context, DashState, LayoutId, Read, Slot, Slots, TIMER_NAME_MAX, TimeZone, Timer,
+    TimerState, ToDevice, UtcMillis, UtcSeconds, Widget, decode, encode, overview,
 };
 
 const RUNNING: Timer = Timer {
@@ -35,7 +35,7 @@ fn state<'a>(timers: Option<&'a [Timer<'a>]>) -> DashState<'a> {
         layout: LayoutId::OVERVIEW,
         slots: Slots::from(vec![Slot {
             id: overview::BOTTOM_4,
-            widget: Widget::Cook,
+            widget: Widget::Actions([Action::Cook][..].into()),
         }]),
         locale: None,
         timers: timers.map(Into::into),
@@ -104,9 +104,23 @@ fn a_name_longer_than_its_bound_is_refused_both_ways() {
 }
 
 #[test]
-fn the_cook_widget_is_kind_4_and_a_later_body_is_skipped() {
-    assert_eq!(minicbor::to_vec(Widget::Cook).unwrap(), [0x82, 0x04, 0xf6]);
-    for bytes in [&[0x82, 0x04, 0xf6][..], &[0x82, 0x04, 0xa1, 0x01, 0x02]] {
-        assert_eq!(minicbor::decode::<Widget>(bytes).unwrap(), Widget::Cook);
-    }
+fn an_actions_widget_reads_past_a_button_it_does_not_know() {
+    let cook = Widget::Actions([Action::Cook][..].into());
+    let bytes = minicbor::to_vec(cook).unwrap();
+    assert_eq!(bytes, [0x82, 0x04, 0x81, 0x81, 0x00]);
+    assert_eq!(minicbor::decode::<Widget>(&bytes).unwrap(), cook);
+
+    // A later build's button, with a field, then Cook with a field a later minor gave it.
+    let later = [
+        0x82, 0x04, 0x82, 0x82, 0x18, 0x63, 0x61, b'x', 0x82, 0x00, 0x01,
+    ];
+    let Widget::Actions(buttons) = minicbor::decode::<Widget>(&later).unwrap() else {
+        panic!("not an actions widget");
+    };
+    assert!(buttons.iter().eq([Action::Unknown, Action::Cook]));
+
+    let four = [
+        0x82, 0x04, 0x84, 0x81, 0x00, 0x81, 0x00, 0x81, 0x00, 0x81, 0x00,
+    ];
+    assert!(minicbor::decode::<Widget>(&four).is_err());
 }

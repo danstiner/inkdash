@@ -21,9 +21,8 @@ export global Status {
 }
 
 // The icon and the word after it, in the style of the clock's date. The caller gives x and the
-// baseline of the word; the icon's middle is on the middle of its capitals. It is as wide as
-// they are, or the width it is given, which cuts the word. The cooking pages say what did not
-// come with it, in their own words.
+// baseline of the word; the icon's middle is on the middle of its capitals. A width
+// cuts the word. The cooking pages give it their own word.
 export component OfflineMark inherits Rectangle {
     in property <length> baseline;
     // The device's own string: the add-on cannot translate it when it is the one out of reach.
