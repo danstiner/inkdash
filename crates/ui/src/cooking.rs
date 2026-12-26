@@ -5,14 +5,11 @@
 //! request ends. When it ends without a copy the failure row names the page until the next
 //! tap or page. One page waits at a time.
 //!
-//! The caller owns the cache and passes on each copy that arrives and each request that ends.
-
-use std::time::Instant;
+//! The caller owns the cache and the pending requests. It makes each request, passes on each
+//! copy that arrives, and says when the waiting page's request has ended.
 
 use protocol::cooking::RecipeId;
 use protocol::{ETag, RequestKind};
-
-use crate::requests::{Ended, Requests};
 
 /// A cooking page.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -29,14 +26,6 @@ impl Page {
             Page::Recipe(id) => RequestKind::Recipe { id, etag },
         }
     }
-
-    fn of(kind: &RequestKind) -> Option<Page> {
-        match *kind {
-            RequestKind::Cookbook { .. } => Some(Page::Cookbook),
-            RequestKind::Recipe { id, .. } => Some(Page::Recipe(id)),
-            _ => None,
-        }
-    }
 }
 
 #[derive(Default)]
@@ -51,13 +40,19 @@ pub struct View {
 
 impl View {
     /// A tap on the control that opens `page`. `etag` is the cached copy's, or `None` when the
-    /// page is not cached. Does nothing while another page waits.
-    pub fn tap(&mut self, page: Page, etag: Option<ETag>, requests: &mut Requests, now: Instant) {
+    /// page is not cached. `request` makes a request and says whether it could. Does nothing
+    /// while another page waits.
+    pub fn tap(
+        &mut self,
+        page: Page,
+        etag: Option<ETag>,
+        request: impl FnOnce(RequestKind) -> bool,
+    ) {
         self.failed = None;
         if self.waiting.is_some() {
             return;
         }
-        let requested = requests.request(page.request(etag), now);
+        let requested = request(page.request(etag));
         if etag.is_some() {
             self.shown = Some(page);
         } else if requested {
@@ -75,17 +70,23 @@ impl View {
         true
     }
 
-    /// A request ended. True if it was the waiting page's, which has now failed.
+    /// The request the waiting page waits for, for the caller to ask whether it is pending.
+    pub fn waits_for(&self) -> Option<RequestKind> {
+        self.waiting.map(|page| page.request(None))
+    }
+
+    /// The request of [`waits_for`](Self::waits_for) is no longer pending. True if a page still
+    /// waited, which has now failed.
     ///
-    /// The add-on sends a copy before the response to its request. Call
-    /// [`arrived`](Self::arrived) for the copy first, or the response ends the wait for a page
-    /// that is about to open.
-    pub fn ended(&mut self, ended: Ended) -> bool {
-        let ours = self.waiting.is_some() && self.waiting == Page::of(&ended.kind);
-        if ours {
-            self.failed = self.waiting.take();
-        }
-        ours
+    /// The add-on sends a copy before the response that ends its request, and the two can land
+    /// between the caller's looks. Ask whether the request is pending first, then pass on a copy
+    /// that arrived, then call this: the other order fails a page whose copy has come.
+    pub fn ended(&mut self) -> bool {
+        let Some(page) = self.waiting.take() else {
+            return false;
+        };
+        self.failed = Some(page);
+        true
     }
 
     /// Closes the open page and ends any wait.

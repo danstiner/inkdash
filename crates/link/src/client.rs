@@ -3,8 +3,8 @@ use std::net::{TcpStream, ToSocketAddrs};
 use std::time::{Duration, Instant};
 
 use protocol::{
-    ADDON_HEADER, Build, CURRENT, FromDevice, Hello, Offer, Outcome, Reason, Report, Secret,
-    Verdict, encode_into,
+    ADDON_HEADER, Build, CURRENT, FromDevice, Hello, Offer, Outcome, Reason, Report, Request,
+    Secret, Verdict, encode_into,
 };
 use tungstenite::handshake::client::{ClientHandshake, generate_key};
 use tungstenite::protocol::WebSocketConfig;
@@ -260,6 +260,10 @@ fn timed_out(e: &Error) -> bool {
 ///
 /// A `Refresh` goes out for each ask made on the link's handle (`Link::with_refresh`).
 ///
+/// The requests made in the link's table (`Link::with_requests`) are written one at a time, the
+/// next once the one before has ended, and none during a pull. One in flight when the session
+/// ends has ended with it, and is not written again.
+///
 /// An `Offer` stands until its `Outcome` or the close. On each pass `updates` is asked for the
 /// facts, and when `may_start` allows, the session pulls the image into `updates.target()`.
 /// A pull holds the loop, so the next pass waits for it; state frames that arrive between
@@ -287,6 +291,9 @@ pub fn session<S: Read + Write>(
     let end = run_session(
         stream, settings, timing, report, changed, updates, logs, link, sink,
     );
+    if link.requests().is_some_and(|r| r.closed()) {
+        sink(Change::Answer, link);
+    }
     match end {
         End::Closed => link.closed(Instant::now()),
         End::Refused => link.refused(Instant::now()),
@@ -377,6 +384,12 @@ fn run_session<S: Read + Write>(
     let mut pinged: Option<Instant> = None;
     logs.begin();
     loop {
+        // Before the read: the pass a response ends leads here, and so does a read the UI woke.
+        if let Some(request) = link.requests().and_then(|r| r.take(Instant::now()))
+            && !send_request(&mut ws, request)
+        {
+            return closed("a request could not be sent");
+        }
         let mut heard = false;
         match ws.read() {
             Ok(Message::Close(_)) => return closed("the add-on closed it"),
@@ -694,6 +707,15 @@ fn send_refresh<S: Read + Write>(ws: &mut WebSocket<S>) -> bool {
     let mut buf = [0; 8];
     let Ok(len) = encode_into(&FromDevice::Refresh, &mut buf) else {
         unreachable!("a refresh fits {} bytes", buf.len());
+    };
+    send_frame(ws, &buf[..len])
+}
+
+/// A `Request`, encoded on the stack.
+fn send_request<S: Read + Write>(ws: &mut WebSocket<S>, request: Request) -> bool {
+    let mut buf = [0; protocol::FRAME_TARGET];
+    let Ok(len) = encode_into(&FromDevice::Request(request), &mut buf) else {
+        unreachable!("a request fits {} bytes", buf.len());
     };
     send_frame(ws, &buf[..len])
 }

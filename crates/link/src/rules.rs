@@ -1,7 +1,7 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
-use crate::{NOTE_EVERY, Note, Streak, TimeBeacon};
+use crate::{NOTE_EVERY, Note, Requests, Streak, TimeBeacon};
 
 use protocol::{Build, Context, DashState, Logged, Offer, Read, ToDevice, decode};
 
@@ -45,6 +45,10 @@ pub enum Change {
     /// chunks and an offer that arrives mid-transfer. The rules never
     /// return it; the client calls the sink with it after the frame's own changes.
     Heard,
+    /// A request has its answer, so the UI looks: a bulk frame was delivered (`Link::with_bulk`),
+    /// or a request ended, by its response or with its connection (`Requests::is_pending`). One
+    /// that times out says nothing: the UI wakes for it itself (`Requests::expires_at`).
+    Answer,
 }
 
 /// The changes one event caused: at most three, held without allocating.
@@ -104,6 +108,8 @@ pub struct Link {
     logged: Option<Logged>,
     /// Set by the UI to ask the add-on for a refresh; the session sends one per ask.
     refresh: Option<&'static AtomicBool>,
+    requests: Option<&'static Requests>,
+    bulk: Option<fn(&[u8])>,
 }
 
 impl Link {
@@ -125,6 +131,8 @@ impl Link {
             conflict: None,
             logged: None,
             refresh: None,
+            requests: None,
+            bulk: None,
         }
     }
 
@@ -132,6 +140,23 @@ impl Link {
     pub fn with_refresh(mut self, ask: &'static AtomicBool) -> Link {
         self.refresh = Some(ask);
         self
+    }
+
+    /// The session writes the requests made in `requests`, and their responses end them there.
+    pub fn with_requests(mut self, requests: &'static Requests) -> Link {
+        self.requests = Some(requests);
+        self
+    }
+
+    /// Each cookbook and recipe frame is given to `deliver` as it is heard, on the link's
+    /// thread, in the websocket's own message: the link keeps no copy, and without this drops it.
+    pub fn with_bulk(mut self, deliver: fn(&[u8])) -> Link {
+        self.bulk = Some(deliver);
+        self
+    }
+
+    pub(crate) fn requests(&self) -> Option<&'static Requests> {
+        self.requests
     }
 
     /// Whether a refresh was asked since the last call.
@@ -189,11 +214,25 @@ impl Link {
                 self.logged = Some(logged);
                 return changes;
             }
-            // These answer a request this link does not make yet.
-            Ok(Read::Message(
-                ToDevice::Cookbook(_) | ToDevice::Recipe(_) | ToDevice::Response(_),
-            )) => {
-                log::debug!("dropped an answer no request wants");
+            Ok(Read::Message(ToDevice::Response(response))) => {
+                if self.requests.is_some_and(|r| r.response(response)) {
+                    log::debug!("request {} ended: {:?}", response.seq, response.result);
+                    changes.push(Change::Answer);
+                } else {
+                    // Its request timed out, or went with an earlier connection.
+                    log::debug!("dropped a response no request waits for");
+                }
+                return changes;
+            }
+            // A late one is delivered too: it names what it is, so it is still worth caching.
+            Ok(Read::Message(ToDevice::Cookbook(_) | ToDevice::Recipe(_))) => {
+                match self.bulk {
+                    Some(deliver) => {
+                        deliver(frame);
+                        changes.push(Change::Answer);
+                    }
+                    None => log::debug!("dropped a bulk frame nothing takes"),
+                }
                 return changes;
             }
             // An offer changes nothing the dashboard shows; the session acts on it.
