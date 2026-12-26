@@ -15,6 +15,8 @@ export component CookingFrame inherits Rectangle {
     in property <bool> back: true;
     // A page with a line under its title has it in Title, from the top margin.
     in property <bool> compact: false;
+    // Where the title starts: after Back, or on the margin.
+    out property <length> title-x: root.back ? Grid.margin - PageFrame.close-overhang + Size.control + Space.s : Grid.margin;
     callback went-back();
     callback closed();
     background: Palette.paper;
@@ -31,14 +33,14 @@ export component CookingFrame inherits Rectangle {
     }
     if !root.compact: Headline {
         elide: true;
-        x: root.back ? Grid.margin - PageFrame.close-overhang + Size.control + Space.s : Grid.margin;
+        x: root.title-x;
         y: Grid.margin;
         width: Grid.margin + Place.main-width - self.x;
         text: root.title;
     }
     if root.compact: Title {
         elide: true;
-        x: root.back ? Grid.margin - PageFrame.close-overhang + Size.control + Space.s : Grid.margin;
+        x: root.title-x;
         y: Grid.margin;
         width: Grid.margin + Place.main-width - self.x;
         text: root.title;

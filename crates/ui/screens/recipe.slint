@@ -1,0 +1,252 @@
+// The recipe page in the cooking frame: the title and its meta line, the ingredients with a tick
+// box each, and the method with its duration chips, each column with its own pager.
+// `ui::recipe_page::Page` sets `Recipe` from `ui::recipe`'s breaks, which decide what each page
+// holds and where every item sits; the page only places what it is given.
+import { CookingPlace, Grid, Palette, RecipePlace, Reach, Size, Space, Type } from "../design/tokens.slint";
+import { Hit } from "../design/controls.slint";
+import { Cut } from "../design/cut.slint";
+import { Icon } from "../design/icons.slint";
+import { Pager } from "../design/navigation.slint";
+import { SectionLabel } from "../design/text.slint";
+import { BodyEmphasized, BodyLarge, BodyRegular, BodySecondary, Label, Title } from "../design/type.slint";
+import { CookingFrame } from "cooking.slint";
+
+// An item is empty (nothing drawn, no tap), a heading, or a row or step.
+export enum ItemKind { none, heading, item }
+
+// An ingredient row: its row in the recipe, where it sits in the column (y from the column's
+// first row) and its height, and whether it is ticked.
+export struct IngredientItem {
+    kind: ItemKind,
+    row: int,
+    y: length,
+    height: length,
+    ticked: bool,
+    quantity: string,
+    text: string,
+}
+
+// A step: its number (empty for a heading and for a part that continues) and where it sits.
+export struct StepItem {
+    kind: ItemKind,
+    y: length,
+    height: length,
+    number: string,
+    text: string,
+}
+
+// A duration chip, where it sits in the method column.
+export struct ChipItem {
+    shown: bool,
+    x: length,
+    y: length,
+    width: length,
+    text: string,
+}
+
+export global Recipe {
+    in property <string> title;
+    in property <string> meta;
+    in property <string> ingredients-label;
+    in property <string> method-label;
+    // Each a fixed model, the unused items empty.
+    in property <[IngredientItem]> ingredients;
+    in property <[StepItem]> steps;
+    in property <[ChipItem]> chips;
+    // Each pager's page and pages, from 1; it shows over one page.
+    in property <int> ingredients-page: 1;
+    in property <int> ingredients-pages: 1;
+    in property <int> steps-page: 1;
+    in property <int> steps-pages: 1;
+    callback ticked(int);
+    callback ingredients-previous();
+    callback ingredients-next();
+    callback steps-previous();
+    callback steps-next();
+}
+
+// An ingredient row, with its tick box. The row is the control; a press inks the box alone, and
+// the box is black and white, so a tick is one DU.
+component IngredientRow inherits Rectangle {
+    in property <IngredientItem> item;
+    callback tapped();
+    property <bool> down: touch.pressed;
+    if root.item.kind == ItemKind.heading: Label {
+        wrap: word-wrap;
+        x: 0;
+        y: Space.xs / 2;
+        width: parent.width;
+        height: parent.height - Space.xs;
+        text: Type.label.caps ? root.item.text.to-uppercase() : root.item.text;
+    }
+    if root.item.kind == ItemKind.item: Rectangle {
+        // The box and the two texts share one inset from the row's top.
+        property <length> inset: Space.xs;
+        width: parent.width;
+        height: parent.height;
+        Rectangle {
+            x: 0;
+            y: parent.inset + (Type.body-regular.box-height - Size.box) / 2;
+            width: Size.box;
+            height: Size.box;
+            border-width: Size.stroke;
+            border-color: Palette.ink;
+            background: root.down ? Palette.ink : Palette.paper;
+            Cut { width: parent.width; height: parent.height; }
+            if root.item.ticked: Icon {
+                x: 0;
+                y: 0;
+                name: "check";
+                size: Size.box;
+                stroke: Size.check-stroke;
+                ink: root.down ? Palette.paper : Palette.ink;
+            }
+        }
+        BodyEmphasized {
+            wrap: word-wrap;
+            x: RecipePlace.quantity-x;
+            y: parent.inset;
+            width: RecipePlace.quantity-width;
+            height: parent.height - 2 * parent.inset;
+            text: root.item.quantity;
+            vertical-alignment: top;
+        }
+        BodyRegular {
+            wrap: word-wrap;
+            x: RecipePlace.text-x;
+            y: parent.inset;
+            width: RecipePlace.text-width;
+            height: parent.height - 2 * parent.inset;
+            text: root.item.text;
+            vertical-alignment: top;
+        }
+    }
+    touch := Hit {
+        reach: { left: 0, top: 0, right: 0, bottom: 0 };
+        box-width: root.width;
+        box-height: root.height;
+        enabled: root.visible && root.item.kind == ItemKind.item;
+        clicked => { root.tapped(); }
+    }
+}
+
+// A step: its number in Title, on the baseline of the text's first line, then the text.
+component StepRow inherits Rectangle {
+    in property <StepItem> item;
+    if root.item.kind == ItemKind.heading: Label {
+        wrap: word-wrap;
+        x: 0;
+        y: Space.xs / 2;
+        width: parent.width;
+        height: parent.height - Space.xs;
+        text: Type.label.caps ? root.item.text.to-uppercase() : root.item.text;
+    }
+    if root.item.kind == ItemKind.item: Rectangle {
+        width: parent.width;
+        height: parent.height;
+        Title {
+            x: 0;
+            y: Type.body-large.baseline - Type.title.baseline;
+            width: RecipePlace.step-x;
+            text: root.item.number;
+        }
+        BodyLarge {
+            x: RecipePlace.step-x;
+            y: 0;
+            width: RecipePlace.step-width;
+            height: parent.height;
+            text: root.item.text;
+            vertical-alignment: top;
+        }
+    }
+}
+
+export component RecipePage inherits Rectangle {
+    callback went-back();
+    callback closed();
+    // The column's pagers sit on the cookbook page's: the last row of the main area.
+    property <length> pager-y: CookingPlace.main-height - Size.control;
+    property <Reach> pager-reach: { left: 0, top: Space.xs, right: 0, bottom: 0 };
+    property <length> pager-width: 2 * Size.control + Size.pager-number;
+    frame := CookingFrame {
+        title: Recipe.title;
+        compact: true;
+        went-back => { root.went-back(); }
+        closed => { root.closed(); }
+        SectionLabel {
+            elide: true;
+            x: 0;
+            y: 0;
+            width: RecipePlace.ingredients-width;
+            text: Recipe.ingredients-label;
+        }
+        SectionLabel {
+            elide: true;
+            x: RecipePlace.method-x;
+            y: 0;
+            width: RecipePlace.method-width;
+            text: Recipe.method-label;
+        }
+        for ingredient in Recipe.ingredients: IngredientRow {
+            x: 0;
+            y: RecipePlace.items-y + ingredient.y;
+            width: RecipePlace.ingredients-width;
+            height: ingredient.height;
+            item: ingredient;
+            visible: ingredient.kind != ItemKind.none;
+            tapped => { Recipe.ticked(ingredient.row); }
+        }
+        for step in Recipe.steps: StepRow {
+            x: RecipePlace.method-x;
+            y: RecipePlace.items-y + step.y;
+            width: RecipePlace.method-width;
+            height: step.height;
+            item: step;
+        }
+        // Chips only show for now: a tap on one starts nothing.
+        for chip in Recipe.chips: Rectangle {
+            x: RecipePlace.method-x + RecipePlace.step-x + chip.x;
+            y: RecipePlace.items-y + chip.y;
+            width: chip.width;
+            height: Size.row;
+            border-width: chip.shown ? Size.stroke : 0;
+            border-color: Palette.ink;
+            BodyEmphasized {
+                elide: true;
+                y: 0;
+                width: parent.width;
+                text: chip.text;
+                horizontal-alignment: center;
+            }
+        }
+        Pager {
+            x: Grid.centred(RecipePlace.ingredients-width, root.pager-width);
+            y: root.pager-y;
+            width: root.pager-width;
+            height: Size.control;
+            page: Recipe.ingredients-page;
+            pages: Recipe.ingredients-pages;
+            reach: root.pager-reach;
+            previous => { Recipe.ingredients-previous(); }
+            next => { Recipe.ingredients-next(); }
+        }
+        Pager {
+            x: RecipePlace.method-x + Grid.centred(RecipePlace.method-width, root.pager-width);
+            y: root.pager-y;
+            width: root.pager-width;
+            height: Size.control;
+            page: Recipe.steps-page;
+            pages: Recipe.steps-pages;
+            reach: root.pager-reach;
+            previous => { Recipe.steps-previous(); }
+            next => { Recipe.steps-next(); }
+        }
+    }
+    BodySecondary {
+        elide: true;
+        x: frame.title-x;
+        y: Grid.margin + Type.title.box-height - Space.xs;
+        width: CookingPlace.main-width + Grid.margin - self.x;
+        text: Recipe.meta;
+    }
+}

@@ -2,7 +2,7 @@ use std::rc::Rc;
 
 use protocol::UtcSeconds;
 use protocol::calendar::Event as Planned;
-use protocol::cooking::{Cookbook, Entry, RecipeId};
+use protocol::cooking::{Cookbook, Entry, Ingredient, Recipe, RecipeId, Step};
 use render::{Direction, Event};
 use slint::{ComponentHandle, ModelRc, VecModel};
 
@@ -16,7 +16,7 @@ use crate::strings::{Key, text};
 use crate::{App, ClockText, Cooking, View};
 
 /// The gallery's pages by name. `fit` and the `sized-*` views are test fixtures with no golden,
-/// and so are `battery-empty`, `calendar-page`, `cooking` and `cookbook-page`.
+/// and so are `battery-empty`, `calendar-page`, `cooking`, `cookbook-page` and `recipe-page`.
 pub fn views() -> &'static [(&'static str, View)] {
     &[
         ("controls", View::Controls),
@@ -26,6 +26,7 @@ pub fn views() -> &'static [(&'static str, View)] {
         ("calendar-page", View::CalendarPage),
         ("cooking", View::Cooking),
         ("cookbook-page", View::CookbookPage),
+        ("recipe-page", View::RecipePage),
     ]
 }
 
@@ -40,6 +41,7 @@ pub fn show(app: &App, view: View) {
         View::Dashboard | View::CalendarPage => show_with(app, view, &mut Sample::new(app)),
         View::Cooking => show_cooking(app),
         View::CookbookPage => show_cookbook_page(app),
+        View::RecipePage => show_recipe(app),
         View::BatteryEmpty => battery_empty::show(app, None, Some(SAMPLE_SINCE)),
         _ => app.set_view(view),
     }
@@ -74,6 +76,66 @@ fn show_clock(app: &App) {
     let clock = app.global::<ClockText>();
     clock.set_hours("9".into());
     clock.set_rest(":41".into());
+}
+
+/// A recipe of 48 steps with both columns paged, headings and chips.
+fn show_recipe(app: &App) {
+    const FOODS: [&str; 6] = [
+        "plain flour, sifted",
+        "unsalted butter, cold and cubed",
+        "olive oil",
+        "red wine, a full-bodied one such as a Rioja, and a little more for the cook",
+        "short ribs, trimmed",
+        "carrots, peeled and cut in thick rounds",
+    ];
+    const QUANTITIES: [&str; 6] = ["2½ cups", "250 g", "1 tbsp", "750 ml", "1.5 kg", "3"];
+    const METHOD: [&str; 5] = [
+        "Heat the oven to 160 degrees and season the short ribs well on all sides.",
+        "Bring a large pot of salted water to the boil and cook the pasta until just tender, then drain it and keep a cup of the water.",
+        "Meanwhile, soften the onion in the butter over a low heat, stirring now and then, until sweet and golden.",
+        "Pour in the wine and let it bubble until it has reduced by half, scraping up everything stuck to the pan.",
+        "Cover tightly and cook until the meat falls from the bone. Rest it before serving.",
+    ];
+    let ingredients: [Ingredient<'_>; 40] = std::array::from_fn(|i| {
+        let heading = i % 14 == 0;
+        Ingredient {
+            heading,
+            quantity: if heading { "" } else { QUANTITIES[i % 6] },
+            text: if heading {
+                "For the sauce"
+            } else {
+                FOODS[i % 6]
+            },
+        }
+    });
+    let steps: [Step<'_>; 48] = std::array::from_fn(|i| {
+        let heading = i % 16 == 0;
+        let durations: &[u32] = match i % 5 {
+            1 => &[480, 900, 5400],
+            3 => &[1500],
+            _ => &[],
+        };
+        Step {
+            heading,
+            continues: false,
+            text: if heading { "Braise" } else { METHOD[i % 5] },
+            durations: durations.into(),
+        }
+    });
+    let recipe = Recipe {
+        id: RecipeId([9; 16]),
+        etag: 1,
+        name: "Slow-braised short ribs with red wine",
+        meta: "Serves 4 \u{b7} 3 hr 30 min",
+        ingredients: ingredients.as_slice().into(),
+        steps: steps.as_slice().into(),
+        more: 0,
+    };
+    app.set_view(View::RecipePage);
+    show_clock(app);
+    let mut page = crate::recipe_page::Page::new(app);
+    page.open(app, &recipe, None);
+    page.show(app, &recipe, None);
 }
 
 /// The cookbook page's first page, of a cookbook long enough for a pager.

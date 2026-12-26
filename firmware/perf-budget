@@ -52,6 +52,10 @@ device.page.dashboard.cold_us 1521242
 device.page.dashboard.warm_us 446460
 device.page.dashboard.turn_ms 2101
 
+device.page.recipe-page.cold_us 1517887
+device.page.recipe-page.warm_us 463734
+device.page.recipe-page.turn_ms 1986
+
 device.page.type.cold_us 1978886
 device.page.type.warm_us 545634
 device.page.type.turn_ms 1893
@@ -78,4 +82,4 @@ device.looks.controls_us 694783
 # the product has (the network and the link) does not show here.
 device.internal_ram.lowest_free_bytes 100000
 
-device.psram.lowest_free_bytes 3885122
+device.psram.lowest_free_bytes 3806398

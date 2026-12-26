@@ -54,16 +54,19 @@ impl Pages {
         recipe: &Recipe<'a>,
         page: usize,
         ticks: Ticks,
-    ) -> impl Iterator<Item = IngredientRow<'a>> + use<'a> {
-        let range = self.ingredients.page(page);
+    ) -> impl Iterator<Item = IngredientRow<'a>> + use<'a, '_> {
+        let places = self.ingredients.places(page, 0);
+        let first = self.ingredients.page(page).start;
         recipe
             .ingredients
             .iter()
             .enumerate()
-            .skip(range.start)
-            .take(range.len())
-            .map(move |(index, i)| IngredientRow {
+            .skip(first)
+            .zip(places)
+            .map(move |((index, i), (y, height))| IngredientRow {
                 index,
+                y,
+                height,
                 heading: i.heading,
                 quantity: i.quantity,
                 text: i.text,
@@ -77,8 +80,9 @@ impl Pages {
         &self,
         recipe: &Recipe<'a>,
         page: usize,
-    ) -> impl Iterator<Item = StepRow<'a>> + use<'a> {
+    ) -> impl Iterator<Item = StepRow<'a>> + use<'a, '_> {
         let range = self.steps.page(page);
+        let places = self.steps.places(page, STEP_GAP);
         recipe
             .steps
             .iter()
@@ -89,6 +93,8 @@ impl Pages {
                 *number += u8::from(numbered);
                 Some(StepRow {
                     index,
+                    y: 0,
+                    height: 0,
                     number: numbered.then_some(*number),
                     heading: s.heading,
                     text: s.text,
@@ -96,7 +102,8 @@ impl Pages {
                 })
             })
             .skip(range.start)
-            .take(range.len())
+            .zip(places)
+            .map(|(row, (y, height))| StepRow { y, height, ..row })
     }
 }
 
@@ -111,6 +118,9 @@ impl Default for Pages {
 pub struct IngredientRow<'a> {
     /// The ingredient in the recipe, which is its tick's bit.
     pub index: usize,
+    /// Its top, from the page's first row, and its height.
+    pub y: u32,
+    pub height: u32,
     pub heading: bool,
     /// As the add-on shaped it, fractions included.
     pub quantity: &'a str,
@@ -123,6 +133,9 @@ pub struct IngredientRow<'a> {
 pub struct StepRow<'a> {
     /// The step in the recipe.
     pub index: usize,
+    /// Its top, from the page's first step, and its height, chips included.
+    pub y: u32,
+    pub height: u32,
     /// None for a heading and for a part that continues.
     pub number: Option<u8>,
     pub heading: bool,
@@ -147,6 +160,7 @@ struct Item {
 pub struct Column<const N: usize> {
     /// The first item of each page.
     starts: [u8; N],
+    heights: [u16; N],
     pages: u8,
     len: u8,
 }
@@ -156,6 +170,7 @@ impl<const N: usize> Column<N> {
         const { assert!(N <= u8::MAX as usize) };
         Column {
             starts: [0; N],
+            heights: [0; N],
             pages: 1,
             len: 0,
         }
@@ -187,6 +202,7 @@ impl<const N: usize> Column<N> {
             }
             self.len = i as u8 + 1;
         }
+        self.heights = heights;
         if total <= ROOM_WHOLE {
             return;
         }
@@ -236,6 +252,17 @@ impl<const N: usize> Column<N> {
             usize::from(self.len)
         };
         start..end
+    }
+}
+
+impl<const N: usize> Column<N> {
+    /// The top and height of each item on `page`, with `gap` between neighbours.
+    fn places(&self, page: usize, gap: u32) -> impl Iterator<Item = (u32, u32)> + '_ {
+        self.heights[self.page(page)].iter().scan(0, move |y, &h| {
+            let place = (*y, u32::from(h));
+            *y += u32::from(h) + gap;
+            Some(place)
+        })
     }
 }
 
