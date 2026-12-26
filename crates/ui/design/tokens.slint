@@ -147,9 +147,9 @@ export global CalendarPlace {
 export global PageFrame {
     // Close's box reaches this far past the margin, so that its icon ends on it.
     out property <length> close-overhang: (Size.control - Size.icon) / 2;
-    // The middle of the header's controls: the middle of a Headline's capitals, which sit high
-    // in the header's box. A test holds Close level with a drawn capital.
-    out property <length> middle: Grid.margin + Size.nearest(Type.headline.baseline - Type.headline.size * Type.serif-bold-capitals / 2);
+    // The middle of the header's controls. They start at the top margin, as the title's box
+    // does, which puts them about level with a Headline's capitals: those sit high in the box.
+    out property <length> middle: Grid.margin + Size.control / 2;
     // The children's area starts here, below the header and its gap.
     out property <length> content-y: Grid.margin + Size.header + Space.m;
     // The left of Close's box on a page `width` wide, and how far its tap area reaches left of it.
@@ -290,9 +290,6 @@ export global Type {
     out property <string> sans: "sans";
     // Both families' natural line height, in ems. Slint's line height factor multiplies it.
     out property <float> natural-line: 1.448;
-    // The bold serif's cap height, in ems. Slint reports it on a text only
-    // (`font-metrics.cap-height`), and a token has no text to ask.
-    out property <float> serif-bold-capitals: 0.737;
     // Two groups. Display and Headline are read across the room, Display two 1.5 steps over
     // Headline. Title, Body Large, Body and Label are read up close, Title 1.5 times Body.
     // Line pitches and boxes are on the 8 px grid.
