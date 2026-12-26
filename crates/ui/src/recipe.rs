@@ -276,6 +276,8 @@ const STEP_GAP: u32 = 24;
 /// A chip's height, the space between chips and between the text and its chips.
 pub const CHIP: u32 = 56;
 pub const CHIP_GAP: u32 = 16;
+/// A chip's text is this far from its edge.
+pub const CHIP_PAD: u32 = 24;
 /// The width chips wrap in, from x 728 to 1372.
 pub const CHIP_ROOM: u32 = 644;
 
@@ -288,20 +290,24 @@ pub fn ingredient_height(heading: bool, lines: u32) -> u32 {
     }
 }
 
-/// How many rows chips of these widths fill when they wrap in [`CHIP_ROOM`]. A chip wider than
-/// the room has a row of its own.
-pub fn chip_rows(widths: &[u32]) -> u32 {
-    let mut rows = 0;
-    let mut used = 0;
-    for &w in widths {
-        if rows == 0 || used + CHIP_GAP + w > CHIP_ROOM {
-            rows += 1;
-            used = w;
-        } else {
-            used += CHIP_GAP + w;
+/// Where chips of these widths go when they wrap in [`CHIP_ROOM`]: each one's x from the first
+/// chip's, and its row. A chip wider than the room has a row of its own.
+pub fn chip_places(widths: &[u32]) -> impl Iterator<Item = (u32, u32)> + '_ {
+    let (mut row, mut next) = (0, 0);
+    widths.iter().map(move |&w| {
+        if next > 0 && next + w > CHIP_ROOM {
+            row += 1;
+            next = 0;
         }
-    }
-    rows
+        let x = next;
+        next = x + w + CHIP_GAP;
+        (x, row)
+    })
+}
+
+/// How many rows chips of these widths fill.
+pub fn chip_rows(widths: &[u32]) -> u32 {
+    chip_places(widths).last().map_or(0, |(_, row)| row + 1)
 }
 
 /// The height of a step whose text wraps to `lines`, with chips in `chip_rows` rows below it.
@@ -463,6 +469,18 @@ mod tests {
             text,
             durations: List::from(secs),
         }
+    }
+
+    #[test]
+    fn chips_wrap_in_their_room_and_a_wide_one_has_a_row_of_its_own() {
+        let places = |w: &[u32]| chip_places(w).collect::<Vec<_>>();
+        assert_eq!(places(&[]), []);
+        assert_eq!(places(&[100, 200]), [(0, 0), (116, 0)]);
+        // 300 + 16 + 300 = 616 fits 644; a third does not.
+        assert_eq!(places(&[300, 300, 100]), [(0, 0), (316, 0), (0, 1)]);
+        assert_eq!(places(&[700, 100]), [(0, 0), (0, 1)]);
+        assert_eq!(chip_rows(&[300, 300, 100]), 2);
+        assert_eq!(chip_rows(&[]), 0);
     }
 
     #[test]

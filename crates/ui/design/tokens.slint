@@ -318,3 +318,20 @@ export global CookingPlace {
     out property <int> rows: floor(self.main-height / Size.tap-row);
     out property <int> rows-paged: floor((self.main-height - Size.control) / Size.tap-row);
 }
+
+// Where the recipe page puts its parts, from the main area's corner: the ingredients' column
+// (grid columns 0 to 3) and the method's (4 to 8), each starting under a label row.
+export global RecipePlace {
+    out property <length> items-y: Size.row;
+    out property <length> ingredients-width: Grid.span(4);
+    out property <length> method-x: Grid.left(4) - Grid.margin;
+    out property <length> method-width: Grid.span(5);
+    // An ingredient's quantity, then its text, after the 36 px box and a space.
+    out property <length> quantity-x: Size.box + Space.s;
+    out property <length> quantity-width: 136px;
+    out property <length> text-x: self.quantity-x + self.quantity-width + Space.s;
+    out property <length> text-width: self.ingredients-width - self.text-x;
+    // A step's number, then its text and chips, which wrap in the width left.
+    out property <length> step-x: 72px;
+    out property <length> step-width: self.method-width - self.step-x;
+}
