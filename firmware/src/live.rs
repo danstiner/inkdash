@@ -5,6 +5,10 @@ use protocol::{DashState, Read, ToDevice, decode};
 /// The most bytes of one state frame, which the link keeps and the posts carry.
 pub const STATE_BYTES: usize = 16 * 1024;
 
+/// The most bytes of a cookbook's or a recipe's frame: the protocol's tests have the largest of
+/// each, and the cookbook's is the larger. A larger frame is dropped.
+pub const BULK_BYTES: usize = 40 * 1024;
+
 /// The add-on's last state, as its frame's bytes.
 pub struct Update {
     pub bytes: Vec<u8>,

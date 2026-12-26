@@ -8,6 +8,7 @@ pub mod cookbook_page;
 pub mod cookbook_screen;
 pub mod cooking;
 pub mod cooking_frame;
+pub mod cooking_pages;
 pub mod dashboard;
 pub mod days;
 pub mod empty_day;

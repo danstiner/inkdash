@@ -28,7 +28,7 @@ impl Page {
     }
 }
 
-#[derive(Default)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct View {
     /// The page a tap waits to open. Its control shows pressed.
     pub waiting: Option<Page>,
