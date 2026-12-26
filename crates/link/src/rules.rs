@@ -47,7 +47,7 @@ pub enum Change {
     Heard,
     /// A request has its answer, so the UI looks: a bulk frame was delivered (`Link::with_bulk`),
     /// or a request ended, by its response or with its connection (`Requests::is_pending`). One
-    /// that times out says nothing: the UI wakes for it itself (`Requests::expires_at`).
+    /// that times out says nothing: the UI wakes for that itself (`Requests::expires_at`).
     Answer,
 }
 

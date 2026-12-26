@@ -1,13 +1,14 @@
 use std::collections::VecDeque;
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
+use std::sync::Mutex;
 use std::sync::atomic::AtomicBool;
 use std::thread;
 use std::time::{Duration, Instant};
 
 use link::{
-    Begin, Change, End, Facts, Fault, Link, Settings, Status, Stored, Timing, Updates, Wifi,
-    offers, plain, run, session,
+    Begin, Change, End, Facts, Fault, Link, Requests, Settings, Status, Stored, Timing, Updates,
+    Wifi, offers, plain, run, session,
 };
 use protocol::{
     AppSlot, CHUNK, Chunk, Clock, Context, DashState, Day, FromDevice, Held, Id, LayoutId, Offer,
@@ -1087,6 +1088,79 @@ fn an_ask_to_refresh_is_sent_once() {
     let (mut ws, _) = accept(&listener);
     assert_eq!(next(&mut ws, SHORT), Some(FromDevice::Refresh));
     assert_eq!(next(&mut ws, SHORT), None);
+    ws.close(None).ok();
+    handle.join().unwrap();
+}
+
+#[test]
+fn requests_are_written_one_at_a_time_and_never_again_on_the_next_connection() {
+    static REQUESTS: Requests = Requests::new();
+    static DELIVERED: Mutex<Vec<u8>> = Mutex::new(Vec::new());
+    fn deliver(frame: &[u8]) {
+        DELIVERED.lock().unwrap().extend_from_slice(frame);
+    }
+    let pause = |id| protocol::RequestKind::Pause { id };
+    let request = |ws: &mut WebSocket<TcpStream>| match next(ws, LONG) {
+        Some(FromDevice::Request(request)) => request,
+        other => panic!("not a request: {other:?}"),
+    };
+    let (listener, port) = listener();
+    let connect = || {
+        thread::spawn(move || {
+            let (settings, timing) = (settings(port), quick());
+            let stream = plain(&settings, &timing).unwrap();
+            let mut changes = Vec::new();
+            session(
+                stream,
+                &settings,
+                &timing,
+                None,
+                &mut || None,
+                &mut link::Idle,
+                &mut link::Feed::off(),
+                &mut Link::new(4096).with_requests(&REQUESTS).with_bulk(deliver),
+                &mut |c, _| changes.push(c),
+            );
+            changes
+        })
+    };
+    // Made with the link down: written when it comes up.
+    let now = Instant::now();
+    assert!(REQUESTS.request(pause(1), now) && REQUESTS.request(pause(2), now));
+    let handle = connect();
+    let (mut ws, _) = accept(&listener);
+    let first = request(&mut ws);
+    assert_eq!(first.kind, pause(1));
+    assert_eq!(next(&mut ws, SHORT), None, "two were in flight");
+
+    let book = encode(&ToDevice::Cookbook(protocol::cooking::Cookbook {
+        etag: 9,
+        categories: [].as_slice().into(),
+        more_categories: 0,
+        recipes: [].as_slice().into(),
+        more: 0,
+    }));
+    ws.send(Message::Binary(book.clone().into())).unwrap();
+    say(
+        &mut ws,
+        &ToDevice::Response(protocol::Response {
+            seq: first.seq,
+            result: protocol::RequestResult::Done,
+        }),
+    );
+    assert_eq!(request(&mut ws).kind, pause(2));
+    // The connection ends with the second in flight: it has ended, and the UI is told.
+    ws.close(None).ok();
+    let changes = handle.join().unwrap();
+    assert_eq!(*DELIVERED.lock().unwrap(), book);
+    let answers = changes.iter().filter(|c| **c == Change::Answer).count();
+    assert_eq!((answers, changes.last()), (3, Some(&Change::Answer)));
+    assert!(!REQUESTS.is_pending(pause(2), Instant::now()));
+
+    assert!(REQUESTS.request(pause(3), Instant::now()));
+    let handle = connect();
+    let (mut ws, _) = accept(&listener);
+    assert_eq!(request(&mut ws).kind, pause(3));
     ws.close(None).ok();
     handle.join().unwrap();
 }

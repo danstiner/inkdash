@@ -1,4 +1,4 @@
-//! The requests the device has made of the add-on that have not ended.
+//! The device's pending requests: those it has made of the add-on that have not ended.
 //!
 //! One table for both threads. The UI makes a request and later asks whether it is still
 //! pending; the session takes the next to write, and ends the one a response is for. A pending
@@ -20,8 +20,8 @@ const PENDING_MAX: usize = 4;
 /// How long a request may wait to be sent: the link is down, or the ones before it are slow. A
 /// tap sent later than this would act after its user gave up on it.
 const UNSENT_TIMEOUT: Duration = Duration::from_secs(10);
-/// How long a request may be in flight. The add-on answers every request in less, so this
-/// passes only when the answer is lost.
+/// How long a request may be in flight. The add-on is to answer every request in less, a
+/// failure too, so this passes only when the answer is lost.
 const IN_FLIGHT_TIMEOUT: Duration = Duration::from_secs(30);
 
 #[derive(Clone, Copy)]
@@ -104,9 +104,12 @@ impl Requests {
         table.iter().any(|p| p.request.kind == kind)
     }
 
-    /// When the first request times out: the UI loop sleeps no longer than this.
-    pub fn expires_at(&self) -> Option<Instant> {
-        self.lock().iter().map(|p| p.expires_at).min()
+    /// When the first request pending at `now` times out: the UI loop sleeps no longer than
+    /// this. It is never in the past, whether or not a session is taking requests.
+    pub fn expires_at(&self, now: Instant) -> Option<Instant> {
+        let mut table = self.lock();
+        table.time_out(now);
+        table.iter().map(|p| p.expires_at).min()
     }
 
     /// The next request to write at `now`, which is then in flight; none while another is.
@@ -177,7 +180,7 @@ mod tests {
             assert_ne!(next.seq, first.seq);
             assert!(requests.response(done(next)));
         }
-        assert_eq!(requests.expires_at(), None);
+        assert_eq!(requests.expires_at(now), None);
     }
 
     #[test]
@@ -186,13 +189,14 @@ mod tests {
         let after = |s| now + Duration::from_secs(s);
         requests.request(pause(1), now);
         requests.request(pause(2), after(1));
-        assert_eq!(requests.expires_at(), Some(after(10)));
+        assert_eq!(requests.expires_at(now), Some(after(10)));
         let sent = requests.take(after(9)).unwrap();
         // The second is not sent while the first is in flight, and times out unsent.
-        assert_eq!(requests.expires_at(), Some(after(11)));
+        assert_eq!(requests.expires_at(after(10)), Some(after(11)));
         assert!(requests.is_pending(pause(2), after(10)));
-        assert!(!requests.is_pending(pause(2), after(11)));
         // The first has its whole time in flight, from when it was sent.
+        assert_eq!(requests.expires_at(after(11)), Some(after(39)));
+        assert!(!requests.is_pending(pause(2), after(11)));
         assert!(requests.is_pending(pause(1), after(38)));
         assert_eq!(requests.take(after(39)), None);
         assert!(!requests.is_pending(pause(1), after(39)));
