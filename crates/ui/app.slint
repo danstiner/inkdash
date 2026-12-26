@@ -5,12 +5,13 @@ import { Dashboard } from "screens/dashboard.slint";
 import { BatteryEmpty } from "screens/battery-empty.slint";
 import { CalendarPage } from "screens/calendar.slint";
 import { CookbookPage } from "screens/cookbook.slint";
+import { RecipePage } from "screens/recipe.slint";
 import { PageEvents } from "design/navigation.slint";
 
 export * from "common.slint";
 
 // The production build's views. app-gallery.slint has the same `App` with the gallery's pages too.
-export enum View { dashboard, battery-empty, calendar-page, cookbook-page }
+export enum View { dashboard, battery-empty, calendar-page, cookbook-page, recipe-page }
 
 export component App inherits Window {
     in property <View> view;
@@ -47,4 +48,5 @@ export component App inherits Window {
     if view == View.battery-empty: BatteryEmpty {}
     if view == View.calendar-page: CalendarPage { closed => { PageEvents.close(); } }
     if view == View.cookbook-page: CookbookPage { closed => { PageEvents.close(); } }
+    if view == View.recipe-page: RecipePage { went-back => { PageEvents.back(); } closed => { PageEvents.close(); } }
 }

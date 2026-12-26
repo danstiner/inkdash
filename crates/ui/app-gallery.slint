@@ -133,7 +133,7 @@ export component App inherits Window {
     }
     if view == View.cooking: CookingPage { title: root.probe-title; back: root.probe-back != ""; tapped(n) => { root.tapped(n); } }
     if view == View.cookbook-page: CookbookPage { closed => { root.tapped("close"); PageEvents.close(); } }
-    if view == View.recipe-page: RecipePage { went-back => { root.tapped("back"); } closed => { root.tapped("close"); } }
+    if view == View.recipe-page: RecipePage { went-back => { root.tapped("back"); PageEvents.back(); } closed => { root.tapped("close"); PageEvents.close(); } }
     if view == View.sized-page: SizedPage {
         w: root.probe-width;
         h: root.probe-height;
