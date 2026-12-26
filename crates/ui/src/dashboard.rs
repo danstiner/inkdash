@@ -581,6 +581,7 @@ mod tests {
             weekdays: ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"],
             digits: None,
             weekdays_in_time: None,
+            weekdays_long: None,
         }
     }
 

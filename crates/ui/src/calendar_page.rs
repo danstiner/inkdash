@@ -44,7 +44,9 @@ pub fn view<'a>(
     Some(Page {
         names: std::array::from_fn(|c| match c {
             0 => text(pack, Key::PackCalendarToday),
-            _ => locale.weekdays[(today.weekday() + c) % 7],
+            _ => {
+                locale.weekdays_long.as_ref().unwrap_or(&locale.weekdays)[(today.weekday() + c) % 7]
+            }
         }),
         days_synced: usize::from(calendar.days)
             .saturating_sub(shift)
@@ -65,7 +67,7 @@ pub fn view<'a>(
 /// what is drawn, not the page.
 #[derive(Clone, Copy, Debug)]
 pub struct Page<'a> {
-    /// "Today", then the locale's short weekdays.
+    /// "Today", then the locale's weekdays in full, or the short ones when it has no others.
     pub names: [&'a str; COLUMNS],
     /// How many of the columns, from today's, the calendar has. The page says the rest are
     /// not known.
@@ -715,8 +717,24 @@ mod tests {
     #[test]
     fn the_columns_are_the_four_days_from_today() {
         let p = page(MONDAY, 4, &[], 0).unwrap();
-        assert_eq!(p.names, ["Today", "Tue", "Wed", "Thu"]);
+        assert_eq!(p.names, ["Today", "Tuesday", "Wednesday", "Thursday"]);
         assert_eq!(p.days_synced, 4);
+        // An add-on that sends no long names: the short ones stand in.
+        let short = Locale {
+            weekdays_long: None,
+            ..Locale::FALLBACK
+        };
+        let calendar = calendar(MONDAY, 4, &[], 0);
+        let p = view(
+            Some(&calendar),
+            Some(&short),
+            None,
+            &UTC,
+            at(0, 10, 0),
+            ROOM,
+            LINE,
+        );
+        assert_eq!(p.unwrap().names, ["Today", "Tue", "Wed", "Thu"]);
     }
 
     #[test]
@@ -724,7 +742,7 @@ mod tests {
         let yesterday = MONDAY.saturating_add(-1);
         let p = page(yesterday, 4, &[], 0).unwrap();
         assert_eq!(p.days_synced, 3);
-        assert_eq!(p.names[3], "Thu");
+        assert_eq!(p.names[3], "Thursday");
     }
 
     #[test]
@@ -759,7 +777,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(p.days_synced, 3);
-        assert_eq!(p.names[2], "Thu");
+        assert_eq!(p.names[2], "Thursday");
     }
 
     fn range(events: Vec<Event<'_>>) -> (u8, u8) {

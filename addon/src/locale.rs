@@ -37,6 +37,8 @@ pub struct LocaleText {
     /// The names as the weekday-and-time pattern writes them;
     /// `None` when they are the stand-alone ones.
     weekdays_in_time: Option<[String; 7]>,
+    /// The stand-alone names in full; `None` when ICU could not write them.
+    weekdays_long: Option<[String; 7]>,
     digits: Option<[String; 10]>,
 }
 
@@ -86,10 +88,15 @@ impl LocaleText {
             *name = display(&at_day(day, 9, 5)?.text_of(parts::WEEKDAY)?);
         }
         // A failure here costs the stand-alone form, not the language.
-        let weekdays = standalone_weekdays(&locale, prefs).unwrap_or_else(|step| {
+        let short = (WeekdayNameLength::StandaloneAbbreviated, "ccc");
+        let weekdays = standalone_weekdays(&locale, prefs, short).unwrap_or_else(|step| {
             log::warn!("the stand-alone weekday names of {tag} failed at {step}; using the ones beside a time");
             in_time.clone()
         });
+        let long = (WeekdayNameLength::StandaloneWide, "cccc");
+        let weekdays_long = standalone_weekdays(&locale, prefs, long)
+            .inspect_err(|step| log::warn!("the long weekday names of {tag} failed at {step}; the device writes the short ones"))
+            .ok();
         let weekdays_in_time = (in_time != weekdays).then_some(in_time);
         let ascii = digits.iter().zip('0'..='9').all(|(d, a)| *d == a);
         // The patterns ICU used, which the time of day does not change.
@@ -108,6 +115,7 @@ impl LocaleText {
             periods,
             weekdays,
             weekdays_in_time,
+            weekdays_long,
             digits: (!ascii).then(|| digits.map(|d| display(&d.to_string()))),
         })
     }
@@ -132,6 +140,10 @@ impl LocaleText {
                 .weekdays_in_time
                 .as_ref()
                 .map(|d| d.each_ref().map(String::as_str)),
+            weekdays_long: self
+                .weekdays_long
+                .as_ref()
+                .map(|d| d.each_ref().map(String::as_str)),
             digits: self
                 .digits
                 .as_ref()
@@ -140,18 +152,20 @@ impl LocaleText {
     }
 }
 
-/// The stand-alone abbreviated weekday names (CLDR's `ccc`), Monday first, titlecased where
-/// CLDR says so (ICU4X has no context transforms). `Err` names the step that failed.
+/// The stand-alone weekday names, Monday first: abbreviated (CLDR's `ccc`) or in full (`cccc`),
+/// by the length and its pattern. Titlecased where CLDR says so (ICU4X has no context
+/// transforms). `Err` names the step that failed.
 fn standalone_weekdays(
     locale: &IcuLocale,
     prefs: DateTimeFormatterPreferences,
+    (length, pattern): (WeekdayNameLength, &str),
 ) -> Result<[String; 7], &'static str> {
     let mut names: FixedCalendarDateTimeNames<_, DateFieldSet> =
         FixedCalendarDateTimeNames::try_new(prefs).map_err(|_| "creating the name loader")?;
     names
-        .include_weekday_names(WeekdayNameLength::StandaloneAbbreviated)
+        .include_weekday_names(length)
         .map_err(|_| "loading the names")?;
-    let pattern: DateTimePattern = "ccc".parse().map_err(|_| "parsing the pattern")?;
+    let pattern: DateTimePattern = pattern.parse().map_err(|_| "parsing the pattern")?;
     let mut out: [String; 7] = Default::default();
     // Monday the 8th and the days after it.
     for (name, day) in out.iter_mut().zip(8..) {
@@ -387,9 +401,12 @@ mod tests {
                 failures.push(format!("{tag}: no text"));
                 continue;
             };
-            // Full text: seven stand-alone names, none of them empty.
-            if text.weekdays.iter().any(|d| d.is_empty()) {
-                failures.push(format!("{tag}: an empty weekday name"));
+            // Full text: seven stand-alone names, short and long, none of them empty.
+            let long = text.weekdays_long.iter().flatten();
+            if text.weekdays.iter().chain(long).any(|d| d.is_empty())
+                || text.weekdays_long.is_none()
+            {
+                failures.push(format!("{tag}: an empty or missing weekday name"));
             }
             if let Some(why) = mismatch(tag, &text.locale()) {
                 failures.push(format!("{tag}: {why}"));
@@ -542,6 +559,15 @@ mod tests {
                 l.weekdays_in_time.map(|d| d.map(str::to_owned)),
             )
         };
+        let long = |tag: &str| {
+            let text = LocaleText::for_language(tag).unwrap();
+            text.weekdays_long.unwrap()[0].clone()
+        };
+        assert_eq!(long("en-US"), "Monday");
+        assert_eq!(long("de"), "Montag");
+        // Titlecased as the short ones are.
+        assert_eq!(long("fr"), "Lundi");
+        assert_eq!(long("ja"), "月曜日");
         let (de, de_time) = week("de");
         assert_eq!(de[0], "Mo");
         assert_eq!(de[6], "So");

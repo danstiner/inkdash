@@ -303,11 +303,15 @@ pub struct Locale<'a> {
     /// (German has `Mo.` there and `Mo` alone); `None` when they are `weekdays`.
     #[b(3)]
     pub weekdays_in_time: Option<[&'a str; 7]>,
+    /// The weekday names in full, Monday first, in the stand-alone form. `None` from an add-on
+    /// that does not send them: the short ones stand in.
+    #[b(4)]
+    pub weekdays_long: Option<[&'a str; 7]>,
 }
 
 impl Locale<'static> {
     /// What a device writes for a state with no locale: 24 hours, ASCII digits and English
-    /// short weekdays, so a time some days old still says which day.
+    /// weekdays, so a time some days old still says which day.
     pub const FALLBACK: Locale<'static> = Locale {
         time: TimeFormat {
             pattern: "{HH}:{mm}",
@@ -318,6 +322,15 @@ impl Locale<'static> {
         weekdays: ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"],
         digits: None,
         weekdays_in_time: None,
+        weekdays_long: Some([
+            "Monday",
+            "Tuesday",
+            "Wednesday",
+            "Thursday",
+            "Friday",
+            "Saturday",
+            "Sunday",
+        ]),
     };
 }
 
