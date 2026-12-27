@@ -1,8 +1,10 @@
 // The to-do list: a label, one page of its items, and a pager when there is more than one page.
 // An item's words are an ingredient's of the recipe page: they wrap, and are crossed out when
-// it is done. `ui::todo_widget::Shown` sets `TodoText` and decides what each page holds and
-// where every row sits; the widget only places what it is given.
+// it is done. A tap on an item asks for it done, or open again. `ui::todo_widget::Shown` sets
+// `TodoText` and decides what each page holds and where every row sits; the widget only places
+// what it is given.
 import { Palette, Reach, RecipePlacement, Size, Space, TodoPlacement, Type } from "../design/tokens.slint";
+import { Hit } from "../design/controls.slint";
 import { Icon } from "../design/icons.slint";
 import { Pager } from "../design/navigation.slint";
 import { SectionLabel } from "../design/text.slint";
@@ -25,6 +27,8 @@ export struct TodoRow {
     // that leaves its words.
     due: string,
     words-width: length,
+    // Its request is out: it shows pressed.
+    waits: bool,
 }
 
 export global TodoText {
@@ -35,25 +39,36 @@ export global TodoText {
     // From 1. The pager shows over one page.
     in property <int> page: 1;
     in property <int> pages: 1;
+    // A request is out: no row takes a press.
+    in property <bool> pending;
+    // A tap on the row at this place in `rows`.
+    callback toggled(int);
     callback previous();
     callback next();
 }
 
+// An item's row is the control, as an ingredient's is: a press inks it whole, and it stays
+// inked while its request is out.
 component Row inherits Rectangle {
     in property <TodoRow> item;
+    callback tapped();
+    property <bool> down: touch.pressed || root.item.waits;
+    property <color> ink: root.down ? Palette.paper : Palette.ink;
+    background: root.down ? Palette.ink : Palette.paper;
     if root.item.kind == TodoRowKind.item && TodoPlacement.boxes: Rectangle {
         x: TodoPlacement.inset;
         y: TodoPlacement.words-y + (Type.body-regular.box-height - Size.box) / 2;
         width: Size.box;
         height: Size.box;
         border-width: Size.stroke;
-        border-color: Palette.ink;
+        border-color: root.ink;
         if root.item.done: Icon {
             x: 0;
             y: 0;
             name: "check";
             size: Size.box;
             stroke: Size.check-stroke;
+            ink: root.ink;
         }
     }
     if root.item.kind == TodoRowKind.item: IngredientText {
@@ -63,6 +78,7 @@ component Row inherits Rectangle {
         height: parent.height - self.y;
         words: root.item.text;
         struck: root.item.done && !TodoPlacement.boxes;
+        default-color: root.ink;
         vertical-alignment: top;
     }
     if root.item.kind == TodoRowKind.item: BodySecondary {
@@ -70,6 +86,7 @@ component Row inherits Rectangle {
         y: TodoPlacement.words-y;
         width: parent.width - TodoPlacement.inset;
         text: root.item.due;
+        color: root.ink;
         horizontal-alignment: right;
     }
     if root.item.kind == TodoRowKind.more: BodySecondary {
@@ -79,6 +96,13 @@ component Row inherits Rectangle {
         height: parent.height;
         text: root.item.text;
         vertical-alignment: center;
+    }
+    touch := Hit {
+        reach: { left: 0, top: 0, right: 0, bottom: 0 };
+        box-width: root.width;
+        box-height: root.height;
+        enabled: root.visible && root.item.kind == TodoRowKind.item && !TodoText.pending;
+        clicked => { root.tapped(); }
     }
 }
 
@@ -100,13 +124,14 @@ export component Todo inherits Rectangle {
         text: Strings.todo-nothing;
         vertical-alignment: center;
     }
-    for row in TodoText.rows: Row {
+    for row[i] in TodoText.rows: Row {
         x: 0;
         y: Size.row + row.y;
         width: parent.width;
         height: row.height;
         item: row;
         visible: row.kind != TodoRowKind.none;
+        tapped => { TodoText.toggled(i); }
     }
     Pager {
         x: 0;

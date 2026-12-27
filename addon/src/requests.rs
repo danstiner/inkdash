@@ -45,7 +45,8 @@ pub async fn respond(
         RequestKind::StartTimer { .. }
         | RequestKind::Pause { .. }
         | RequestKind::Resume { .. }
-        | RequestKind::Dismiss { .. } => RequestResult::Unconfirmed,
+        | RequestKind::Dismiss { .. }
+        | RequestKind::SetTodo { .. } => RequestResult::Unconfirmed,
     };
     let (frame, result) = timeout_at(arrived + RESPOND_WITHIN, handler(kind))
         .await

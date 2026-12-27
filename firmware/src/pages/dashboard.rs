@@ -20,6 +20,8 @@
 //! did not come.
 //!
 //! A tap on the to-do list's pager turns its page: the list is drawn again, and nothing is sent.
+//! A tap on one of its items requests the item done, or open again, and its row waits, shown
+//! pressed, until the request ends. The item changes with the state the add-on sends.
 
 use std::time::{Duration, Instant};
 
@@ -215,6 +217,7 @@ impl Live {
         };
         if let Some(ended) = net::take_ended() {
             log::info!("request {:?} ended: {:?}", ended.kind, ended.result);
+            self.todos.ended(ended.kind);
             self.navigation
                 .ended(ended.kind, |into| io.take_response_data(into));
         }
@@ -278,9 +281,11 @@ impl Live {
         let calendar = self
             .calendars
             .update(&seen, &layout, &|text| runner.next().body_width(text));
-        let todo = self
-            .todos
-            .update(&seen, &|title, due| runner.next().todo_lines(title, due));
+        let todo = self.todos.update(
+            &seen,
+            &|title, due| runner.next().todo_lines(title, due),
+            &mut net::request,
+        );
         if text == self.drawn
             && !marked
             && !cooked

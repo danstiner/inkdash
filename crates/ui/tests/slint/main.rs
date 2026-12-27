@@ -507,6 +507,10 @@ fn main() {
                 todo::the_list_wraps_dates_what_is_overdue_and_pages_what_does_not_fit,
             ),
             Case::new(
+                "a_tap_requests_the_item_and_its_row_waits_for_the_request_to_end",
+                todo::a_tap_requests_the_item_and_its_row_waits_for_the_request_to_end,
+            ),
+            Case::new(
                 "the_slots_take_their_widgets_in_protocol_order",
                 dashboard::the_slots_take_their_widgets_in_protocol_order,
             ),

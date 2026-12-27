@@ -12,7 +12,7 @@ use minicbor::{Decode, Encode};
 use crate::cooking::RecipeId;
 use crate::list::Fields;
 
-// Kind 0 is kept for the todo list's tick.
+const K_SET_TODO: u64 = 0;
 const K_COOKBOOK: u64 = 1;
 const K_RECIPE: u64 = 2;
 const K_PHOTO: u64 = 3;
@@ -71,6 +71,11 @@ pub enum RequestKind {
     Dismiss {
         id: u16,
     },
+    /// The to-do item with this [`Todo::id`](crate::Todo::id) is done, or open again.
+    SetTodo {
+        id: u32,
+        done: bool,
+    },
     /// A kind this build does not know, kept so the add-on can say so.
     Unknown,
 }
@@ -89,6 +94,7 @@ impl<C> Encode<C> for Request {
             RequestKind::Pause { .. } => (K_PAUSE, 1),
             RequestKind::Resume { .. } => (K_RESUME, 1),
             RequestKind::Dismiss { .. } => (K_DISMISS, 1),
+            RequestKind::SetTodo { .. } => (K_SET_TODO, 2),
             RequestKind::Unknown => (K_UNKNOWN, 0),
         };
         e.array(2 + fields)?.u8(self.seq)?.u64(kind)?;
@@ -107,6 +113,9 @@ impl<C> Encode<C> for Request {
             | RequestKind::Resume { id }
             | RequestKind::Dismiss { id } => {
                 e.u16(id)?;
+            }
+            RequestKind::SetTodo { id, done } => {
+                e.u32(id)?.bool(done)?;
             }
         }
         Ok(())
@@ -135,6 +144,10 @@ impl<'b, C> Decode<'b, C> for Request {
             K_PAUSE => RequestKind::Pause { id: f.read(d)? },
             K_RESUME => RequestKind::Resume { id: f.read(d)? },
             K_DISMISS => RequestKind::Dismiss { id: f.read(d)? },
+            K_SET_TODO => RequestKind::SetTodo {
+                id: f.read(d)?,
+                done: f.read(d)?,
+            },
             _ => RequestKind::Unknown,
         };
         f.close(d)?;
@@ -250,6 +263,10 @@ mod tests {
             RequestKind::Pause { id: u16::MAX },
             RequestKind::Resume { id: u16::MAX },
             RequestKind::Dismiss { id: u16::MAX },
+            RequestKind::SetTodo {
+                id: u32::MAX,
+                done: true,
+            },
             RequestKind::Unknown,
         ];
         for kind in kinds {
@@ -268,7 +285,7 @@ mod tests {
         // [1, 0, 4, [seq, kind, ...]]
         let head = [0x84, 0x01, 0x00, 0x04];
         let recipe = [&[0x84, 0x18, 0x34, 0x02, 0x50][..], &[0xAB; 16], &[0xF6]].concat();
-        let cases: [(RequestKind, &[u8]); 7] = [
+        let cases: [(RequestKind, &[u8]); 8] = [
             (
                 RequestKind::Cookbook { etag: Some(7) },
                 &[0x83, 0x18, 0x34, 0x01, 0x07],
@@ -305,6 +322,10 @@ mod tests {
             (
                 RequestKind::Dismiss { id: 3 },
                 &[0x83, 0x18, 0x34, 0x07, 0x03],
+            ),
+            (
+                RequestKind::SetTodo { id: 3, done: true },
+                &[0x84, 0x18, 0x34, 0x00, 0x03, 0xF5],
             ),
         ];
         for (kind, body) in cases {
