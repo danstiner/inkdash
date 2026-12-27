@@ -242,6 +242,7 @@ struct Window {
     widest: Widest,
     weather: Shown,
     calendars: Calendars,
+    timers: ui::timers_widget::Shown,
 }
 
 impl Window {
@@ -258,6 +259,7 @@ impl Window {
             widest,
             weather: Shown::new(),
             calendars,
+            timers: Default::default(),
         }
     }
 
@@ -281,6 +283,9 @@ impl Window {
             &mut self.weather,
             &mut self.calendars,
         );
+        let layout = ui::slots::Layout::of(seen.state);
+        self.timers.update(&seen, &layout, None);
+        self.timers.apply(&self.app);
         let cut = ui::cuts(&self.app);
         let frame = self.surface.render(&Zones {
             pictures: &[],

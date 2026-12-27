@@ -104,6 +104,15 @@ fn a_name_longer_than_its_bound_is_refused_both_ways() {
 }
 
 #[test]
+fn the_timers_widget_has_no_body_and_reads_past_a_later_one() {
+    let bytes = minicbor::to_vec(Widget::Timers).unwrap();
+    assert_eq!(bytes, [0x82, 0x05, 0xf6]);
+    assert_eq!(minicbor::decode::<Widget>(&bytes).unwrap(), Widget::Timers);
+    let later = [0x82, 0x05, 0x81, 0x01];
+    assert_eq!(minicbor::decode::<Widget>(&later).unwrap(), Widget::Timers);
+}
+
+#[test]
 fn an_actions_widget_reads_past_a_button_it_does_not_know() {
     let cook = Widget::Actions([Action::Cook][..].into());
     let bytes = minicbor::to_vec(cook).unwrap();
