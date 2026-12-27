@@ -84,7 +84,7 @@ pub fn trim(text: &str) -> &str {
 }
 
 /// The byte offsets of the grapheme cluster boundaries, the first and the last included.
-fn boundaries(text: &str) -> Vec<usize> {
+pub fn boundaries(text: &str) -> Vec<usize> {
     GraphemeClusterSegmenter::new().segment_str(text).collect()
 }
 

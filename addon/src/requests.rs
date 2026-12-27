@@ -97,24 +97,28 @@ pub fn sample() -> Handler {
     })
 }
 
-/// A Home Assistant home's handler: its cookbook is the recipes of the Mealie integration.
+/// A Home Assistant home's handler: its cookbook and recipes are the Mealie integration's.
 pub fn home_assistant(client: Client) -> Handler {
     Box::new(move |kind| {
         let client = client.clone();
         Box::pin(async move {
-            match kind {
-                RequestKind::Cookbook { etag } => {
-                    let read = async {
-                        let Some(mealie) = Mealie::find(client, RESPOND_WITHIN).await? else {
-                            return Ok(None);
-                        };
-                        let (listed, more) = mealie.recipes().await?;
-                        Ok(Some(cooking::cookbook(&listed, more)))
-                    };
-                    answer(read.await, etag)
-                }
-                _ => (None, RequestResult::Unknown),
-            }
+            let held = match kind {
+                RequestKind::Cookbook { etag } | RequestKind::Recipe { etag, .. } => etag,
+                _ => return (None, RequestResult::Unknown),
+            };
+            let read = async {
+                let Some(mealie) = Mealie::find(client, RESPOND_WITHIN).await? else {
+                    return Ok(None);
+                };
+                Ok(Some(if let RequestKind::Recipe { id, .. } = kind {
+                    let recipe = mealie.recipe(&cooking::hyphenated(id)).await?;
+                    cooking::recipe(id, &recipe)
+                } else {
+                    let (listed, more) = mealie.recipes().await?;
+                    cooking::cookbook(&listed, more)
+                }))
+            };
+            answer(read.await, held)
         })
     })
 }
