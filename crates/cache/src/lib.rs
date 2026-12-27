@@ -3,8 +3,8 @@
 //!
 //! The region is two index sectors, then [`SLOTS`] slots of [`SLOT`] bytes, each a message's
 //! bytes as they arrived. The index says what every slot holds: its key, `etag`, length and
-//! checksum, and when it was last used. It is kept in memory, where a read marks its slot
-//! used, and goes to flash whole at the end of each write, to the two sectors in turn. The
+//! checksum, and when it was last read. It is kept in memory, where a read marks its slot,
+//! and goes to flash whole at the end of each write, to the two sectors in turn. The
 //! newer whole one is the index at start, so a power cut during one leaves the one before,
 //! and what was read since the last write is forgotten.
 //!
@@ -65,8 +65,8 @@ pub enum Error<E> {
 /// The index, and the write that is open.
 pub struct Cache {
     entries: [Entry; SLOTS],
-    /// The count of reads and writes: the `used` of the next one.
-    uses: u32,
+    /// The count of reads, a write being the end of one: the `last_read` of the next.
+    reads: u32,
     /// The sequence of the index on flash. The next one goes to the other sector.
     sequence: u32,
     write: Option<Write>,
@@ -85,7 +85,7 @@ impl Cache {
     pub fn open<F: Flash>(flash: &mut F) -> Result<Cache, F::Error> {
         let mut cache = Cache {
             entries: [Entry::default(); SLOTS],
-            uses: 0,
+            reads: 0,
             sequence: 0,
             write: None,
         };
@@ -98,7 +98,7 @@ impl Cache {
                 (cache.sequence, cache.entries) = (sequence, entries);
             }
         }
-        cache.uses = cache.entries.iter().map(|e| e.used).max().unwrap_or(0);
+        cache.reads = cache.entries.iter().map(|e| e.last_read).max().unwrap_or(0);
         Ok(cache)
     }
 
@@ -127,7 +127,7 @@ impl Cache {
             self.entries[slot] = Entry::default();
             return Ok(None);
         }
-        self.entries[slot].used = self.used();
+        self.entries[slot].last_read = self.next_read();
         Ok(Some(out.len()))
     }
 
@@ -136,9 +136,9 @@ impl Cache {
     /// [`step`](Cache::step), which drops what the slot held.
     #[must_use]
     pub fn begin(&mut self, key: u64, etag: u32, len: usize) -> bool {
-        // An empty slot has the lowest `used`, so it goes before any that holds a message.
+        // An empty slot has the lowest `last_read`, so it goes before any that holds a message.
         let slot = self.slot_of(key).unwrap_or_else(|| {
-            let least = (0..SLOTS).min_by_key(|&s| self.entries[s].used);
+            let least = (0..SLOTS).min_by_key(|&s| self.entries[s].last_read);
             least.expect("there are slots")
         });
         let entry = Entry {
@@ -146,7 +146,7 @@ impl Cache {
             etag,
             len: len as u32,
             crc: 0,
-            used: 0,
+            last_read: 0,
         };
         self.write = (len <= SLOT).then_some(Write {
             slot,
@@ -183,7 +183,7 @@ impl Cache {
             return Ok(());
         }
         write.entry.crc = crc::crc32(body);
-        write.entry.used = self.used();
+        write.entry.last_read = self.next_read();
         self.entries[write.slot] = write.entry;
         // The other sector, so the index on flash stays whole until this one is.
         let sequence = self.sequence + 1;
@@ -199,14 +199,14 @@ impl Cache {
         written.map_err(Error::Flash)
     }
 
-    /// Counts a read or a write.
-    fn used(&mut self) -> u32 {
-        self.uses = self.uses.saturating_add(1);
-        self.uses
+    /// Counts a read, or the write that ends one.
+    fn next_read(&mut self) -> u32 {
+        self.reads = self.reads.saturating_add(1);
+        self.reads
     }
 
     fn slot_of(&self, key: u64) -> Option<usize> {
-        let held = |e: &Entry| e.used != 0 && e.key == key;
+        let held = |e: &Entry| e.last_read != 0 && e.key == key;
         self.entries.iter().position(held)
     }
 }
