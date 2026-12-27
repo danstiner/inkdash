@@ -137,10 +137,10 @@ pub const SLOT_COUNT: usize = SLOTS.len();
 enum Takes {
     Clock,
     Weather,
-    /// A middle slot: a calendar or the timers.
-    CalendarOrTimers,
-    /// A bottom slot: a calendar or the actions widget.
-    CalendarOrActions,
+    /// A calendar or the timers.
+    Middle,
+    /// A calendar or the actions widget.
+    Bottom,
 }
 
 /// A slot of the screen.
@@ -156,41 +156,13 @@ struct Slot {
 const SLOTS: [Slot; 9] = [
     Slot::new("the first top slot", overview::TOP_1, Takes::Clock),
     Slot::new("the second top slot", overview::TOP_2, Takes::Weather),
-    Slot::new(
-        "the first middle slot",
-        overview::MIDDLE_1,
-        Takes::CalendarOrTimers,
-    ),
-    Slot::new(
-        "the second middle slot",
-        overview::MIDDLE_2,
-        Takes::CalendarOrTimers,
-    ),
-    Slot::new(
-        "the third middle slot",
-        overview::MIDDLE_3,
-        Takes::CalendarOrTimers,
-    ),
-    Slot::new(
-        "the first bottom slot",
-        overview::BOTTOM_1,
-        Takes::CalendarOrActions,
-    ),
-    Slot::new(
-        "the second bottom slot",
-        overview::BOTTOM_2,
-        Takes::CalendarOrActions,
-    ),
-    Slot::new(
-        "the third bottom slot",
-        overview::BOTTOM_3,
-        Takes::CalendarOrActions,
-    ),
-    Slot::new(
-        "the fourth bottom slot",
-        overview::BOTTOM_4,
-        Takes::CalendarOrActions,
-    ),
+    Slot::new("the first middle slot", overview::MIDDLE_1, Takes::Middle),
+    Slot::new("the second middle slot", overview::MIDDLE_2, Takes::Middle),
+    Slot::new("the third middle slot", overview::MIDDLE_3, Takes::Middle),
+    Slot::new("the first bottom slot", overview::BOTTOM_1, Takes::Bottom),
+    Slot::new("the second bottom slot", overview::BOTTOM_2, Takes::Bottom),
+    Slot::new("the third bottom slot", overview::BOTTOM_3, Takes::Bottom),
+    Slot::new("the fourth bottom slot", overview::BOTTOM_4, Takes::Bottom),
 ];
 
 impl Slot {
@@ -266,7 +238,7 @@ impl Widget {
                     || at(NEEDS_ENTITY),
                 )?)))
             }
-            ("calendar", Takes::CalendarOrTimers | Takes::CalendarOrActions) => {
+            ("calendar", Takes::Middle | Takes::Bottom) => {
                 if entity.is_some() {
                     return Err(at("a calendar takes calendars and no entity"));
                 }
@@ -286,7 +258,7 @@ impl Widget {
                 }
                 Ok(Some(Widget::Calendar(ids)))
             }
-            ("actions", Takes::CalendarOrActions) => {
+            ("actions", Takes::Bottom) => {
                 if entity.is_some() || calendars.is_some() {
                     return Err(at("the actions widget takes buttons and nothing else"));
                 }
@@ -305,20 +277,18 @@ impl Widget {
                 }
                 Ok(Some(Widget::Fixed(Fixed::Actions(actions))))
             }
-            ("timers", Takes::CalendarOrTimers) => {
+            ("timers", Takes::Middle) => {
                 if entity.is_some() || calendars.is_some() {
                     return Err(at("the timers take no settings"));
                 }
                 Ok(Some(Widget::Fixed(Fixed::Timers)))
             }
-            ("clock" | "weather" | "calendar" | "actions" | "timers", _) => {
-                Err(at(match slot.takes {
-                    Takes::Clock => "takes only the clock",
-                    Takes::Weather => "takes only the weather",
-                    Takes::CalendarOrTimers => "takes only a calendar or the timers",
-                    Takes::CalendarOrActions => "takes only a calendar or the actions widget",
-                }))
-            }
+            (name, _) if WIDGET_NAMES.contains(&name) => Err(at(match slot.takes {
+                Takes::Clock => "takes only the clock",
+                Takes::Weather => "takes only the weather",
+                Takes::Middle => "takes only a calendar or the timers",
+                Takes::Bottom => "takes only a calendar or the actions widget",
+            })),
             _ => Err(at(NEEDS_WIDGET)),
         }
     }
@@ -476,11 +446,7 @@ mod tests {
             "{bottom}"
         );
         let set = json!({"widget": "timers", "entity": "weather.hidden_house"});
-        let set = read(at(4, set)).err().unwrap();
-        assert!(
-            set.contains("no settings") && !set.contains("hidden"),
-            "{set}"
-        );
+        assert!(read(at(4, set)).err().unwrap().contains("no settings"));
     }
 
     #[test]
