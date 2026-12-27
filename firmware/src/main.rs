@@ -17,7 +17,7 @@ mod calibrate;
 mod clock;
 mod device;
 #[cfg_attr(
-    feature = "gallery",
+    all(feature = "gallery", not(feature = "bench")),
     expect(dead_code, reason = "the gallery keeps nothing in flash")
 )]
 mod flash_cache;
