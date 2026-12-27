@@ -2,7 +2,7 @@
 // box each, and the method with its duration chips, each column with its own pager.
 // `ui::recipe_page::Page` sets `Recipe` from `ui::recipe`'s breaks, which decide what each page
 // holds and where every item sits; the page only places what it is given.
-import { CookingPlace, Grid, Palette, RecipePlace, Reach, Size, Space, Type } from "../design/tokens.slint";
+import { CookingPlacement, Grid, Palette, RecipePlacement, Reach, Size, Space, Type } from "../design/tokens.slint";
 import { Hit } from "../design/controls.slint";
 import { Cut } from "../design/cut.slint";
 import { Icon } from "../design/icons.slint";
@@ -104,18 +104,18 @@ component IngredientRow inherits Rectangle {
         }
         BodyEmphasized {
             wrap: word-wrap;
-            x: RecipePlace.quantity-x;
+            x: RecipePlacement.quantity-x;
             y: parent.inset;
-            width: RecipePlace.quantity-width;
+            width: RecipePlacement.quantity-width;
             height: parent.height - 2 * parent.inset;
             text: root.item.quantity;
             vertical-alignment: top;
         }
         BodyRegular {
             wrap: word-wrap;
-            x: RecipePlace.text-x;
+            x: RecipePlacement.text-x;
             y: parent.inset;
-            width: RecipePlace.text-width;
+            width: RecipePlacement.text-width;
             height: parent.height - 2 * parent.inset;
             text: root.item.text;
             vertical-alignment: top;
@@ -147,13 +147,13 @@ component StepRow inherits Rectangle {
         Title {
             x: 0;
             y: Type.body-large.baseline - Type.title.baseline;
-            width: RecipePlace.step-x;
+            width: RecipePlacement.step-x;
             text: root.item.number;
         }
         BodyLarge {
-            x: RecipePlace.step-x;
+            x: RecipePlacement.step-x;
             y: 0;
-            width: RecipePlace.step-width;
+            width: RecipePlacement.step-width;
             height: parent.height;
             text: root.item.text;
             vertical-alignment: top;
@@ -165,7 +165,7 @@ export component RecipePage inherits Rectangle {
     callback went-back();
     callback closed();
     // The column's pagers sit on the cookbook page's: the last row of the main area.
-    property <length> pager-y: CookingPlace.main-height - Size.control;
+    property <length> pager-y: CookingPlacement.main-height - Size.control;
     property <Reach> pager-reach: { left: 0, top: Space.xs, right: 0, bottom: 0 };
     property <length> pager-width: 2 * Size.control + Size.pager-number;
     frame := CookingFrame {
@@ -177,36 +177,36 @@ export component RecipePage inherits Rectangle {
             elide: true;
             x: 0;
             y: 0;
-            width: RecipePlace.ingredients-width;
+            width: RecipePlacement.ingredients-width;
             text: Recipe.ingredients-label;
         }
         SectionLabel {
             elide: true;
-            x: RecipePlace.method-x;
+            x: RecipePlacement.method-x;
             y: 0;
-            width: RecipePlace.method-width;
+            width: RecipePlacement.method-width;
             text: Recipe.method-label;
         }
         for ingredient in Recipe.ingredients: IngredientRow {
             x: 0;
-            y: RecipePlace.items-y + ingredient.y;
-            width: RecipePlace.ingredients-width;
+            y: RecipePlacement.items-y + ingredient.y;
+            width: RecipePlacement.ingredients-width;
             height: ingredient.height;
             item: ingredient;
             visible: ingredient.kind != ItemKind.none;
             tapped => { Recipe.ticked(ingredient.row); }
         }
         for step in Recipe.steps: StepRow {
-            x: RecipePlace.method-x;
-            y: RecipePlace.items-y + step.y;
-            width: RecipePlace.method-width;
+            x: RecipePlacement.method-x;
+            y: RecipePlacement.items-y + step.y;
+            width: RecipePlacement.method-width;
             height: step.height;
             item: step;
         }
         // Chips only show for now: a tap on one starts nothing.
         for chip in Recipe.chips: Rectangle {
-            x: RecipePlace.method-x + RecipePlace.step-x + chip.x;
-            y: RecipePlace.items-y + chip.y;
+            x: RecipePlacement.method-x + RecipePlacement.step-x + chip.x;
+            y: RecipePlacement.items-y + chip.y;
             width: chip.width;
             height: Size.row;
             border-width: chip.shown ? Size.stroke : 0;
@@ -220,7 +220,7 @@ export component RecipePage inherits Rectangle {
             }
         }
         Pager {
-            x: Grid.centred(RecipePlace.ingredients-width, root.pager-width);
+            x: Grid.centred(RecipePlacement.ingredients-width, root.pager-width);
             y: root.pager-y;
             width: root.pager-width;
             height: Size.control;
@@ -231,7 +231,7 @@ export component RecipePage inherits Rectangle {
             next => { Recipe.ingredients-next(); }
         }
         Pager {
-            x: RecipePlace.method-x + Grid.centred(RecipePlace.method-width, root.pager-width);
+            x: RecipePlacement.method-x + Grid.centred(RecipePlacement.method-width, root.pager-width);
             y: root.pager-y;
             width: root.pager-width;
             height: Size.control;
@@ -246,7 +246,7 @@ export component RecipePage inherits Rectangle {
         elide: true;
         x: frame.title-x;
         y: Grid.margin + Type.title.box-height - Space.xs;
-        width: CookingPlace.main-width + Grid.margin - self.x;
+        width: CookingPlacement.main-width + Grid.margin - self.x;
         text: Recipe.meta;
     }
 }
