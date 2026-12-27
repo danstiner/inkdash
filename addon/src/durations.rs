@@ -13,16 +13,27 @@ pub const MAX_S: u32 = cooking::DURATION_MAX_S;
 ///
 /// - A number is a whole number, a decimal, a fraction (`1/2`, `1 1/2`, `1-1/2`, `1½`) or a word
 ///   (`one`, `twenty-five`, `half an`, `an`, `two and a half`, `a quarter`, `one and one-half`),
-///   then a unit: hours, minutes or seconds, spelled out or short. `h` and `m` count only joined
-///   to their number: `5m`, not `5 m`. `an hour and a half` and `3/4 of an hour` are read as
-///   they say.
-/// - Anything ambiguous gives nothing, never a part of it: `1,5 hours`, `1990s`, `five six minutes`.
-/// - A compound adds units in falling order: `1 hour 20 minutes`, `1h, 30m`, `1 hour and 5 minutes`.
-/// - A range gives its shorter end: `10-12 minutes`, `10 to 12 minutes`, `30 seconds to 1 minute`.
+///   then a unit: hours, minutes or seconds, spelled out or short. `m` counts only joined to its
+///   number: `5m`, not `5 m`, which is metres. `an hour and a half`, `3/4 of an hour` and
+///   `5 more minutes` are read as they say.
+/// - Anything ambiguous gives nothing, never a part of it: `1,500 minutes`, `1990s`, `1h30`.
+/// - A compound adds units in falling order, on one line: `1 hour 20 minutes`, `1h, 30m`,
+///   `1 hour and 5 minutes`.
+/// - A range gives its shorter end: `10-12 minutes`, `10 to 12 minutes`, `1 to 2 hours`. One that
+///   starts under [`MIN_S`] gives its longer end: `30 seconds to 1 minute`.
 /// - One under [`MIN_S`], one over [`MAX_S`] and a repeat are dropped, and so is anything past [`MAX`].
 ///   A rounded fraction of a second is kept as the nearest second.
 pub fn find(text: &str) -> Vec<u32> {
-    let chars: Vec<char> = text.chars().flat_map(char::to_lowercase).collect();
+    // Every dash a recipe is typed with reads as a hyphen.
+    let dash = |ch| match ch {
+        '\u{2010}'..='\u{2015}' | '\u{2212}' => '-',
+        _ => ch,
+    };
+    let chars: Vec<char> = text
+        .chars()
+        .flat_map(char::to_lowercase)
+        .map(dash)
+        .collect();
     let mut found = Vec::new();
     let mut at = 0;
     while at < chars.len() && found.len() < MAX {
@@ -40,34 +51,15 @@ pub fn find(text: &str) -> Vec<u32> {
     found
 }
 
-/// Whether a number may start at `at`: not inside a word, a fraction, a decimal comma or after another
-/// number word.
+/// Whether a number may start at `at`: not inside a word, a fraction or a number with a comma.
 fn starts_phrase(c: &[char], at: usize) -> bool {
     let prev = c[at - 1];
-    let decimal_comma = prev == ',' && at >= 2 && c[at - 2].is_ascii_digit();
-    !prev.is_alphanumeric()
-        && !is_slash(prev)
-        && prev != '.'
-        && !decimal_comma
-        && !number_word_before(c, at)
+    let after_comma = prev == ',' && at >= 2 && c[at - 2].is_ascii_digit();
+    !prev.is_alphanumeric() && !is_slash(prev) && prev != '.' && !after_comma
 }
 
 fn is_slash(ch: char) -> bool {
     matches!(ch, '/' | '\u{2044}' | '\u{2215}')
-}
-
-/// Whether a number word ends just before `at`, with a space or hyphen between.
-fn number_word_before(c: &[char], at: usize) -> bool {
-    let mut end = at;
-    while end > 0 && (c[end - 1].is_whitespace() || c[end - 1] == '-') {
-        end -= 1;
-    }
-    let start = c[..end]
-        .iter()
-        .rposition(|ch| !ch.is_alphabetic())
-        .map_or(0, |i| i + 1);
-    let w: String = c[start..end].iter().collect();
-    end < at && number_word(&w).is_some()
 }
 
 /// Units from the largest down, then a range's other end: `(seconds, end)`.
@@ -83,12 +75,22 @@ fn compound(c: &[char], at: usize) -> Option<(u32, usize)> {
             _ => break,
         }
     }
+    // "1h30": the digits are part of the time, and say no unit.
+    if c.get(end).is_some_and(char::is_ascii_digit) {
+        return None;
+    }
     if let Some(other) = range_sep(c, end)
-        && let Some((shorter, e)) = compound(c, other)
+        && let Some((far, e)) = compound(c, other)
     {
-        return Some((secs.min(shorter), e));
+        return Some((range_end(secs, far), e));
     }
     Some((secs, end))
+}
+
+/// The end of a range to offer: the shorter, or the longer when the shorter is under [`MIN_S`].
+fn range_end(a: u32, b: u32) -> u32 {
+    let (short, long) = (a.min(b), a.max(b));
+    if short < MIN_S { long } else { short }
 }
 
 /// One quantity and unit, or a range sharing a unit (`10-12 minutes`): `(seconds, end, rank)`.
@@ -101,16 +103,7 @@ fn single(c: &[char], at: usize) -> Option<(u32, usize, usize)> {
     }
     let (high, end) = quantity(c, range_sep(c, end)?)?;
     let (unit, rank, e) = unit_after(c, end, high)?;
-    Some((seconds(lesser(low, high), unit), e, rank))
-}
-
-/// The smaller of two ratios, by value.
-fn lesser(a: Ratio, b: Ratio) -> Ratio {
-    if u128::from(a.0) * u128::from(b.1) <= u128::from(b.0) * u128::from(a.1) {
-        a
-    } else {
-        b
-    }
+    Some((range_end(seconds(low, unit), seconds(high, unit)), e, rank))
 }
 
 /// The unit after `value`: at once, after `of a`/`of an` (`3/4 of an hour`), or for less than
@@ -199,19 +192,15 @@ fn base_quantity(c: &[char], at: usize) -> Option<(Ratio, usize)> {
     }
 }
 
-/// `five`, `twenty-five`, `forty five`; a number word beside another that does not join it is no number.
+/// `five`, `twenty-five`, `forty five`.
 fn number_words(c: &[char], first: &str, mut end: usize) -> Option<(Ratio, usize)> {
     let mut value = number_word(first)?;
-    let next_word = |end| word(c, skip_spaces(c, hyphen(c, end)));
-    let (next, e) = next_word(end);
+    let (next, e) = word(c, skip_spaces(c, hyphen(c, end)));
     if value >= 20
         && let Some(ones @ 1..=9) = number_word(&next)
     {
         value += ones;
         end = e;
-    }
-    if number_word(&next_word(end).0).is_some() {
-        return None;
     }
     Some(((value, 1), end))
 }
@@ -262,12 +251,14 @@ fn of_before(c: &[char], at: usize) -> bool {
     before.trim_end().ends_with(" of")
 }
 
-/// `3`, `1.5`, `1/2`, `1 1/2`, `1-1/2`, `1 and 1/2`, `1½` and `1 ½`.
+/// `3`, `1.5`, `1,5`, `1/2`, `1 1/2`, `1-1/2`, `1 and 1/2`, `1½` and `1 ½`.
 fn digits(c: &[char], at: usize) -> Option<(Ratio, usize)> {
     let (whole, mut end) = number(c, at)?;
     let mut value = (whole, 1);
-    if c.get(end) == Some(&'.')
+    // A comma before one or two digits is a decimal point; before three it groups thousands.
+    if let Some(point @ ('.' | ',')) = c.get(end).copied()
         && let Some((frac, e)) = number(c, end + 1)
+        && (point == '.' || e - end <= 3)
     {
         let scale = 10u64.pow((e - end - 1) as u32);
         value = (whole * scale + frac, scale);
@@ -333,8 +324,9 @@ fn vulgar(ch: char) -> Option<Ratio> {
     })
 }
 
-/// The unit after a quantity, with a space or a hyphen between (`10 minutes`, `10-minute`):
-/// `(seconds in it, rank from the largest, end)`.
+/// The unit after a quantity, with a space or a hyphen between (`10 minutes`, `10-minute`) and
+/// maybe a word that leaves the time as it is (`5 more minutes`): `(seconds in it, rank from the
+/// largest, end)`.
 fn unit(c: &[char], at: usize) -> Option<(u64, usize, usize)> {
     let joined = c.get(at).is_some_and(|ch| ch.is_alphabetic());
     let start = if c.get(at) == Some(&'-') {
@@ -342,10 +334,12 @@ fn unit(c: &[char], at: usize) -> Option<(u64, usize, usize)> {
     } else {
         skip_spaces(c, at)
     };
-    let (word, end) = word(c, start);
-    Some(match word.as_str() {
-        "hour" | "hours" | "hr" | "hrs" => (3600, 0, end),
-        "h" if joined => (3600, 0, end),
+    let (mut unit, mut end) = word(c, start);
+    if matches!(unit.as_str(), "more" | "additional" | "extra" | "full") {
+        (unit, end) = word(c, skip_spaces(c, end));
+    }
+    Some(match unit.as_str() {
+        "hour" | "hours" | "hr" | "hrs" | "h" => (3600, 0, end),
         "minute" | "minutes" | "min" | "mins" => (60, 1, end),
         "m" if joined => (60, 1, end),
         "second" | "seconds" | "sec" | "secs" => (1, 2, end),
@@ -367,20 +361,30 @@ fn skip_spaces(c: &[char], mut at: usize) -> usize {
     at
 }
 
-/// Between a compound's parts: spaces, a comma, `and`.
+/// Between a compound's parts: spaces, a comma, `and`. A line break is not between them: what
+/// follows one is another sentence's time.
 fn joiner(c: &[char], at: usize) -> usize {
-    let mut at = skip_spaces(c, at);
+    let blanks = |mut at: usize| {
+        while c
+            .get(at)
+            .is_some_and(|ch| ch.is_whitespace() && *ch != '\n')
+        {
+            at += 1;
+        }
+        at
+    };
+    let mut at = blanks(at);
     if c.get(at) == Some(&',') {
-        at = skip_spaces(c, at + 1);
+        at = blanks(at + 1);
     }
     let (w, end) = word(c, at);
-    if w == "and" { skip_spaces(c, end) } else { at }
+    if w == "and" { blanks(end) } else { at }
 }
 
-/// After a range's separator (`-`, `–`, `—`, `to`, `or`): where the other end starts.
+/// After a range's separator (a dash, `to`, `or`): where the other end starts.
 fn range_sep(c: &[char], at: usize) -> Option<usize> {
     let at = skip_spaces(c, at);
-    if matches!(c.get(at), Some('-' | '–' | '—')) {
+    if c.get(at) == Some(&'-') {
         return Some(skip_spaces(c, at + 1));
     }
     let (w, end) = word(c, at);
@@ -463,6 +467,11 @@ mod tests {
             ("Bake 5m", &[5 * M]),
             ("Bake 2h", &[2 * H]),
             ("Rest 1/3 minute is 20 seconds, then 1/3 hour", &[20 * M]),
+            ("Rest 2 h", &[2 * H]),
+            ("Bake 1,5 hours", &[90 * M]),
+            ("Cook for 5 more minutes", &[5 * M]),
+            ("Beat for a full minute", &[M]),
+            ("Bake in two 10-minute stages", &[10 * M]),
         ];
         for (text, want) in table {
             assert_eq!(find(text), *want, "{text}");
@@ -487,6 +496,9 @@ mod tests {
             ("5 minutes, 1 hour", &[5 * M, H]),
             ("5 minutes and 5 minutes", &[5 * M]),
             ("10 minutes then 10 minutes", &[10 * M]),
+            ("1 h 30 min", &[H + 30 * M]),
+            // A line break ends a compound.
+            ("1 hour\n30 minutes before the end", &[H, 30 * M]),
         ];
         for (text, want) in table {
             assert_eq!(find(text), *want, "{text}");
@@ -514,7 +526,17 @@ mod tests {
             ("1-2 hours", &[H]),
             ("10 minutes to 1 hour", &[10 * M]),
             ("1 hour 30 minutes to 2 hours", &[H + 30 * M]),
-            ("30 seconds to 1 minute", &[]),
+            ("2 to 3 more minutes", &[2 * M]),
+            ("five-six minutes", &[5 * M]),
+            ("5\u{2011}6 minutes", &[5 * M]),
+            ("5\u{2212}6 minutes", &[5 * M]),
+            ("1,5 to 2 hours", &[90 * M]),
+            // A number word before the time is no part of it.
+            ("each one 3 to 4 minutes", &[3 * M]),
+            // The longer end, when the shorter is under a minute.
+            ("30 seconds to 1 minute", &[M]),
+            ("45 to 90 seconds", &[90]),
+            ("30 to 45 seconds", &[]),
         ];
         for (text, want) in table {
             assert_eq!(find(text), *want, "{text}");
@@ -558,12 +580,9 @@ mod tests {
             "Bake 90s",
             "Since the 80s, 1990s food",
             "Bake of an hour",
-            "Bake 1,5 hours",
             "Bake 1,500 minutes",
-            "Bake twenty-twenty minutes",
-            "Bake five six minutes",
-            "Bake twenty-fifteen minutes",
-            "Bake five-six minutes",
+            "Rest 1h30",
+            "Rest 2hr15",
             "Bake 1/2⁄2 hour",
             "Add a quarter cup, then three quarters of it",
             "Bake three quarters",
