@@ -353,6 +353,11 @@ impl Scheduler {
         self.shows.is_empty()
     }
 
+    /// Whether an update still waits for a command of its own: its load, or a show.
+    pub fn waiting(&self) -> bool {
+        !(self.updates.is_empty() && self.shows.is_empty())
+    }
+
     /// `update` for the whole screen, whose levels a stream has put into the controller's memory
     /// already, as `Controller::stream` says: its load is skipped when its turn comes. Give it
     /// right after the stream, with no `step` between. Any other update given after it makes

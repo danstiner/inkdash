@@ -11,7 +11,7 @@ use esp_idf_svc::hal::task::watchdog::{TWDTConfig as Config, TWDTDriver};
 use esp_idf_svc::nvs::{EspDefaultNvsPartition, EspNvs};
 use esp_idf_svc::sys;
 use render::{
-    Controller, E1003, Frame, Pipeline, Rect, Runner, Waveform, Zones, send, send_loaded,
+    Controller, E1003, Event, Frame, Pipeline, Rect, Runner, Waveform, Zones, send, send_loaded,
 };
 use slint::{ComponentHandle, Model};
 use ui::dashboard::Sample;
@@ -754,6 +754,77 @@ fn drive(runner: &mut Runner<ui::App, Device>, span: Duration) -> anyhow::Result
     Ok(sent)
 }
 
+/// Steps the runner as the product loop does, with no wait for a waveform's end, until `done`
+/// says so of it and of the event its last step gave.
+fn steps(
+    runner: &mut Runner<ui::App, Device>,
+    mut done: impl FnMut(&mut Runner<ui::App, Device>, Option<Event>) -> bool,
+) -> anyhow::Result<()> {
+    let mut event = None;
+    for _ in 0..SETTLE_STEPS {
+        if done(runner, event) {
+            return Ok(());
+        }
+        let step = runner.step()?;
+        event = step.event;
+        if !step.sent {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
+    anyhow::bail!("the runner did not get there")
+}
+
+/// How long the finger of `open_recipe` is down: a tap lifts while its press still inks, and a
+/// hold once its release is ready.
+const TOUCHES: [(&str, Duration); 2] = [
+    ("tap", Duration::from_millis(100)),
+    ("hold", Duration::from_millis(400)),
+];
+/// Opens with each touch.
+const OPENS: usize = 3;
+
+/// A touch on a cookbook row that opens the recipe, as the product loop does it: the page is
+/// drawn whole when the tap comes out of `step`. Logs the time from the lift to the page's ink.
+fn open_recipe(runner: &mut Runner<ui::App, Device>) -> anyhow::Result<()> {
+    use ui::View;
+    let screen = E1003.screen();
+    for (name, held) in TOUCHES {
+        let mut inks = Vec::with_capacity(OPENS);
+        for _ in 0..OPENS {
+            runner.redraw(|app| ui::gallery::show(app, View::CookbookPage));
+            settle(runner)?;
+            // A row of the list: the frame's buttons come first, the pager's last.
+            let controls = ui::controls(runner.next());
+            let row = controls.get(controls.len() / 2).context("no row")?.tap;
+            let at = raw_for((row.x + row.w / 2, row.y + row.h / 2));
+            let now = runner.controller().now();
+            runner.report(1, Some(at), now);
+            let down = Instant::now();
+            steps(runner, |_, _| down.elapsed() >= held)?;
+            let now = runner.controller().now();
+            runner.report(0, None, now);
+            let lifted = Instant::now();
+            steps(runner, |_, event| matches!(event, Some(Event::Tap(_))))?;
+            runner.redraw(|app| ui::gallery::show(app, View::RecipePage));
+            let mut ink = None;
+            steps(runner, |runner, _| {
+                ink = runner.controller().started(screen);
+                ink.is_some()
+            })?;
+            let ink = ink.context("no ink")?;
+            inks.push(ink.saturating_duration_since(lifted).as_micros() as u64);
+            settle(runner)?;
+        }
+        inks.sort_unstable();
+        log::info!(
+            "bench [open/{name}]: {} us best, {} us median of {OPENS}",
+            inks[0],
+            inks[OPENS / 2]
+        );
+    }
+    Ok(())
+}
+
 /// Writes of the largest frame to the cache, each with a press that arrives as a sector goes
 /// in.
 const CACHE_RUNS: u32 = 3;
@@ -879,7 +950,7 @@ fn runner_phases(board: &mut Board, io: &Io, declared: u16) -> anyhow::Result<()
         alloc::reset();
         runner.redraw(|app| page.apply_with(app, &mut sample));
         settle(&mut runner)?;
-        // The runner takes a page's looks inside the change, so the two are one phase.
+        // The runner takes a page's looks in the steps after the change, so the two are one phase.
         if turn == 0 {
             alloc::mark("page's looks");
         }
@@ -926,6 +997,8 @@ fn runner_phases(board: &mut Board, io: &Io, declared: u16) -> anyhow::Result<()
     runner.change(|app| app.get_lit().set_row_data(0, true));
     settle(&mut runner)?;
     alloc::mark("small change");
+    open_recipe(&mut runner)?;
+    alloc::mark("a recipe opened");
     // A shown component lives until its window is hidden.
     runner.next().hide()?;
     Ok(())

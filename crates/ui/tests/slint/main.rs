@@ -941,6 +941,10 @@ fn main() {
                 runner::a_touch_during_a_long_load_is_stamped_when_it_happened,
             ),
             Case::new(
+                "looks_wait_for_an_update_queued_behind_a_waveform",
+                runner::looks_wait_for_an_update_queued_behind_a_waveform,
+            ),
+            Case::new(
                 "a_page_change_prepares_the_new_page_s_controls",
                 runner::a_page_change_prepares_the_new_page_s_controls,
             ),
