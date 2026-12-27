@@ -481,11 +481,12 @@ impl link::Updates for Updates {
     /// sent, so the add-on sees the link close and offers again to the update boot.
     fn restart(&mut self) {
         log::info!("restarting into an update boot for a locale pack");
+        // Before the guard comes down and the flag is set: a crash while the pop-up draws is
+        // still a crash, and leads to a normal boot.
+        announce(&self.handle);
         // The restart is deliberate: the guard this boot may hold for the pack it loaded, if the
         // first frame is not drawn yet, is not a crash's.
         crate::fonts::settled();
-        // Before the flag, so a crash while the pop-up draws leads to a normal boot.
-        announce(&self.handle);
         crate::rtc::request_update();
         crate::net::restart()
     }

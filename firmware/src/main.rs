@@ -519,11 +519,12 @@ fn serve(board: &mut board::Board, io: &io::Io, declared: u16) -> anyhow::Result
 }
 
 /// The link thread restarts the device for an update once this has answered. Shows the pop-up
-/// over what is showing and stays here: no page draws again, and no touch reaches the runner.
+/// over what is showing and stays here: no page draws again, no touch reaches the runner, and
+/// the events its steps give are dropped.
 fn say_updating(runner: &mut Runner<ui::App, Device>, io: &io::Io) -> ! {
     let t = Instant::now();
     runner.controller().refresh_temperature();
-    runner.change(|app| ui::update_notice::show(app, fonts::strings()));
+    ui::update_notice::show_on(runner, fonts::strings());
     let (mut told, mut failed) = (false, false);
     loop {
         // A panel that fails never settles, and the link thread's wait runs out.
@@ -534,11 +535,12 @@ fn say_updating(runner: &mut Runner<ui::App, Device>, io: &io::Io) -> ! {
         }
         if !told && runner.settled() {
             told = true;
-            io.restart_shown();
+            // Logged first: the link thread restarts on the answer.
             log::info!(
                 "update pop-up: on the panel after {} ms",
                 t.elapsed().as_millis()
             );
+            io.restart_shown();
         }
         // The report is dropped: nothing takes a touch from here.
         let _ = runner.controller().listen(BRIEFLY);

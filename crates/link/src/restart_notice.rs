@@ -67,6 +67,7 @@ impl RestartNotice {
         *state == State::Shown
     }
 }
+
 #[cfg(test)]
 mod tests {
     use std::time::{Duration, Instant};

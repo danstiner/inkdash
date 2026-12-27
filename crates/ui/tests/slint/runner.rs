@@ -591,7 +591,7 @@ pub fn the_update_pop_up_is_one_gc16_over_its_box() -> Result<(), String> {
     let mut rig = rig(|app| ui::gallery::show(app, View::Dashboard))?;
     rig.settle()?;
     rig.r.controller().log.clear();
-    rig.r.change(|app| ui::update_notice::show(app, None));
+    ui::update_notice::show_on(&mut rig.r, None);
     rig.settle()?;
     let shows: Vec<(Rect, Waveform)> = (rig.r.controller().log.iter())
         .filter_map(|(_, c)| match *c {
@@ -606,6 +606,59 @@ pub fn the_update_pop_up_is_one_gc16_over_its_box() -> Result<(), String> {
     let screen = E1003.screen();
     eq(
         u32::from(area.w) * u32::from(area.h) < u32::from(screen.w) * u32::from(screen.h) / 4,
+        true,
+    )
+}
+
+/// The firmware's loop once the pop-up is asked for: steps, and no touch report, for up to `by`
+/// ms or until the runner has settled.
+fn steps_only(rig: &mut Rig, by: u64) -> Result<(), String> {
+    let end = rig.now() + ms(by);
+    while !rig.r.settled() && rig.now() < end {
+        rig.r.step().map_err(|e| format!("{e:?}"))?;
+        rig.r.controller().wait(ms(1));
+    }
+    Ok(())
+}
+
+/// The controls page with the pop-up over it, drawn fresh.
+fn fresh_with_the_pop_up() -> Frame {
+    fresh(|app| {
+        app.set_view(View::Controls);
+        ui::update_notice::show(app, None);
+    })
+}
+
+/// A finger resting on a control when the pop-up is asked for does not hold it back: the press
+/// ends with no tap, and the runner settles with no lift reported.
+pub fn a_finger_on_a_control_does_not_hold_the_update_pop_up_back() -> Result<(), String> {
+    let mut rig = rig(|app| app.set_view(View::Controls))?;
+    let taps = taps_of(rig.r.next());
+    rig.settle()?;
+    rig.touch(centre(BUTTONS[3].1));
+    rig.run(300)?;
+    ui::update_notice::show_on(&mut rig.r, None);
+    steps_only(&mut rig, 3000)?;
+    eq(rig.r.settled(), true)?;
+    eq(taps.borrow().len(), 0)?;
+    eq(
+        rig.r.controller().panel.levels == fresh_with_the_pop_up().levels,
+        true,
+    )
+}
+
+/// A control pressed since the last whole-screen draw is black and white in its box. The pop-up
+/// over it is not: the panel shows what a fresh draw would.
+pub fn the_update_pop_up_is_antialiased_over_a_control_pressed_before() -> Result<(), String> {
+    let mut rig = rig(|app| app.set_view(View::Controls))?;
+    let calm = fresh(|app| app.set_view(View::Controls));
+    rig.tap(centre(BUTTONS[3].1), &calm)?;
+    eq(rig.r.black_and_white_boxes().len(), 1)?;
+    ui::update_notice::show_on(&mut rig.r, None);
+    steps_only(&mut rig, 3000)?;
+    eq(rig.r.settled(), true)?;
+    eq(
+        rig.r.controller().panel.levels == fresh_with_the_pop_up().levels,
         true,
     )
 }
