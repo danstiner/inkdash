@@ -2,7 +2,7 @@ use golden::{Case, Image, eq, golden};
 use render::model::{Command, Model};
 use render::{Cleanup, Controller, Look, Runner, send};
 use render::{
-    ControlBox, E1003, Frame, Panel, Pipeline, Rect, Surface, Update, Waveform, Work, Zones,
+    ControlBox, E1003, Frame, Grey, Panel, Pipeline, Rect, Surface, Update, Waveform, Work, Zones,
 };
 
 slint::slint! {
@@ -908,6 +908,43 @@ fn a_probe_walk_blends_nothing() -> Result<(), String> {
     eq(surface.work().pixels, before.pixels)
 }
 
+/// The painted box is inside the item that changes, whose line does not start at column 0.
+fn a_painter_darkens_whole_and_partial_draws_alike() -> Result<(), String> {
+    const PAINTED: Rect = Rect::new(1016, 300, 8, 4);
+    let zones = Zones::default();
+    let (surface, pipe) = Surface::tracking(E1003, || {
+        let p = Pipe::new().unwrap();
+        slint::ComponentHandle::show(&p).unwrap();
+        p
+    });
+    surface.set_painter(Some(Box::new(|y, x, greys: &mut [Grey]| {
+        for (x, grey) in (x..).zip(greys) {
+            if PAINTED.contains(x, y) {
+                *grey = Grey(0);
+            }
+        }
+    })));
+    let whole = page(&surface, &zones);
+    eq(
+        whole.changed_from(&Image::of(&fresh(|_| {}))),
+        Some(PAINTED),
+    )?;
+    eq(whole.crop(PAINTED).grey.iter().all(|&g| g == 0), true)?;
+    pipe.set_grey(true);
+    let drawn = surface.render_changed(&zones);
+    eq(drawn.iter().any(|(area, _)| area.holds(PAINTED)), true)?;
+    let whole = surface.render(&zones);
+    eq(
+        drawn
+            .iter()
+            .all(|(area, levels)| *levels == whole.area(*area)),
+        true,
+    )?;
+    surface.set_painter(None);
+    let plain = fresh(|c| c.set_grey(true));
+    eq(surface.render(&zones).levels == plain.levels, true)
+}
+
 /// One walk finds a small change and one draws it, neither of the whole scene.
 fn a_small_change_walks_the_scene_at_most_once() -> Result<(), String> {
     let mut p = pipe();
@@ -1738,6 +1775,10 @@ fn main() {
         GOLDENS.as_ref(),
         vec![
             Case::new("on_the_main_thread", on_the_main_thread),
+            Case::new(
+                "a_painter_darkens_whole_and_partial_draws_alike",
+                a_painter_darkens_whole_and_partial_draws_alike,
+            ),
             Case::new(
                 "a_grey_change_over_a_held_control_makes_its_release_gc16",
                 a_grey_change_over_a_held_control_makes_its_release_gc16,
