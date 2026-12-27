@@ -83,11 +83,14 @@ impl Timers {
             match kind {
                 RequestKind::StartTimer { key, step, seconds } => {
                     let counting = |t: &Own| t.key == key && t.ends(now) > now.0;
-                    if !(DURATION_MIN_S..=DURATION_MAX_S).contains(&seconds)
+                    // A chip sent again after a lost response has its timer, in a full list too.
+                    if timers.iter().any(counting) {
+                    } else if !(DURATION_MIN_S..=DURATION_MAX_S).contains(&seconds)
+                        || step == 0
                         || timers.len() >= TIMERS_MAX
                     {
                         result = Some(NotAllowed);
-                    } else if !timers.iter().any(counting) {
+                    } else {
                         let free = |id: &u16| timers.iter().all(|t| t.id != *id);
                         let mut ids = (1..).map(|n| list.last_id.wrapping_add(n));
                         list.last_id = ids.find(free).expect("ids outnumber the timers");
@@ -185,6 +188,11 @@ mod tests {
             assert_eq!(at(163, start(key, 60)), Some(Done));
         }
         assert_eq!(at(163, start(20, 60)), Some(NotAllowed), "a ninth timer");
+        assert_eq!(
+            at(163, start(14, 60)),
+            Some(Done),
+            "the eighth's chip again"
+        );
         assert_eq!(at(163, RequestKind::Cookbook { etag: None }), None);
     }
 

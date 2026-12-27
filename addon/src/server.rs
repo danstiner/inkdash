@@ -339,10 +339,11 @@ where
         // on the device before its response.
         let mut ended: Option<(Option<Vec<u8>>, protocol::Response)> = None;
         let mut timers = self.timers.subscribe();
-        let mut timers_sent = None;
+        // The timers the device has, or with no state yet to carry them, those it connected to.
+        let mut timers_sent = timers.borrow().version;
         loop {
             let version = timers.borrow().version;
-            if timers_sent != Some(version) {
+            if timers_sent != version {
                 (pending, last_sent) = (state.borrow().clone(), None);
             }
             if let Some(bytes) = pending.take()
@@ -352,9 +353,13 @@ where
                 if !send(&mut ws, Message::Binary(frame), last_heard + quiet_limit).await {
                     return;
                 }
-                (last_sent, timers_sent) = (Some(bytes), Some(version));
+                (last_sent, timers_sent) = (Some(bytes), version);
             }
-            if let Some((frame, response)) = ended.take() {
+            // With no state to carry changed timers the response waits for one: the device's
+            // own limit ends the request if none comes.
+            if timers_sent == version
+                && let Some((frame, response)) = ended.take()
+            {
                 // A read's frame goes before the response that ends its request.
                 let response = encode(&ToDevice::Response(response));
                 for frame in frame.into_iter().chain([response]) {
