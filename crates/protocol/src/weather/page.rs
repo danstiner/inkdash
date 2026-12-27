@@ -166,6 +166,72 @@ impl<'b, C> Decode<'b, C> for Page<'b> {
     }
 }
 
+/// A forecast's page, built in memory to send or left encoded in the received bytes.
+///
+/// A widget holding a page read out would be over 500 bytes, and the device lays out nine at a
+/// time on a stack sized to what it measured; this is three words.
+#[derive(Clone, Copy)]
+pub struct Packed<'a>(PackedRepr<'a>);
+
+#[derive(Clone, Copy)]
+enum PackedRepr<'a> {
+    Built(&'a Page<'a>),
+    Wire(&'a [u8]),
+}
+
+impl<'a> Packed<'a> {
+    /// The page. Reading a forecast checked the bytes already, so this is `None` only for a
+    /// fault that reading would have refused.
+    pub fn read(&self) -> Option<Page<'a>> {
+        match self.0 {
+            PackedRepr::Built(page) => Some(*page),
+            PackedRepr::Wire(bytes) => minicbor::decode(bytes).ok(),
+        }
+    }
+}
+
+impl<'a> From<&'a Page<'a>> for Packed<'a> {
+    fn from(page: &'a Page<'a>) -> Self {
+        Packed(PackedRepr::Built(page))
+    }
+}
+
+impl PartialEq for Packed<'_> {
+    fn eq(&self, other: &Self) -> bool {
+        self.read() == other.read()
+    }
+}
+
+impl Eq for Packed<'_> {}
+
+impl std::fmt::Debug for Packed<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.read().fmt(f)
+    }
+}
+
+impl<C> Encode<C> for Packed<'_> {
+    fn encode<W: Write>(
+        &self,
+        e: &mut Encoder<W>,
+        _: &mut C,
+    ) -> Result<(), encode::Error<W::Error>> {
+        let page = self
+            .read()
+            .ok_or_else(|| encode::Error::message("a page that does not read"))?;
+        e.encode(page)?;
+        Ok(())
+    }
+}
+
+impl<'b, C> Decode<'b, C> for Packed<'b> {
+    fn decode(d: &mut Decoder<'b>, _: &mut C) -> Result<Self, decode::Error> {
+        let start = d.position();
+        d.decode::<Page>()?;
+        Ok(Packed(PackedRepr::Wire(&d.input()[start..d.position()])))
+    }
+}
+
 /// One day column. A text that is not there is empty.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Encode, Decode)]
 pub struct PageDay<'a> {

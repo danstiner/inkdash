@@ -30,7 +30,7 @@ pub struct Forecast<'a> {
     pub current: Option<Reading>,
     /// The weather page's data; left off the wire when the add-on has no hourly forecast.
     #[b(3)]
-    pub page: Option<page::Page<'a>>,
+    pub page: Option<page::Packed<'a>>,
 }
 
 /// The most days a forecast carries: today and the three shown.

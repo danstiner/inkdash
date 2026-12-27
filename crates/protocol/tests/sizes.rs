@@ -231,7 +231,7 @@ fn largest_weather_page() {
         date: Date(i32::MIN),
         days: [Day::EMPTY; DAYS_MAX],
         current: None,
-        page: Some(page),
+        page: Some((&page).into()),
     };
     let n = minicbor::to_vec(protocol::Widget::Weather(forecast))
         .unwrap()

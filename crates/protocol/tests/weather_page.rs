@@ -6,7 +6,8 @@ use std::cell::Cell;
 
 use minicbor::{Decode, Decoder, Encoder};
 use protocol::weather::page::{
-    ALERTS_MAX, Alert, HOURS_MAX, PAGE_DAYS, Page, PageDay, READINGS_MAX, STEPS_MAX, Scale, Step,
+    ALERTS_MAX, Alert, HOURS_MAX, PAGE_DAYS, Packed, Page, PageDay, READINGS_MAX, STEPS_MAX, Scale,
+    Step,
 };
 use protocol::weather::{Condition, DAYS_MAX, Day, Forecast, Reading};
 use protocol::{Date, UtcSeconds};
@@ -181,7 +182,7 @@ fn raw(parts: &Parts) -> Vec<u8> {
     out
 }
 
-fn forecast(page: Option<Page<'_>>) -> Forecast<'_> {
+fn forecast<'a>(page: Option<&'a Page<'a>>) -> Forecast<'a> {
     let mut days = [Day::EMPTY; DAYS_MAX];
     days[0].high = Some(12);
     Forecast {
@@ -191,7 +192,7 @@ fn forecast(page: Option<Page<'_>>) -> Forecast<'_> {
             degrees: -4,
             observed: UtcSeconds(HOUR),
         }),
-        page,
+        page: page.map(Packed::from),
     }
 }
 
@@ -211,7 +212,7 @@ fn an_older_reader_passes_the_page() {
     let bytes = with_page(&parts(), |page| {
         let mut out = Vec::new();
         let mut e = Encoder::new(&mut out);
-        e.array(2).unwrap().encode(forecast(Some(page))).unwrap();
+        e.array(2).unwrap().encode(forecast(Some(&page))).unwrap();
         e.u8(7).unwrap();
         out
     });
@@ -233,18 +234,18 @@ fn a_page_round_trips_and_reading_it_allocates_nothing() {
         raw(&parts)
     );
     let bytes = with_page(&parts, |page| {
-        minicbor::to_vec(forecast(Some(page))).unwrap()
+        minicbor::to_vec(forecast(Some(&page))).unwrap()
     });
     with_page(&parts, |page| {
         assert_eq!(
             minicbor::decode::<Forecast>(&bytes).unwrap(),
-            forecast(Some(page))
+            forecast(Some(&page))
         );
     });
     let before = calls();
     let read = std::hint::black_box(minicbor::decode::<Forecast>(std::hint::black_box(&bytes)));
     let mut sum = 0;
-    if let Ok(Forecast { page: Some(p), .. }) = &read {
+    if let Some(p) = read.ok().and_then(|forecast| forecast.page?.read()) {
         sum += p.degrees.iter().map(i32::from).sum::<i32>();
         sum += p.steps.iter().map(|s| i32::from(s.height)).sum::<i32>();
         sum += p.readings.iter().map(|r| r.value.len() as i32).sum::<i32>();
