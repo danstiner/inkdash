@@ -1,5 +1,5 @@
 // The timers widget for a middle slot: the house's timers, three to a page, each with its name
-// and a countdown to read from across the room. `ui::timers_widget::Rows` sets `TimerRows`.
+// and a countdown to read from across the room. `ui::timers_widget::Shown` sets `TimerRows`.
 import { Palette, Reach, Size, Space, Type } from "../design/tokens.slint";
 import { Display, Headline, Label, Title } from "../design/type.slint";
 import { Pager } from "../design/navigation.slint";
@@ -15,7 +15,6 @@ export struct TimerRow {
 }
 
 export global TimerRows {
-    // Every timer, in the state's order.
     in property <[TimerRow]> rows;
     // The page asked for, from 1: kept here, as the dashboard goes while a page is open.
     in-out property <int> page: 1;
@@ -75,8 +74,8 @@ export component Timers inherits Rectangle {
             }
         }
     }
-    // In what three rows leave of the slot, and no taller: a chevron's box is paper, and would
-    // cut into an inverted row.
+    // No taller than what the rows leave: a chevron's box is paper, and would cut into an
+    // inverted row.
     Pager {
         x: 0;
         y: root.per-page * Size.timer-row;
