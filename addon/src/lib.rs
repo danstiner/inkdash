@@ -4,6 +4,7 @@
 
 pub mod app;
 pub mod calendar;
+pub mod cooking;
 pub mod devicelog;
 pub mod ha;
 pub mod home;
