@@ -346,7 +346,7 @@ pub struct Sources {
     pub todo: Option<TodoSource>,
 }
 
-/// The to-do widget's slot and its list's items as `todo::follow` keeps them: none until the
+/// The to-do widget's slot and its list's items as Home Assistant last sent them: none until the
 /// first read.
 pub struct TodoSource {
     pub slot: SlotId,

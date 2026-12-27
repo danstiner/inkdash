@@ -147,11 +147,8 @@ export global CalendarPlacement {
 // calendar's inset from the slot's sides.
 export global TodoPlacement {
     out property <length> inset: CalendarPlacement.inset;
-    // A tick box before each item, in place of crossing its words out.
-    out property <bool> boxes: false;
-    // An item's words: after the box, if there is one, and as wide as the slot leaves.
-    out property <length> words-x: self.inset + (self.boxes ? Size.box + Space.s : 0);
-    out property <length> words-width: Grid.span(4) - self.words-x - self.inset;
+    // An item's words are as wide as the slot leaves.
+    out property <length> words-width: Grid.span(4) - 2 * self.inset;
     // The words' first line is this far down the row, which puts its baseline on that of a
     // calendar's row beside it.
     out property <length> words-y: 4px;

@@ -1,27 +1,18 @@
-//! The to-do widget's list: one of Home Assistant's to-do lists, read with `todo.get_items`.
+//! The to-do widget's list: one of Home Assistant's to-do lists, as its `todo/item/subscribe`
+//! sends it, whole, when subscribed and each time it changes.
 //!
-//! The answer's items are the integration's `TodoItem`s with the fields that are not set left
-//! out: a `summary`, a `uid`, a `status` of `needs_action` or `completed`, and a `due` date or
-//! time as ISO 8601 text. An item with no summary or no uid is `Odd`.
+//! An item is the integration's `TodoItem`: a `summary`, a `uid`, a `status` of `needs_action`
+//! or `completed`, and a `due` date or time as ISO 8601 text, each `null` when it is not set.
 
-use std::convert::Infallible;
 use std::hash::{DefaultHasher, Hash, Hasher};
-use std::time::Duration;
 
 use jiff::Timestamp;
 use jiff::civil::{Date, DateTime};
 use jiff::tz::TimeZone;
 use protocol::{Due, TODO_TITLE_MAX, TODOS_MAX, Todo, TodoList};
-use serde_json::{Value, json};
-use tokio::sync::watch;
-use tokio::time::sleep;
+use serde_json::Value;
 
-use crate::ha::call::{CallError, Client};
-use crate::ha::session::ANSWER_WITHIN;
 use crate::text::{cut, display};
-
-/// How often the list is read.
-const READ_EVERY: Duration = Duration::from_secs(60);
 
 /// An item as Home Assistant lists it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -33,54 +24,18 @@ pub struct Item {
     pub due: Option<String>,
 }
 
-/// The items of the list `entity`, done ones too, in Home Assistant's order.
-pub async fn read(client: &Client, entity: &str) -> Result<Vec<Item>, CallError> {
-    let data = json!({"entity_id": entity, "status": ["needs_action", "completed"]});
-    let answer = client
-        .call_service("todo", "get_items", data, ANSWER_WITHIN)
-        .await?;
-    let items = answer[entity]["items"].as_array().ok_or(CallError::Odd)?;
-    items.iter().map(item).collect()
-}
-
-fn item(item: &Value) -> Result<Item, CallError> {
-    let text = |key: &str| item[key].as_str();
-    Ok(Item {
-        uid: text("uid").ok_or(CallError::Odd)?.into(),
-        title: text("summary").ok_or(CallError::Odd)?.into(),
-        done: text("status") == Some("completed"),
-        due: text("due").map(Into::into),
-    })
-}
-
-/// Keeps `out` the list's items: read now and every `READ_EVERY` after. A read that fails
-/// keeps the items last read, none before the first, and is logged when the one before worked.
-pub async fn follow(
-    client: Client,
-    entity: String,
-    out: watch::Sender<Option<Vec<Item>>>,
-) -> Infallible {
-    let mut failed = false;
-    loop {
-        match read(&client, &entity).await {
-            Ok(items) => {
-                failed = false;
-                out.send_if_modified(|held| {
-                    let news = held.as_ref() != Some(&items);
-                    if news {
-                        *held = Some(items);
-                    }
-                    news
-                });
-            }
-            Err(e) => {
-                if !std::mem::replace(&mut failed, true) {
-                    log::warn!("to-do list: the read failed: {e:?}");
-                }
-            }
-        }
-        sleep(READ_EVERY).await;
-    }
+/// The items of a list event, in Home Assistant's order: none if one has no summary or no uid.
+pub fn items(items: &Value) -> Option<Vec<Item>> {
+    let item = |item: &Value| {
+        let text = |key: &str| item[key].as_str();
+        Some(Item {
+            uid: text("uid")?.into(),
+            title: text("summary")?.into(),
+            done: text("status") == Some("completed"),
+            due: text("due").map(Into::into),
+        })
+    };
+    items.as_array()?.iter().map(item).collect()
 }
 
 /// The list as the device is sent it. It owns the text that [`Todo`] borrows, so build the
@@ -171,6 +126,8 @@ impl Shaped {
 
 #[cfg(test)]
 mod tests {
+    use serde_json::json;
+
     use super::*;
 
     #[test]
@@ -185,12 +142,7 @@ mod tests {
             // The evening of the 27th at home.
             {"summary": "Days ago", "uid": "5", "due": "2026-12-28T02:00:00+00:00"},
         ]);
-        let items: Vec<Item> = answer
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|i| item(i).unwrap())
-            .collect();
+        let items = items(&answer).unwrap();
         let shaped = shape(&items, &zone, now);
         let todos = shaped.todos();
         let seen: Vec<_> = todos
@@ -209,7 +161,7 @@ mod tests {
         );
         assert_eq!(todos[0].id, id("5"));
         assert_eq!(todos[0].due.unwrap().date, protocol::Date(20_814));
-        assert_eq!(item(&json!({"summary": "No uid"})), Err(CallError::Odd));
+        assert_eq!(super::items(&json!([{"summary": "No uid"}])), None);
 
         let many = vec![items[3].clone(); TODOS_MAX + 3];
         let shaped = shape(&many, &zone, now);

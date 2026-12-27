@@ -14,7 +14,7 @@ use crate::ha::{self, Home};
 use crate::server::{self, Server, Timing};
 use crate::update::Offering;
 use crate::widgets::Widgets;
-use crate::{home, requests, shape, todo};
+use crate::{home, requests, shape};
 
 /// Where the home's time zone comes from.
 pub enum Source {
@@ -101,19 +101,6 @@ where
         server = server.offering(offering);
     }
     let (calls_tx, calls) = ha::call::channel();
-    let listing = {
-        let todo = match &source {
-            Source::HomeAssistant { widgets, .. } => widgets.todo.clone(),
-            Source::Fixed { .. } => None,
-        };
-        let client = calls_tx.clone();
-        async move {
-            match todo {
-                Some(todo) => todo::follow(client, todo.entity, items_tx).await,
-                None => std::future::pending().await,
-            }
-        }
-    };
     server = server.requests(match source {
         Source::Fixed { .. } => requests::sample(),
         Source::HomeAssistant { .. } => requests::home_assistant(calls_tx),
@@ -149,6 +136,10 @@ where
                     Vec::new(),
                     weather,
                     calendars,
+                    widgets.todo.map(|todo| ha::TodoList {
+                        entity: todo.entity,
+                        out: items_tx,
+                    }),
                     calls,
                 )
                 .await;
@@ -160,9 +151,8 @@ where
     };
     tokio::select! {
         ended = client => ended,
-        // The server never ends, and nor does the to-do list's reading.
+        // The server never ends.
         never = serving => match never {},
-        never = listing => match never {},
         () = shaping => "the shaping ended".into(),
     }
 }

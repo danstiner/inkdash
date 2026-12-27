@@ -75,6 +75,11 @@ pub enum Event {
     /// Home Assistant refused the forecast subscription, with its error code. The connection
     /// stays up and the subscription is tried again later: the entity may not exist yet.
     ForecastRefused(String),
+    /// The `items` of a to-do list event: the whole list.
+    Todo(Value),
+    /// Home Assistant refused the to-do list subscription, with its error code. The connection
+    /// stays up and the subscription is tried again later: the list may not be loaded yet.
+    TodoRefused(String),
     /// An event of a calendar subscription: the `events` of the event, `None` when it has none.
     Calendar {
         entity: String,
@@ -109,6 +114,7 @@ enum Kind {
     /// The template subscription that renders the weather entity's last report.
     Template,
     Forecast,
+    Todo,
     /// The subscription of the calendar at this index.
     Calendar(usize),
     Unsubscribe,
@@ -141,6 +147,15 @@ pub struct Session<'a> {
     forecast_retry_first: Duration,
     /// When the subscription counts as silent: set once it is accepted, moved by every event.
     forecast_silent_at: Option<Instant>,
+    /// The to-do list entity to subscribe to, and the command's id.
+    todo: Option<&'a str>,
+    todo_id: Option<u64>,
+    /// When a refused to-do subscription is sent again, and the wait after that one: the
+    /// forecast's waits.
+    todo_retry_at: Option<Instant>,
+    todo_retry: Duration,
+    /// The entity is gone, or was refused: its next state is a reason to subscribe again.
+    todo_gone: bool,
     /// When the weather entity's last report is read next, and how often.
     reported_at: Option<Instant>,
     reported_every: Duration,
@@ -244,6 +259,11 @@ impl<'a> Session<'a> {
             forecast_retry: FORECAST_RETRY_FIRST,
             forecast_retry_first: FORECAST_RETRY_FIRST,
             forecast_silent_at: None,
+            todo: None,
+            todo_id: None,
+            todo_retry_at: None,
+            todo_retry: FORECAST_RETRY_FIRST,
+            todo_gone: false,
             reported_at: None,
             reported_every: REPORTED_POLL_EVERY,
             reported_id: None,
@@ -267,6 +287,13 @@ impl<'a> Session<'a> {
     pub fn with_forecast_retry(mut self, first: Duration) -> Self {
         self.forecast_retry = first;
         self.forecast_retry_first = first;
+        self
+    }
+
+    /// Also subscribes to the items of a to-do list entity, which must be one of the entities
+    /// whose states are followed: its state says when to subscribe again.
+    pub fn with_todo(mut self, entity: &'a str) -> Self {
+        self.todo = Some(entity);
         self
     }
 
@@ -316,6 +343,7 @@ impl<'a> Session<'a> {
             Some(self.ping_at),
             self.forecast_retry_at,
             self.forecast_silent_at,
+            self.todo_retry_at,
             self.reported_at,
             self.calendars.moves_at,
         ]
@@ -363,6 +391,9 @@ impl<'a> Session<'a> {
                 ));
             }
             self.subscribe_forecast(now, &mut step);
+        }
+        if self.todo_retry_at.is_some_and(|at| now >= at) {
+            self.subscribe_todo(now, &mut step);
         }
         if self.reported_at.is_some_and(|at| now >= at) {
             self.read_reported(now, &mut step);
@@ -435,6 +466,41 @@ impl<'a> Session<'a> {
         let forecast = json!({ "entity_id": entity, "forecast_type": "twice_daily" });
         step.send
             .push(self.command(Kind::Forecast, "weather/subscribe_forecast", forecast, now));
+    }
+
+    /// Sends the to-do list subscription, ending the one that is open. Home Assistant answers
+    /// with the whole list, and sends it again whenever it changes.
+    fn subscribe_todo(&mut self, now: Instant, step: &mut Step) {
+        let Some(entity) = self.todo else { return };
+        if let Some(id) = self.todo_id {
+            let unsubscribe = json!({ "subscription": id });
+            step.send
+                .push(self.command(Kind::Unsubscribe, "unsubscribe_events", unsubscribe, now));
+        }
+        self.todo_id = Some(self.next_id);
+        (self.todo_retry_at, self.todo_gone) = (None, false);
+        let subscribe = json!({ "entity_id": entity });
+        step.send
+            .push(self.command(Kind::Todo, "todo/item/subscribe", subscribe, now));
+    }
+
+    /// Subscribes to the to-do list again when its entity is back after being gone or
+    /// unavailable: Home Assistant sends nothing when an integration is reloaded, and the
+    /// subscription just stops.
+    fn follow_todo_entity(&mut self, event: &Value, now: Instant, step: &mut Step) {
+        let Some(entity) = self.todo else { return };
+        let removed = event["r"]
+            .as_array()
+            .is_some_and(|r| r.contains(&json!(entity)));
+        let state = event["a"][entity]["s"]
+            .as_str()
+            .or_else(|| event["c"][entity]["+"]["s"].as_str());
+        match state {
+            _ if removed => self.todo_gone = true,
+            Some("unavailable") => self.todo_gone = true,
+            Some(_) if self.todo_gone => self.subscribe_todo(now, step),
+            _ => {}
+        }
     }
 
     /// Moves the windows at the next local midnight, and sends the subscriptions that are due:
@@ -633,6 +699,7 @@ impl<'a> Session<'a> {
                     ));
                 }
                 self.subscribe_forecast(now, &mut step);
+                self.subscribe_todo(now, &mut step);
             }
             (Stage::AwaitOk, "auth_invalid") => return Err(Fail::Refused),
             (Stage::SignedIn, "result") => self.result(&mut message, now, &mut step)?,
@@ -646,7 +713,15 @@ impl<'a> Session<'a> {
             }
             (Stage::SignedIn, "event") => {
                 if self.entities.is_some() && message["id"].as_u64() == self.entities {
+                    self.follow_todo_entity(&message["event"], now, &mut step);
                     step.events.push(Event::Entities(message["event"].clone()));
+                } else if self.todo_id.is_some() && message["id"].as_u64() == self.todo_id {
+                    match message["event"].get("items") {
+                        Some(items) if items.is_array() => {
+                            step.events.push(Event::Todo(items.clone()));
+                        }
+                        _ => return broken("a to-do list event had no list of items"),
+                    }
                 } else if self.reported_id.is_some() && message["id"].as_u64() == self.reported_id {
                     self.reported_value(&message["event"], now, &mut step);
                 } else if self.forecast_id.is_some() && message["id"].as_u64() == self.forecast_id {
@@ -691,9 +766,12 @@ impl<'a> Session<'a> {
             step.events.push(Event::Answered { id, outcome });
             return Ok(());
         }
-        if let Kind::Calendar(i) = kind
-            && self.calendars.lanes[i].id != message["id"].as_u64()
-        {
+        let ended = match kind {
+            Kind::Calendar(i) => self.calendars.lanes[i].id != Some(id),
+            Kind::Todo => self.todo_id != Some(id),
+            _ => false,
+        };
+        if ended {
             // The answer to a subscription that has been ended since.
             return Ok(());
         }
@@ -716,6 +794,13 @@ impl<'a> Session<'a> {
                     self.forecast_retry_at = Some(now + self.forecast_retry);
                     self.forecast_retry = (self.forecast_retry * 2).min(FORECAST_RETRY_LAST);
                     step.events.push(Event::ForecastRefused(code.into()));
+                    return Ok(());
+                }
+                Kind::Todo => {
+                    (self.todo_id, self.todo_gone) = (None, true);
+                    self.todo_retry_at = Some(now + self.todo_retry);
+                    self.todo_retry = (self.todo_retry * 2).min(FORECAST_RETRY_LAST);
+                    step.events.push(Event::TodoRefused(code.into()));
                     return Ok(());
                 }
                 // The last report read stays until a newer one arrives or the connection drops;
@@ -741,6 +826,9 @@ impl<'a> Session<'a> {
             return Err(Fail::Broken(format!(
                 "Home Assistant answered a command with an error ({code})"
             )));
+        }
+        if kind == Kind::Todo {
+            self.todo_retry = FORECAST_RETRY_FIRST;
         }
         if kind == Kind::Forecast {
             self.forecast_retry = self.forecast_retry_first;
