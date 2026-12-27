@@ -9,7 +9,7 @@ use tokio::sync::watch;
 const KEPT_S: i64 = 12 * 60 * 60;
 
 #[derive(Clone, PartialEq)]
-struct Own {
+struct LocalTimer {
     id: u16,
     /// The chip that started it. While it counts, that chip starts no other, so a tap made
     /// again after a lost response starts nothing.
@@ -18,7 +18,7 @@ struct Own {
     state: TimerState,
 }
 
-impl Own {
+impl LocalTimer {
     /// When it ends, or would if it ran on from `now`.
     fn ends(&self, now: UtcSeconds) -> i64 {
         match self.state {
@@ -29,18 +29,18 @@ impl Own {
 }
 
 #[derive(Default)]
-pub struct List {
-    timers: Vec<Own>,
+pub struct TimerList {
+    timers: Vec<LocalTimer>,
     last_id: u16,
     /// Counts the changes: a connection sends the state again when it differs from the one
     /// it last sent.
     pub version: u64,
 }
 
-impl List {
+impl TimerList {
     /// The timers a state carries at `now`, the first to end first.
     pub fn shown(&self, now: UtcSeconds) -> Vec<Timer<'_>> {
-        let mut shown: Vec<&Own> = self.timers.iter().filter(|t| kept(t, now)).collect();
+        let mut shown: Vec<&LocalTimer> = self.timers.iter().filter(|t| kept(t, now)).collect();
         shown.sort_by_key(|t| t.ends(now));
         let timers = shown.into_iter().map(|t| Timer {
             id: t.id,
@@ -51,15 +51,15 @@ impl List {
     }
 }
 
-fn kept(timer: &Own, now: UtcSeconds) -> bool {
+fn kept(timer: &LocalTimer, now: UtcSeconds) -> bool {
     timer.ends(now) + KEPT_S > now.0
 }
 
 /// Does what a timer request asks of `timers` at `now` and gives its result; `None` for
 /// another kind.
 pub fn apply(
-    timers: &watch::Sender<List>,
-    kind: RequestKind,
+    timers: &watch::Sender<TimerList>,
+    request: RequestKind,
     now: UtcSeconds,
 ) -> Option<RequestResult> {
     use RequestResult::{Changed, Done, NotAllowed};
@@ -69,9 +69,9 @@ pub fn apply(
         let was = list.timers.clone();
         let timers = &mut list.timers;
         timers.retain(|t| kept(t, now));
-        match kind {
+        match request {
             RequestKind::StartTimer { key, step, seconds } => {
-                let counting = |t: &Own| t.key == key && t.ends(now) > now.0;
+                let counting = |t: &LocalTimer| t.key == key && t.ends(now) > now.0;
                 // Before the checks: in a full list too.
                 if timers.iter().any(counting) {
                 } else if !(DURATION_MIN_S..=DURATION_MAX_S).contains(&seconds)
@@ -82,7 +82,7 @@ pub fn apply(
                 } else {
                     list.last_id = list.last_id.wrapping_add(1);
                     let ends = now + i64::from(seconds);
-                    timers.push(Own {
+                    timers.push(LocalTimer {
                         id: list.last_id,
                         key,
                         name: format!("Step {step}"),
@@ -132,7 +132,7 @@ mod tests {
     }
 
     /// The ids and states shown at `now`.
-    fn shown(timers: &watch::Sender<List>, now: i64) -> Vec<(u16, TimerState)> {
+    fn shown(timers: &watch::Sender<TimerList>, now: i64) -> Vec<(u16, TimerState)> {
         let list = timers.borrow();
         let shown = list.shown(UtcSeconds(now));
         shown.iter().map(|t| (t.id, t.state)).collect()
@@ -147,7 +147,7 @@ mod tests {
     #[test]
     fn a_chip_starts_one_timer_until_it_ends() {
         let timers = watch::Sender::default();
-        let at = |now: i64, kind| apply(&timers, kind, UtcSeconds(now));
+        let at = |now: i64, request| apply(&timers, request, UtcSeconds(now));
         assert_eq!(at(100, start(3, 600)), Some(Done));
         // The same chip again, as after a lost response: no second timer.
         assert_eq!(at(101, start(3, 600)), Some(Done));
@@ -175,7 +175,7 @@ mod tests {
     #[test]
     fn a_pause_keeps_the_time_left_and_a_dismissed_timer_goes() {
         let timers = watch::Sender::default();
-        let at = |now: i64, kind| apply(&timers, kind, UtcSeconds(now));
+        let at = |now: i64, request| apply(&timers, request, UtcSeconds(now));
         at(100, start(1, 600));
         at(100, start(2, 60));
         assert_eq!(at(130, Pause { id: 1 }), Some(Done));

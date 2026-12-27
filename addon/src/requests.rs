@@ -12,7 +12,7 @@ use tokio::time::{Instant, timeout_at};
 use crate::cooking;
 use crate::ha::call::{CallError, Client};
 use crate::ha::mealie::Mealie;
-use crate::timers;
+use crate::timers::{self, TimerList};
 
 /// Handles a request of any kind; one it has nothing for is `Unknown`. It gives a read's
 /// encoded cookbook or recipe, to write before the response, and the result. The frame is
@@ -34,7 +34,7 @@ const RESPOND_WITHIN: Duration = Duration::from_secs(8);
 /// has the rest.
 pub async fn respond(
     handler: &Handler,
-    timers: &watch::Sender<timers::List>,
+    timers: &watch::Sender<TimerList>,
     now: UtcSeconds,
     device: &str,
     request: Request,

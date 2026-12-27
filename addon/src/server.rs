@@ -32,7 +32,7 @@ use tokio_tungstenite::tungstenite::{Bytes, Message};
 
 use crate::devicelog::DeviceLogs;
 use crate::requests::{self, Handler};
-use crate::timers;
+use crate::timers::TimerList;
 use crate::update::{Offering, Reply, Session};
 
 const PATH: &str = "/live";
@@ -118,7 +118,7 @@ fn log_due(logged: &AtomicU64, period: u64) -> bool {
 /// `state` with `context` in place of its own and with `timers` as they are at its time. Bytes
 /// that are not a state go out as they are, with a warning: the device then shows the context
 /// they were built with.
-fn stamped(state: &[u8], context: Context, timers: &timers::List) -> Vec<u8> {
+fn stamped(state: &[u8], context: Context, timers: &TimerList) -> Vec<u8> {
     match decode::<ToDevice>(state) {
         Ok(Read::Message(ToDevice::State(mut s))) => {
             let timers = timers.shown(context.now.seconds());
@@ -167,7 +167,7 @@ pub struct Server<A, C> {
     refresh: Arc<Notify>,
     requests: Handler,
     /// The add-on's own timers: requests change them, and every state carries them.
-    timers: watch::Sender<timers::List>,
+    timers: watch::Sender<TimerList>,
 }
 
 impl<A, C> Server<A, C>
@@ -518,7 +518,7 @@ mod tests {
                 next: None,
             },
         };
-        let none = timers::List::default();
+        let none = TimerList::default();
         assert_eq!(
             stamped(&junk, context, &none),
             junk,
