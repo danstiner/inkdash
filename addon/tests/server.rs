@@ -6,7 +6,8 @@ use addon::server::{Encoded, Server, Timing, token_matches};
 use futures_util::{SinkExt, StreamExt};
 use protocol::{
     CURRENT, Context, DashState, FromDevice, Hello, LayoutId, Read, RequestKind, RequestResult,
-    Response, Secret, Slots, TimeZone, ToDevice, UtcMillis, Version, decode, encode,
+    Response, Secret, Slots, TimeZone, Timer, TimerState, ToDevice, UtcMillis, UtcSeconds, Version,
+    decode, encode,
 };
 use tokio::io::{DuplexStream, duplex};
 use tokio::sync::watch;
@@ -424,11 +425,8 @@ async fn a_request_past_its_deadline_gets_its_response_and_the_connection_goes_o
     assert_eq!(start.elapsed(), secs(5));
     assert_eq!(binary(&mut ws).await, response(1, RequestResult::TimedOut));
     assert_eq!(start.elapsed(), secs(8));
-    request(&mut ws, 2, RequestKind::Pause { id: 1 }).await;
-    assert_eq!(
-        binary(&mut ws).await,
-        response(2, RequestResult::Unconfirmed)
-    );
+    request(&mut ws, 2, RequestKind::Cookbook { etag: None }).await;
+    assert_eq!(binary(&mut ws).await, response(2, RequestResult::TimedOut));
     assert_eq!(start.elapsed(), secs(16));
 }
 
@@ -447,11 +445,34 @@ async fn another_request_replaces_the_one_in_progress() {
         _ => Box::pin(std::future::pending()),
     }));
     let mut ws = r.join("a1b2c3").await;
-    request(&mut ws, 1, RequestKind::Pause { id: 1 }).await;
+    request(&mut ws, 1, RequestKind::Unknown).await;
     request(&mut ws, 2, RequestKind::Cookbook { etag: None }).await;
     assert_eq!(binary(&mut ws).await, response(2, RequestResult::Done));
     // The first gets no response, at its deadline either.
     assert!(is_heartbeat(&binary(&mut ws).await));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_timer_request_s_state_goes_before_its_response() {
+    let r = rig(state(1));
+    let mut ws = r.join("a1b2c3").await;
+    assert_eq!(binary(&mut ws).await, sent(1));
+    let (key, step, seconds) = (1, 3, 600);
+    let start = RequestKind::StartTimer { key, step, seconds };
+    request(&mut ws, 1, start).await;
+    let with_timer = binary(&mut ws).await;
+    let Ok(Read::Message(ToDevice::State(state))) = decode::<ToDevice>(&with_timer) else {
+        panic!("not a state");
+    };
+    let timer = Timer {
+        id: 1,
+        name: "Step 3",
+        state: TimerState::Running {
+            ends: UtcSeconds(600),
+        },
+    };
+    assert_eq!(state.timers.unwrap().iter().collect::<Vec<_>>(), [timer]);
+    assert_eq!(binary(&mut ws).await, response(1, RequestResult::Done));
 }
 
 #[test]
