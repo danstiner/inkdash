@@ -4,8 +4,6 @@
 //! An item is the integration's `TodoItem`: a `summary`, a `uid`, a `status` of `needs_action`
 //! or `completed`, and a `due` date or time as ISO 8601 text, each `null` when it is not set.
 
-use std::hash::{DefaultHasher, Hash, Hasher};
-
 use jiff::Timestamp;
 use jiff::civil::{Date, DateTime};
 use jiff::tz::TimeZone;
@@ -24,8 +22,9 @@ pub struct Item {
     pub due: Option<String>,
 }
 
-/// The items of a list event, in Home Assistant's order: none if one has no summary or no uid.
-pub fn items(items: &Value) -> Option<Vec<Item>> {
+/// The items of a list event, in Home Assistant's order, without any that has no summary or
+/// no uid.
+pub fn items(items: &Value) -> Vec<Item> {
     let item = |item: &Value| {
         let text = |key: &str| item[key].as_str();
         Some(Item {
@@ -35,7 +34,8 @@ pub fn items(items: &Value) -> Option<Vec<Item>> {
             due: text("due").map(Into::into),
         })
     };
-    items.as_array()?.iter().map(item).collect()
+    let listed = items.as_array().into_iter().flatten();
+    listed.filter_map(item).collect()
 }
 
 /// The list as the device is sent it. It owns the text that [`Todo`] borrows, so build the
@@ -93,11 +93,9 @@ fn date(due: &str, zone: &TimeZone) -> Option<Date> {
 }
 
 /// What names the item with this `uid` in a request: a hash, so an id from a list that has
-/// since changed names the same item or none. It need only be the same while this build runs.
+/// since changed names the same item or none.
 pub fn id(uid: &str) -> u32 {
-    let mut hasher = DefaultHasher::new();
-    uid.hash(&mut hasher);
-    hasher.finish() as u32
+    crc32fast::hash(uid.as_bytes())
 }
 
 impl Shaped {
@@ -141,8 +139,9 @@ mod tests {
             {"summary": "Plain", "uid": "4", "status": "needs_action"},
             // The evening of the 27th at home.
             {"summary": "Days ago", "uid": "5", "due": "2026-12-28T02:00:00+00:00"},
+            {"summary": "No uid"},
         ]);
-        let items = items(&answer).unwrap();
+        let items = items(&answer);
         let shaped = shape(&items, &zone, now);
         let todos = shaped.todos();
         let seen: Vec<_> = todos
@@ -161,7 +160,6 @@ mod tests {
         );
         assert_eq!(todos[0].id, id("5"));
         assert_eq!(todos[0].due.unwrap().date, protocol::Date(20_814));
-        assert_eq!(super::items(&json!([{"summary": "No uid"}])), None);
 
         let many = vec![items[3].clone(); TODOS_MAX + 3];
         let shaped = shape(&many, &zone, now);

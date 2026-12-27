@@ -150,10 +150,8 @@ pub struct Session<'a> {
     /// The to-do list entity to subscribe to, and the command's id.
     todo: Option<&'a str>,
     todo_id: Option<u64>,
-    /// When a refused to-do subscription is sent again, and the wait after that one: the
-    /// forecast's waits.
+    /// When a refused to-do subscription is sent again.
     todo_retry_at: Option<Instant>,
-    todo_retry: Duration,
     /// The entity is gone, or was refused: its next state is a reason to subscribe again.
     todo_gone: bool,
     /// When the weather entity's last report is read next, and how often.
@@ -262,7 +260,6 @@ impl<'a> Session<'a> {
             todo: None,
             todo_id: None,
             todo_retry_at: None,
-            todo_retry: FORECAST_RETRY_FIRST,
             todo_gone: false,
             reported_at: None,
             reported_every: REPORTED_POLL_EVERY,
@@ -798,8 +795,7 @@ impl<'a> Session<'a> {
                 }
                 Kind::Todo => {
                     (self.todo_id, self.todo_gone) = (None, true);
-                    self.todo_retry_at = Some(now + self.todo_retry);
-                    self.todo_retry = (self.todo_retry * 2).min(FORECAST_RETRY_LAST);
+                    self.todo_retry_at = Some(now + FORECAST_RETRY_FIRST);
                     step.events.push(Event::TodoRefused(code.into()));
                     return Ok(());
                 }
@@ -826,9 +822,6 @@ impl<'a> Session<'a> {
             return Err(Fail::Broken(format!(
                 "Home Assistant answered a command with an error ({code})"
             )));
-        }
-        if kind == Kind::Todo {
-            self.todo_retry = FORECAST_RETRY_FIRST;
         }
         if kind == Kind::Forecast {
             self.forecast_retry = self.forecast_retry_first;
