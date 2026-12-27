@@ -203,7 +203,7 @@ pub fn calendar_days(zone: &TimeZone, now: Timestamp) -> usize {
 pub fn state<'a>(
     context: Context,
     clock: Option<Clock<'a>>,
-    weather: Option<Forecast>,
+    weather: Option<Forecast<'a>>,
     calendars: Vec<(SlotId, Calendar<'a>)>,
     actions: &'a [ActionsWidget],
 ) -> DashState<'a> {
@@ -240,7 +240,7 @@ pub fn forecast(
     now: Timestamp,
     periods: &[Period],
     entity: Option<&State>,
-) -> Forecast {
+) -> Forecast<'static> {
     let forecast = weather::forecast(periods, date_at(zone, now), zone, entity);
     weather::without_stale_reading(forecast, now)
 }

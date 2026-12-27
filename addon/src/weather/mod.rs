@@ -16,7 +16,7 @@ pub fn forecast(
     today: Date,
     zone: &TimeZone,
     entity: Option<&State>,
-) -> weather::Forecast {
+) -> weather::Forecast<'static> {
     let first = epoch_day(today);
     let mut paired: [Paired; DAYS_MAX] = Default::default();
     for period in periods {
@@ -45,6 +45,7 @@ pub fn forecast(
         date: protocol::Date(first),
         days: paired.map(|p| p.day()),
         current: entity.and_then(reading),
+        page: None,
     }
 }
 
@@ -75,7 +76,10 @@ pub fn reading(entity: &State) -> Option<Reading> {
 /// `forecast` without its reading when that is stale at `now`. A stale reading counts as no
 /// reading, so the device shows no temperature and never an old value as if it were current.
 /// The stamp is whatever number Home Assistant gave, so the difference saturates.
-pub fn without_stale_reading(mut forecast: weather::Forecast, now: Timestamp) -> weather::Forecast {
+pub fn without_stale_reading(
+    mut forecast: weather::Forecast<'_>,
+    now: Timestamp,
+) -> weather::Forecast<'_> {
     let age = |r: &Reading| now.as_second().saturating_sub(r.observed.0);
     forecast.current = forecast.current.filter(|r| age(r) <= READING_STALE_AFTER_S);
     forecast
@@ -198,7 +202,7 @@ mod tests {
     }
 
     /// The forecast on the local date `today`, with no entity.
-    fn on(today: &str, periods: &[Period]) -> weather::Forecast {
+    fn on(today: &str, periods: &[Period]) -> weather::Forecast<'static> {
         forecast(periods, today.parse().unwrap(), &zone(), None)
     }
 

@@ -230,7 +230,7 @@ mod tests {
     use crate::weather::view;
 
     /// A forecast of `date` 0 with a high and low for each of the four days, and a reading.
-    fn forecast(reading: Option<Reading>) -> Forecast {
+    fn forecast(reading: Option<Reading>) -> Forecast<'static> {
         let day = |n: i16| ForecastDay {
             condition: Some(Condition::Sunny),
             high: Some(20 + n),
@@ -244,6 +244,7 @@ mod tests {
             date: Date(0),
             days,
             current: reading,
+            page: None,
         }
     }
 

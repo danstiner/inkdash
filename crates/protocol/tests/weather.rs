@@ -61,13 +61,14 @@ fn two_days() -> [Day; 2] {
 }
 
 /// A forecast of `days`, with the days after them empty.
-fn forecast(days: &[Day]) -> Forecast {
+fn forecast(days: &[Day]) -> Forecast<'static> {
     let mut all = [Day::EMPTY; DAYS_MAX];
     all[..days.len()].copy_from_slice(days);
     Forecast {
         date: DATE,
         days: all,
         current: None,
+        page: None,
     }
 }
 
@@ -293,11 +294,13 @@ fn days_with_no_set_length_decode() {
         e.end().unwrap();
         out
     };
-    let f = minicbor::decode::<Forecast>(&bytes_of(3)).unwrap();
+    let three = bytes_of(3);
+    let f = minicbor::decode::<Forecast>(&three).unwrap();
     assert_eq!(f.days[0].condition, Some(Condition::Sunny));
     assert_eq!(f.days[2].condition, Some(Condition::Sunny));
     assert_eq!(f.days[3], Day::EMPTY);
-    let none = minicbor::decode::<Forecast>(&bytes_of(0)).unwrap();
+    let empty = bytes_of(0);
+    let none = minicbor::decode::<Forecast>(&empty).unwrap();
     assert_eq!(none.days, [Day::EMPTY; DAYS_MAX]);
     assert!(minicbor::decode::<Forecast>(&bytes_of(DAYS_MAX)).is_ok());
     let err = minicbor::decode::<Forecast>(&bytes_of(DAYS_MAX + 1)).unwrap_err();

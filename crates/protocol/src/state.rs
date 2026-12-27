@@ -38,7 +38,7 @@ pub struct Clock<'a> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Widget<'a> {
     Clock(Clock<'a>),
-    Weather(Forecast),
+    Weather(Forecast<'a>),
     Calendar(Calendar<'a>),
     /// Round buttons side by side.
     Actions(Actions<'a>),

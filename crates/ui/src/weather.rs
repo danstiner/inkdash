@@ -272,13 +272,14 @@ mod tests {
             .collect()
     }
 
-    fn forecast(date: Date, days: &[Day], current: Option<Reading>) -> Forecast {
+    fn forecast(date: Date, days: &[Day], current: Option<Reading>) -> Forecast<'static> {
         let mut all = [Day::EMPTY; DAYS_MAX];
         all[..days.len()].copy_from_slice(days);
         Forecast {
             date,
             days: all,
             current,
+            page: None,
         }
     }
 

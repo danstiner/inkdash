@@ -164,9 +164,78 @@ fn full_forecast() {
             degrees: i16::MIN,
             observed: UtcSeconds(i64::MIN),
         }),
+        page: None,
     };
     let n = minicbor::to_vec(protocol::Widget::Weather(forecast))
         .unwrap()
         .len();
     assert_eq!(n, 54);
+}
+
+/// The largest weather page: every list full, every text at its bound, every number as wide as
+/// it goes. A state may fragment; the device holds a state of 16 KiB (its `STATE_BYTES`).
+#[test]
+fn largest_weather_page() {
+    use protocol::weather::page::{
+        ALERTS_MAX, Alert, HOURS_MAX, PAGE_DAYS, Page, PageDay, READINGS_MAX, Reading, STEPS_MAX,
+        Scale, Step,
+    };
+    use protocol::weather::{Condition, DAYS_MAX, Day, Forecast};
+    use protocol::{Date, UtcSeconds};
+    let (label, value, name, text) = (
+        "a".repeat(16),
+        "a".repeat(12),
+        "a".repeat(48),
+        "a".repeat(600),
+    );
+    let degrees = [i16::MIN; HOURS_MAX];
+    let steps = [Step {
+        hours: 12,
+        height: 255,
+        level: 11,
+        snow: true,
+    }; STEPS_MAX];
+    let readings = [Reading {
+        label: &label,
+        value: &value,
+    }; READINGS_MAX];
+    let alerts = [Alert {
+        name: &name,
+        starts: UtcSeconds(i64::MIN),
+        ends: UtcSeconds(i64::MIN),
+        text: &text,
+    }; ALERTS_MAX];
+    let page = Page {
+        first_hour: UtcSeconds(i64::MIN),
+        degrees: degrees.as_slice().into(),
+        conditions: &[Condition::WindyVariant as u8; HOURS_MAX],
+        days: [PageDay {
+            day: Some(Condition::WindyVariant),
+            night: Some(Condition::WindyVariant),
+            chance: Some(100),
+            total: &label,
+            flags: [&value, &value],
+        }; PAGE_DAYS],
+        first_step: UtcSeconds(i64::MIN),
+        steps: steps.as_slice().into(),
+        scale: Scale {
+            caption: &text[..24],
+            low: &text[..8],
+            high: &text[..8],
+        },
+        freezing: i16::MIN,
+        readings: readings.as_slice().into(),
+        alerts: alerts.as_slice().into(),
+    };
+    let forecast = Forecast {
+        date: Date(i32::MIN),
+        days: [Day::EMPTY; DAYS_MAX],
+        current: None,
+        page: Some(page),
+    };
+    let n = minicbor::to_vec(protocol::Widget::Weather(forecast))
+        .unwrap()
+        .len();
+    assert_eq!(n, 3733);
+    assert!(n < 16 * 1024);
 }

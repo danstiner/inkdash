@@ -64,7 +64,7 @@ pub async fn run(
     let mut report_deadline: Option<Instant> = None;
     let mut waiting_for_weather = false;
     // The weather in the last state sent, and when it is next compared with the latest.
-    let mut sent_weather: Option<Forecast> = None;
+    let mut sent_weather: Option<Forecast<'static>> = None;
     let mut check_weather_at: Option<Instant> = None;
     let mut check_weather = false;
     // A state changed while the device has none of the temperature: sent when it brings one.
@@ -364,8 +364,8 @@ fn weather_to_send(
     zone: &TimeZone,
     now: Timestamp,
     source: &mut WeatherSource,
-    sent: Option<Forecast>,
-) -> Option<Forecast> {
+    sent: Option<Forecast<'static>>,
+) -> Option<Forecast<'static>> {
     let periods = source.periods.borrow_and_update();
     let states = source.states.borrow_and_update();
     let days = match (periods.as_deref(), sent) {
@@ -531,7 +531,7 @@ fn shaped(
     zone: &TimeZone,
     now: Timestamp,
     clock: bool,
-    weather: Option<Forecast>,
+    weather: Option<Forecast<'static>>,
     calendars: &[Placed],
     actions: &[ActionsWidget],
 ) -> Encoded {
@@ -736,7 +736,7 @@ mod tests {
 
     /// A forecast for the tests. Two forecasts have the same days only if they have the same
     /// `high`. It has a reading unless `degrees` is None.
-    fn forecast(high: i16, degrees: Option<i16>, observed: i64) -> Forecast {
+    fn forecast(high: i16, degrees: Option<i16>, observed: i64) -> Forecast<'static> {
         let mut days = [Day::EMPTY; 4];
         days[0].high = Some(high);
         Forecast {
@@ -746,6 +746,7 @@ mod tests {
                 degrees,
                 observed: UtcSeconds(observed),
             }),
+            page: None,
         }
     }
 
@@ -853,14 +854,15 @@ mod tests {
     }
 
     /// The forecast in the state's Top 2, if it has one.
-    fn forecast_in(state: &Encoded) -> Option<Forecast> {
+    /// Without its page: the bytes it is read from do not outlive this call.
+    fn forecast_in(state: &Encoded) -> Option<Forecast<'static>> {
         let bytes = state.as_ref()?;
         let Ok(protocol::Read::Message(ToDevice::State(state))) =
             protocol::decode::<ToDevice>(bytes)
         else {
             panic!("not a state");
         };
-        let mut found = None;
+        let mut found: Option<Forecast<'_>> = None;
         for slot in state.slots.iter() {
             match slot.widget {
                 protocol::Widget::Weather(forecast) => {
@@ -870,7 +872,12 @@ mod tests {
                 _ => assert_eq!(slot.id, protocol::overview::TOP_1),
             }
         }
-        found
+        found.map(|f| Forecast {
+            date: f.date,
+            days: f.days,
+            current: f.current,
+            page: None,
+        })
     }
 
     struct Rig {
@@ -915,7 +922,7 @@ mod tests {
 
     impl Rig {
         /// The forecast in the latest state. It marks that state as seen.
-        fn forecast(&mut self) -> Option<Forecast> {
+        fn forecast(&mut self) -> Option<Forecast<'static>> {
             forecast_in(&self.state.borrow_and_update())
         }
 
@@ -1252,7 +1259,7 @@ mod tests {
     type Seen = (SlotId, [u16; 4], Vec<String>);
 
     /// The forecast and the calendar widgets of a state.
-    fn slots_in(state: &Encoded) -> (Option<Forecast>, Vec<Seen>) {
+    fn slots_in(state: &Encoded) -> (Option<Forecast<'static>>, Vec<Seen>) {
         let bytes = state.as_ref().unwrap();
         let Ok(protocol::Read::Message(ToDevice::State(state))) =
             protocol::decode::<ToDevice>(bytes)
@@ -1271,7 +1278,16 @@ mod tests {
                 _ => {}
             }
         }
-        (forecast, calendars)
+        let forecast: Option<Forecast<'_>> = forecast;
+        (
+            forecast.map(|f| Forecast {
+                date: f.date,
+                days: f.days,
+                current: f.current,
+                page: None,
+            }),
+            calendars,
+        )
     }
 
     struct CalendarRig {

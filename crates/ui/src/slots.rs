@@ -103,7 +103,7 @@ pub fn clock<'a>(state: &DashState<'a>) -> Option<Clock<'a>> {
 }
 
 /// The forecast in the first slot that holds a weather widget and can draw it.
-pub fn weather(state: &DashState<'_>) -> Option<Forecast> {
+pub fn weather<'a>(state: &DashState<'a>) -> Option<Forecast<'a>> {
     first_drawn(state, |widget| match widget {
         Widget::Weather(forecast) => Some(forecast),
         Widget::Clock(_) | Widget::Calendar(_) | Widget::Actions(_) | Widget::Unknown => None,
@@ -280,7 +280,7 @@ mod tests {
         assert!(super::clock(&state).is_none());
     }
 
-    fn weather_of(state: &DashState<'_>) -> Option<Forecast> {
+    fn weather_of<'a>(state: &DashState<'a>) -> Option<Forecast<'a>> {
         super::weather(state)
     }
 }

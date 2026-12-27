@@ -201,6 +201,7 @@ pub fn sample_state() -> DashState<'static> {
             degrees: 23,
             observed: UtcSeconds(9 * 3600),
         }),
+        page: None,
     };
     DashState {
         context: Context {
@@ -1009,6 +1010,7 @@ mod tests {
             date: Date(0),
             days: [protocol::weather::Day::EMPTY; protocol::weather::DAYS_MAX],
             current,
+            page: None,
         })
     }
 
