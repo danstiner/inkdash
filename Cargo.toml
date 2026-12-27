@@ -8,7 +8,5 @@ edition = "2024"
 license = "GPL-3.0-only"
 rust-version = "1.97"
 
-# The tests draw whole screens in software. Measured on a 3-core machine: the workspace's
-# tests run in 3 min at 1 and in 23 min at 0, and a rebuild after an edit takes no longer.
 [profile.dev]
 opt-level = 1
