@@ -22,6 +22,7 @@ pub mod recipe_page;
 pub mod slots;
 pub mod strings;
 pub mod timers;
+pub mod update_notice;
 pub mod weather;
 pub mod weather_widget;
 
