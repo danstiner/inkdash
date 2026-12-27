@@ -10,9 +10,9 @@ use crate::looks::pipeline;
 use crate::{ink_in, ink_inside, page, show, sized};
 
 /// The frame's areas, in px: the main area, and in the side column the time and the failure row.
-const MAIN: Rect = Rect::new(32, 184, 1340, 1188);
-const TIME: Rect = Rect::new(1436, 32, 312, 128);
-const FAILURE: Rect = Rect::new(1436, 1316, 404, 56);
+const MAIN: Rect = Rect::new(32, 184, 1184, 1188);
+const TIME: Rect = Rect::new(1280, 32, 468, 128);
+const FAILURE: Rect = Rect::new(1280, 1316, 560, 56);
 /// The actions widget's slot in `sized`, at the margins.
 const SLOT: Rect = Rect::new(32, 32, 404, 224);
 
@@ -32,12 +32,12 @@ pub fn long_texts_stay_in_their_areas_and_the_main_area_is_clear() -> Result<(),
     let p = page(&surface);
     // The title ends in the main area, cut within a letter of its end; the gallery's ruled box
     // is the main area, whole.
-    let title = ink_in(&p, Rect::new(116, 32, 1320, 128)).ok_or("no title")?;
+    let title = ink_in(&p, Rect::new(116, 32, 1164, 128)).ok_or("no title")?;
     eq(
-        (title.x >= 132, (1272..=1372).contains(&title.right())),
+        (title.x >= 132, (1116..=1216).contains(&title.right())),
         (true, true),
     )?;
-    eq(ink_in(&p, Rect::new(0, 176, 1436, 1228)), Some(MAIN))?;
+    eq(ink_in(&p, Rect::new(0, 176, 1280, 1228)), Some(MAIN))?;
     // The side column's texts keep to it, and the time to its box, clear of Close.
     for area in [TIME, FAILURE] {
         ink_inside(&p, area).map_err(|e| format!("{area:?}: {e}"))?;
