@@ -1,6 +1,6 @@
 //! The calendar widget's texts: what `widgets/calendar.slint` shows now, for each slot that
 //! draws one, kept so that a look that changes nothing sets nothing, measures nothing and
-//! allocates nothing. Where each part is drawn is `CalendarPlace` of design/tokens.slint.
+//! allocates nothing. Where each part is drawn is `CalendarPlacement` of design/tokens.slint.
 
 use std::fmt::Write as _;
 use std::rc::Rc;
@@ -14,7 +14,7 @@ use crate::App;
 use crate::calendar::{self, LINES_MAX, Lead, Line, List, View};
 use crate::dashboard::Seen;
 use crate::slots::{self, Layout, SLOTS};
-use crate::{CalendarDay, CalendarPlace, CalendarRow, CalendarText, Grid};
+use crate::{CalendarDay, CalendarPlacement, CalendarRow, CalendarText, Grid};
 
 /// The bytes made at start for a time, a count, a title's and an author's text. A longer text
 /// grows a buffer once.
@@ -211,7 +211,7 @@ pub struct Rows {
 impl Rows {
     /// The rows of the app's middle and bottom slots, from its tokens.
     pub fn of(app: &App) -> Rows {
-        let (grid, place) = (app.global::<Grid>(), app.global::<CalendarPlace>());
+        let (grid, place) = (app.global::<Grid>(), app.global::<CalendarPlacement>());
         let rows = |height: f32| {
             usize::try_from(place.invoke_rows(height))
                 .unwrap_or(0)

@@ -32,15 +32,15 @@ pub struct CookingPages {
 pub type Place = (View, usize, (Ticks, [usize; 2]));
 
 impl CookingPages {
-    /// `bulk` is the most bytes a cookbook's or a recipe's frame has.
-    pub fn new(app: &App, bulk: usize) -> CookingPages {
+    /// `response_data_bytes` is the most bytes a cookbook's or a recipe's frame has.
+    pub fn new(app: &App, response_data_bytes: usize) -> CookingPages {
         CookingPages {
             view: View::default(),
-            book: Vec::with_capacity(bulk),
+            book: Vec::with_capacity(response_data_bytes),
             page: 0,
             shown: Shown::new(app),
             room: cookbook_screen::room(app),
-            recipe: Vec::with_capacity(bulk),
+            recipe: Vec::with_capacity(response_data_bytes),
             unmeasured: false,
             recipe_page: recipe_page::Page::new(app),
         }
@@ -82,11 +82,14 @@ impl CookingPages {
         }
     }
 
-    /// Back, from a recipe: the cookbook page as it was left.
-    pub fn back(&mut self) {
-        if let Some(Page::Recipe(_)) = self.view.shown {
+    /// Up from a recipe: the cookbook page as it was left. False when no page is above the
+    /// open one.
+    pub fn up(&mut self) -> bool {
+        let above = matches!(self.view.shown, Some(Page::Recipe(_)));
+        if above {
             self.view.shown = Some(Page::Cookbook);
         }
+        above
     }
 
     /// A tap on the ingredient at `index` of the open recipe.

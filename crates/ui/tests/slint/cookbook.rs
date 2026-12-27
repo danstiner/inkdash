@@ -58,9 +58,9 @@ pub fn the_rows_and_the_pager_keep_to_the_main_area_and_no_tap_boxes_meet() -> R
         let p = page(&surface);
         let controls = ui::controls(&app);
         let inside: Vec<_> = controls.iter().filter(|c| MAIN.holds(c.tap)).collect();
-        // Close alone is in the header.
+        // Up and Close are in the header.
         let header = controls.len() - inside.len();
-        eq((recipes, header, inside.len()), (recipes, 1, rows + pager))?;
+        eq((recipes, header, inside.len()), (recipes, 2, rows + pager))?;
         for (i, control) in inside.iter().take(rows).enumerate() {
             let r = row(i as u16);
             // The whole row takes the tap; the press inks its words, from its left.
@@ -99,11 +99,11 @@ pub fn a_page_turn_is_gc16_inside_the_main_area() -> Result<(), String> {
         .iter()
         .all(|u| u.waveform == Waveform::Gc16 && grown.holds(u.area));
     eq((!sent.is_empty(), list), (true, true)).map_err(|e| format!("{sent:?}: {e}"))?;
-    // The second page has three rows: the fourth is gone, and so are the rows' taps. Close,
-    // three rows and the pager's Previous are left.
+    // The second page has three rows: the fourth is gone, and so are the rows' taps. Up and
+    // Close, three rows and the pager's Previous are left.
     let after = Image::of(p.shown());
     eq(ink_in(&after, row(3)), None)?;
-    eq(ui::controls(p.next()).len(), 1 + 3 + 1)
+    eq(ui::controls(p.next()).len(), 2 + 3 + 1)
 }
 
 pub fn a_press_inks_its_row_a_release_says_which_and_a_note_takes_none() -> Result<(), String> {
@@ -115,7 +115,7 @@ pub fn a_press_inks_its_row_a_release_says_which_and_a_note_takes_none() -> Resu
     list.on_picked(move |i| log.borrow_mut().push(i));
     let before = page(&surface);
     eq(ink_in(&before, row(3)).is_some(), true)?;
-    eq(ui::controls(&app).len(), 1 + 3)?;
+    eq(ui::controls(&app).len(), 2 + 3)?;
 
     let at = centre(row(1));
     let controls = ui::controls(&app);
@@ -126,11 +126,12 @@ pub fn a_press_inks_its_row_a_release_says_which_and_a_note_takes_none() -> Resu
     eq(said.borrow().len(), 0)?;
     surface.release(at.0, at.1);
     eq(&page(&surface), &before)?;
-    // A row that waits for its recipe looks pressed, and no row takes a press meanwhile.
+    // A row that waits for its recipe looks pressed, and no row takes a press meanwhile: Up and
+    // Close are left.
     let cooking = app.global::<ui::Cooking>();
     list.set_pending(1);
     cooking.set_pending(true);
-    eq((&page(&surface), ui::controls(&app).len()), (&pressed, 1))?;
+    eq((&page(&surface), ui::controls(&app).len()), (&pressed, 2))?;
     list.set_pending(-1);
     cooking.set_pending(false);
     let note = centre(row(3));
@@ -209,7 +210,7 @@ pub fn the_cook_button_waits_for_the_cookbook_and_its_page_follows_its_taps() ->
     eq(step(&mut navigation, 1), Draw::Changed)?;
 
     // A row waits for its recipe, pressed, and the recipe opens when it has come. A tick
-    // changes it, and Back is the cookbook page as it was left.
+    // changes it, and Up is the cookbook page as it was left.
     let id = RecipeId([14; 16]);
     let recipe = RequestKind::Recipe { id, etag: None };
     list.invoke_picked(0);
@@ -243,7 +244,7 @@ pub fn the_cook_button_waits_for_the_cookbook_and_its_page_follows_its_taps() ->
     eq(app.get_view(), View::RecipePage)?;
     app.global::<ui::Recipe>().invoke_ticked(0);
     eq(step(&mut navigation, 1), Draw::Changed)?;
-    events.invoke_back();
+    events.invoke_up();
     eq(step(&mut navigation, 1), Draw::Opened)?;
     navigation.show(&app, None, &Default::default());
     eq(
@@ -251,7 +252,8 @@ pub fn the_cook_button_waits_for_the_cookbook_and_its_page_follows_its_taps() ->
         (View::CookbookPage, 2, -1),
     )?;
 
-    events.invoke_close();
+    // Up from the cookbook page is the dashboard.
+    events.invoke_up();
     eq(step(&mut navigation, 1), Draw::Closed)?;
     eq(navigation.cooking(), Default::default())?;
 

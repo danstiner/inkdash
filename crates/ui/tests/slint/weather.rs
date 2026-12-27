@@ -93,7 +93,7 @@ fn shown(forecast: Forecast) -> Board {
     board
 }
 
-/// Where the widget's columns are, in px from the slot's left, as `WeatherPlace` has them.
+/// Where the widget's columns are, in px from the slot's left, as `WeatherPlacement` has them.
 #[derive(Clone, Copy, Debug)]
 struct Places {
     /// Where today's box starts. It ends where the weekdays start.
@@ -144,7 +144,7 @@ const UNDER_FIGURE: u16 = 84;
 const ROW: u16 = 48;
 
 fn places(app: &ui::App) -> Places {
-    let p = app.global::<ui::WeatherPlace>();
+    let p = app.global::<ui::WeatherPlacement>();
     let px = |length: f32| length.round() as u16;
     let high_end = p.get_high_x() + p.get_high();
     let slash_x = high_end + p.get_high_to_slash();
@@ -327,7 +327,7 @@ pub fn every_temperature_and_weekday_fits_its_column() -> Result<(), String> {
     const FITS: RangeInclusive<i16> = -40..=140;
     let (_surface, app) = show(View::Dashboard);
     let at = places(&app);
-    let place = app.global::<ui::WeatherPlace>();
+    let place = app.global::<ui::WeatherPlacement>();
     let headline = |t: &str| app.headline_width(t);
     let body = |t: &str| app.body_secondary_width(t);
     eq(at.end, slots(&app)[1].w)?;
@@ -561,7 +561,7 @@ pub fn the_sun_s_rays_touch_the_slot_s_left_edge() -> Result<(), String> {
 /// and a row's, 28 x 32 from 2 px into the icon column and 32 px at most tall.
 pub fn every_icon_stays_inside_its_box() -> Result<(), String> {
     let mut board = board();
-    let place = board.app.global::<ui::WeatherPlace>();
+    let place = board.app.global::<ui::WeatherPlacement>();
     let at = places(&board.app);
     let px = |length: f32| length.round() as i32;
     let today = (px(place.get_today_icon_x()), px(place.get_today_icon_y()));
@@ -624,7 +624,7 @@ pub fn no_icon_draws_in_today_s_box() -> Result<(), String> {
     let mut board = board();
     let at = places(&board.app);
     // Today with an icon and no numbers: its high and low are two dashes, in the box's middle.
-    let place = board.app.global::<ui::WeatherPlace>();
+    let place = board.app.global::<ui::WeatherPlacement>();
     let box_end = (place.get_today_icon_x() + place.get_today_icon_width()).round() as u16;
     let clear = Rect::new(box_end, 0, at.today_x + 12 - box_end, at.h);
     for condition in Condition::ALL {

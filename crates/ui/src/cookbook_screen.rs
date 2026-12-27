@@ -8,12 +8,12 @@ use std::rc::Rc;
 use slint::{ComponentHandle, Model, VecModel};
 
 use crate::cookbook_page::{Room, Row, View};
-use crate::{App, CookbookList, CookbookRow, CookingPlace};
+use crate::{App, CookbookList, CookbookRow, CookingPlacement};
 
 /// The rows the page has room for, from the tokens: what
 /// [`cookbook_page::view`](crate::cookbook_page::view) is given.
 pub fn room(app: &App) -> Room {
-    let place = app.global::<CookingPlace>();
+    let place = app.global::<CookingPlacement>();
     Room {
         rows: place.get_rows() as usize,
         paged: place.get_rows_paged() as usize,

@@ -35,8 +35,8 @@ enum Ask {
     Tick(usize),
     /// A pager of the recipe page, forward or not.
     TurnColumn(Column, bool),
-    /// Back, from a recipe to the cookbook page.
-    Back,
+    /// Up: from a recipe to the cookbook page, and from any other page to the dashboard.
+    Up,
     Close,
 }
 
@@ -89,9 +89,9 @@ pub struct Navigation {
 }
 
 impl Navigation {
-    /// No page open. Listens to `app`'s `PageEvents` and its cooking pages. `bulk` is the most
-    /// bytes a cookbook's or a recipe's frame has.
-    pub fn new(app: &App, bulk: usize) -> Navigation {
+    /// No page open. Listens to `app`'s `PageEvents` and its cooking pages.
+    /// `response_data_bytes` is the most bytes a cookbook's or a recipe's frame has.
+    pub fn new(app: &App, response_data_bytes: usize) -> Navigation {
         let asked = Rc::new(Cell::new(None));
         let ask = |ask: Ask| {
             let asked = Rc::clone(&asked);
@@ -103,7 +103,7 @@ impl Navigation {
             open.set(usize::try_from(slot).ok().map(Ask::Calendar));
         });
         events.on_open_cooking(ask(Ask::Cook));
-        events.on_back(ask(Ask::Back));
+        events.on_up(ask(Ask::Up));
         events.on_close(ask(Ask::Close));
         let index = |ask: fn(usize) -> Ask| {
             let asked = Rc::clone(&asked);
@@ -119,7 +119,7 @@ impl Navigation {
         recipe.on_ingredients_next(ask(Ask::TurnColumn(Column::Ingredients, true)));
         recipe.on_steps_previous(ask(Ask::TurnColumn(Column::Steps, false)));
         recipe.on_steps_next(ask(Ask::TurnColumn(Column::Steps, true)));
-        let cooking = CookingPages::new(app, bulk);
+        let cooking = CookingPages::new(app, response_data_bytes);
         Navigation {
             open: None,
             asked,
@@ -192,13 +192,17 @@ impl Navigation {
             }
             Some(Ask::Cook) if was.is_none() => self.cooking.tap(request),
             Some(Ask::Close) => self.shut(),
+            Some(Ask::Up) => {
+                if !self.cooking.up() {
+                    self.shut();
+                }
+            }
             Some(ask) if was == Some(Open::Cooking) => match ask {
                 Ask::Turn(forward) => self.cooking.turn(forward, pack),
                 Ask::Pick(row) => self.cooking.pick(row, pack, request),
                 Ask::Tick(index) => self.cooking.ticked(index),
                 Ask::TurnColumn(column, forward) => self.cooking.turn_column(column, forward),
-                Ask::Back => self.cooking.back(),
-                Ask::Calendar(_) | Ask::Cook | Ask::Close => {}
+                Ask::Calendar(_) | Ask::Cook | Ask::Up | Ask::Close => {}
             },
             _ => {}
         }

@@ -152,7 +152,7 @@ pub struct Response {
 }
 
 /// How a request ended, as the number sent. Only `Done` is success, and it means the change is
-/// already visible: the add-on has sent the bulk message or a state made after it.
+/// already visible: the add-on has sent the response's data message or a state made after it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RequestResult {
     Done = 0,
