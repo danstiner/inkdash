@@ -1,67 +1,44 @@
-//! Slots in flash for what the add-on sends, so a cookbook, a recipe or a photo opens with the
-//! link down.
+//! A cache in flash for what the add-on sends, so a cookbook, a recipe or a photo opens with
+//! the link down.
 //!
-//! A slot is a [`HEADER`]-byte header followed by the message's bytes as they arrived. Every
-//! slot is [`SLOT`] bytes, room for the largest message, so a slot's place is its index
-//! alone: one slot for the cookbook, 32 for recipes and 32 for photos, 4.6 MB of the 12 MB
-//! region.
+//! The region is two index sectors, then [`SLOTS`] slots of [`SLOT`] bytes, each a message's
+//! bytes as they arrived. The index says what every slot holds: its key, `etag`, length and
+//! checksum, and when it was last used. It is kept in memory, where a read marks its slot
+//! used, and goes to flash whole at the end of each write, to the two sectors in turn. The
+//! newer whole one is the index at start, so a power cut during one leaves the one before,
+//! and what was read since the last write is forgotten.
 //!
-//! A write goes a sector per [`Cache::step`]: each step erases one sector and writes its part
-//! of the body, and the last step writes the header. The first erase takes the old header
-//! with it, so a power cut at any point leaves the slot empty or whole. A slot whose header
-//! fails its checksum reads as empty, and so does one of another format. The body's checksum
-//! is checked when it is read, not at [`Cache::open`]: a slot that fails is dropped then, so
-//! [`Cache::etag`] can name a message that [`Cache::read`] will not give.
-//!
-//! A write takes the slot of the same key, else an empty slot, else the oldest written. A
-//! rewrite erases the copy it replaces first: cut short, the key is gone until it is sent
-//! again.
+//! A write takes the slot of the same key, else an empty slot, else the least recently used.
+//! It goes a sector per [`Cache::step`]: each step erases one sector and writes its part of
+//! the body, and the last step writes the index. Cut short, the index on flash still names
+//! what the slot held. A body's checksum is checked when it is read, and a slot that fails is
+//! dropped then, so [`Cache::etag`] can name a message that [`Cache::read`] will not give.
 
 #![no_std]
 #![forbid(unsafe_code)]
 
 mod crc;
-mod header;
+mod index;
 
-use core::ops::Range;
-
-use header::{Header, decode, encode};
+use index::Entry;
 
 /// The flash's erase sector.
 pub const SECTOR: usize = 4096;
 
-/// The bytes of a slot's header; the body follows.
-pub const HEADER: usize = header::LEN;
-
-/// The bytes of a slot, header included: room for the largest message kept, in whole sectors.
-/// A write touches only the sectors its message covers, so the room costs flash and no time.
+/// The bytes of a slot: room for the largest message kept, in whole sectors. A write touches
+/// only the sectors its message covers, so the room costs flash and no time.
 pub const SLOT: usize = 72 * 1024;
 
-/// The most body bytes a slot holds.
-pub const CAPACITY: usize = SLOT - HEADER;
+pub const SLOTS: usize = 64;
 
-const SLOTS: usize = 65;
+/// Where the slots start: after the index's two sectors.
+const SLOTS_AT: usize = 2 * SECTOR;
 
-/// The layout version. A slot of another one reads as empty.
+/// The bytes of the region.
+pub const REGION: usize = SLOTS_AT + SLOTS * SLOT;
+
+/// The layout version. An index of another one reads as none.
 const FORMAT: u32 = 1;
-
-/// What a slot holds.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Kind {
-    Cookbook,
-    Recipe,
-    Photo,
-}
-
-impl Kind {
-    fn slots(self) -> Range<usize> {
-        match self {
-            Kind::Cookbook => 0..1,
-            Kind::Recipe => 1..33,
-            Kind::Photo => 33..SLOTS,
-        }
-    }
-}
 
 /// The region. Offsets are bytes from its start.
 pub trait Flash {
@@ -85,43 +62,49 @@ pub enum Error<E> {
     Body,
 }
 
-/// Which slots hold what, read from the headers at start, and the write that is open.
+/// The index, and the write that is open.
 pub struct Cache {
-    slots: [Header; SLOTS],
-    /// The order the next write takes.
-    next: u32,
+    entries: [Entry; SLOTS],
+    /// The count of reads and writes: the `used` of the next one.
+    uses: u32,
+    /// The sequence of the index on flash. The next one goes to the other sector.
+    sequence: u32,
     write: Option<Write>,
 }
 
 #[derive(Clone, Copy)]
 struct Write {
     slot: usize,
-    header: Header,
+    entry: Entry,
     /// The next sector to erase and fill.
     sector: usize,
 }
 
 impl Cache {
-    /// Reads every slot's header. Reads nothing else, so it is quick.
+    /// Reads the index's two sectors and nothing else, so it is quick.
     pub fn open<F: Flash>(flash: &mut F) -> Result<Cache, F::Error> {
         let mut cache = Cache {
-            slots: [Header::default(); SLOTS],
-            next: 1,
+            entries: [Entry::default(); SLOTS],
+            uses: 0,
+            sequence: 0,
             write: None,
         };
-        let mut raw = [0; HEADER];
-        for slot in 0..SLOTS {
-            flash.read(slot * SLOT, &mut raw)?;
-            if let Some(h) = decode(&raw).filter(|h| h.len as usize <= CAPACITY) {
-                cache.keep(slot, h);
+        let mut raw = [0; index::LEN];
+        for sector in 0..2 {
+            flash.read(sector * SECTOR, &mut raw)?;
+            if let Some((sequence, entries)) = index::decode(&raw)
+                && sequence > cache.sequence
+            {
+                (cache.sequence, cache.entries) = (sequence, entries);
             }
         }
+        cache.uses = cache.entries.iter().map(|e| e.used).max().unwrap_or(0);
         Ok(cache)
     }
 
     /// The `etag` of the message held for `key`, if any.
-    pub fn etag(&self, kind: Kind, key: u64) -> Option<u32> {
-        Some(self.slots[self.slot_of(kind, key)?].etag)
+    pub fn etag(&self, key: u64) -> Option<u32> {
+        Some(self.entries[self.slot_of(key)?].etag)
     }
 
     /// Copies the body held for `key` into `out` and returns its length, or `None` if there is
@@ -129,47 +112,45 @@ impl Cache {
     pub fn read<F: Flash>(
         &mut self,
         flash: &mut F,
-        kind: Kind,
         key: u64,
         out: &mut [u8],
     ) -> Result<Option<usize>, Error<F::Error>> {
-        let Some(slot) = self.slot_of(kind, key) else {
+        let Some(slot) = self.slot_of(key) else {
             return Ok(None);
         };
-        let h = self.slots[slot];
-        let out = out.get_mut(..h.len as usize).ok_or(Error::Buffer)?;
+        let entry = self.entries[slot];
+        let out = out.get_mut(..entry.len as usize).ok_or(Error::Buffer)?;
         flash
-            .read(slot * SLOT + HEADER, out)
+            .read(SLOTS_AT + slot * SLOT, out)
             .map_err(Error::Flash)?;
-        if crc::crc32(out) != h.crc {
-            // Erased too, or it would come back at every start.
-            self.slots[slot] = Header::default();
-            flash.erase(slot * SLOT).map_err(Error::Flash)?;
+        if crc::crc32(out) != entry.crc {
+            self.entries[slot] = Entry::default();
             return Ok(None);
         }
+        self.entries[slot].used = self.used();
         Ok(Some(out.len()))
     }
 
     /// Starts writing `key`'s message of `len` bytes at `etag`, in place of any open write;
-    /// `false` if it is longer than [`CAPACITY`]. Nothing changes until the first
+    /// `false` if it is longer than [`SLOT`]. Nothing changes until the first
     /// [`step`](Cache::step), which drops what the slot held.
     #[must_use]
-    pub fn begin(&mut self, kind: Kind, key: u64, etag: u32, len: usize) -> bool {
-        // An empty slot has the lowest order, so it goes before the oldest written.
-        let slot = self.slot_of(kind, key).unwrap_or_else(|| {
-            let oldest = kind.slots().min_by_key(|&s| self.slots[s].order);
-            oldest.expect("a kind has slots")
+    pub fn begin(&mut self, key: u64, etag: u32, len: usize) -> bool {
+        // An empty slot has the lowest `used`, so it goes before any that holds a message.
+        let slot = self.slot_of(key).unwrap_or_else(|| {
+            let least = (0..SLOTS).min_by_key(|&s| self.entries[s].used);
+            least.expect("there are slots")
         });
-        let header = Header {
+        let entry = Entry {
             key,
             etag,
             len: len as u32,
-            order: self.next,
             crc: 0,
+            used: 0,
         };
-        self.write = (len <= CAPACITY).then_some(Write {
+        self.write = (len <= SLOT).then_some(Write {
             slot,
-            header,
+            entry,
             sector: 0,
         });
         self.writing()
@@ -181,48 +162,51 @@ impl Cache {
     }
 
     /// Does one sector of the open write, if any: erases it and writes its part of `body`.
-    /// The step after the last sector writes the header and makes the message findable. An
+    /// The step after the last sector writes the index and makes the message findable. An
     /// error ends the write; the slot is empty once a sector is erased.
     pub fn step<F: Flash>(&mut self, flash: &mut F, body: &[u8]) -> Result<(), Error<F::Error>> {
         let Some(mut write) = self.write.take() else {
             return Ok(());
         };
-        let mut h = write.header;
-        if body.len() != h.len as usize {
+        if body.len() != write.entry.len as usize {
             return Err(Error::Body);
         }
-        let at = write.slot * SLOT;
         let start = write.sector * SECTOR;
-        let end = HEADER + body.len();
-        if start < end {
-            self.slots[write.slot] = Header::default();
-            flash.erase(at + start).map_err(Error::Flash)?;
-            let lo = start.max(HEADER);
-            let hi = (start + SECTOR).min(end);
-            if lo < hi {
-                flash
-                    .write(at + lo, &body[lo - HEADER..hi - HEADER])
-                    .map_err(Error::Flash)?;
-            }
+        if start < body.len() {
+            self.entries[write.slot] = Entry::default();
+            let at = SLOTS_AT + write.slot * SLOT + start;
+            flash.erase(at).map_err(Error::Flash)?;
+            let end = (start + SECTOR).min(body.len());
+            flash.write(at, &body[start..end]).map_err(Error::Flash)?;
             write.sector += 1;
             self.write = Some(write);
             return Ok(());
         }
-        // Summed here, in the one step with no erase, and not on arrival.
-        h.crc = crc::crc32(body);
-        flash.write(at, &encode(&h)).map_err(Error::Flash)?;
-        self.keep(write.slot, h);
-        Ok(())
+        write.entry.crc = crc::crc32(body);
+        write.entry.used = self.used();
+        self.entries[write.slot] = write.entry;
+        // The other sector, so the index on flash stays whole until this one is.
+        let sequence = self.sequence + 1;
+        let at = sequence as usize % 2 * SECTOR;
+        let written = flash
+            .erase(at)
+            .and_then(|()| flash.write(at, &index::encode(sequence, &self.entries)));
+        match written {
+            Ok(()) => self.sequence = sequence,
+            // The message is not held, and the next write tries the same sector.
+            Err(_) => self.entries[write.slot] = Entry::default(),
+        }
+        written.map_err(Error::Flash)
     }
 
-    /// Puts the whole message under `h` at `slot` in the index.
-    fn keep(&mut self, slot: usize, h: Header) {
-        self.slots[slot] = h;
-        self.next = self.next.max(h.order.saturating_add(1));
+    /// Counts a read or a write.
+    fn used(&mut self) -> u32 {
+        self.uses = self.uses.saturating_add(1);
+        self.uses
     }
 
-    fn slot_of(&self, kind: Kind, key: u64) -> Option<usize> {
-        kind.slots()
-            .find(|&s| self.slots[s].order != 0 && self.slots[s].key == key)
+    fn slot_of(&self, key: u64) -> Option<usize> {
+        let held = |e: &Entry| e.used != 0 && e.key == key;
+        self.entries.iter().position(held)
     }
 }
