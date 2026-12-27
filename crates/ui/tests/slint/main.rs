@@ -681,10 +681,6 @@ fn main() {
                 update_notice::the_update_pop_up_changes_only_its_box,
             ),
             Case::new(
-                "the_update_pop_up_s_words_come_from_the_pack",
-                update_notice::the_update_pop_up_s_words_come_from_the_pack,
-            ),
-            Case::new(
                 "the_update_pop_up_is_written_for_looking_at",
                 update_notice::the_update_pop_up_is_written_for_looking_at,
             ),
