@@ -109,7 +109,10 @@ async fn a_home_with_no_mealie_or_a_refused_read_fails_the_request() {
 #[tokio::test]
 async fn a_recipe_is_read_by_its_id_and_shaped_for_the_page() {
     let fake = Fake::start(vec![Serve]).await;
-    let long = format!("Stir. {}", "Keep stirring. ".repeat(30));
+    let long = format!(
+        "Stir for 20 minutes. {} Rest 5 minutes.",
+        "Keep stirring. ".repeat(30)
+    );
     let recipe = json!({
         "recipe_id": id(9), "name": "Mushroom risotto",
         "recipe_servings": 4.0, "recipe_yield_quantity": 0.0, "recipe_yield": null,
@@ -175,10 +178,11 @@ async fn a_recipe_is_read_by_its_id_and_shaped_for_the_page() {
         ]
     );
     assert_eq!(steps[1].text, "Chop the mushrooms.");
-    // The long step is cut after a sentence, and its timer is on its first part.
-    assert!(steps[2].text.starts_with("Stir. Keep") && steps[2].text.ends_with("stirring."));
+    // The long step is cut after a sentence. Its own timer and the times its text names, each
+    // once, are on its first part.
+    assert!(steps[2].text.starts_with("Stir for 20") && steps[2].text.ends_with("stirring."));
     assert!(steps[3].text.starts_with("Keep stirring."));
-    assert_eq!((timers(2), timers(3)), (vec![1200], vec![]));
+    assert_eq!((timers(2), timers(3)), (vec![1200, 300], vec![]));
     // Half a minute is under the shortest timer.
     assert_eq!((steps[4].text, timers(4)), ("Rest.", vec![]));
     assert_eq!(recipe.more, 0);
