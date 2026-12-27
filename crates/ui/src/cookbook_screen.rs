@@ -38,8 +38,9 @@ impl Shown {
         }
     }
 
-    /// Gives the app `view`. Only what differs is set.
-    pub fn show(&mut self, app: &App, view: &View<'_>) {
+    /// Gives the app `view`, with the row at `pending` on the page shown pressed. Only what
+    /// differs is set.
+    pub fn show(&mut self, app: &App, view: &View<'_>, pending: Option<usize>) {
         let mut shown = 0;
         for (at, row) in view.rows().enumerate() {
             let Some(kept) = self.rows.row_data(at) else {
@@ -69,5 +70,6 @@ impl Shown {
         list.set_shown(shown as i32);
         list.set_page(view.page as i32 + 1);
         list.set_pages(view.pages as i32);
+        list.set_pending(pending.map_or(-1, |row| row as i32));
     }
 }
