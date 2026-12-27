@@ -37,6 +37,24 @@ impl Page {
     }
 }
 
+/// Where a page's copy comes from: the caller's cache, and the add-on.
+pub trait Source {
+    /// Puts the cached frame of `page` in `into`. With none, `into` is as it was, or empty.
+    fn load(&mut self, page: Page, into: &mut Vec<u8>);
+
+    /// Makes a request of the add-on and says whether it could.
+    fn request(&mut self, kind: RequestKind) -> bool;
+}
+
+/// What makes requests, with no cache.
+impl<F: FnMut(RequestKind) -> bool> Source for F {
+    fn load(&mut self, _: Page, _: &mut Vec<u8>) {}
+
+    fn request(&mut self, kind: RequestKind) -> bool {
+        self(kind)
+    }
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct View {
     /// The page a tap waits to open. Its control shows pressed.

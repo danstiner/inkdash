@@ -16,6 +16,11 @@ mod board;
 mod calibrate;
 mod clock;
 mod device;
+#[cfg_attr(
+    feature = "gallery",
+    expect(dead_code, reason = "the gallery keeps nothing in flash")
+)]
+mod flash_cache;
 mod flash_check;
 mod fonts;
 mod gauge;
@@ -500,12 +505,13 @@ fn serve(board: &mut board::Board, io: &io::Io, declared: u16) -> anyhow::Result
         if step.sent || step.event.is_some() {
             continue;
         }
-        let timeout = if runner.settled() {
-            live.wait()
-        } else {
-            BRIEFLY
-        };
-        listen(&mut runner, timeout);
+        // A sector a pass, only once nothing is in flight and no touch is down (a press is
+        // not settled until it lifts, and a swipe is no press): an erase stops both cores.
+        let idle = runner.settled() && !runner.touching();
+        if idle && live.keep() {
+            continue;
+        }
+        listen(&mut runner, if idle { live.wait() } else { BRIEFLY });
     }
 }
 

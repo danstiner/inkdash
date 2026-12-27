@@ -22,6 +22,7 @@ sy6974b = { path = "../crates/sy6974b" }
 embedded-hal = "1.0.0"
 logstore = { path = "../crates/logstore" }
 link = { path = "../crates/link" }
+cache = { path = "../crates/cache" }
 protocol = { path = "../crates/protocol" }
 bench = { path = "../crates/bench", default-features = false, optional = true }
 profile = { path = "../crates/profile", optional = true }

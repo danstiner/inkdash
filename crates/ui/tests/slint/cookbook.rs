@@ -175,7 +175,7 @@ pub fn the_cook_button_waits_for_the_cookbook_and_its_page_follows_its_taps() ->
     let requests = RefCell::new(Vec::new());
     let step = |navigation: &mut Navigation, minute: i64| {
         let now = Some(UtcSeconds(minute * 60));
-        navigation.step(None, now, at, None, false, |kind| {
+        navigation.step(None, now, at, None, false, &mut |kind| {
             requests.borrow_mut().push(kind);
             true
         })
@@ -321,4 +321,50 @@ pub fn the_cook_button_waits_for_the_cookbook_and_its_page_follows_its_taps() ->
     eq(step(&mut navigation, 2), Draw::Changed)?;
     navigation.show(&app, None, &Default::default());
     eq(list.get_shown(), 3)
+}
+
+/// A page the caller has cached opens at once, with a request that carries the cached copy's
+/// `etag`, and the pages name the frame for the caller to keep.
+pub fn a_page_opens_from_the_cache_and_the_pages_name_the_frames_they_hold() -> Result<(), String> {
+    use protocol::{RequestKind, ToDevice, encode};
+    use ui::cooking::{Page, Source};
+    use ui::navigation::{Draw, Navigation};
+
+    struct Cached {
+        cookbook: Vec<u8>,
+        requests: Vec<RequestKind>,
+    }
+    impl Source for Cached {
+        fn load(&mut self, page: Page, into: &mut Vec<u8>) {
+            if page == Page::Cookbook {
+                into.clone_from(&self.cookbook);
+            }
+        }
+
+        fn request(&mut self, kind: RequestKind) -> bool {
+            self.requests.push(kind);
+            true
+        }
+    }
+
+    let (_surface, app) = show(View::Dashboard);
+    let mut navigation = Navigation::new(&app, 64 * 1024);
+    let mut cached = Cached {
+        cookbook: encode(&ToDevice::Cookbook(book(3, 0))),
+        requests: Vec::new(),
+    };
+    eq(navigation.held().count(), 0)?;
+    app.global::<ui::PageEvents>().invoke_open_cooking();
+    let at = std::time::Instant::now();
+    let draw = navigation.step(None, None, at, None, false, &mut cached);
+    eq(draw, Draw::Opened)?;
+    eq(
+        &cached.requests,
+        &vec![RequestKind::Cookbook { etag: Some(1) }],
+    )?;
+    let held = navigation.held().map(|h| (h.page, h.etag, h.frame));
+    eq(
+        held.collect::<Vec<_>>(),
+        vec![(Page::Cookbook, 1, &cached.cookbook[..])],
+    )
 }
