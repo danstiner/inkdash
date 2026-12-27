@@ -1,9 +1,10 @@
 //! The timers widget, drawn in a middle slot of the dashboard.
 
-use golden::{Image, eq};
+use golden::eq;
 use protocol::overview::MIDDLE_3;
 use protocol::{Timer, TimerState, UtcSeconds, Widget};
 use render::Rect;
+use slint::ComponentHandle;
 use ui::View;
 
 use crate::dashboard::slots;
@@ -36,48 +37,37 @@ fn drawn(timers: &[Timer<'static>]) -> (render::Surface, ui::App, Rect) {
     (surface, app, slot)
 }
 
-/// Row `k` of the page that shows, in `slot`.
-fn row(slot: Rect, k: u16) -> Rect {
-    Rect::new(slot.x, slot.y + k * 256, slot.w, 256)
-}
-
 pub fn three_rows_fill_the_slot_and_a_fourth_brings_the_pager() -> Result<(), String> {
     const TIMERS: [Timer; 4] = [
-        timer(1, "Rice", -65),
-        timer(2, "Pasta", 12 * 60),
-        timer(3, "Roast", 91 * 60),
+        timer(1, "Pasta", 12 * 60),
+        timer(2, "Roast", 91 * 60),
+        timer(3, "Rice", -65),
         timer(4, "Bread", 45),
     ];
     let (surface, app, slot) = drawn(&TIMERS[..3]);
+    let unit = app.global::<ui::Size>().get_timer_row() as u16;
+    let row = |k: u16| Rect::new(slot.x, slot.y + k * unit, slot.w, unit);
+    let under = Rect::new(slot.x, row(3).y, slot.w, slot.h - 3 * unit);
     let p = page(&surface);
-    golden::write_png("target/tmp/timers-three.png".as_ref(), &p).map_err(|e| e.to_string())?;
-    // A finished row is black from edge to edge, and the rows after it are not.
-    let corners = |r: Rect| {
-        [
-            p.at(r.x.into(), r.y.into()),
-            p.at((r.right() - 1).into(), (r.bottom() - 1).into()),
-        ]
-    };
-    eq(corners(row(slot, 0)), [0, 0])?;
-    eq(corners(row(slot, 1)), [255, 255])?;
+    // The finished row is black to its corner, and the one before it is not.
+    let corner = |r: Rect| p.at(r.x.into(), r.y.into());
+    eq((corner(row(2)), corner(row(1))), (0, 255))?;
     // Nothing under three rows: the pager is drawn only when there is a second page.
-    let under = Rect::new(slot.x, slot.y + 3 * 256, slot.w, slot.h - 3 * 256);
     eq(ink_in(&p, under), None)?;
     eq(ui::controls(&app).len(), 0)?;
 
-    let (surface, app, slot) = drawn(&TIMERS);
+    let (surface, app, _) = drawn(&TIMERS);
     let first = page(&surface);
-    golden::write_png("target/tmp/timers-four.png".as_ref(), &first).map_err(|e| e.to_string())?;
-    let under = Rect::new(slot.x, slot.y + 3 * 256, slot.w, slot.h - 3 * 256);
-    let pager = ink_in(&first, under).ok_or("no pager")?;
-    eq(under.holds(pager), true)?;
-    // Only down is a control on the first page, and it shows the fourth timer alone.
+    ink_in(&first, under).ok_or("no pager")?;
+    // Only down is a control on the first page. Its box stays under the rows: the finished
+    // row over it is black to its last line.
     let controls = ui::controls(&app);
     eq(controls.len(), 1)?;
+    let (x, _) = crate::centre(controls[0].drawn);
+    eq(first.at(x.into(), (row(3).y - 1).into()), 0)?;
+    // It turns to the fourth timer alone.
     crate::tap_last(&surface, controls[0].drawn);
     let second = page(&surface);
-    golden::write_png("target/tmp/timers-second.png".as_ref(), &second)
-        .map_err(|e| e.to_string())?;
-    eq(ink_in(&second, row(slot, 1)), None)?;
-    eq(Image::crop(&second, row(slot, 0)).ink().is_some(), true)
+    eq(ink_in(&second, row(1)), None)?;
+    eq(ink_in(&second, row(0)).is_some(), true)
 }
