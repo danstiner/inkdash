@@ -82,6 +82,8 @@ pub struct Live {
     weather: Shown,
     /// The calendar widgets' lines, the ones on the panel.
     calendars: Calendars,
+    /// The timers widget's rows, the ones on the panel.
+    timers: ui::timers_widget::Rows,
     /// The clock's text, as it is on the panel.
     drawn: ClockText,
     /// What each slot draws, as it is on the panel.
@@ -122,6 +124,7 @@ impl Live {
             widest,
             weather,
             calendars,
+            timers: Default::default(),
             drawn: ClockText::default(),
             layout: Layout::FRESH,
             offline: false,
@@ -270,12 +273,14 @@ impl Live {
         let calendar = self
             .calendars
             .update(&seen, &layout, &|text| runner.next().body_width(text));
+        let timers = self.timers.update(&seen, &layout, fonts::strings());
         if text == self.drawn
             && !marked
             && !cooked
             && !weather
             && !relaid
             && !calendar
+            && !timers
             && !restoring
         {
             if posted {
@@ -320,12 +325,14 @@ impl Live {
         let device = runner.controller();
         device.refresh_temperature();
         let (widest, shown, calendars) = (&mut self.widest, &mut self.weather, &mut self.calendars);
+        let rows = &mut self.timers;
         let t = Instant::now();
         let draw = |app: &ui::App| {
             if restoring {
                 app.set_view(View::Dashboard);
             }
             dashboard::show(app, &seen, widest, shown, calendars);
+            rows.apply(app);
             ui::cooking_frame::show(app, fonts::strings(), &cook);
         };
         if restoring {
@@ -346,6 +353,8 @@ impl Live {
             log::debug!("weather: render {ms} ms");
         } else if calendar {
             log::debug!("calendar: render {ms} ms");
+        } else if timers {
+            log::debug!("timers: render {ms} ms");
         }
         if marked {
             log::debug!("status marks: render {ms} ms");

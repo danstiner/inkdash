@@ -1,0 +1,91 @@
+// The timers widget for a middle slot: the house's timers, three to a page, each with its name
+// and a countdown to read from across the room. `ui::timers_widget::Rows` sets `TimerRows`.
+import { Palette, Reach, Size, Space, Type } from "../design/tokens.slint";
+import { Display, Headline, Label, Title } from "../design/type.slint";
+import { Pager } from "../design/navigation.slint";
+
+// One timer as it reads now.
+export struct TimerRow {
+    name: string,
+    // A lone number and its unit ("12", "min"), or with `lines` the hours over the minutes
+    // ("1 hr", "31 min").
+    first: string,
+    second: string,
+    lines: bool,
+    // At or past its end: the row is inverted.
+    finished: bool,
+}
+
+export global TimerRows {
+    // Every timer, in the state's order.
+    in property <[TimerRow]> rows;
+    // The page that shows, from 1. Rust brings it back when the timers no longer reach it.
+    in-out property <int> page: 1;
+    out property <int> per-page: 3;
+    out property <int> pages: max(1, Math.ceil(self.rows.length / self.per-page));
+}
+
+export component Timers inherits Rectangle {
+    in property <Reach> reach;
+    property <int> first: (TimerRows.page - 1) * TimerRows.per-page;
+    for row[i] in TimerRows.rows: Rectangle {
+        y: (i - root.first) * Size.timer-row;
+        width: parent.width;
+        height: Size.timer-row;
+        if i >= root.first && i < root.first + TimerRows.per-page: Rectangle {
+            property <color> ink: row.finished ? Palette.paper : Palette.ink;
+            // What the number and the lower line stand on.
+            property <length> baseline: Space.xl + Type.display.baseline;
+            background: row.finished ? Palette.ink : transparent;
+            Label {
+                x: Space.s;
+                y: Space.s;
+                width: parent.width - 2 * Space.s;
+                elide: true;
+                color: parent.ink;
+                text: Type.label.caps ? row.name.to-uppercase() : row.name;
+            }
+            if !row.lines: Rectangle {
+                number := Display {
+                    x: Space.s;
+                    y: baseline - Type.display.baseline;
+                    color: ink;
+                    text: row.first;
+                }
+                Title {
+                    x: number.x + number.width + Size.timer-unit-gap;
+                    y: baseline - Size.timer-unit-rise - Type.title.baseline;
+                    color: ink;
+                    text: row.second;
+                }
+            }
+            if row.lines: Rectangle {
+                Headline {
+                    x: Space.s;
+                    y: baseline - Size.timer-line - Type.headline.baseline;
+                    color: ink;
+                    text: row.first;
+                }
+                Headline {
+                    x: Space.s;
+                    y: baseline - Type.headline.baseline;
+                    color: ink;
+                    text: row.second;
+                }
+            }
+        }
+    }
+    // Centred in what three rows leave of the slot.
+    Pager {
+        property <length> under: TimerRows.per-page * Size.timer-row;
+        x: 0;
+        y: self.under + (parent.height - self.under - self.height) / 2;
+        width: parent.width;
+        height: Size.control;
+        page: TimerRows.page;
+        pages: TimerRows.pages;
+        reach: { left: root.reach.left, right: root.reach.right, bottom: root.reach.bottom };
+        previous => { TimerRows.page -= 1; }
+        next => { TimerRows.page += 1; }
+    }
+}

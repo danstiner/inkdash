@@ -68,6 +68,30 @@ impl<'a> Numbers<'a> {
     }
 }
 
+impl Numbers<'_> {
+    /// The text in two pieces, for the timers widget: a lone number with its sign and then
+    /// its unit ("12", "min"), or for two numbers the line each makes ("1 hr", "31 min").
+    /// `true` says they are lines.
+    pub fn pieces(&self) -> (String, String, bool) {
+        let mut parts = self.pattern.split("{}");
+        let (before, middle) = (parts.next().unwrap_or(""), parts.next().unwrap_or(""));
+        let minus = if self.minus { "\u{2212}" } else { "" };
+        let [first, second] = self.numbers;
+        match parts.next() {
+            Some(after) => (
+                format!("{minus}{before}{first}{}", middle.trim_end()),
+                format!("{second}{after}"),
+                true,
+            ),
+            None => (
+                format!("{minus}{first}"),
+                format!("{before}{middle}").trim().into(),
+                false,
+            ),
+        }
+    }
+}
+
 impl fmt::Display for Numbers<'_> {
     fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
         if self.minus {
@@ -293,6 +317,16 @@ mod tests {
             ]
         );
         assert_eq!(rows(None, NOW, None).count(), 0);
+    }
+
+    #[test]
+    fn the_pieces_are_a_number_and_its_unit_or_two_lines() {
+        let pieces = |left_s| row(&running(1, left_s), NOW, None).left.pieces();
+        let owned = |a: &str, b: &str, lines| (a.to_string(), b.to_string(), lines);
+        assert_eq!(pieces(12 * 60), owned("12", "min", false));
+        assert_eq!(pieces(-61), owned("\u{2212}1", "min", false));
+        assert_eq!(pieces(91 * 60), owned("1 hr", "31 min", true));
+        assert_eq!(pieces(11 * 3600), owned("11", "hr", false));
     }
 
     #[test]
