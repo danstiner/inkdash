@@ -242,7 +242,7 @@ struct Window {
     widest: Widest,
     weather: Shown,
     calendars: Calendars,
-    timers: ui::timers_widget::Rows,
+    timers: ui::timers_widget::Shown,
 }
 
 impl Window {

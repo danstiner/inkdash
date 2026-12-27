@@ -83,7 +83,7 @@ pub struct Live {
     /// The calendar widgets' lines, the ones on the panel.
     calendars: Calendars,
     /// The timers widget's rows, the ones on the panel.
-    timers: ui::timers_widget::Rows,
+    timers: ui::timers_widget::Shown,
     /// The clock's text, as it is on the panel.
     drawn: ClockText,
     /// What each slot draws, as it is on the panel.

@@ -66,12 +66,11 @@ impl<'a> Numbers<'a> {
             minus: false,
         }
     }
-}
 
-impl Numbers<'_> {
     /// The text in two pieces, for the timers widget: a lone number with its sign and then
     /// its unit ("12", "min"), or for two numbers the line each makes ("1 hr", "31 min").
-    /// `true` says they are lines.
+    /// `true` says they are lines. A number too long for the widget's large digits is a line
+    /// with its unit: the wire bounds no timer's length.
     pub fn pieces(&self) -> (String, String, bool) {
         let mut parts = self.pattern.split("{}");
         let (before, middle) = (parts.next().unwrap_or(""), parts.next().unwrap_or(""));
@@ -83,6 +82,7 @@ impl Numbers<'_> {
                 format!("{second}{after}"),
                 true,
             ),
+            None if first >= 100 => (self.to_string(), String::new(), true),
             None => (
                 format!("{minus}{first}"),
                 format!("{before}{middle}").trim().into(),
@@ -168,7 +168,7 @@ fn late<'a>(minutes: u32, pack: Option<Strings<'a>>) -> Numbers<'a> {
 }
 
 /// When the timers' text next changes by itself, after `now`: the end of each running
-/// timer, and, while a cooking page is `open`, each change of a running or finished timer's
+/// timer, and, while the timers are drawn (`open`), each change of a running or finished timer's
 /// text. A paused timer has none. `None` when nothing is due. The finish is due with the page
 /// closed, as the dashboard's tray mark changes then.
 pub fn changes_at(timers: Option<Timers<'_>>, now: UtcSeconds, open: bool) -> Option<UtcSeconds> {
@@ -327,6 +327,7 @@ mod tests {
         assert_eq!(pieces(-61), owned("\u{2212}1", "min", false));
         assert_eq!(pieces(91 * 60), owned("1 hr", "31 min", true));
         assert_eq!(pieces(11 * 3600), owned("11", "hr", false));
+        assert_eq!(pieces(-100 * 3600), owned("\u{2212}100 hr", "", true));
     }
 
     #[test]

@@ -62,7 +62,7 @@ struct Kept {
     widest: ui::clock::Widest,
     weather: ui::weather_widget::Shown,
     calendars: ui::calendar_widget::Shown,
-    timers: ui::timers_widget::Rows,
+    timers: ui::timers_widget::Shown,
 }
 
 impl Kept {

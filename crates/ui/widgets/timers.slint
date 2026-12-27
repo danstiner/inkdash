@@ -4,7 +4,6 @@ import { Palette, Reach, Size, Space, Type } from "../design/tokens.slint";
 import { Display, Headline, Label, Title } from "../design/type.slint";
 import { Pager } from "../design/navigation.slint";
 
-// One timer as it reads now.
 export struct TimerRow {
     name: string,
     // A lone number and its unit ("12", "min"), or with `lines` the hours over the minutes
@@ -12,27 +11,28 @@ export struct TimerRow {
     first: string,
     second: string,
     lines: bool,
-    // At or past its end: the row is inverted.
     finished: bool,
 }
 
 export global TimerRows {
     // Every timer, in the state's order.
     in property <[TimerRow]> rows;
-    // The page that shows, from 1. Rust brings it back when the timers no longer reach it.
+    // The page asked for, from 1: kept here, as the dashboard goes while a page is open.
     in-out property <int> page: 1;
-    out property <int> per-page: 3;
-    out property <int> pages: max(1, Math.ceil(self.rows.length / self.per-page));
 }
 
 export component Timers inherits Rectangle {
     in property <Reach> reach;
-    property <int> first: (TimerRows.page - 1) * TimerRows.per-page;
+    property <int> per-page: 3;
+    property <int> pages: max(1, Math.ceil(TimerRows.rows.length / self.per-page));
+    // The last page when the timers no longer reach the one asked for.
+    property <int> page: min(TimerRows.page, self.pages);
+    property <int> first: (self.page - 1) * self.per-page;
     for row[i] in TimerRows.rows: Rectangle {
         y: (i - root.first) * Size.timer-row;
         width: parent.width;
         height: Size.timer-row;
-        if i >= root.first && i < root.first + TimerRows.per-page: Rectangle {
+        if i >= root.first && i < root.first + root.per-page: Rectangle {
             property <color> ink: row.finished ? Palette.paper : Palette.ink;
             // What the number and the lower line stand on.
             property <length> baseline: Space.xl + Type.display.baseline;
@@ -75,17 +75,17 @@ export component Timers inherits Rectangle {
             }
         }
     }
-    // Centred in what three rows leave of the slot.
+    // In what three rows leave of the slot, and no taller: a chevron's box is paper, and would
+    // cut into an inverted row.
     Pager {
-        property <length> under: TimerRows.per-page * Size.timer-row;
         x: 0;
-        y: self.under + (parent.height - self.under - self.height) / 2;
+        y: root.per-page * Size.timer-row;
         width: parent.width;
-        height: Size.control;
-        page: TimerRows.page;
-        pages: TimerRows.pages;
+        height: parent.height - self.y;
+        page: root.page;
+        pages: root.pages;
         reach: { left: root.reach.left, right: root.reach.right, bottom: root.reach.bottom };
-        previous => { TimerRows.page -= 1; }
-        next => { TimerRows.page += 1; }
+        previous => { TimerRows.page = root.page - 1; }
+        next => { TimerRows.page = root.page + 1; }
     }
 }
