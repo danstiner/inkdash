@@ -5,7 +5,7 @@
 //
 // Kept shallow: the page is the Page frame itself, a card's controls are its own children, in
 // no row or layout of their own, and nothing is repeated with `for`.
-import { Grid, Screen, Size, Space, WeatherPlace } from "../design/tokens.slint";
+import { Grid, Screen, Size, Space, WeatherPlacement } from "../design/tokens.slint";
 import { Card } from "../design/card.slint";
 import { CheckboxRow, CircleButton, IconButton, TextButton } from "../design/controls.slint";
 import { Icon } from "../design/icons.slint";
@@ -210,7 +210,7 @@ component IconsTile inherits Card {
 component Condition inherits Icon {
     size: Size.condition;
     tall: Size.icon;
-    stroke: WeatherPlace.icon-line;
+    stroke: WeatherPlacement.icon-line;
 }
 
 // The fifteen weather conditions in the protocol's order, eight to a row across the tile.

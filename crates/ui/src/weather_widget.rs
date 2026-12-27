@@ -1,6 +1,6 @@
 //! The weather widget's texts: what `widgets/weather.slint` shows now, kept so a look that
 //! changes nothing sets nothing and allocates nothing. Where each text is drawn is fixed, in
-//! `WeatherPlace` of design/tokens.slint.
+//! `WeatherPlacement` of design/tokens.slint.
 
 use std::fmt::{Display, Write as _};
 

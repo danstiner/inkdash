@@ -1,6 +1,6 @@
 //! The calendar page's texts: what `screens/calendar.slint` shows now, kept so that a look that
 //! changes nothing sets nothing and allocates nothing. Where each part is drawn is
-//! `CalendarPagePlace` of design/tokens.slint.
+//! `CalendarPagePlacement` of design/tokens.slint.
 
 use std::fmt::Write as _;
 use std::rc::Rc;
@@ -10,7 +10,7 @@ use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
 
 use crate::App;
 use crate::calendar_page::{BARS_MAX, BLOCKS_MAX, Body, COLUMNS, Page};
-use crate::{CalendarPageBar, CalendarPageBlock, CalendarPagePlace, CalendarPageText};
+use crate::{CalendarPageBar, CalendarPageBlock, CalendarPagePlacement, CalendarPageText};
 
 /// The bytes made at start for a name, a title, a count and an hour. A longer text grows its
 /// buffer once.
@@ -25,7 +25,7 @@ const BOXES_MAX: usize = COLUMNS * BLOCKS_MAX;
 /// The grid's room and the height of a line, px, from the tokens: what
 /// [`calendar_page::view`](crate::calendar_page::view) is given.
 pub fn room_and_line(app: &App) -> (u16, u16) {
-    let place = app.global::<CalendarPagePlace>();
+    let place = app.global::<CalendarPagePlacement>();
     (place.get_grid_room() as u16, place.get_line() as u16)
 }
 

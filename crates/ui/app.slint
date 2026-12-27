@@ -30,11 +30,19 @@ export component App inherits Window {
     // The Body Secondary style's width of `body-secondary-probe-text`, for `App::body_secondary_width`.
     in property <string> body-secondary-probe-text;
     out property <length> body-secondary-text-width: probes.body-secondary-width;
+    // The recipe page's measures of `lines-probe-text`, for `App::quantity_lines` and the like.
+    in property <string> lines-probe-text;
+    in property <length> heading-probe-width;
+    out property <length> quantity-probe-height: probes.quantity-height;
+    out property <length> ingredient-probe-height: probes.ingredient-height;
+    out property <length> heading-probe-height: probes.heading-height;
+    out property <length> step-probe-height: probes.step-height;
+    out property <length> chip-probe-width: probes.chip-width;
     width: Screen.width;
     height: Screen.height;
     background: white;
     default-font-family: Type.sans;
-    probes := Probes { display-text: root.display-probe-text; body-text: root.body-probe-text; body-secondary-text: root.body-secondary-probe-text; }
+    probes := Probes { display-text: root.display-probe-text; body-text: root.body-probe-text; body-secondary-text: root.body-secondary-probe-text; lines-text: root.lines-probe-text; heading-width: root.heading-probe-width; }
     if view == View.dashboard: Dashboard { layout: root.layout; widgets: root.widgets; }
     if view == View.battery-empty: BatteryEmpty {}
     if view == View.calendar-page: CalendarPage { closed => { PageEvents.close(); } }
