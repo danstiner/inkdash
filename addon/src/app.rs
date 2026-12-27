@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
-use protocol::Secret;
+use protocol::{Secret, UtcSeconds};
 use tokio::net::TcpListener;
 use tokio::sync::{Notify, watch};
 
@@ -12,6 +12,7 @@ use crate::ha::calendar::Answers;
 use crate::ha::states::States;
 use crate::ha::{self, Home};
 use crate::server::{self, Server, Timing};
+use crate::timers::Timers;
 use crate::update::Offering;
 use crate::widgets::Widgets;
 use crate::{home, requests, shape};
@@ -96,10 +97,15 @@ where
         server = server.offering(offering);
     }
     let (calls_tx, calls) = ha::call::channel();
-    server = server.requests(match source {
+    let handler = match source {
         Source::Fixed { .. } => requests::sample(),
         Source::HomeAssistant { .. } => requests::home_assistant(calls_tx),
-    });
+    };
+    let (timers, timers_now) = (Timers::default(), now.clone());
+    let seconds = move || UtcSeconds(timers_now().as_second());
+    server = server
+        .timers(timers.clone())
+        .requests(requests::with_timers(timers, seconds, handler));
     let serving = server::serve(listener, server);
     let wall = now.clone();
     let shaping = home::run(home_rx, zone_tx, state_tx, widgets, now);

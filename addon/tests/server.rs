@@ -3,10 +3,12 @@ use std::time::Duration;
 
 use addon::requests::{self, Handler};
 use addon::server::{Encoded, Server, Timing, token_matches};
+use addon::timers::Timers;
 use futures_util::{SinkExt, StreamExt};
 use protocol::{
     CURRENT, Context, DashState, FromDevice, Hello, LayoutId, Read, RequestKind, RequestResult,
-    Response, Secret, Slots, TimeZone, ToDevice, UtcMillis, Version, decode, encode,
+    Response, Secret, Slots, TimeZone, Timer, TimerState, ToDevice, UtcMillis, UtcSeconds, Version,
+    decode, encode,
 };
 use tokio::io::{DuplexStream, duplex};
 use tokio::sync::watch;
@@ -452,6 +454,42 @@ async fn another_request_replaces_the_one_in_progress() {
     assert_eq!(binary(&mut ws).await, response(2, RequestResult::Done));
     // The first gets no response, at its deadline either.
     assert!(is_heartbeat(&binary(&mut ws).await));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_timer_request_s_state_goes_before_its_response() {
+    let Rig { server, states } = rig(state(1));
+    let timers = Timers::default();
+    let handler = requests::with_timers(timers.clone(), || UtcSeconds(50), requests::sample());
+    let server = Arc::into_inner(server).expect("not yet shared");
+    let r = Rig {
+        server: Arc::new(server.timers(timers).requests(handler)),
+        states,
+    };
+    let mut ws = r.join("a1b2c3").await;
+    assert_eq!(binary(&mut ws).await, sent(1));
+    let (key, step, seconds) = (1, 3, 600);
+    let start = RequestKind::StartTimer { key, step, seconds };
+    request(&mut ws, 1, start).await;
+    let with_timer = binary(&mut ws).await;
+    let Ok(Read::Message(ToDevice::State(state))) = decode::<ToDevice>(&with_timer) else {
+        panic!("not a state");
+    };
+    let timer = Timer {
+        id: 1,
+        name: "Step 3",
+        state: TimerState::Running {
+            ends: UtcSeconds(650),
+        },
+    };
+    assert_eq!(state.timers.unwrap().iter().collect::<Vec<_>>(), [timer]);
+    assert_eq!(binary(&mut ws).await, response(1, RequestResult::Done));
+    // A device that connects later gets the timer in its first state.
+    let mut later = r.join("d4e5f6").await;
+    assert_eq!(binary(&mut later).await, with_timer);
+    // A request that changes nothing sends no state.
+    request(&mut ws, 2, start).await;
+    assert_eq!(binary(&mut ws).await, response(2, RequestResult::Done));
 }
 
 #[test]

@@ -5,12 +5,13 @@ use std::pin::Pin;
 use std::time::Duration;
 
 use protocol::cooking::{Cookbook, Entry, RecipeId};
-use protocol::{ETag, Request, RequestKind, RequestResult, Response, ToDevice, encode};
+use protocol::{ETag, Request, RequestKind, RequestResult, Response, ToDevice, UtcSeconds, encode};
 use tokio::time::{Instant, timeout_at};
 
 use crate::cooking;
 use crate::ha::call::{CallError, Client};
 use crate::ha::mealie::Mealie;
+use crate::timers::Timers;
 
 /// Handles a request of any kind; one it has nothing for is `Unknown`. It gives a read's
 /// encoded cookbook or recipe, to write before the response, and the result. The frame is
@@ -52,6 +53,18 @@ pub async fn respond(
         .unwrap_or((None, late));
     log::info!("requests: {device} #{seq} {kind:?}: {result:?}");
     (frame, Response { seq, result })
+}
+
+/// `handler`, with the timer requests done on `timers`, the add-on's own, at `now`.
+pub fn with_timers(
+    timers: Timers,
+    now: impl Fn() -> UtcSeconds + Send + Sync + 'static,
+    handler: Handler,
+) -> Handler {
+    Box::new(move |kind| match timers.apply(kind, now()) {
+        Some(result) => Box::pin(async move { (None, result) }),
+        None => handler(kind),
+    })
 }
 
 /// Changes when `SAMPLE` does.
