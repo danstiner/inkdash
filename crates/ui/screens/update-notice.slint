@@ -1,0 +1,49 @@
+// The pop-up that says the device is about to restart for an update: e-paper keeps its image
+// through the restart, so without it the panel looks alive and takes no touch. It goes over
+// whatever view is showing and is not a view itself, so the page under it stays on the panel.
+// `ui::update_notice::show` sets `Updating`; the restart takes it down.
+import { Screen, Size, Space } from "../design/tokens.slint";
+import { BodyLarge, Headline } from "../design/type.slint";
+import { Icon } from "../design/icons.slint";
+import { Popup } from "../design/popup.slint";
+
+export global Updating {
+    in property <bool> shown;
+    // The device's own words, from the pack in use or else English.
+    in property <string> heading;
+    in property <string> detail;
+}
+
+export component UpdateNotice inherits Rectangle {
+    width: Screen.width;
+    height: Screen.height;
+    // The block: the icon, the heading and the line under it.
+    property <length> heading-y: Size.update-icon + Space.l;
+    property <length> detail-y: self.heading-y + heading.height + Space.xs;
+    property <length> block: self.detail-y + detail.height;
+    property <length> pad: 2 * Space.xl;
+    Popup {
+        x: (Screen.width - self.width) / 2;
+        y: Size.nearest((Screen.height - root.block) / 2) - root.pad;
+        width: Size.notice;
+        height: root.block + 2 * root.pad;
+        Icon {
+            x: Size.nearest((parent.width - self.width) / 2);
+            y: root.pad;
+            name: "download";
+            size: Size.update-icon;
+        }
+        heading := Headline {
+            y: root.pad + root.heading-y;
+            width: parent.width;
+            horizontal-alignment: center;
+            text: Updating.heading;
+        }
+        detail := BodyLarge {
+            y: root.pad + root.detail-y;
+            width: parent.width;
+            horizontal-alignment: center;
+            text: Updating.detail;
+        }
+    }
+}

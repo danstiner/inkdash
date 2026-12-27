@@ -8,6 +8,7 @@ version = "0.1.0"
 dependencies = [
  "appimage",
  "battery",
+ "crc32fast",
  "futures-util",
  "icu_casemap",
  "icu_datetime",
@@ -518,6 +519,9 @@ checksum = "776dfebd015e2d8732c684a2c71003674ccb49457b539b9e82151ba38e96dd7c"
 [[package]]
 name = "cache"
 version = "0.1.0"
+dependencies = [
+ "crc32fast",
+]
 
 [[package]]
 name = "calendrical_calculations"
@@ -3791,6 +3795,8 @@ checksum = "d902046e6a28a1e4c3cab97258a0ce11e994903f01c2d97a9447a0b3df85f4f6"
 name = "render"
 version = "0.1.0"
 dependencies = [
+ "bytemuck",
+ "crc32fast",
  "golden",
  "profile",
  "slint",

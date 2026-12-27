@@ -7,13 +7,9 @@ use minicbor::{Decode, Encode};
 use crate::list::{Fields, List};
 use crate::time::Date;
 
-/// The most items in a to-do list.
+/// The most items in a list, and the most bytes in a title and in a due date's label.
 pub const TODOS_MAX: usize = 32;
-
-/// The most bytes in an item's title.
 pub const TODO_TITLE_MAX: usize = 96;
-
-/// The most bytes in a due date's label.
 pub const TODO_DUE_MAX: usize = 16;
 
 /// A to-do list: `[items, more]`.
@@ -33,7 +29,6 @@ pub struct TodoList<'a> {
 pub struct Todo<'a> {
     /// Names the item in a request.
     pub id: u32,
-    /// At most [`TODO_TITLE_MAX`] bytes.
     pub title: &'a str,
     pub done: bool,
     pub due: Option<Due<'a>>,
@@ -45,7 +40,7 @@ pub struct Todo<'a> {
 pub struct Due<'a> {
     /// The local date.
     pub date: Date,
-    /// The date as the house writes it, such as "25 Nov": at most [`TODO_DUE_MAX`] bytes.
+    /// The date as the house writes it, such as "25 Nov".
     pub label: &'a str,
 }
 

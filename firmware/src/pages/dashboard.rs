@@ -85,7 +85,6 @@ pub struct Live {
     weather: Shown,
     /// The calendar widgets' lines, the ones on the panel.
     calendars: Calendars,
-    /// The to-do widget's rows, the ones on the panel.
     todos: Todos,
     /// The clock's text, as it is on the panel.
     drawn: ClockText,
@@ -267,9 +266,10 @@ impl Live {
         let text = dashboard::clock_text_on(&seen, &layout, &mut self.widest);
         // What the time alone changes is what the widgets on the layout say of themselves: the
         // clock's digits and labels on the minute, the weather's days at a local midnight or a
-        // change of offset, its reading at the minute its times are rounded to, and a
-        // calendar's lines at local hour boundaries, at midnight and when it goes stale. With
-        // no state the time changes nothing, and the loop waits for a wake.
+        // change of offset, its reading at the minute its times are rounded to, a calendar's
+        // lines at local hour boundaries, at midnight and when it goes stale, and a to-do
+        // item's date at the midnight that makes it overdue. With no state the time changes
+        // nothing, and the loop waits for a wake.
         self.due = dashboard::next_change(&seen, &layout, &self.calendars);
         self.looked = now.map(UtcMillis::seconds);
         // `show` gives the app what this keeps.

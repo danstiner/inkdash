@@ -23,6 +23,7 @@ pub mod slots;
 pub mod strings;
 pub mod timers;
 pub mod todo_widget;
+pub mod update_notice;
 pub mod weather;
 pub mod weather_widget;
 
@@ -80,9 +81,16 @@ impl App {
 
     /// The lines an ingredient's `quantity` and `text` wrap to as its row's words.
     pub fn ingredient_lines(&self, quantity: &str, text: &str) -> u32 {
-        self.set_quantity_probe_text(quantity.into());
-        self.set_lines_probe_text(text.into());
-        // The row's words are a StyledText, whose lines are the font's natural height apart.
+        let width = self.global::<RecipePlacement>().get_ingredients_width();
+        self.cross_off_lines(quantity, text, width)
+    }
+
+    /// The lines `words` wrap to in `width` as cross-off text, after `lead` in bold.
+    fn cross_off_lines(&self, lead: &str, words: &str, width: f32) -> u32 {
+        self.set_lines_probe_width(width);
+        self.set_quantity_probe_text(lead.into());
+        self.set_lines_probe_text(words.into());
+        // The words are a StyledText, whose lines are the font's natural height apart.
         let types = self.global::<Type>();
         let pitch = types.get_natural_line() * types.get_body_regular().size;
         (self.get_ingredient_probe_height() / pitch).round() as u32
@@ -108,16 +116,11 @@ impl App {
         if !due.is_empty() {
             width -= self.body_secondary_width(due).ceil() + place.get_due_gap();
         }
-        self.set_todo_probe_width(width);
-        self.set_lines_probe_text(title.into());
-        // As an ingredient's: a StyledText's lines are the font's natural height apart.
-        let types = self.global::<Type>();
-        let pitch = types.get_natural_line() * types.get_body_regular().size;
-        ((self.get_todo_probe_height() / pitch).round() as u32, width)
+        (self.cross_off_lines("", title, width), width)
     }
 
     fn heading_lines(&self, text: &str, width: f32) -> u32 {
-        self.set_heading_probe_width(width);
+        self.set_lines_probe_width(width);
         self.set_lines_probe_text(text.into());
         lines(
             self.get_heading_probe_height(),

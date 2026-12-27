@@ -6,6 +6,7 @@ import { BatteryEmpty } from "screens/battery-empty.slint";
 import { CalendarPage } from "screens/calendar.slint";
 import { CookbookPage } from "screens/cookbook.slint";
 import { RecipePage } from "screens/recipe.slint";
+import { UpdateNotice, Updating } from "screens/update-notice.slint";
 import { PageEvents } from "design/navigation.slint";
 
 export * from "common.slint";
@@ -34,21 +35,21 @@ export component App inherits Window {
     // The recipe page's measures of `lines-probe-text`, for `App::ingredient_lines` and the like.
     in property <string> lines-probe-text;
     in property <string> quantity-probe-text;
-    in property <length> heading-probe-width;
-    in property <length> todo-probe-width;
+    in property <length> lines-probe-width;
     out property <length> ingredient-probe-height: probes.ingredient-height;
     out property <length> heading-probe-height: probes.heading-height;
-    out property <length> todo-probe-height: probes.todo-height;
     out property <length> step-probe-height: probes.step-height;
     out property <length> chip-probe-width: probes.chip-width;
     width: Screen.width;
     height: Screen.height;
     background: white;
     default-font-family: Type.sans;
-    probes := Probes { display-text: root.display-probe-text; body-text: root.body-probe-text; body-secondary-text: root.body-secondary-probe-text; lines-text: root.lines-probe-text; quantity-text: root.quantity-probe-text; heading-width: root.heading-probe-width; todo-width: root.todo-probe-width; }
+    probes := Probes { display-text: root.display-probe-text; body-text: root.body-probe-text; body-secondary-text: root.body-secondary-probe-text; lines-text: root.lines-probe-text; quantity-text: root.quantity-probe-text; lines-width: root.lines-probe-width; }
     if view == View.dashboard: Dashboard { layout: root.layout; widgets: root.widgets; }
     if view == View.battery-empty: BatteryEmpty {}
     if view == View.calendar-page: CalendarPage { closed => { PageEvents.close(); } }
     if view == View.cookbook-page: CookbookPage { went-up => { PageEvents.up(); } closed => { PageEvents.close(); } }
     if view == View.recipe-page: RecipePage { went-up => { PageEvents.up(); } closed => { PageEvents.close(); } }
+    // Last, so it is over every view.
+    if Updating.shown: UpdateNotice {}
 }
