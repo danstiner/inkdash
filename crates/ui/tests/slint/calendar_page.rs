@@ -20,7 +20,7 @@ const UTC: TimeZone = TimeZone {
     next: None,
 };
 
-/// Where the design puts the parts, in px: `CalendarPagePlace`'s values.
+/// Where the design puts the parts, in px: `CalendarPagePlacement`'s values.
 const GRID_BOTTOM: u16 = 1372;
 const HOURS_X: u16 = 32;
 const HOURS_RIGHT: u16 = 76;

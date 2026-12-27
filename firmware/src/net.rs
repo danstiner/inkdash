@@ -576,9 +576,9 @@ fn hold(settings: &Settings, handle: &Handle, updates: impl link::Updates) -> ! 
         Link::new(STATE_BYTES)
             .with_refresh(&REFRESH)
             .with_request_slot(&REQUEST_SLOT)
-            .with_bulk({
+            .with_response_data({
                 let handle = handle.clone();
-                move |frame| handle.post_bulk(frame)
+                move |frame| handle.post_response_data(frame)
             }),
     )
 }

@@ -97,13 +97,13 @@ impl App {
 
     /// The lines `text` wraps to as a heading, in capitals, in the ingredients' column.
     pub fn ingredient_heading_lines(&self, text: &str) -> u32 {
-        let width = self.global::<RecipePlace>().get_ingredients_width();
+        let width = self.global::<RecipePlacement>().get_ingredients_width();
         self.heading_lines(text, width)
     }
 
     /// The lines `text` wraps to as a heading, in capitals, in the method's column.
     pub fn step_heading_lines(&self, text: &str) -> u32 {
-        let width = self.global::<RecipePlace>().get_method_width();
+        let width = self.global::<RecipePlacement>().get_method_width();
         self.heading_lines(text, width)
     }
 

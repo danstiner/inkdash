@@ -79,9 +79,9 @@ pub struct Navigation {
 }
 
 impl Navigation {
-    /// No page open. Listens to `app`'s `PageEvents` and its cookbook page. `bulk` is the most
-    /// bytes a cookbook's frame has.
-    pub fn new(app: &App, bulk: usize) -> Navigation {
+    /// No page open. Listens to `app`'s `PageEvents` and its cookbook page.
+    /// `response_data_bytes` is the most bytes a cookbook's frame has.
+    pub fn new(app: &App, response_data_bytes: usize) -> Navigation {
         let asked = Rc::new(Cell::new(None));
         let ask = |ask: Ask| {
             let asked = Rc::clone(&asked);
@@ -97,7 +97,7 @@ impl Navigation {
         let list = app.global::<CookbookList>();
         list.on_previous(ask(Ask::Turn(false)));
         list.on_next(ask(Ask::Turn(true)));
-        let cooking = CookingPages::new(app, bulk);
+        let cooking = CookingPages::new(app, response_data_bytes);
         Navigation {
             open: None,
             asked,

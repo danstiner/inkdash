@@ -1,9 +1,9 @@
 // The calendar page: four day names across the header with Close at its end, the all-day band
 // under them, then the hour grid. `ui::calendar_screen::Shown` sets `CalendarPageText`, and
-// `CalendarPagePlace` says where each part is. The grid's bottom is fixed and its top follows the
+// `CalendarPagePlacement` says where each part is. The grid's bottom is fixed and its top follows the
 // hours shown. The events' boxes and the now line are drawn over the rules, inside the grid's
 // area, from `grid-top` down.
-import { CalendarPagePlace as Place, Palette, Size, Space, Type } from "../design/tokens.slint";
+import { CalendarPagePlacement as Placement, Palette, Size, Space, Type } from "../design/tokens.slint";
 import { Icon } from "../design/icons.slint";
 import { PageClose } from "../design/navigation.slint";
 import { BodyEmphasized, BodyRegular, BodySecondary } from "../design/type.slint";
@@ -56,22 +56,22 @@ export global CalendarPageText {
 
 component Bar inherits Rectangle {
     in property <CalendarPageBar> bar;
-    property <length> text-x: Place.bar-inset + (root.bar.tentative ? Place.mark + Space.xs : 0);
-    x: Place.day-x(root.bar.from);
-    y: Place.band-y + root.bar.row * Place.band-row + (Place.band-row - Place.bar-height) / 2;
-    width: Place.day-x(root.bar.to) + Place.day-width - self.x;
-    height: Place.bar-height;
+    property <length> text-x: Placement.bar-inset + (root.bar.tentative ? Placement.mark + Space.xs : 0);
+    x: Placement.day-x(root.bar.from);
+    y: Placement.band-y + root.bar.row * Placement.band-row + (Placement.band-row - Placement.bar-height) / 2;
+    width: Placement.day-x(root.bar.to) + Placement.day-width - self.x;
+    height: Placement.bar-height;
     background: Palette.ground;
     if root.bar.tentative: Icon {
-        x: Place.bar-inset;
+        x: Placement.bar-inset;
         y: (parent.height - self.height) / 2;
         name: "circle";
-        size: Place.mark;
+        size: Placement.mark;
     }
     BodyRegular {
         x: root.text-x;
         y: (parent.height - self.height) / 2;
-        width: parent.width - root.text-x - Place.bar-inset;
+        width: parent.width - root.text-x - Placement.bar-inset;
         elide: true;
         text: root.bar.title;
     }
@@ -82,50 +82,50 @@ component Bar inherits Rectangle {
 // with no bar and no marks, which, like a box, hides the rules and the now line behind it.
 component Box inherits Rectangle {
     in property <CalendarPageBlock> block;
-    property <length> step: Place.mark + Space.xs;
-    property <length> marks-x: Place.box-bar + Place.box-inset;
+    property <length> step: Placement.mark + Space.xs;
+    property <length> marks-x: Placement.box-bar + Placement.box-inset;
     // The title starts after the marks the box has.
     property <length> text-x: root.marks-x + ((root.block.tentative ? 1 : 0) + (root.block.up ? 1 : 0) + (root.block.down ? 1 : 0)) * root.step;
     // A mark sits in the first line.
-    property <length> mark-y: (Place.line - Place.box-gap - Place.mark) / 2;
-    property <bool> wraps: self.height >= Place.box-wrap;
+    property <length> mark-y: (Placement.line - Placement.box-gap - Placement.mark) / 2;
+    property <bool> wraps: self.height >= Placement.box-wrap;
     property <int> lines: floor(self.height / Type.body-regular.line-pitch);
     property <color> tone: root.block.past ? Palette.muted : Palette.ink;
-    x: Place.day-x(root.block.column) + root.block.lane * (Place.lane-width + Place.lane-gap);
+    x: Placement.day-x(root.block.column) + root.block.lane * (Placement.lane-width + Placement.lane-gap);
     y: root.block.top;
-    width: root.block.half ? Place.lane-width : Place.day-width;
-    height: root.block.bottom - root.block.top - Place.box-gap;
+    width: root.block.half ? Placement.lane-width : Placement.day-width;
+    height: root.block.bottom - root.block.top - Placement.box-gap;
     background: root.block.more ? Palette.paper : Palette.ground;
     Rectangle {
         x: 0;
-        width: root.block.more ? 0 : Place.box-bar;
+        width: root.block.more ? 0 : Placement.box-bar;
         background: root.tone;
     }
     if root.block.tentative: Icon {
         x: root.marks-x;
         y: root.mark-y;
         name: "circle";
-        size: Place.mark;
+        size: Placement.mark;
         ink: root.tone;
     }
     if root.block.up: Icon {
         x: root.marks-x + (root.block.tentative ? root.step : 0);
         y: root.mark-y;
         name: "chevron-up";
-        size: Place.mark;
+        size: Placement.mark;
         ink: root.tone;
     }
     if root.block.down: Icon {
         x: root.text-x - root.step;
         y: root.mark-y;
         name: "chevron-down";
-        size: Place.mark;
+        size: Placement.mark;
         ink: root.tone;
     }
     BodyRegular {
-        x: root.block.more ? Place.bar-inset : root.text-x;
-        y: (Place.line - Place.box-gap - Type.body-regular.box-height) / 2;
-        width: parent.width - self.x - Place.box-inset-right;
+        x: root.block.more ? Placement.bar-inset : root.text-x;
+        y: (Placement.line - Placement.box-gap - Type.body-regular.box-height) / 2;
+        width: parent.width - self.x - Placement.box-inset-right;
         height: root.wraps ? root.lines * Type.body-regular.line-pitch : Type.body-regular.box-height;
         wrap: root.wraps ? TextWrap.word-wrap : TextWrap.no-wrap;
         elide: true;
@@ -138,30 +138,30 @@ export component CalendarPage inherits Rectangle {
     callback closed();
     property <int> hours: CalendarPageText.hours.length;
     // The grid's top and its hour rules' width.
-    property <length> grid-top: Place.grid-bottom - root.hours * CalendarPageText.hour-px;
-    property <length> rules-width: Place.day-x(CalendarPageText.days-synced - 1) + Place.day-width - Place.days-x;
+    property <length> grid-top: Placement.grid-bottom - root.hours * CalendarPageText.hour-px;
+    property <length> rules-width: Placement.day-x(CalendarPageText.days-synced - 1) + Placement.day-width - Placement.days-x;
     background: Palette.paper;
     // Today's name is bold and ink; the days after it are grey. A day the calendar does not
     // have keeps its name and has a mark where its band starts: no bars, no rules.
     for name[c] in CalendarPageText.names: Rectangle {
         if c == 0: BodyEmphasized {
-            x: Place.day-x(c);
-            y: Place.header-y;
-            width: min(Place.day-width, Place.name-end - self.x);
+            x: Placement.day-x(c);
+            y: Placement.header-y;
+            width: min(Placement.day-width, Placement.name-end - self.x);
             elide: true;
             text: name;
         }
         if c != 0: BodyRegular {
-            x: Place.day-x(c);
-            y: Place.header-y;
-            width: min(Place.day-width, Place.name-end - self.x);
+            x: Placement.day-x(c);
+            y: Placement.header-y;
+            width: min(Placement.day-width, Placement.name-end - self.x);
             elide: true;
             color: Palette.muted;
             text: name;
         }
         if c >= CalendarPageText.days-synced: Icon {
-            x: Place.day-x(c) + (Place.day-width - self.width) / 2;
-            y: Place.band-y;
+            x: Placement.day-x(c) + (Placement.day-width - self.width) / 2;
+            y: Placement.band-y;
             name: "cloud-off";
         }
     }
@@ -172,9 +172,9 @@ export component CalendarPage inherits Rectangle {
     for bar in CalendarPageText.bars: Bar { bar: bar; }
     for more[c] in CalendarPageText.more: Rectangle {
         if more != "": BodySecondary {
-            x: Place.day-x(c) + Place.bar-inset;
-            y: Place.band-y + Place.band-row;
-            width: Place.day-width - 2 * Place.bar-inset;
+            x: Placement.day-x(c) + Placement.bar-inset;
+            y: Placement.band-y + Placement.band-row;
+            width: Placement.day-width - 2 * Placement.bar-inset;
             elide: true;
             text: more;
         }
@@ -182,16 +182,16 @@ export component CalendarPage inherits Rectangle {
     // The hours and their rules are there when some day has a grid.
     if CalendarPageText.days-synced > 0: Rectangle {
         for label[i] in CalendarPageText.hours: BodySecondary {
-            x: Place.hours-x;
+            x: Placement.hours-x;
             y: root.grid-top + i * CalendarPageText.hour-px + (Size.rule - self.height) / 2;
-            width: Place.hours-right - Place.hours-x;
+            width: Placement.hours-right - Placement.hours-x;
             horizontal-alignment: right;
             color: Palette.muted;
             text: label;
         }
         for i in root.hours + 1: Rectangle {
-            x: Place.days-x;
-            y: i == root.hours ? Place.grid-bottom - Size.rule : root.grid-top + i * CalendarPageText.hour-px;
+            x: Placement.days-x;
+            y: i == root.hours ? Placement.grid-bottom - Size.rule : root.grid-top + i * CalendarPageText.hour-px;
             width: root.rules-width;
             height: Size.rule;
             background: Palette.track;
@@ -203,17 +203,17 @@ export component CalendarPage inherits Rectangle {
         y: root.grid-top;
         if CalendarPageText.now: Rectangle {
             Rectangle {
-                x: Place.day-x(0);
-                y: CalendarPageText.now-y - Place.now-line / 2;
-                width: Place.day-width;
-                height: Place.now-line;
+                x: Placement.day-x(0);
+                y: CalendarPageText.now-y - Placement.now-line / 2;
+                width: Placement.day-width;
+                height: Placement.now-line;
                 background: Palette.ink;
             }
             Rectangle {
-                x: Place.now-block-x;
-                y: CalendarPageText.now-y - Place.now-block-height / 2;
-                width: Place.now-block-width;
-                height: Place.now-block-height;
+                x: Placement.now-block-x;
+                y: CalendarPageText.now-y - Placement.now-block-height / 2;
+                width: Placement.now-block-width;
+                height: Placement.now-block-height;
                 background: Palette.ink;
             }
         }

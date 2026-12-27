@@ -18,9 +18,6 @@ const INSTRUCTION: Rect = Rect::new(INSIDE, TOP + 248, WIDE, 72);
 const SINCE: Rect = Rect::new(INSIDE, TOP + 344, WIDE, 56);
 const SCREEN: Rect = Rect::new(0, 0, 1872, 1404);
 
-/// The mark's light grey.
-const GREY: u8 = 0xaa;
-
 const SINCE_TEXT: &str = "Since 11:15 pm Thu 1 January";
 
 /// The screen, with the time or without.
@@ -38,8 +35,8 @@ fn centred(image: &Image, band: Rect) -> Result<(i32, u16), String> {
     Ok((middle, ink.w))
 }
 
-/// The mark is an empty outline in the battery's grey, 64 px tall, on the middle of the screen.
-pub fn the_mark_is_a_large_empty_outline_in_light_grey() -> Result<(), String> {
+/// The mark is an empty outline in ink, as the words are, 64 px tall, on the middle of the screen.
+pub fn the_mark_is_a_large_empty_outline_in_ink() -> Result<(), String> {
     let (_, _, image) = screen(Some(SINCE_TEXT));
     let mark = image.crop(MARK);
     let ink = mark.ink().ok_or("no mark")?;
@@ -50,9 +47,7 @@ pub fn the_mark_is_a_large_empty_outline_in_light_grey() -> Result<(), String> {
         i32::from(MARK.x + ink.x) + i32::from(ink.w) / 2 - 1872 / 2,
         0,
     )?;
-    // Nothing darker than the grey, and the outline reaches it.
-    eq(mark.grey.iter().all(|&g| g >= GREY), true)?;
-    eq(mark.grey.contains(&GREY), true)?;
+    eq(mark.grey.contains(&0), true)?;
     // Empty: the middle of the body is paper.
     let body = Rect::new(MARK.x + ink.x + 14, TOP + 14, ink.w - 28 - 14, ink.h - 28);
     eq(image.crop(body).ink(), None)
@@ -94,7 +89,7 @@ pub fn the_words_are_centred_in_their_styles() -> Result<(), String> {
     eq(since.abs() <= 6, true)?;
     let said = app.body_secondary_width(SINCE_TEXT);
     eq((f32::from(since_width) - said).abs() <= 6.0, true)?;
-    // The text is ink, not grey: only the mark is light.
+    // The text is ink, not grey.
     eq(image.crop(HEADING).grey.contains(&0), true)?;
     eq(image.crop(SINCE).grey.contains(&0), true)
 }
