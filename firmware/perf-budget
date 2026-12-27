@@ -82,9 +82,9 @@ device.loop.cache/press_ink.median_us 121914
 device.loop.cache/sector_step.median_us 90781
 
 # A touch on a cookbook row that opens the recipe page, from the lift to the page's ink: a tap lifts
-# while its press still inks, a hold once its release is ready. Measured 2,680,239 and 2,159,928.
-device.loop.open/tap.median_us 3082275
-device.loop.open/hold.median_us 2483917
+# while its press still inks, a hold once its release is ready. Measured 2,170,264 and 2,159,959.
+device.loop.open/tap.median_us 2495804
+device.loop.open/hold.median_us 2483953
 
 device.looks.controls_us 694783
 

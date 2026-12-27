@@ -598,15 +598,16 @@ fn an_update_beside_a_control_leaves_it_prepared() {
 }
 
 #[test]
-fn an_update_over_a_held_control_waits_for_its_release() {
+fn an_update_over_a_held_control_waits_for_the_lift_and_is_its_release() {
     let mut r = Rig::new();
     // The update is over A and half of B. Until it is shown, B's new look is not loaded.
     r.play(&[(0, ON_A), (300, Flip(OVER_A | 1 << 5)), (1500, Lift)]);
     // The update has changed the frame, so A's release is loaded again from it.
     assert_eq!(r.said(), "A:Du real A:load A:load");
     r.steps(None);
-    // A is released to the page as it now is. After the update, both are prepared as they now look.
-    let all = "A:Du real A:load A:load A:Gc16 U:load U:Gc16 A:load B:load fast";
+    // The update is GC16 over the whole of A, so it goes at the lift and A has no release of
+    // its own. After it, both are prepared as they now look.
+    let all = "A:Du real A:load A:load U:load U:Gc16 A:load B:load fast";
     assert_eq!((r.said().as_str(), r.m.log[4].0), (all, r.start + ms(1500)));
     assert!(r.waits(0) && r.waits(1) && r.is_as_expected());
     let t = r.s.timings();
@@ -738,23 +739,26 @@ fn a_release_is_gc16_only_when_a_gc16_update_touched_the_held_control() {
         let mut shows = said
             .split(' ')
             .filter(|w| w.starts_with("B:") && !w.ends_with("load"));
-        let release = shows.nth(1).unwrap().to_string();
+        let release = shows.nth(1).map(str::to_string);
         let kept = kept_under_driven(&r, 1, (&was, &drove), &r.page_at(1)).len();
         (release, r.m.under_driven(), kept)
     };
     // A press that changes only what its release redrives leaves nothing.
-    let clean = ("B:Du".to_string(), 0, 0);
+    let clean = (Some("B:Du".to_string()), 0, 0);
     assert_eq!(tap(None), clean);
     assert_eq!(tap(Some((BESIDE, Waveform::Gc16))), clean);
     assert_eq!(tap(Some((BESIDE, Waveform::Du))), clean);
     // A DU update over it is black and white, so the release stays DU; the pixels the press drove
     // and the update left at that level stay under-driven.
     let (release, under, kept) = tap(Some((OVER_B, Waveform::Du)));
-    assert_eq!(release, "B:Du");
+    assert_eq!(release.as_deref(), Some("B:Du"));
     assert_eq!((kept > 0, under), (true, kept), "{kept} {under}");
-    // Only a GC16 update makes the release GC16, and it settles everything.
-    assert_eq!(tap(Some((OVER_B, Waveform::Gc16))).0, "B:Gc16");
-    assert_eq!(tap(Some((OVER_B, Waveform::Gc16))).1, 0);
+    // Only a GC16 update makes the release GC16, and it settles everything. One over half of B
+    // leaves B its release; one over the whole of B is the release.
+    let half = tap(Some((1 << 5, Waveform::Gc16)));
+    assert_eq!((half.0.as_deref(), half.1), (Some("B:Gc16"), 0));
+    let whole = tap(Some((OVER_B, Waveform::Gc16)));
+    assert_eq!((whole.0, whole.1), (None, 0));
 }
 
 #[test]
