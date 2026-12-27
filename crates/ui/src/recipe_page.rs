@@ -55,7 +55,7 @@ impl Page {
             held: None,
             ingredients: blank(INGREDIENT_ITEMS),
             steps: blank(STEP_ITEMS),
-            chips: blank(CHIP_ITEMS),
+            chips: Rc::new(VecModel::from(Vec::with_capacity(CHIP_ITEMS))),
         };
         let say = app.global::<Say>();
         say.set_ingredients(page.ingredients.clone().into());
@@ -184,7 +184,7 @@ impl Page {
             let key = self.starting?;
             (0..DURATIONS_MAX).find(|&nth| chip_key(recipe.id, row.index, nth) == key)
         };
-        fill(
+        fit(
             &self.chips,
             steps().flat_map(|row| chips(app, &row, pack, starting(&row))),
         );
@@ -206,6 +206,22 @@ fn fill<T: Clone + Default + PartialEq + 'static>(
         if model.row_data(at).as_ref() != Some(&item) {
             model.set_row_data(at, item);
         }
+    }
+}
+
+/// Gives `model` the `items` and no rows after them, in the room it has.
+fn fit<T: Clone + PartialEq + 'static>(model: &VecModel<T>, items: impl Iterator<Item = T>) {
+    let mut rows = 0;
+    for item in items {
+        if rows == model.row_count() {
+            model.push(item);
+        } else if model.row_data(rows).as_ref() != Some(&item) {
+            model.set_row_data(rows, item);
+        }
+        rows += 1;
+    }
+    while model.row_count() > rows {
+        model.remove(rows);
     }
 }
 
@@ -262,7 +278,7 @@ fn chips(
     let mut shown = 0;
     for (item, seconds) in items.iter_mut().zip(row.durations.iter()) {
         let (words, width) = chip(app, seconds, pack);
-        (item.text, item.width, item.shown) = (words.into(), width as f32, true);
+        (item.text, item.width) = (words.into(), width as f32);
         widths[shown] = width;
         shown += 1;
     }

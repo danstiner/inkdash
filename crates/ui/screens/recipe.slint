@@ -36,7 +36,6 @@ export struct StepItem {
 
 // A duration chip, where it sits in the method column. `on` while its timer is requested.
 export struct ChipItem {
-    shown: bool,
     on: bool,
     x: length,
     y: length,
@@ -52,6 +51,8 @@ export global Recipe {
     // Each a fixed model, the unused items empty.
     in property <[IngredientItem]> ingredients;
     in property <[StepItem]> steps;
+    // The method page's chips and no more: a chip is a control, and an unused one's would cost
+    // its memory all the same.
     in property <[ChipItem]> chips;
     // Each pager's page and pages, from 1; it shows over one page.
     in property <int> ingredients-page: 1;
@@ -117,7 +118,7 @@ component Chip inherits Rectangle {
     in property <ChipItem> item;
     callback tapped();
     property <bool> down: touch.pressed || root.item.on;
-    border-width: root.item.shown ? Size.stroke : 0;
+    border-width: Size.stroke;
     border-color: Palette.ink;
     background: root.down ? Palette.ink : Palette.paper;
     BodyEmphasized {
@@ -132,7 +133,7 @@ component Chip inherits Rectangle {
         reach: { left: 0, top: 0, right: 0, bottom: 0 };
         box-width: root.width;
         box-height: root.height;
-        enabled: root.visible && root.item.shown && !root.item.on;
+        enabled: root.visible && !root.item.on;
         clicked => { root.tapped(); }
     }
 }
