@@ -46,7 +46,6 @@ pub fn run() {
 
 /// Whether the partitions above 16 MB may be written: `Err` says why not, and also before
 /// [`run`].
-#[expect(dead_code, reason = "the first writer above 16 MB gates on it")]
 pub fn require() -> Result<(), &'static str> {
     match RESULT.get() {
         Some(Ok(())) => Ok(()),

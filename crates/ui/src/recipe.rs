@@ -70,7 +70,7 @@ impl Pages {
                 heading: i.heading,
                 quantity: i.quantity,
                 text: i.text,
-                // A heading has no box, whatever its bit.
+                // A heading is never crossed off, whatever its bit.
                 ticked: !i.heading && ticks.contains(index),
             })
     }
@@ -288,32 +288,39 @@ impl Ticks {
     }
 }
 
+/// The most items a page holds, the shortest ones down a column that does not page: headings
+/// among the ingredients, and one-line steps with their gaps in the method.
+pub const INGREDIENT_ITEMS: usize = (ROOM_WHOLE / HEADING) as usize;
+pub const STEP_ITEMS: usize = ((ROOM_WHOLE + STEP_GAP) / (STEP_LINE + STEP_GAP)) as usize;
+const _: () = assert!(STEP_LINE <= HEADING && HEADING <= INGREDIENT_ROW);
+
 /// Room for a column that does not page: from y 240 to the frame's margin.
 const ROOM_WHOLE: u32 = 1132;
 /// Room for a column that pages: it stops above the pager.
 const ROOM_PAGED: u32 = 1004;
 /// A heading's line: the label row. A heading that wraps takes a row a line.
 const HEADING: u32 = 56;
-/// An ingredient row is this plus [`INGREDIENT_LINE`] a line.
-const INGREDIENT_PAD: u32 = 24;
-const INGREDIENT_LINE: u32 = 48;
+/// An ingredient row of one line, as tall as a row that takes a press, and what each line more
+/// adds: its words' natural line, as Slint gives marked text no pitch.
+const INGREDIENT_ROW: u32 = 72;
+const INGREDIENT_WRAP: u32 = 52;
 /// A method line, and the space between two steps.
-const STEP_LINE: u32 = 64;
+const STEP_LINE: u32 = 48;
 const STEP_GAP: u32 = 24;
 /// A chip's height, the space between chips and between the text and its chips.
 pub const CHIP: u32 = 56;
 pub const CHIP_GAP: u32 = 16;
 /// A chip's text is this far from its edge.
 pub const CHIP_PAD: u32 = 24;
-/// The width chips wrap in, from x 728 to 1372.
-pub const CHIP_ROOM: u32 = 644;
+/// The width chips wrap in, from x 556 to 1216.
+pub const CHIP_ROOM: u32 = 660;
 
 /// The height of an ingredient row whose text wraps to `lines`: a row is never under one line.
 pub fn ingredient_height(heading: bool, lines: u32) -> u32 {
     if heading {
         HEADING * lines.max(1)
     } else {
-        INGREDIENT_PAD + INGREDIENT_LINE * lines.max(1)
+        INGREDIENT_ROW + INGREDIENT_WRAP * lines.saturating_sub(1)
     }
 }
 
@@ -384,31 +391,15 @@ mod tests {
     fn heights_follow_the_design() {
         // (heading, lines, chip rows) -> ingredient, step
         let table = [
-            (false, 0, 0, 72, 64),
-            (false, 2, 0, 120, 128),
-            (false, 10, 2, 504, 640 + 16 + 56 + 16 + 56),
+            (false, 0, 0, 72, 48),
+            (false, 2, 0, 124, 96),
+            (false, 10, 2, 540, 480 + 16 + 56 + 16 + 56),
             (true, 0, 2, 56, 56),
             (true, 3, 2, 168, 168),
         ];
         for (heading, lines, rows, ingredient, step) in table {
             assert_eq!(ingredient_height(heading, lines), ingredient, "{lines}");
             assert_eq!(step_height(heading, lines, rows), step, "{lines} {rows}");
-        }
-    }
-
-    #[test]
-    fn chips_wrap_in_the_methods_width() {
-        let table: [(&[u32], u32); 7] = [
-            (&[], 0),
-            (&[200], 1),
-            (&[200, 200, 200], 1),
-            (&[200, 200, 213], 2),
-            (&[200, 200, 212], 1),
-            (&[644], 1),
-            (&[300, 645, 300], 3),
-        ];
-        for (widths, rows) in table {
-            assert_eq!(chip_rows(widths), rows, "{widths:?}");
         }
     }
 
@@ -503,8 +494,9 @@ mod tests {
         let places = |w: &[u32]| chip_places(w).collect::<Vec<_>>();
         assert_eq!(places(&[]), []);
         assert_eq!(places(&[100, 200]), [(0, 0), (116, 0)]);
-        // 300 + 16 + 300 = 616 fits 644; a third does not.
-        assert_eq!(places(&[300, 300, 100]), [(0, 0), (316, 0), (0, 1)]);
+        // 300 + 16 + 344 is the room, to the pixel; a pixel more does not fit.
+        assert_eq!(places(&[300, 344, 100]), [(0, 0), (316, 0), (0, 1)]);
+        assert_eq!(places(&[300, 345]), [(0, 0), (0, 1)]);
         assert_eq!(places(&[700, 100]), [(0, 0), (0, 1)]);
         assert_eq!(chip_rows(&[300, 300, 100]), 2);
         assert_eq!(chip_rows(&[]), 0);

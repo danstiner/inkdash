@@ -13,7 +13,8 @@ pub enum Event {
     Down((u16, u16)),
     Strayed,
     Tap((u16, u16)),
-    Swipe(Direction),
+    /// The way the finger went, and where it first touched.
+    Swipe(Direction, (u16, u16)),
     TwoFingers,
     Up,
 }
@@ -43,6 +44,11 @@ impl Gestures {
             swipe,
             touch: None,
         }
+    }
+
+    /// Whether a touch is down, until its lift is reported or 100 ms of silence ends it.
+    pub fn touching(&self) -> bool {
+        self.touch.is_some()
     }
 
     /// A report the controller sent, already in screen px. `fingers == 0` is
@@ -111,12 +117,13 @@ impl Gestures {
         if along.abs() < far || across.abs() * 2 >= far {
             return Event::Up;
         }
-        Event::Swipe(match (dx.abs() >= dy.abs(), along > 0) {
+        let direction = match (dx.abs() >= dy.abs(), along > 0) {
             (true, true) => Direction::Right,
             (true, false) => Direction::Left,
             (false, true) => Direction::Down,
             (false, false) => Direction::Up,
-        })
+        };
+        Event::Swipe(direction, t.start)
     }
 }
 
@@ -200,7 +207,8 @@ mod tests {
         assert_eq!(g.quiet(ms(110)), None);
         g.report(1, Some((500, 500)), ms(200));
         g.report(1, Some((700, 500)), ms(210));
-        assert_eq!(g.quiet(ms(310)), Some(Event::Swipe(Direction::Right)));
+        let swipe = Event::Swipe(Direction::Right, (500, 500));
+        assert_eq!(g.quiet(ms(310)), Some(swipe));
         assert_eq!(g.quiet(ms(320)), None);
     }
 
@@ -229,13 +237,15 @@ mod tests {
 
     #[test]
     fn a_drag_is_a_swipe_by_its_longer_axis_or_nothing() {
+        // A swipe says where the finger first touched, not where it lifted.
+        let swipe = |direction| Event::Swipe(direction, (500, 500));
         let cases = [
-            ((500, 500), (650, 520), Event::Swipe(Direction::Right)),
-            ((500, 500), (350, 480), Event::Swipe(Direction::Left)),
-            ((500, 500), (520, 650), Event::Swipe(Direction::Down)),
-            ((500, 500), (480, 350), Event::Swipe(Direction::Up)),
+            ((500, 500), (650, 520), swipe(Direction::Right)),
+            ((500, 500), (350, 480), swipe(Direction::Left)),
+            ((500, 500), (520, 650), swipe(Direction::Down)),
+            ((500, 500), (480, 350), swipe(Direction::Up)),
             // Exactly 144 along, just under 72 across.
-            ((500, 500), (644, 571), Event::Swipe(Direction::Right)),
+            ((500, 500), (644, 571), swipe(Direction::Right)),
             // 143 along; exactly 72 across; a true diagonal.
             ((500, 500), (643, 500), Event::Up),
             ((500, 500), (650, 572), Event::Up),
@@ -250,7 +260,7 @@ mod tests {
                 !events.iter().any(|e| matches!(e, Event::Tap(_))),
                 "{from:?} to {to:?}"
             );
-            if matches!(last, Event::Swipe(_)) {
+            if matches!(last, Event::Swipe(..)) {
                 assert_eq!(events[1], Event::Strayed, "{from:?} to {to:?}");
             }
         }

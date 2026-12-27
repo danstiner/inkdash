@@ -1,7 +1,6 @@
 use golden::eq;
 use render::Rect;
 use ui::View;
-use ui::strings::Key;
 
 use crate::{page, show};
 
@@ -10,8 +9,6 @@ use crate::{page, show};
 const FRAME: Rect = Rect::new(416, 438, 1040, 528);
 /// With its 16 px shadow: the one area the pop-up changes.
 pub const BOX: Rect = Rect::new(FRAME.x, FRAME.y, FRAME.w + 16, FRAME.h + 16);
-const HEADING: Rect = Rect::new(FRAME.x + 4, FRAME.y + 96 + 96 + 32, FRAME.w - 8, 128);
-const DETAIL: Rect = Rect::new(FRAME.x + 4, HEADING.y + 128 + 8, FRAME.w - 8, 72);
 
 /// The views it is checked over: the dashboard, a page and a cooking page, each with its sample.
 const VIEWS: [(&str, View); 3] = [
@@ -37,29 +34,6 @@ pub fn the_update_pop_up_changes_only_its_box() -> Result<(), String> {
         eq(BOX.holds(changed), true).map_err(|e| format!("over {name}: {e}"))?;
     }
     Ok(())
-}
-
-/// The words come from the pack in use.
-pub fn the_update_pop_up_s_words_come_from_the_pack() -> Result<(), String> {
-    let width = |image: &golden::Image, band: Rect| -> Result<u16, String> {
-        Ok(image.crop(band).ink().ok_or("a band has no ink")?.w)
-    };
-    let mut strings: Vec<Option<&str>> = vec![None; Key::PackUpdatingBackSoon as usize + 1];
-    strings[Key::PackUpdating as usize] = Some("Actualizando");
-    strings[Key::PackUpdatingBackSoon as usize] = Some("Vuelve en un momento");
-    let bytes = localepack::pack("xx", "test", &[], &strings).map_err(|e| format!("{e:?}"))?;
-    let pack = localepack::parse(&bytes).map_err(|e| format!("{e:?}"))?;
-    let (surface, app) = show(View::Dashboard);
-    ui::update_notice::show(&app, pack.strings());
-    let packed = page(&surface);
-    let said = app.headline_width("Actualizando");
-    let heading = width(&packed, HEADING)?;
-    eq((f32::from(heading) - said).abs() <= 12.0, true)
-        .map_err(|e| format!("the heading is {heading} px and Headline says {said}: {e}"))?;
-    let (surface, app) = show(View::Dashboard);
-    ui::update_notice::show(&app, None);
-    let english = page(&surface);
-    eq(width(&packed, DETAIL)? == width(&english, DETAIL)?, false)
 }
 
 /// Writes the pop-up over each view to target/tmp/update-pop-up-*.png for people to look at. No

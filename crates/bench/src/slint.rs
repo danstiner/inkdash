@@ -13,6 +13,7 @@ use std::time::{Duration, Instant};
 use render::{E1003, Pipeline, Surface, Work, Zones};
 use slint::ComponentHandle;
 use ui::dashboard::SAMPLE_MINUTE;
+use ui::recipe_page::{Column, Page};
 use ui::{App, View};
 
 use crate::Sample;
@@ -203,6 +204,7 @@ pub fn draws_of_pages(
 pub fn slint(runs: u32, report: &mut dyn FnMut(Sample), count: &mut dyn FnMut(String)) {
     let views = ui::gallery::views();
     change(runs, report, count);
+    recipe(runs, report, count);
     minute(runs, report, count);
     // One page's looks: the others make the same call on fewer controls.
     if let Some(&(page, view)) = views.iter().find(|(page, _)| *page == LOOKS) {
@@ -347,6 +349,45 @@ fn change(runs: u32, report: &mut dyn FnMut(Sample), count: &mut dyn FnMut(Strin
     pipe.tap(at_x, at_y);
     let updates = pipe.advance(|_| {}, &zones).len();
     count(counted("change/checkbox", start, pipe.work(), updates));
+    hide(pipe.next());
+}
+
+/// The recipe page's two changes, through the pipeline: a wrapped row crossed off or back, and
+/// the method turned a page on or back.
+fn recipe(runs: u32, report: &mut dyn FnMut(Sample), count: &mut dyn FnMut(String)) {
+    let zones = Zones::default();
+    let mut pipe = Pipeline::new(E1003, ui::INK_BLEED, || show(View::RecipePage));
+    pipe.first(&zones);
+    ui::gallery::sample_recipe(|recipe| {
+        let mut page = Page::new(pipe.next());
+        page.open(pipe.next(), recipe, None);
+        let mut forward = false;
+        for (name, turn) in [("change/cross-off", false), ("change/column-turn", true)] {
+            let mut draw = |pipe: &mut Pipeline<App>| {
+                if turn {
+                    forward = !forward;
+                    page.turn(Column::Steps, forward);
+                } else {
+                    // The fourth row wraps.
+                    page.tick(3);
+                }
+                page.show(pipe.next(), recipe, None);
+                pipe.advance(|_| {}, &zones).len()
+            };
+            // The first run, which `timed` leaves out, also draws the new page's items.
+            report(timed(
+                name,
+                runs,
+                || {},
+                || {
+                    black_box(draw(&mut pipe));
+                },
+            ));
+            let start = pipe.work();
+            let updates = draw(&mut pipe);
+            count(counted(name, start, pipe.work(), updates));
+        }
+    });
     hide(pipe.next());
 }
 

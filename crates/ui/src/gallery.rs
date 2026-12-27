@@ -78,8 +78,8 @@ fn show_clock(app: &App) {
     clock.set_rest(":41".into());
 }
 
-/// A recipe of 48 steps with both columns paged, headings and chips.
-fn show_recipe(app: &App) {
+/// Gives `with` the sample recipe: 48 steps, both columns paged, headings and chips.
+pub fn sample_recipe<R>(with: impl FnOnce(&Recipe<'_>) -> R) -> R {
     const FOODS: [&str; 6] = [
         "plain flour, sifted",
         "unsalted butter, cold and cubed",
@@ -131,11 +131,20 @@ fn show_recipe(app: &App) {
         steps: steps.as_slice().into(),
         more: 0,
     };
+    with(&recipe)
+}
+
+/// The sample recipe with two rows crossed off, one of them wrapped.
+fn show_recipe(app: &App) {
     app.set_view(View::RecipePage);
     show_clock(app);
-    let mut page = crate::recipe_page::Page::new(app);
-    page.open(app, &recipe, None);
-    page.show(app, &recipe, None);
+    sample_recipe(|recipe| {
+        let mut page = crate::recipe_page::Page::new(app);
+        page.open(app, recipe, None);
+        page.tick(2);
+        page.tick(3);
+        page.show(app, recipe, None);
+    });
 }
 
 /// The cookbook page's first page, of a cookbook long enough for a pager.
@@ -301,8 +310,8 @@ impl Gallery {
     /// swipe to the right (the previous). Returns whether it did.
     pub fn turn(&mut self, event: Event) -> bool {
         match event {
-            Event::TwoFingers | Event::Swipe(Direction::Left) => self.next(),
-            Event::Swipe(Direction::Right) => self.previous(),
+            Event::TwoFingers | Event::Swipe(Direction::Left, _) => self.next(),
+            Event::Swipe(Direction::Right, _) => self.previous(),
             _ => return false,
         }
         true
@@ -347,11 +356,12 @@ mod tests {
     #[test]
     fn two_fingers_and_swipes_turn_the_page_and_a_tap_does_not() {
         let mut gallery = Gallery::default();
-        assert!(gallery.turn(Event::TwoFingers) && gallery.turn(Event::Swipe(Direction::Left)));
+        let swipe = |direction| Event::Swipe(direction, (9, 9));
+        assert!(gallery.turn(Event::TwoFingers) && gallery.turn(swipe(Direction::Left)));
         assert_eq!(gallery.name(), views()[2].0);
-        assert!(gallery.turn(Event::Swipe(Direction::Right)));
+        assert!(gallery.turn(swipe(Direction::Right)));
         assert_eq!(gallery.name(), views()[1].0);
-        let other = [Event::Tap((9, 9)), Event::Up, Event::Swipe(Direction::Up)];
+        let other = [Event::Tap((9, 9)), Event::Up, swipe(Direction::Up)];
         assert!(!other.into_iter().any(|event| gallery.turn(event)));
         assert_eq!(gallery.name(), views()[1].0);
     }

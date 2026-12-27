@@ -16,7 +16,7 @@ use crate::looks::pipeline;
 use crate::{centre, ink_in, page, show};
 
 /// The frame's main area.
-const MAIN: Rect = Rect::new(32, 184, 1340, 1188);
+const MAIN: Rect = Rect::new(32, 184, 1184, 1188);
 
 fn row(i: u16) -> Rect {
     Rect::new(MAIN.x, MAIN.y + 72 * i, MAIN.w, 72)
@@ -152,10 +152,11 @@ pub fn a_press_inks_its_row_a_release_says_which_and_a_note_takes_none() -> Resu
     eq(*turned.borrow(), 1)
 }
 
-/// The Cook button makes one request and waits. Its page opens when the request ends and the
+/// The Cook button makes one request and waits. A request that ends without a cookbook leaves
+/// a failure, which the next tap takes away. Its page opens when the request ends and the
 /// cookbook has come, then follows its pager and the minute. A row opens its recipe the same
 /// way, and Up goes from the recipe to the cookbook page and from there to the dashboard. A
-/// request that ends without a cookbook leaves a failure, which the next tap takes away.
+/// page whose copy is still held opens at once, and a fresh copy takes its place.
 pub fn the_cook_button_waits_for_the_cookbook_and_its_page_follows_its_taps() -> Result<(), String>
 {
     use std::time::Instant;
@@ -174,20 +175,30 @@ pub fn the_cook_button_waits_for_the_cookbook_and_its_page_follows_its_taps() ->
     let requests = RefCell::new(Vec::new());
     let step = |navigation: &mut Navigation, minute: i64| {
         let now = Some(UtcSeconds(minute * 60));
-        navigation.step(None, now, at, None, false, |kind| {
+        navigation.step(None, now, at, None, false, &mut |kind| {
             requests.borrow_mut().push(kind);
             true
         })
     };
+
+    events.invoke_open_cooking();
+    step(&mut navigation, 0);
+    navigation.ended(kind, |_| false);
+    eq(step(&mut navigation, 0), Draw::Dashboard)?;
+    eq(navigation.cooking().failed, Some(Page::Cookbook))?;
 
     // A tap makes the request, and a second tap none while the first waits.
     for _ in 0..2 {
         events.invoke_open_cooking();
         eq(step(&mut navigation, 0), Draw::Dashboard)?;
     }
+    let waits = ui::cooking::View {
+        waiting: Some(Page::Cookbook),
+        ..Default::default()
+    };
     eq(
-        (requests.borrow().clone(), navigation.cooking().waiting),
-        (vec![kind], Some(Page::Cookbook)),
+        (requests.borrow().clone(), navigation.cooking()),
+        (vec![kind; 2], waits),
     )?;
 
     // Seventeen recipes: fourteen rows over a pager, then three.
@@ -253,20 +264,211 @@ pub fn the_cook_button_waits_for_the_cookbook_and_its_page_follows_its_taps() ->
         (View::CookbookPage, 2, -1),
     )?;
 
+    // The recipe is still held: its row opens it at once and requests a fresh copy. Another
+    // recipe's row waits.
+    let etag = Some(1);
+    list.invoke_picked(0);
+    eq(step(&mut navigation, 1), Draw::Opened)?;
+    eq(
+        (
+            requests.borrow().last().copied(),
+            navigation.cooking().shown,
+        ),
+        (
+            Some(RequestKind::Recipe { id, etag }),
+            Some(Page::Recipe(id)),
+        ),
+    )?;
+    events.invoke_up();
+    step(&mut navigation, 1);
+    list.invoke_picked(1);
+    eq(step(&mut navigation, 1), Draw::Changed)?;
+    let other = Page::Recipe(RecipeId([15; 16]));
+    eq(
+        (navigation.cooking().shown, navigation.cooking().waiting),
+        (Some(Page::Cookbook), Some(other)),
+    )?;
+
     // Up from the cookbook page is the dashboard.
     events.invoke_up();
     eq(step(&mut navigation, 1), Draw::Closed)?;
     eq(navigation.cooking(), Default::default())?;
 
+    // The cookbook is still held: the button opens it at once, at its first page. No copy
+    // comes while the held one is current, and one that comes takes its place on the page.
+    let held = RequestKind::Cookbook { etag };
     events.invoke_open_cooking();
-    step(&mut navigation, 2);
-    navigation.ended(kind, |_| false);
-    eq(step(&mut navigation, 2), Draw::Dashboard)?;
-    eq(navigation.cooking().failed, Some(Page::Cookbook))?;
-    events.invoke_open_cooking();
-    step(&mut navigation, 2);
+    eq(step(&mut navigation, 2), Draw::Opened)?;
+    navigation.show(&app, None, &Default::default());
     eq(
-        (navigation.cooking().failed, requests.borrow().len()),
-        (None, 4),
+        (requests.borrow().last().copied(), list.get_page()),
+        (Some(held), 1),
+    )?;
+    navigation.ended(held, |_| false);
+    eq(step(&mut navigation, 2), Draw::Same)?;
+    events.invoke_up();
+    step(&mut navigation, 2);
+    events.invoke_open_cooking();
+    step(&mut navigation, 2);
+    let mut came = encode(&ToDevice::Cookbook(Cookbook {
+        etag: 2,
+        ..book(3, 0)
+    }));
+    navigation.ended(held, |into| {
+        std::mem::swap(into, &mut came);
+        true
+    });
+    eq(step(&mut navigation, 2), Draw::Changed)?;
+    navigation.show(&app, None, &Default::default());
+    eq(list.get_shown(), 3)
+}
+
+/// A page the caller has cached opens at once, with a request that carries the cached copy's
+/// `etag`, and the pages name the frame for the caller to keep.
+pub fn a_page_opens_from_the_cache_and_the_pages_name_the_frames_they_hold() -> Result<(), String> {
+    use protocol::{RequestKind, ToDevice, encode};
+    use ui::cooking::{Page, Source};
+    use ui::navigation::{Draw, Navigation};
+
+    struct Cached {
+        cookbook: Vec<u8>,
+        requests: Vec<RequestKind>,
+    }
+    impl Source for Cached {
+        fn load(&mut self, page: Page, into: &mut Vec<u8>) {
+            if page == Page::Cookbook {
+                into.clone_from(&self.cookbook);
+            }
+        }
+
+        fn request(&mut self, kind: RequestKind) -> bool {
+            self.requests.push(kind);
+            true
+        }
+    }
+
+    let (_surface, app) = show(View::Dashboard);
+    let mut navigation = Navigation::new(&app, 64 * 1024);
+    let mut cached = Cached {
+        cookbook: encode(&ToDevice::Cookbook(book(3, 0))),
+        requests: Vec::new(),
+    };
+    eq(navigation.held().count(), 0)?;
+    app.global::<ui::PageEvents>().invoke_open_cooking();
+    let at = std::time::Instant::now();
+    let draw = navigation.step(None, None, at, None, false, &mut cached);
+    eq(draw, Draw::Opened)?;
+    eq(
+        &cached.requests,
+        &vec![RequestKind::Cookbook { etag: Some(1) }],
+    )?;
+    let held = navigation.held().map(|h| (h.page, h.etag, h.frame));
+    eq(
+        held.collect::<Vec<_>>(),
+        vec![(Page::Cookbook, 1, &cached.cookbook[..])],
     )
+}
+
+/// A swipe up or down turns the list under its start, the cookbook's or one of a recipe's
+/// columns, and a swipe to the right from the header over the main area is Up. Any other
+/// swipe is nothing, and so is every swipe with no page open.
+pub fn a_swipe_turns_the_list_under_its_start_and_goes_up_from_the_header() -> Result<(), String> {
+    use std::time::Instant;
+
+    use protocol::{RequestKind, ToDevice, UtcSeconds, encode};
+    use render::Direction::{Down, Left, Right, Up};
+    use ui::navigation::{Draw, Navigation};
+
+    // Inside the header's title, each column of a recipe, and the side column.
+    const HEADER: (u16, u16) = (600, 80);
+    const INGREDIENTS: (u16, u16) = (100, 700);
+    const METHOD: (u16, u16) = (800, 700);
+    const SIDE: (u16, u16) = (1500, 700);
+
+    let (_surface, app) = show(View::Dashboard);
+    let mut navigation = Navigation::new(&app, 64 * 1024);
+    let at = Instant::now();
+    let step = |navigation: &mut Navigation| {
+        let draw = navigation.step(None, Some(UtcSeconds(0)), at, None, false, &mut |_| true);
+        navigation.show(&app, None, &Default::default());
+        draw
+    };
+    let come = |navigation: &mut Navigation, kind, message: &ToDevice<'_>| {
+        let mut came = encode(message);
+        navigation.ended(kind, |into| {
+            std::mem::swap(into, &mut came);
+            true
+        });
+        eq(step(navigation), Draw::Opened)
+    };
+    let list = app.global::<CookbookList>();
+    let recipe = app.global::<ui::Recipe>();
+    // The cookbook's page, then the recipe's ingredients' and its method's.
+    let pages = || {
+        (
+            list.get_page(),
+            recipe.get_ingredients_page(),
+            recipe.get_steps_page(),
+        )
+    };
+
+    navigation.swiped(Right, HEADER);
+    navigation.swiped(Up, METHOD);
+    eq(step(&mut navigation), Draw::Dashboard)?;
+
+    app.global::<ui::PageEvents>().invoke_open_cooking();
+    step(&mut navigation);
+    let book = ToDevice::Cookbook(book(17, 0));
+    come(&mut navigation, RequestKind::Cookbook { etag: None }, &book)?;
+    for (direction, from, draw, page) in [
+        (Up, SIDE, Draw::Same, 1),
+        (Up, HEADER, Draw::Same, 1),
+        (Up, METHOD, Draw::Changed, 2),
+        (Right, METHOD, Draw::Same, 2),
+        (Down, INGREDIENTS, Draw::Changed, 1),
+        (Down, INGREDIENTS, Draw::Same, 1),
+    ] {
+        navigation.swiped(direction, from);
+        eq((step(&mut navigation), list.get_page()), (draw, page))?;
+    }
+
+    let soup = crate::recipe::recipe(40, 30);
+    list.invoke_picked(0);
+    step(&mut navigation);
+    let kind = RequestKind::Recipe {
+        id: RecipeId([0; 16]),
+        etag: None,
+    };
+    come(
+        &mut navigation,
+        kind,
+        &ToDevice::Recipe(protocol::cooking::Recipe {
+            id: RecipeId([0; 16]),
+            ..soup
+        }),
+    )?;
+    for (direction, from, draw, columns) in [
+        (Up, SIDE, Draw::Same, (1, 1)),
+        (Up, HEADER, Draw::Same, (1, 1)),
+        (Left, HEADER, Draw::Same, (1, 1)),
+        (Right, METHOD, Draw::Same, (1, 1)),
+        (Up, INGREDIENTS, Draw::Changed, (2, 1)),
+        (Up, METHOD, Draw::Changed, (2, 2)),
+        (Down, METHOD, Draw::Changed, (2, 1)),
+        (Down, METHOD, Draw::Same, (2, 1)),
+    ] {
+        navigation.swiped(direction, from);
+        eq(
+            (step(&mut navigation), pages()),
+            (draw, (1, columns.0, columns.1)),
+        )?;
+    }
+
+    navigation.swiped(Right, HEADER);
+    eq(
+        (step(&mut navigation), app.get_view()),
+        (Draw::Opened, View::CookbookPage),
+    )?;
+    navigation.swiped(Right, HEADER);
+    eq(step(&mut navigation), Draw::Closed)
 }

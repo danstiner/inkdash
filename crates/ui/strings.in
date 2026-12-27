@@ -51,6 +51,10 @@
     ("pack_timer_min", "{} min"),
     ("pack_timer_hr_min", "{} hr {} min"),
     ("pack_timer_hr", "{} hr"),
+    // A timer's length with seconds in it, as a step's chip offers it: seconds, then minutes
+    // and seconds.
+    ("pack_timer_sec", "{} sec"),
+    ("pack_timer_min_sec", "{} min {} sec"),
     // The Cook button's word, then the cooking pages' failure row: the cookbook or a recipe
     // did not come.
     ("cook", "Cook"),

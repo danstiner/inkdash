@@ -526,20 +526,20 @@ pub fn an_open_page_follows_taps_the_state_the_clock_and_the_idle_hour() -> Resu
 
     open(&board.app, 2);
     eq(
-        navigation.step(Some(&home), None, s(0), None, false, |_| false),
+        navigation.step(Some(&home), None, s(0), None, false, &mut |_| false),
         Draw::Dashboard,
     )?;
     // The clock's slot.
     open(&board.app, 0);
     eq(
-        navigation.step(Some(&home), at(nine), s(0), None, false, |_| false),
+        navigation.step(Some(&home), at(nine), s(0), None, false, &mut |_| false),
         Draw::Dashboard,
     )?;
 
     let (x, y) = centre(slots(&board.app)[3]);
     board.surface.tap(x, y);
     eq(
-        navigation.step(Some(&home), at(nine), s(0), None, false, |_| false),
+        navigation.step(Some(&home), at(nine), s(0), None, false, &mut |_| false),
         Draw::Opened,
     )?;
     navigation.show(&board.app, None, &Default::default());
@@ -549,15 +549,21 @@ pub fn an_open_page_follows_taps_the_state_the_clock_and_the_idle_hour() -> Resu
         Some(Duration::from_secs(300)),
     )?;
     eq(
-        navigation.step(Some(&home), at(nine + 4), s(240), None, false, |_| false),
+        navigation.step(Some(&home), at(nine + 4), s(240), None, false, &mut |_| {
+            false
+        }),
         Draw::Same,
     )?;
     eq(
-        navigation.step(Some(&home), at(nine + 5), s(300), None, false, |_| false),
+        navigation.step(Some(&home), at(nine + 5), s(300), None, false, &mut |_| {
+            false
+        }),
         Draw::Changed,
     )?;
     eq(
-        navigation.step(Some(&home), at(nine + 5), s(300), None, true, |_| false),
+        navigation.step(Some(&home), at(nine + 5), s(300), None, true, &mut |_| {
+            false
+        }),
         Draw::Same,
     )?;
     // Close is the page's only control.
@@ -566,7 +572,9 @@ pub fn an_open_page_follows_taps_the_state_the_clock_and_the_idle_hour() -> Resu
     let (x, y) = centre(controls[0].drawn);
     board.surface.tap(x, y);
     eq(
-        navigation.step(Some(&home), at(nine + 5), s(300), None, false, |_| false),
+        navigation.step(Some(&home), at(nine + 5), s(300), None, false, &mut |_| {
+            false
+        }),
         Draw::Closed,
     )?;
     eq(navigation.wait(None, s(300)), None)?;
@@ -577,17 +585,17 @@ pub fn an_open_page_follows_taps_the_state_the_clock_and_the_idle_hour() -> Resu
 
     open(&board.app, 2);
     eq(
-        navigation.step(Some(&home), at(nine), s(400), None, false, |_| false),
+        navigation.step(Some(&home), at(nine), s(400), None, false, &mut |_| false),
         Draw::Opened,
     )?;
     eq(
-        navigation.step(Some(&bare), at(nine), s(400), None, true, |_| false),
+        navigation.step(Some(&bare), at(nine), s(400), None, true, &mut |_| false),
         Draw::Closed,
     )?;
 
     open(&board.app, 2);
     eq(
-        navigation.step(Some(&home), at(nine), s(400), None, false, |_| false),
+        navigation.step(Some(&home), at(nine), s(400), None, false, &mut |_| false),
         Draw::Opened,
     )?;
     navigation.touched(s(500));
@@ -597,15 +605,17 @@ pub fn an_open_page_follows_taps_the_state_the_clock_and_the_idle_hour() -> Resu
     )?;
     let idle = 500 + IDLE_CLOSE.as_secs();
     eq(
-        navigation.step(Some(&home), at(nine), s(idle - 1), None, false, |_| false),
+        navigation.step(Some(&home), at(nine), s(idle - 1), None, false, &mut |_| {
+            false
+        }),
         Draw::Same,
     )?;
     eq(
-        navigation.step(Some(&home), at(nine), s(idle), None, false, |_| false),
+        navigation.step(Some(&home), at(nine), s(idle), None, false, &mut |_| false),
         Draw::Closed,
     )?;
     eq(
-        navigation.step(Some(&home), at(nine), s(idle), None, false, |_| false),
+        navigation.step(Some(&home), at(nine), s(idle), None, false, &mut |_| false),
         Draw::Dashboard,
     )
 }

@@ -144,6 +144,18 @@ impl RequestSlot {
         Some(*request)
     }
 
+    /// The request in flight.
+    pub(crate) fn in_flight(&self) -> Option<RequestKind> {
+        match self.lock().state {
+            State::Pending {
+                request,
+                sent: true,
+                ..
+            } => Some(request.kind),
+            _ => None,
+        }
+    }
+
     /// A response came: ends the request in flight if it is for it. A late one is for none.
     pub(crate) fn response(&self, response: Response) -> bool {
         let mut slot = self.lock();
