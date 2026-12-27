@@ -152,10 +152,11 @@ pub fn a_press_inks_its_row_a_release_says_which_and_a_note_takes_none() -> Resu
     eq(*turned.borrow(), 1)
 }
 
-/// The Cook button makes one request and waits. Its page opens when the request ends and the
+/// The Cook button makes one request and waits. A request that ends without a cookbook leaves
+/// a failure, which the next tap takes away. Its page opens when the request ends and the
 /// cookbook has come, then follows its pager and the minute. A row opens its recipe the same
 /// way, and Up goes from the recipe to the cookbook page and from there to the dashboard. A
-/// request that ends without a cookbook leaves a failure, which the next tap takes away.
+/// page whose copy is still held opens at once, and a fresh copy takes its place.
 pub fn the_cook_button_waits_for_the_cookbook_and_its_page_follows_its_taps() -> Result<(), String>
 {
     use std::time::Instant;
@@ -180,14 +181,24 @@ pub fn the_cook_button_waits_for_the_cookbook_and_its_page_follows_its_taps() ->
         })
     };
 
+    events.invoke_open_cooking();
+    step(&mut navigation, 0);
+    navigation.ended(kind, |_| false);
+    eq(step(&mut navigation, 0), Draw::Dashboard)?;
+    eq(navigation.cooking().failed, Some(Page::Cookbook))?;
+
     // A tap makes the request, and a second tap none while the first waits.
     for _ in 0..2 {
         events.invoke_open_cooking();
         eq(step(&mut navigation, 0), Draw::Dashboard)?;
     }
+    let waits = ui::cooking::View {
+        waiting: Some(Page::Cookbook),
+        ..Default::default()
+    };
     eq(
-        (requests.borrow().clone(), navigation.cooking().waiting),
-        (vec![kind], Some(Page::Cookbook)),
+        (requests.borrow().clone(), navigation.cooking()),
+        (vec![kind; 2], waits),
     )?;
 
     // Seventeen recipes: fourteen rows over a pager, then three.
@@ -253,20 +264,61 @@ pub fn the_cook_button_waits_for_the_cookbook_and_its_page_follows_its_taps() ->
         (View::CookbookPage, 2, -1),
     )?;
 
+    // The recipe is still held: its row opens it at once and requests a fresh copy. Another
+    // recipe's row waits.
+    let etag = Some(1);
+    list.invoke_picked(0);
+    eq(step(&mut navigation, 1), Draw::Opened)?;
+    eq(
+        (
+            requests.borrow().last().copied(),
+            navigation.cooking().shown,
+        ),
+        (
+            Some(RequestKind::Recipe { id, etag }),
+            Some(Page::Recipe(id)),
+        ),
+    )?;
+    events.invoke_up();
+    step(&mut navigation, 1);
+    list.invoke_picked(1);
+    eq(step(&mut navigation, 1), Draw::Changed)?;
+    let other = Page::Recipe(RecipeId([15; 16]));
+    eq(
+        (navigation.cooking().shown, navigation.cooking().waiting),
+        (Some(Page::Cookbook), Some(other)),
+    )?;
+
     // Up from the cookbook page is the dashboard.
     events.invoke_up();
     eq(step(&mut navigation, 1), Draw::Closed)?;
     eq(navigation.cooking(), Default::default())?;
 
+    // The cookbook is still held: the button opens it at once, at its first page. No copy
+    // comes while the held one is current, and one that comes takes its place on the page.
+    let held = RequestKind::Cookbook { etag };
     events.invoke_open_cooking();
-    step(&mut navigation, 2);
-    navigation.ended(kind, |_| false);
-    eq(step(&mut navigation, 2), Draw::Dashboard)?;
-    eq(navigation.cooking().failed, Some(Page::Cookbook))?;
-    events.invoke_open_cooking();
-    step(&mut navigation, 2);
+    eq(step(&mut navigation, 2), Draw::Opened)?;
+    navigation.show(&app, None, &Default::default());
     eq(
-        (navigation.cooking().failed, requests.borrow().len()),
-        (None, 4),
-    )
+        (requests.borrow().last().copied(), list.get_page()),
+        (Some(held), 1),
+    )?;
+    navigation.ended(held, |_| false);
+    eq(step(&mut navigation, 2), Draw::Same)?;
+    events.invoke_up();
+    step(&mut navigation, 2);
+    events.invoke_open_cooking();
+    step(&mut navigation, 2);
+    let mut came = encode(&ToDevice::Cookbook(Cookbook {
+        etag: 2,
+        ..book(3, 0)
+    }));
+    navigation.ended(held, |into| {
+        std::mem::swap(into, &mut came);
+        true
+    });
+    eq(step(&mut navigation, 2), Draw::Changed)?;
+    navigation.show(&app, None, &Default::default());
+    eq(list.get_shown(), 3)
 }

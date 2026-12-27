@@ -3,7 +3,7 @@ use std::time::{Duration, Instant};
 
 use crate::{NOTE_EVERY, Note, RequestSlot, Streak, TimeBeacon};
 
-use protocol::{Build, Context, DashState, Logged, Offer, Read, ToDevice, decode};
+use protocol::{Build, Context, DashState, Logged, Offer, Read, RequestKind, ToDevice, decode};
 
 /// How long after a connection ends the add-on may stay unheard before it is `Lost`.
 pub const GRACE: Duration = Duration::from_secs(5 * 60);
@@ -227,12 +227,18 @@ impl Link {
                 }
                 return changes;
             }
-            // A late one is delivered too: it names what it is, so it is still worth caching.
+            // Delivered for the request in flight alone, so what the UI takes when a request
+            // ends is that request's: a late one would take the place of a copy the UI shows.
             // It says nothing to the UI: the response that follows it does.
-            Ok(Read::Message(ToDevice::Cookbook(_) | ToDevice::Recipe(_))) => {
+            Ok(Read::Message(data @ (ToDevice::Cookbook(_) | ToDevice::Recipe(_)))) => {
+                let requested = match (self.request_slot.and_then(|s| s.in_flight()), data) {
+                    (Some(RequestKind::Cookbook { .. }), ToDevice::Cookbook(_)) => true,
+                    (Some(RequestKind::Recipe { id, .. }), ToDevice::Recipe(r)) => r.id == id,
+                    _ => false,
+                };
                 match &self.response_data {
-                    Some(deliver) => deliver(frame),
-                    None => log::debug!("dropped response data nothing takes"),
+                    Some(deliver) if requested => deliver(frame),
+                    _ => log::debug!("dropped response data no request waits for"),
                 }
                 return changes;
             }
