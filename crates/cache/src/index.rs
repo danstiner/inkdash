@@ -1,7 +1,7 @@
 //! The index as a sector holds it: format, sequence, an entry for each slot and a CRC-32 over
 //! those.
 
-use crate::{FORMAT, SECTOR, SLOTS, crc::crc32};
+use crate::{FORMAT, SECTOR, SLOTS};
 
 const ENTRY: usize = 24;
 pub(crate) const LEN: usize = 8 + SLOTS * ENTRY + 4;
@@ -29,7 +29,7 @@ pub(crate) fn encode(sequence: u32, entries: &[Entry; SLOTS]) -> [u8; LEN] {
             b[8 + 4 * i..][..4].copy_from_slice(&field.to_le_bytes());
         }
     }
-    let crc = crc32(&b[..LEN - 4]);
+    let crc = crc32fast::hash(&b[..LEN - 4]);
     b[LEN - 4..].copy_from_slice(&crc.to_le_bytes());
     b
 }
@@ -37,7 +37,7 @@ pub(crate) fn encode(sequence: u32, entries: &[Entry; SLOTS]) -> [u8; LEN] {
 /// The sequence and entries, or `None` for erased bytes, another format or a failed checksum.
 pub(crate) fn decode(b: &[u8; LEN]) -> Option<(u32, [Entry; SLOTS])> {
     let u32_at = |i: usize| u32::from_le_bytes(b[i..i + 4].try_into().unwrap());
-    if u32_at(0) != FORMAT || crc32(&b[..LEN - 4]) != u32_at(LEN - 4) {
+    if u32_at(0) != FORMAT || crc32fast::hash(&b[..LEN - 4]) != u32_at(LEN - 4) {
         return None;
     }
     let mut entries = [Entry::default(); SLOTS];

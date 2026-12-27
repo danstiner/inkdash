@@ -79,7 +79,7 @@ fn draw(view: ui::View) -> render::Frame {
     })
 }
 
-/// Prints each view's name and the FNV-1a hash of its levels, as the firmware draws it: the
+/// Prints each view's name and the hash of its frame, as the firmware draws it: the
 /// bench compares them with the device's.
 fn hashes() -> ExitCode {
     if !install_fonts() {

@@ -596,37 +596,17 @@ impl Frame {
         self.each(0..self.panel.height).collect()
     }
 
-    /// FNV-1a (32-bit) over the levels of rows `ys`, a byte each, left to right: a word at a
-    /// time, its four pixels in screen order.
-    fn fnv1a(&self, ys: Range<u16>) -> u32 {
-        let step = |h: u32, level: u16| (h ^ u32::from(level & 0xF)).wrapping_mul(FNV_PRIME);
-        let mut h = FNV_START;
-        for y in ys {
-            let row = self.row(y);
-            if self.panel.mirror_x {
-                for &w in row.iter().rev() {
-                    h = step(step(step(step(h, w >> 12), w >> 8), w >> 4), w);
-                }
-            } else {
-                for &w in row {
-                    h = step(step(step(step(h, w), w >> 4), w >> 8), w >> 12);
-                }
-            }
-        }
-        h
-    }
-
-    /// FNV-1a (32-bit) over every level, a byte each, row by row.
+    /// CRC-32 of the packed levels as they are held: the device and the desktop pack alike.
     pub fn hash(&self) -> u32 {
-        self.fnv1a(0..self.panel.height)
+        crc32fast::hash(bytemuck::cast_slice(&self.levels))
     }
 
     /// The hash of each band of `rows` rows, top to bottom; the last band may be shorter.
     pub fn band_hashes(&self, rows: u16) -> Vec<u32> {
-        let (rows, h) = (rows.max(1), self.panel.height);
-        let bands = (0..h).step_by(rows.into());
+        let band = usize::from(rows.max(1)) * self.row(0).len();
+        let bands = self.levels.chunks(band);
         bands
-            .map(|y| self.fnv1a(y..y.saturating_add(rows).min(h)))
+            .map(|b| crc32fast::hash(bytemuck::cast_slice(b)))
             .collect()
     }
 
@@ -639,49 +619,20 @@ impl Frame {
     }
 }
 
-const FNV_START: u32 = 0x811c_9dc5;
-const FNV_PRIME: u32 = 0x0100_0193;
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    /// FNV-1a (32-bit) a byte at a time.
-    fn fnv1a(bytes: impl Iterator<Item = u8>) -> u32 {
-        bytes.fold(FNV_START, |h, b| (h ^ u32::from(b)).wrapping_mul(FNV_PRIME))
-    }
-
     #[test]
     fn a_hash_follows_every_pixel() {
-        // FNV-1a of "a" is a known vector.
-        assert_eq!(fnv1a(b"a".iter().copied()), 0xe40c_292c);
         let mut frame = Frame::new(E1003);
-        let white = frame.hash();
-        // A level is hashed as a byte, whatever holds it.
-        let n = usize::from(E1003.width) * usize::from(E1003.height);
-        assert_eq!(white, fnv1a(std::iter::repeat_n(15, n)));
-        let bands = frame.band_hashes(108);
+        let (white, bands) = (frame.hash(), frame.band_hashes(108));
         assert_eq!(bands.len(), 13);
         frame.fill(Rect::new(E1003.width - 1, E1003.height - 1, 1, 1), 0);
         assert_ne!(frame.hash(), white);
-        assert_eq!(frame.hash(), fnv1a(frame.unpacked().into_iter()));
         let changed = frame.band_hashes(108);
         assert_eq!(changed[..12], bands[..12]);
         assert_ne!(changed[12], bands[12]);
-        // The bytes are in screen order, mirrored or not.
-        for panel in [E1003, UNMIRRORED] {
-            let mut frame = Frame::new(panel);
-            for x in 0..16 {
-                frame.fill(Rect::new(41 + x, 7, 1, 1), x as u8);
-            }
-            let levels = frame.unpacked();
-            assert_eq!(frame.hash(), fnv1a(levels.iter().copied()));
-            let band = 108 * usize::from(panel.width);
-            assert_eq!(
-                frame.band_hashes(108)[0],
-                fnv1a(levels[..band].iter().copied())
-            );
-        }
     }
 
     const UNMIRRORED: Panel = Panel {

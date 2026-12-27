@@ -507,6 +507,9 @@ checksum = "776dfebd015e2d8732c684a2c71003674ccb49457b539b9e82151ba38e96dd7c"
 [[package]]
 name = "cache"
 version = "0.1.0"
+dependencies = [
+ "crc32fast",
+]
 
 [[package]]
 name = "calloop"
@@ -3952,6 +3955,8 @@ dependencies = [
 name = "render"
 version = "0.1.0"
 dependencies = [
+ "bytemuck",
+ "crc32fast",
  "profile",
  "slint",
 ]
