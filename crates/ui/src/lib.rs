@@ -22,6 +22,7 @@ pub mod recipe_page;
 pub mod slots;
 pub mod strings;
 pub mod timers;
+pub mod todo_widget;
 pub mod weather;
 pub mod weather_widget;
 
@@ -97,6 +98,22 @@ impl App {
     pub fn step_heading_lines(&self, text: &str) -> u32 {
         let width = self.global::<RecipePlacement>().get_method_width();
         self.heading_lines(text, width)
+    }
+
+    /// The lines a to-do item's `title` wraps to beside its `due` date, which is empty for an
+    /// item that shows none, and the width its words have.
+    pub fn todo_lines(&self, title: &str, due: &str) -> (u32, f32) {
+        let place = self.global::<TodoPlacement>();
+        let mut width = place.get_words_width();
+        if !due.is_empty() {
+            width -= self.body_secondary_width(due).ceil() + place.get_due_gap();
+        }
+        self.set_todo_probe_width(width);
+        self.set_lines_probe_text(title.into());
+        // As an ingredient's: a StyledText's lines are the font's natural height apart.
+        let types = self.global::<Type>();
+        let pitch = types.get_natural_line() * types.get_body_regular().size;
+        ((self.get_todo_probe_height() / pitch).round() as u32, width)
     }
 
     fn heading_lines(&self, text: &str, width: f32) -> u32 {

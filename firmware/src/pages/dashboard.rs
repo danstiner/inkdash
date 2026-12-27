@@ -18,6 +18,8 @@
 //! cookbook page opens if the cookbook came, and if not the actions widget says so. A row of
 //! the cookbook page requests its recipe the same way, and the page's frame says so if it
 //! did not come.
+//!
+//! A tap on the to-do list's pager turns its page: the list is drawn again, and nothing is sent.
 
 use std::time::{Duration, Instant};
 
@@ -30,6 +32,7 @@ use ui::clock::Widest;
 use ui::dashboard::{self, ClockText, Seen};
 use ui::navigation::{Draw, Navigation};
 use ui::slots::Layout;
+use ui::todo_widget::Shown as Todos;
 use ui::weather_widget::Shown;
 
 use crate::clock;
@@ -82,6 +85,8 @@ pub struct Live {
     weather: Shown,
     /// The calendar widgets' lines, the ones on the panel.
     calendars: Calendars,
+    /// The to-do widget's rows, the ones on the panel.
+    todos: Todos,
     /// The clock's text, as it is on the panel.
     drawn: ClockText,
     /// What each slot draws, as it is on the panel.
@@ -114,6 +119,7 @@ impl Live {
         let widest = Widest::new(runner.next().measure_clock_digits());
         let weather = Shown::new();
         let calendars = Calendars::new(runner.next(), fonts::strings());
+        let todos = Todos::new(runner.next(), fonts::strings());
         let navigation = Navigation::new(runner.next(), RESPONSE_DATA_BYTES);
         Live {
             held: Update::new(),
@@ -122,6 +128,7 @@ impl Live {
             widest,
             weather,
             calendars,
+            todos,
             drawn: ClockText::default(),
             layout: Layout::FRESH,
             offline: false,
@@ -252,7 +259,8 @@ impl Live {
         let timed = self.stated
             && dashboard::needs_draw(self.due, self.looked, now.map(UtcMillis::seconds));
         let cooked = cook != self.cook;
-        if !posted && !timed && !marked && !cooked && !restoring {
+        let turned = self.todos.asked();
+        if !posted && !timed && !marked && !cooked && !turned && !restoring {
             return;
         }
         let layout = Layout::of(state.as_ref());
@@ -270,12 +278,16 @@ impl Live {
         let calendar = self
             .calendars
             .update(&seen, &layout, &|text| runner.next().body_width(text));
+        let todo = self
+            .todos
+            .update(&seen, &|title, due| runner.next().todo_lines(title, due));
         if text == self.drawn
             && !marked
             && !cooked
             && !weather
             && !relaid
             && !calendar
+            && !todo
             && !restoring
         {
             if posted {
@@ -320,12 +332,14 @@ impl Live {
         let device = runner.controller();
         device.refresh_temperature();
         let (widest, shown, calendars) = (&mut self.widest, &mut self.weather, &mut self.calendars);
+        let todos = &mut self.todos;
         let t = Instant::now();
         let draw = |app: &ui::App| {
             if restoring {
                 app.set_view(View::Dashboard);
             }
             dashboard::show(app, &seen, widest, shown, calendars);
+            todos.apply(app);
             ui::cooking_frame::show(app, fonts::strings(), &cook);
         };
         if restoring {
@@ -346,6 +360,8 @@ impl Live {
             log::debug!("weather: render {ms} ms");
         } else if calendar {
             log::debug!("calendar: render {ms} ms");
+        } else if todo {
+            log::debug!("to-do list: render {ms} ms");
         }
         if marked {
             log::debug!("status marks: render {ms} ms");

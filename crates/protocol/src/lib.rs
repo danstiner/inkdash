@@ -16,6 +16,7 @@ mod secret;
 mod state;
 mod time;
 mod timer;
+mod todo;
 mod update;
 /// Public as a module: its `Day` is a forecast day, not the clock's [`Day`].
 pub mod weather;
@@ -31,6 +32,7 @@ pub use secret::Secret;
 pub use state::{Clock, Context, DashState, Day, LayoutId, Slot, SlotId, Slots, Widget, overview};
 pub use time::{Date, TimeZone, TimeZoneChange, UtcMillis, UtcSeconds};
 pub use timer::{TIMER_NAME_MAX, TIMERS_MAX, Timer, TimerState, Timers};
+pub use todo::{Due, TODO_DUE_MAX, TODO_TITLE_MAX, TODOS_MAX, Todo, TodoList};
 pub use update::{
     AppSlot, Battery, CHUNK, Chunk, Held, ID_LEN, Id, Invalid, Kind, Offer, Outcome, Reason,
     Report, SlotState, TAG_MAX, Tag, Using, Verdict, Want, Why,

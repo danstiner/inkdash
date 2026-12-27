@@ -21,6 +21,7 @@ mod reach;
 mod recipe;
 mod runner;
 mod text;
+mod todo;
 mod tokens;
 mod touch;
 mod weather;
@@ -500,6 +501,10 @@ fn main() {
             Case::new(
                 "a_bottom_slot_draws_the_buttons_the_state_lists",
                 dashboard::a_bottom_slot_draws_the_buttons_the_state_lists,
+            ),
+            Case::new(
+                "the_list_wraps_dates_what_is_overdue_and_pages_what_does_not_fit",
+                todo::the_list_wraps_dates_what_is_overdue_and_pages_what_does_not_fit,
             ),
             Case::new(
                 "the_slots_take_their_widgets_in_protocol_order",

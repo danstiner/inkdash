@@ -3,7 +3,7 @@
 
 use protocol::calendar::Calendar;
 use protocol::weather::Forecast;
-use protocol::{Actions, Clock, DashState, LayoutId, Widget};
+use protocol::{Actions, Clock, DashState, LayoutId, TodoList, Widget};
 
 use crate::WidgetKind;
 
@@ -73,13 +73,13 @@ impl Layout {
 /// The kinds each slot can draw, by the slot's number. A new kind is listed in the slots that
 /// draw it.
 const CAN_DRAW: [&[WidgetKind]; SLOTS] = {
-    use WidgetKind::{Actions, Calendar as Cal, Clock, Weather};
+    use WidgetKind::{Actions, Calendar as Cal, Clock, Todo, Weather};
     [
         &[Clock],
         &[Weather],
-        &[Cal],
-        &[Cal],
-        &[Cal],
+        &[Cal, Todo],
+        &[Cal, Todo],
+        &[Cal, Todo],
         &[Cal, Actions],
         &[Cal, Actions],
         &[Cal, Actions],
@@ -98,7 +98,7 @@ pub fn can_draw(slot: usize, kind: WidgetKind) -> bool {
 pub fn clock<'a>(state: &DashState<'a>) -> Option<Clock<'a>> {
     first_drawn(state, |widget| match widget {
         Widget::Clock(clock) => Some(clock),
-        Widget::Weather(_) | Widget::Calendar(_) | Widget::Actions(_) | Widget::Unknown => None,
+        _ => None,
     })
 }
 
@@ -106,7 +106,7 @@ pub fn clock<'a>(state: &DashState<'a>) -> Option<Clock<'a>> {
 pub fn weather(state: &DashState<'_>) -> Option<Forecast> {
     first_drawn(state, |widget| match widget {
         Widget::Weather(forecast) => Some(forecast),
-        Widget::Clock(_) | Widget::Calendar(_) | Widget::Actions(_) | Widget::Unknown => None,
+        _ => None,
     })
 }
 
@@ -125,6 +125,14 @@ pub fn actions<'a>(state: &DashState<'a>, slot: usize) -> Option<Actions<'a>> {
         Widget::Actions(buttons) => Some(buttons),
         _ => None,
     }
+}
+
+/// The to-do list in the first slot that holds one and can draw it: the screen shows one list.
+pub fn todo<'a>(state: &DashState<'a>) -> Option<TodoList<'a>> {
+    first_drawn(state, |widget| match widget {
+        Widget::Todo(list) => Some(list),
+        _ => None,
+    })
 }
 
 /// The widget in `slot`, when the slot can draw its kind.
@@ -163,6 +171,7 @@ fn kind_of(widget: &Widget<'_>) -> WidgetKind {
         Widget::Weather(_) => WidgetKind::Weather,
         Widget::Calendar(_) => WidgetKind::Calendar,
         Widget::Actions(_) => WidgetKind::Actions,
+        Widget::Todo(_) => WidgetKind::Todo,
         // A kind this build does not know leaves its slot empty.
         Widget::Unknown => WidgetKind::None,
     }

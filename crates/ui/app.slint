@@ -35,15 +35,17 @@ export component App inherits Window {
     in property <string> lines-probe-text;
     in property <string> quantity-probe-text;
     in property <length> heading-probe-width;
+    in property <length> todo-probe-width;
     out property <length> ingredient-probe-height: probes.ingredient-height;
     out property <length> heading-probe-height: probes.heading-height;
+    out property <length> todo-probe-height: probes.todo-height;
     out property <length> step-probe-height: probes.step-height;
     out property <length> chip-probe-width: probes.chip-width;
     width: Screen.width;
     height: Screen.height;
     background: white;
     default-font-family: Type.sans;
-    probes := Probes { display-text: root.display-probe-text; body-text: root.body-probe-text; body-secondary-text: root.body-secondary-probe-text; lines-text: root.lines-probe-text; quantity-text: root.quantity-probe-text; heading-width: root.heading-probe-width; }
+    probes := Probes { display-text: root.display-probe-text; body-text: root.body-probe-text; body-secondary-text: root.body-secondary-probe-text; lines-text: root.lines-probe-text; quantity-text: root.quantity-probe-text; heading-width: root.heading-probe-width; todo-width: root.todo-probe-width; }
     if view == View.dashboard: Dashboard { layout: root.layout; widgets: root.widgets; }
     if view == View.battery-empty: BatteryEmpty {}
     if view == View.calendar-page: CalendarPage { closed => { PageEvents.close(); } }
