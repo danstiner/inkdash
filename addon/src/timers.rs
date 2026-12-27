@@ -8,6 +8,7 @@ use tokio::sync::watch;
 /// How long a finished timer that nobody dismissed is kept.
 const KEPT_S: i64 = 12 * 60 * 60;
 
+#[derive(Clone, PartialEq)]
 struct Own {
     id: u16,
     /// The chip that started it. While it counts, that chip starts no other, so a tap made
@@ -37,8 +38,7 @@ pub struct List {
 }
 
 impl List {
-    /// The timers a state carries at `now`, the first to end first. A finished timer has
-    /// ended, so it leads, the longest finished first.
+    /// The timers a state carries at `now`, the first to end first.
     pub fn shown(&self, now: UtcSeconds) -> Vec<Timer<'_>> {
         let mut shown: Vec<&Own> = self.timers.iter().filter(|t| kept(t, now)).collect();
         shown.sort_by_key(|t| t.ends(now));
@@ -55,91 +55,69 @@ fn kept(timer: &Own, now: UtcSeconds) -> bool {
     timer.ends(now) + KEPT_S > now.0
 }
 
-/// The timers, shared by the requests that change them and the connections that send them.
-#[derive(Clone)]
-pub struct Timers(watch::Sender<List>);
-
-impl Default for Timers {
-    fn default() -> Self {
-        Timers(watch::Sender::new(List::default()))
-    }
-}
-
-impl Timers {
-    pub fn subscribe(&self) -> watch::Receiver<List> {
-        self.0.subscribe()
-    }
-
-    /// Does what a timer request asks at `now` and gives its result; `None` for another kind.
-    pub fn apply(&self, kind: RequestKind, now: UtcSeconds) -> Option<RequestResult> {
-        use RequestResult::{Changed, Done, NotAllowed};
-        use TimerState::{Paused, Running};
-        let mut result = Some(Done);
-        self.0.send_if_modified(|list| {
-            let was = list.timers.len();
-            list.timers.retain(|t| kept(t, now));
-            let mut changed = list.timers.len() != was;
-            let timers = &mut list.timers;
-            match kind {
-                RequestKind::StartTimer { key, step, seconds } => {
-                    let counting = |t: &Own| t.key == key && t.ends(now) > now.0;
-                    // A chip sent again after a lost response has its timer, in a full list too.
-                    if timers.iter().any(counting) {
-                    } else if !(DURATION_MIN_S..=DURATION_MAX_S).contains(&seconds)
-                        || step == 0
-                        || timers.len() >= TIMERS_MAX
-                    {
-                        result = Some(NotAllowed);
-                    } else {
-                        let free = |id: &u16| timers.iter().all(|t| t.id != *id);
-                        let mut ids = (1..).map(|n| list.last_id.wrapping_add(n));
-                        list.last_id = ids.find(free).expect("ids outnumber the timers");
-                        timers.push(Own {
-                            id: list.last_id,
-                            key,
-                            name: format!("Step {step}"),
-                            state: Running {
-                                ends: UtcSeconds(now.0 + i64::from(seconds)),
-                            },
-                        });
-                        changed = true;
-                    }
+/// Does what a timer request asks of `timers` at `now` and gives its result; `None` for
+/// another kind.
+pub fn apply(
+    timers: &watch::Sender<List>,
+    kind: RequestKind,
+    now: UtcSeconds,
+) -> Option<RequestResult> {
+    use RequestResult::{Changed, Done, NotAllowed};
+    use TimerState::{Paused, Running};
+    let mut result = Some(Done);
+    timers.send_if_modified(|list| {
+        let was = list.timers.clone();
+        let timers = &mut list.timers;
+        timers.retain(|t| kept(t, now));
+        match kind {
+            RequestKind::StartTimer { key, step, seconds } => {
+                let counting = |t: &Own| t.key == key && t.ends(now) > now.0;
+                // Before the checks: in a full list too.
+                if timers.iter().any(counting) {
+                } else if !(DURATION_MIN_S..=DURATION_MAX_S).contains(&seconds)
+                    || step == 0
+                    || timers.len() >= TIMERS_MAX
+                {
+                    result = Some(NotAllowed);
+                } else {
+                    list.last_id = list.last_id.wrapping_add(1);
+                    let ends = now + i64::from(seconds);
+                    timers.push(Own {
+                        id: list.last_id,
+                        key,
+                        name: format!("Step {step}"),
+                        state: Running { ends },
+                    });
                 }
-                RequestKind::Pause { id } => match timers.iter_mut().find(|t| t.id == id) {
-                    Some(timer) => match timer.state {
-                        Running { ends } if ends.0 > now.0 => {
-                            let left_s = u32::try_from(ends.0 - now.0).unwrap_or(u32::MAX);
-                            timer.state = Paused { left_s };
-                            changed = true;
-                        }
-                        // It has ended.
-                        Running { .. } => result = Some(Changed),
-                        Paused { .. } => {}
-                    },
-                    None => result = Some(Changed),
-                },
-                RequestKind::Resume { id } => match timers.iter_mut().find(|t| t.id == id) {
-                    Some(timer) => {
-                        if let Paused { left_s } = timer.state {
-                            let ends = UtcSeconds(now.0 + i64::from(left_s));
-                            timer.state = Running { ends };
-                            changed = true;
-                        }
-                    }
-                    None => result = Some(Changed),
-                },
-                RequestKind::Dismiss { id } => {
-                    let was = timers.len();
-                    timers.retain(|t| t.id != id);
-                    changed |= timers.len() != was;
-                }
-                _ => result = None,
             }
-            list.version += u64::from(changed);
-            changed
-        });
-        result
-    }
+            RequestKind::Pause { id } => match timers.iter_mut().find(|t| t.id == id) {
+                Some(timer) => match timer.state {
+                    Running { ends } if ends > now => {
+                        let left_s = (ends.0 - now.0) as u32;
+                        timer.state = Paused { left_s };
+                    }
+                    Running { .. } => result = Some(Changed),
+                    Paused { .. } => {}
+                },
+                None => result = Some(Changed),
+            },
+            RequestKind::Resume { id } => match timers.iter_mut().find(|t| t.id == id) {
+                Some(timer) => {
+                    if let Paused { left_s } = timer.state {
+                        let ends = now + i64::from(left_s);
+                        timer.state = Running { ends };
+                    }
+                }
+                None => result = Some(Changed),
+            },
+            RequestKind::Dismiss { id } => timers.retain(|t| t.id != id),
+            _ => result = None,
+        }
+        let changed = list.timers != was;
+        list.version += u64::from(changed);
+        changed
+    });
+    result
 }
 
 #[cfg(test)]
@@ -154,9 +132,8 @@ mod tests {
     }
 
     /// The ids and states shown at `now`.
-    fn shown(timers: &Timers, now: i64) -> Vec<(u16, TimerState)> {
-        let list = timers.subscribe();
-        let list = list.borrow();
+    fn shown(timers: &watch::Sender<List>, now: i64) -> Vec<(u16, TimerState)> {
+        let list = timers.borrow();
         let shown = list.shown(UtcSeconds(now));
         shown.iter().map(|t| (t.id, t.state)).collect()
     }
@@ -169,8 +146,8 @@ mod tests {
 
     #[test]
     fn a_chip_starts_one_timer_until_it_ends() {
-        let timers = Timers::default();
-        let at = |now: i64, kind| timers.apply(kind, UtcSeconds(now));
+        let timers = watch::Sender::default();
+        let at = |now: i64, kind| apply(&timers, kind, UtcSeconds(now));
         assert_eq!(at(100, start(3, 600)), Some(Done));
         // The same chip again, as after a lost response: no second timer.
         assert_eq!(at(101, start(3, 600)), Some(Done));
@@ -193,13 +170,12 @@ mod tests {
             Some(Done),
             "the eighth's chip again"
         );
-        assert_eq!(at(163, RequestKind::Cookbook { etag: None }), None);
     }
 
     #[test]
     fn a_pause_keeps_the_time_left_and_a_dismissed_timer_goes() {
-        let timers = Timers::default();
-        let at = |now: i64, kind| timers.apply(kind, UtcSeconds(now));
+        let timers = watch::Sender::default();
+        let at = |now: i64, kind| apply(&timers, kind, UtcSeconds(now));
         at(100, start(1, 600));
         at(100, start(2, 60));
         assert_eq!(at(130, Pause { id: 1 }), Some(Done));

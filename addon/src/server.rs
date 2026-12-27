@@ -16,7 +16,7 @@ use std::time::Duration;
 use futures_util::{SinkExt, StreamExt};
 use protocol::{
     ADDON_HEADER, CURRENT, Context, FromDevice, Hello, Read, Report, RequestResult, Secret,
-    ToDevice, UtcSeconds, decode, encode,
+    ToDevice, decode, encode,
 };
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::TcpListener;
@@ -32,7 +32,7 @@ use tokio_tungstenite::tungstenite::{Bytes, Message};
 
 use crate::devicelog::DeviceLogs;
 use crate::requests::{self, Handler};
-use crate::timers::{self, Timers};
+use crate::timers;
 use crate::update::{Offering, Reply, Session};
 
 const PATH: &str = "/live";
@@ -121,7 +121,7 @@ fn log_due(logged: &AtomicU64, period: u64) -> bool {
 fn stamped(state: &[u8], context: Context, timers: &timers::List) -> Vec<u8> {
     match decode::<ToDevice>(state) {
         Ok(Read::Message(ToDevice::State(mut s))) => {
-            let timers = timers.shown(UtcSeconds(context.now.0.div_euclid(1000)));
+            let timers = timers.shown(context.now.seconds());
             s.context = context;
             s.timers = Some(timers.as_slice().into());
             encode(&ToDevice::State(s))
@@ -166,7 +166,8 @@ pub struct Server<A, C> {
     logs: DeviceLogs,
     refresh: Arc<Notify>,
     requests: Handler,
-    timers: Timers,
+    /// The add-on's own timers: requests change them, and every state carries them.
+    timers: watch::Sender<timers::List>,
 }
 
 impl<A, C> Server<A, C>
@@ -186,7 +187,7 @@ where
             logs: DeviceLogs::default(),
             refresh: Arc::default(),
             requests: Box::new(|_| Box::pin(async { (None, RequestResult::Unknown) })),
-            timers: Timers::default(),
+            timers: watch::Sender::default(),
         }
     }
 
@@ -205,12 +206,6 @@ where
     /// Handles devices' requests with `handler`. Without one every request is `Unknown`.
     pub fn requests(mut self, handler: Handler) -> Self {
         self.requests = handler;
-        self
-    }
-
-    /// Sends `timers` in every state, and the state again when they change.
-    pub fn timers(mut self, timers: Timers) -> Self {
-        self.timers = timers;
         self
     }
 
@@ -327,7 +322,6 @@ where
         let mut beat = interval_at(last_heard + heartbeat_every, heartbeat_every);
         // A late tick must not be followed by a burst to catch up.
         beat.set_missed_tick_behavior(MissedTickBehavior::Delay);
-        let mut pending = state.borrow_and_update().clone();
         let mut session = self
             .offering
             .as_ref()
@@ -343,11 +337,9 @@ where
         let mut timers_sent = timers.borrow().version;
         loop {
             let version = timers.borrow().version;
-            if timers_sent != version {
-                (pending, last_sent) = (state.borrow().clone(), None);
-            }
-            if let Some(bytes) = pending.take()
-                && last_sent.as_deref() != Some(&*bytes)
+            let current = state.borrow_and_update().clone();
+            if let Some(bytes) = current
+                && (timers_sent != version || last_sent.as_deref() != Some(&*bytes))
             {
                 let frame = stamped(&bytes, (self.context)(), &timers.borrow()).into();
                 if !send(&mut ws, Message::Binary(frame), last_heard + quiet_limit).await {
@@ -401,6 +393,8 @@ where
                                     // response: that one is dropped and gets none.
                                     responding = Box::pin(requests::respond(
                                         &self.requests,
+                                        &self.timers,
+                                        (self.context)().now.seconds(),
                                         &hello.device,
                                         request,
                                         last_heard,
@@ -442,13 +436,7 @@ where
                 }
                 // The loop's top sends the state with them.
                 _ = timers.changed() => {}
-                changed = state.changed(), if state_open => {
-                    if changed.is_ok() {
-                        pending = state.borrow_and_update().clone();
-                    } else {
-                        state_open = false;
-                    }
-                }
+                changed = state.changed(), if state_open => state_open = changed.is_ok(),
                 _ = beat.tick() => {
                     let deadline = last_heard + quiet_limit;
                     if !send(&mut ws, heartbeat((self.context)()), deadline).await
