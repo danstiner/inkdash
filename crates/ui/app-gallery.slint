@@ -80,7 +80,7 @@ export component App inherits Window {
     // View.sized-navigation's pager.
     in property <int> probe-page: 2;
     in property <int> probe-pages: 3;
-    // Back's word on View.sized-page, and whether View.cooking has its chevron; empty for a page with no Back.
+    // Back's word on View.sized-page; empty for a page with no Back.
     in property <string> probe-back: "Gallery";
     // View.touch-sizes: the size of each column, and which of its targets (eight to a column) are inked.
     in property <[length]> touch-sizes;
@@ -131,9 +131,9 @@ export component App inherits Window {
         target-tapped(i) => { root.target-tapped(i); }
         tapped(n) => { root.tapped(n); }
     }
-    if view == View.cooking: CookingPage { title: root.probe-title; back: root.probe-back != ""; tapped(n) => { root.tapped(n); } }
-    if view == View.cookbook-page: CookbookPage { closed => { root.tapped("close"); PageEvents.close(); } }
-    if view == View.recipe-page: RecipePage { went-back => { root.tapped("back"); } closed => { root.tapped("close"); } }
+    if view == View.cooking: CookingPage { title: root.probe-title; tapped(n) => { root.tapped(n); } }
+    if view == View.cookbook-page: CookbookPage { went-up => { root.tapped("up"); PageEvents.close(); } closed => { root.tapped("close"); PageEvents.close(); } }
+    if view == View.recipe-page: RecipePage { went-up => { root.tapped("up"); } closed => { root.tapped("close"); } }
     if view == View.sized-page: SizedPage {
         w: root.probe-width;
         h: root.probe-height;

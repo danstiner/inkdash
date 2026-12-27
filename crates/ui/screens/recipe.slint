@@ -162,7 +162,7 @@ component StepRow inherits Rectangle {
 }
 
 export component RecipePage inherits Rectangle {
-    callback went-back();
+    callback went-up();
     callback closed();
     // The column's pagers sit on the cookbook page's: the last row of the main area.
     property <length> pager-y: CookingPlacement.main-height - Size.control;
@@ -171,7 +171,7 @@ export component RecipePage inherits Rectangle {
     frame := CookingFrame {
         title: Recipe.title;
         compact: true;
-        went-back => { root.went-back(); }
+        went-up => { root.went-up(); }
         closed => { root.closed(); }
         SectionLabel {
             elide: true;

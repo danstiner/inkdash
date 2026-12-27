@@ -58,9 +58,9 @@ pub fn the_rows_and_the_pager_keep_to_the_main_area_and_no_tap_boxes_meet() -> R
         let p = page(&surface);
         let controls = ui::controls(&app);
         let inside: Vec<_> = controls.iter().filter(|c| MAIN.holds(c.tap)).collect();
-        // Close alone is in the header.
+        // Up and Close are in the header.
         let header = controls.len() - inside.len();
-        eq((recipes, header, inside.len()), (recipes, 1, rows + pager))?;
+        eq((recipes, header, inside.len()), (recipes, 2, rows + pager))?;
         for (i, control) in inside.iter().take(rows).enumerate() {
             let r = row(i as u16);
             // The whole row takes the tap; the press inks its words, from its left.
@@ -99,11 +99,11 @@ pub fn a_page_turn_is_gc16_inside_the_main_area() -> Result<(), String> {
         .iter()
         .all(|u| u.waveform == Waveform::Gc16 && grown.holds(u.area));
     eq((!sent.is_empty(), list), (true, true)).map_err(|e| format!("{sent:?}: {e}"))?;
-    // The second page has three rows: the fourth is gone, and so are the rows' taps. Close,
-    // three rows and the pager's Previous are left.
+    // The second page has three rows: the fourth is gone, and so are the rows' taps. Up and
+    // Close, three rows and the pager's Previous are left.
     let after = Image::of(p.shown());
     eq(ink_in(&after, row(3)), None)?;
-    eq(ui::controls(p.next()).len(), 1 + 3 + 1)
+    eq(ui::controls(p.next()).len(), 2 + 3 + 1)
 }
 
 pub fn a_press_inks_its_row_a_release_says_which_and_a_note_takes_none() -> Result<(), String> {
@@ -115,7 +115,7 @@ pub fn a_press_inks_its_row_a_release_says_which_and_a_note_takes_none() -> Resu
     list.on_picked(move |i| log.borrow_mut().push(i));
     let before = page(&surface);
     eq(ink_in(&before, row(3)).is_some(), true)?;
-    eq(ui::controls(&app).len(), 1 + 3)?;
+    eq(ui::controls(&app).len(), 2 + 3)?;
 
     let at = centre(row(1));
     let controls = ui::controls(&app);
