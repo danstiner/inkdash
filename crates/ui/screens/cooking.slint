@@ -11,34 +11,35 @@ import { OfflineMark } from "../widgets/status.slint";
 
 export component CookingFrame inherits Rectangle {
     in property <string> title;
-    // Whether Back shows; the title then starts after it.
-    in property <bool> back: true;
     // A page with a line under its title has it in Title, from the top margin.
     in property <bool> compact: false;
-    callback went-back();
+    // Where the title starts: after Up.
+    out property <length> title-x: up.x + up.width + Space.s;
+    callback went-up();
     callback closed();
     background: Palette.paper;
-    // A chevron alone, where the design's Back has a word: a recipe's name needs the room.
-    // Like Close's, its icon is on the margin.
-    if root.back: IconButton {
+    // Up: to the page above this one, and from the first to the dashboard. A chevron alone,
+    // where the design's Back has a word: a recipe's name needs the room. Like Close's, its
+    // icon is on the margin.
+    up := IconButton {
         x: Grid.margin - PageFrame.close-overhang;
         y: PageFrame.middle - self.height / 2;
         width: Size.control;
         height: Size.control;
         icon: "chevron-left";
         reach: { left: self.x, top: self.y, right: Space.s / 2, bottom: PageFrame.below };
-        tapped => { root.went-back(); }
+        tapped => { root.went-up(); }
     }
     if !root.compact: Headline {
         elide: true;
-        x: root.back ? Grid.margin - PageFrame.close-overhang + Size.control + Space.s : Grid.margin;
+        x: root.title-x;
         y: Grid.margin;
         width: Grid.margin + Placement.main-width - self.x;
         text: root.title;
     }
     if root.compact: Title {
         elide: true;
-        x: root.back ? Grid.margin - PageFrame.close-overhang + Size.control + Space.s : Grid.margin;
+        x: root.title-x;
         y: Grid.margin;
         width: Grid.margin + Placement.main-width - self.x;
         text: root.title;

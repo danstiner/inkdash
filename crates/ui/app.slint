@@ -46,5 +46,5 @@ export component App inherits Window {
     if view == View.dashboard: Dashboard { layout: root.layout; widgets: root.widgets; }
     if view == View.battery-empty: BatteryEmpty {}
     if view == View.calendar-page: CalendarPage { closed => { PageEvents.close(); } }
-    if view == View.cookbook-page: CookbookPage { closed => { PageEvents.close(); } }
+    if view == View.cookbook-page: CookbookPage { went-up => { PageEvents.close(); } closed => { PageEvents.close(); } }
 }
