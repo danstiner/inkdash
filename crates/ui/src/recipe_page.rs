@@ -13,7 +13,7 @@ use crate::recipe::{
     chip_places, chip_rows,
 };
 use crate::strings::{Key, text};
-use crate::timers::countdown;
+use crate::timers::length;
 use crate::{App, ChipItem, IngredientItem, ItemKind, Recipe as Say, StepItem};
 
 const CHIP_ITEMS: usize = STEP_ITEMS * DURATIONS_MAX;
@@ -181,10 +181,10 @@ fn step_height(app: &App, s: &Step<'_>, pack: Option<Strings<'_>>) -> u32 {
     recipe::step_height(false, app.step_lines(s.text), chip_rows(&widths[..chips]))
 }
 
-/// A chip's words, a countdown of its time, and its width: the words' and the padding at both
+/// A chip's words, its time, and its width: the words' and the padding at both
 /// ends, to a whole 4 px, and no wider than the room chips wrap in (the page elides it).
 fn chip(app: &App, seconds: u32, pack: Option<Strings<'_>>) -> (String, u32) {
-    let words = countdown(seconds.div_ceil(60), pack).to_string();
+    let words = length(seconds, pack).to_string();
     let width = (app.chip_text_width(&words).ceil() as u32 + 2 * CHIP_PAD)
         .next_multiple_of(4)
         .min(CHIP_ROOM);

@@ -77,6 +77,10 @@ device.change.column-turn_us 502936
 # From a tap's request to the first socket write after it, in the check-in boot. Measured 1 ms; the ceiling is 10 ms, an absolute slack for scheduling jitter (15 % of 1 ms is nothing).
 device.request.tap_to_wire_ms 10
 
+# A press that arrives during a cache write waits for at most one sector step, then inks. Measured 106,012 and 78,940; the ceilings are those plus 15 %.
+device.loop.cache/press_ink.median_us 121914
+device.loop.cache/sector_step.median_us 90781
+
 device.looks.controls_us 694783
 
 # internal_ram is set from what the product needs: at its worst (Wi-Fi, the link, its threads, a page

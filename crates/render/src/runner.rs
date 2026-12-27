@@ -413,6 +413,11 @@ impl<T, C: Controller> Runner<T, C> {
         Ok(Step { sent, event })
     }
 
+    /// Whether a touch is down.
+    pub fn touching(&self) -> bool {
+        self.gestures.touching()
+    }
+
     /// No event waits, and the panel shows the component with every control prepared.
     pub fn settled(&self) -> bool {
         self.events.items.is_empty() && self.scheduler.settled()

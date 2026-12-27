@@ -1080,7 +1080,9 @@ fn main() {
             Case::new("the_rows_and_the_pager_keep_to_the_main_area_and_no_tap_boxes_meet", cookbook::the_rows_and_the_pager_keep_to_the_main_area_and_no_tap_boxes_meet),
             Case::new("a_page_turn_is_gc16_inside_the_main_area", cookbook::a_page_turn_is_gc16_inside_the_main_area),
             Case::new("a_press_inks_its_row_a_release_says_which_and_a_note_takes_none", cookbook::a_press_inks_its_row_a_release_says_which_and_a_note_takes_none),
+            Case::new("a_swipe_turns_the_list_under_its_start_and_goes_up_from_the_header", cookbook::a_swipe_turns_the_list_under_its_start_and_goes_up_from_the_header),
             Case::new("the_cook_button_waits_for_the_cookbook_and_its_page_follows_its_taps", cookbook::the_cook_button_waits_for_the_cookbook_and_its_page_follows_its_taps),
+            Case::new("a_page_opens_from_the_cache_and_the_pages_name_the_frames_they_hold", cookbook::a_page_opens_from_the_cache_and_the_pages_name_the_frames_they_hold),
             Case::new("a_pressed_row_is_crossed_off_and_back_in_du_and_a_second_look_sends_nothing", recipe::a_pressed_row_is_crossed_off_and_back_in_du_and_a_second_look_sends_nothing),
             Case::new("a_page_turn_is_gc16_over_its_own_column", recipe::a_page_turn_is_gc16_over_its_own_column),
             Case::new(
