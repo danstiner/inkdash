@@ -95,9 +95,11 @@ where
     if let Some(offering) = offering {
         server = server.offering(offering);
     }
-    if let Source::Fixed { .. } = source {
-        server = server.requests(requests::sample());
-    }
+    let (calls_tx, calls) = ha::call::channel();
+    server = server.requests(match source {
+        Source::Fixed { .. } => requests::sample(),
+        Source::HomeAssistant { .. } => requests::home_assistant(calls_tx),
+    });
     let serving = server::serve(listener, server);
     let wall = now.clone();
     let shaping = home::run(home_rx, zone_tx, state_tx, widgets, now);
@@ -129,7 +131,7 @@ where
                     Vec::new(),
                     weather,
                     calendars,
-                    ha::call::channel().1,
+                    calls,
                 )
                 .await;
                 format!("the Home Assistant client ended: {ended:?}")

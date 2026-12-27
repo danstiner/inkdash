@@ -42,7 +42,7 @@ The positions, drawn as the screen's three rows:
 - `clock` takes no settings.
 - `weather` takes an `entity`: a weather entity with a twice-daily forecast, such as `weather.home`.
 - `calendar` takes `calendars`: a list of one or more calendar entities, such as `calendar.family`. Two slots may name the same calendar.
-- `actions` takes `buttons`: a list of one or more button names. The only button is `cook`, which will open the cookbook; until the cookbook is built it does nothing.
+- `actions` takes `buttons`: a list of one or more button names. The only button is `cook`, which opens the cookbook: the recipes of Home Assistant's Mealie integration, the most recently made first. The add-on reads them when the button is tapped. Without that integration set up, the tap reports a failure.
 
 Your list replaces the default whole, so a list without a `clock` in its first entry has no clock. Leave the option alone for the clock alone.
 
