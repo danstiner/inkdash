@@ -10,6 +10,7 @@ use render::Direction;
 use slint::ComponentHandle;
 
 use crate::calendar_screen::{self, Shown};
+use crate::cooking::Source;
 use crate::cooking_pages::{self, CookingPages};
 use crate::dashboard::ClockText;
 use crate::recipe_page::Column;
@@ -190,10 +191,15 @@ impl Navigation {
     }
 
     /// The request of `kind` ended: the page that waited for it opens at the next step, or has
-    /// failed. `take` swaps the frame that came last, if one came since the last take, with the
-    /// buffer it is given.
+    /// failed, and an open page shows a fresh copy that came. `take` swaps the frame that came
+    /// for the request, if one came, with the buffer it is given.
     pub fn ended(&mut self, kind: RequestKind, take: impl FnOnce(&mut Vec<u8>) -> bool) {
         self.cooking.ended(kind, take);
+    }
+
+    /// The frames the cooking pages hold ([`CookingPages::held`]).
+    pub fn held(&self) -> impl Iterator<Item = cooking_pages::Held<'_>> {
+        self.cooking.held()
     }
 
     /// What the Cook button and the failure row say ([`cooking_frame::show`]). A cooking page
@@ -205,8 +211,7 @@ impl Navigation {
     /// Serves what a tap asked since the last step and says what to draw at `now` (`at` on the
     /// monotonic clock), for `state` as `pack` words it. `posted` says the state is new since
     /// the last step: an open page looks again then, and otherwise only when its own time has
-    /// come. `request` makes a request of the add-on and says whether it could; a tap that
-    /// opens a cooking page calls it.
+    /// come. A tap that opens a cooking page takes its copy from `source`.
     ///
     /// The calendar page opens only with a clock and a calendar it may show.
     pub fn step(
@@ -216,7 +221,7 @@ impl Navigation {
         at: Instant,
         pack: Option<Strings<'_>>,
         posted: bool,
-        request: impl FnOnce(RequestKind) -> bool,
+        source: &mut impl Source,
     ) -> Draw {
         let was = self.open.map(|(open, _)| open);
         match self.asked.take() {
@@ -228,7 +233,7 @@ impl Navigation {
                     return Draw::Opened;
                 }
             }
-            Some(Ask::Cook) if was.is_none() => self.cooking.tap(request),
+            Some(Ask::Cook) if was.is_none() => self.cooking.tap(source),
             Some(Ask::Close) => self.shut(),
             Some(Ask::Up) => {
                 if !self.cooking.up() {
@@ -237,7 +242,7 @@ impl Navigation {
             }
             Some(ask) if was == Some(Open::Cooking) => match ask {
                 Ask::Turn(forward) => self.cooking.turn(forward, pack),
-                Ask::Pick(row) => self.cooking.pick(row, pack, request),
+                Ask::Pick(row) => self.cooking.pick(row, pack, source),
                 Ask::Tick(index) => self.cooking.ticked(index),
                 Ask::TurnColumn(column, forward) => self.cooking.turn_column(column, forward),
                 Ask::Calendar(_) | Ask::Cook | Ask::Up | Ask::Close => {}
