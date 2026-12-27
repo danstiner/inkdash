@@ -2,8 +2,7 @@
 // An item's words are an ingredient's of the recipe page: they wrap, and are crossed out when
 // it is done. `ui::todo_widget::Shown` sets `TodoText` and decides what each page holds and
 // where every row sits; the widget only places what it is given.
-import { Palette, Reach, RecipePlacement, Size, Space, TodoPlacement, Type } from "../design/tokens.slint";
-import { Icon } from "../design/icons.slint";
+import { Reach, RecipePlacement, Size, Space, TodoPlacement } from "../design/tokens.slint";
 import { Pager } from "../design/navigation.slint";
 import { SectionLabel } from "../design/text.slint";
 import { BodySecondary } from "../design/type.slint";
@@ -41,28 +40,13 @@ export global TodoText {
 
 component Row inherits Rectangle {
     in property <TodoRow> item;
-    if root.item.kind == TodoRowKind.item && TodoPlacement.boxes: Rectangle {
-        x: TodoPlacement.inset;
-        y: TodoPlacement.words-y + (Type.body-regular.box-height - Size.box) / 2;
-        width: Size.box;
-        height: Size.box;
-        border-width: Size.stroke;
-        border-color: Palette.ink;
-        if root.item.done: Icon {
-            x: 0;
-            y: 0;
-            name: "check";
-            size: Size.box;
-            stroke: Size.check-stroke;
-        }
-    }
     if root.item.kind == TodoRowKind.item: IngredientText {
-        x: TodoPlacement.words-x;
+        x: TodoPlacement.inset;
         y: TodoPlacement.words-y + RecipePlacement.ingredient-y;
         width: root.item.words-width;
         height: parent.height - self.y;
         words: root.item.text;
-        struck: root.item.done && !TodoPlacement.boxes;
+        struck: root.item.done;
         vertical-alignment: top;
     }
     if root.item.kind == TodoRowKind.item: BodySecondary {
