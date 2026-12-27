@@ -23,6 +23,7 @@ pub mod slots;
 pub mod strings;
 pub mod timers;
 pub mod timers_widget;
+pub mod update_notice;
 pub mod weather;
 pub mod weather_widget;
 

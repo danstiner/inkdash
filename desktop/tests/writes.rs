@@ -2,6 +2,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
 use golden::read_png;
+use render::{E1003, Frame};
 
 fn run(args: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_desktop"))
@@ -104,13 +105,13 @@ fn hashes_prints_each_view_with_its_levels_hash() {
     assert_eq!(said, String::from_utf8_lossy(&run(&["hashes"]).stdout));
 }
 
-/// FNV-1a (32-bit) over the levels of a written page, a byte each, as `Frame::hash`.
+/// `Frame::hash` of the frame a written page shows.
 fn hash_of(image: &golden::Image) -> u32 {
-    let level = |grey: &u8| u32::from(*grey) / 17;
-    image
-        .grey
-        .iter()
-        .fold(0x811c_9dc5, |h, g| (h ^ level(g)).wrapping_mul(0x0100_0193))
+    let levels: Vec<u8> = image.grey.iter().map(|grey| grey / 17).collect();
+    let rows = levels.chunks(E1003.width.into());
+    let levels = rows.flat_map(|row| E1003.pack(E1003.width, row)).collect();
+    let panel = E1003;
+    Frame { panel, levels }.hash()
 }
 
 #[test]
