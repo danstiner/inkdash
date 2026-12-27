@@ -13,6 +13,8 @@ pub struct Period {
     pub daytime: bool,
     /// Whole degrees, in Home Assistant's unit.
     pub temperature: Option<i16>,
+    /// The chance of precipitation, in percent.
+    pub chance: Option<u8>,
     /// None when the period has no condition, or one that is not a known word.
     pub condition: Option<Condition>,
 }
@@ -34,11 +36,7 @@ pub struct Parsed {
 pub fn parse(items: &Value) -> Parsed {
     let mut parsed = Parsed::default();
     for item in items.as_array().into_iter().flatten() {
-        let start = item["datetime"]
-            .as_str()
-            .and_then(|t| t.parse::<Timestamp>().ok())
-            .filter(|t| USABLE.contains(&t.as_second()));
-        let (Some(start), Some(daytime)) = (start, item["is_daytime"].as_bool()) else {
+        let (Some(start), Some(daytime)) = (start(item), item["is_daytime"].as_bool()) else {
             parsed.skipped += 1;
             continue;
         };
@@ -54,9 +52,10 @@ pub fn parse(items: &Value) -> Parsed {
         let temperature = degrees(t);
         parsed.bad_temperature += usize::from(!t.is_null() && temperature.is_none());
         parsed.periods.push(Period {
-            start: UtcMillis(start.as_millisecond()),
+            start,
             daytime,
             temperature,
+            chance: chance(item),
             condition,
         });
     }
@@ -67,6 +66,20 @@ pub fn parse(items: &Value) -> Parsed {
 /// computed from a start stay in range.
 const USABLE: std::ops::Range<i64> = 0..200_000_000_000;
 
+/// When an item starts, if it has a usable time.
+pub(super) fn start(item: &Value) -> Option<UtcMillis> {
+    let start: Timestamp = item["datetime"].as_str()?.parse().ok()?;
+    USABLE
+        .contains(&start.as_second())
+        .then(|| UtcMillis(start.as_millisecond()))
+}
+
+/// An item's chance of precipitation; None when it is not a number from 0 to 100.
+pub(super) fn chance(item: &Value) -> Option<u8> {
+    let chance = item["precipitation_probability"].as_f64()?.round();
+    (0.0..=100.0).contains(&chance).then_some(chance as u8)
+}
+
 /// Whole degrees of a temperature; None when it is not a number or is out of range.
 pub fn degrees(t: &Value) -> Option<i16> {
     let t = t.as_f64()?.round();
@@ -76,7 +89,7 @@ pub fn degrees(t: &Value) -> Option<i16> {
 }
 
 /// A weather entity's condition word; None for a word this build does not know.
-fn condition(word: &str) -> Option<Condition> {
+pub(super) fn condition(word: &str) -> Option<Condition> {
     use Condition::*;
     Some(match word {
         "clear-night" => ClearNight,

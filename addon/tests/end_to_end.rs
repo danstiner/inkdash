@@ -7,6 +7,7 @@ mod fake_ha;
 mod fixtures;
 
 use std::net::SocketAddr;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, channel};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -41,6 +42,10 @@ struct Rig {
     dates: Arc<Mutex<Receiver<String>>>,
     /// The forecast in each state's Top 2, or none, as each state arrives.
     forecasts: Arc<Mutex<Receiver<Option<Forecast<'static>>>>>,
+    /// The weather page in each state, in its bytes, or none, as each state arrives.
+    pages: Arc<Mutex<Receiver<Option<Vec<u8>>>>>,
+    /// Set to make the device ask for a refresh.
+    refresh: &'static AtomicBool,
 }
 
 /// The paused clock, from `start`.
@@ -63,11 +68,14 @@ async fn run_with(source: impl FnOnce(&Fake) -> Source, fake: Fake, start: &str)
         timing: TIMING,
         offering: None,
     }));
-    let (dates, forecasts) = dial(addr);
+    let refresh: &'static AtomicBool = Box::leak(Box::default());
+    let (dates, forecasts, pages) = dial(addr, refresh);
     Rig {
         fake,
         dates,
         forecasts,
+        pages,
+        refresh,
     }
 }
 
@@ -97,11 +105,13 @@ async fn start_at(zone: &str, at: &str, weather_entity: Option<&str>) -> Rig {
 
 type Dates = Arc<Mutex<Receiver<String>>>;
 type Forecasts = Arc<Mutex<Receiver<Option<Forecast<'static>>>>>;
+type Pages = Arc<Mutex<Receiver<Option<Vec<u8>>>>>;
 
-/// A device on its own thread; each new state's date and forecast go to the receivers.
-fn dial(addr: SocketAddr) -> (Dates, Forecasts) {
+/// A device on its own thread; each new state's date, forecast and page go to the receivers.
+fn dial(addr: SocketAddr, refresh: &'static AtomicBool) -> (Dates, Forecasts, Pages) {
     let (tx, rx) = channel();
     let (forecast_tx, forecast_rx) = channel();
+    let (page_tx, page_rx) = channel();
     std::thread::spawn(move || {
         let settings = link::Settings {
             host: addr.ip().to_string(),
@@ -118,14 +128,15 @@ fn dial(addr: SocketAddr) -> (Dates, Forecasts) {
                 return;
             }
             let state = link.state().unwrap();
-            let mut forecast = None;
+            let (mut forecast, mut page) = (None, None);
             for slot in state.slots.iter() {
                 match slot.widget {
                     Widget::Clock(clock) => {
                         let _ = tx.send(clock.today.date.to_string());
                     }
-                    // Its days and reading: a page borrows the link's bytes.
+                    // The page goes apart: it borrows the link's bytes.
                     Widget::Weather(f) if slot.id == overview::TOP_2 => {
+                        page = f.page.map(|page| minicbor::to_vec(page).unwrap());
                         forecast = Some(Forecast {
                             date: f.date,
                             days: f.days,
@@ -137,6 +148,7 @@ fn dial(addr: SocketAddr) -> (Dates, Forecasts) {
                 }
             }
             let _ = forecast_tx.send(forecast);
+            let _ = page_tx.send(page);
         };
         link::session(
             stream,
@@ -146,11 +158,15 @@ fn dial(addr: SocketAddr) -> (Dates, Forecasts) {
             &mut || None,
             &mut link::Idle,
             &mut link::Feed::off(),
-            &mut Link::new(8 * 1024),
+            &mut Link::new(8 * 1024).with_refresh(refresh),
             &mut sink,
         );
     });
-    (Arc::new(Mutex::new(rx)), Arc::new(Mutex::new(forecast_rx)))
+    (
+        Arc::new(Mutex::new(rx)),
+        Arc::new(Mutex::new(forecast_rx)),
+        Arc::new(Mutex::new(page_rx)),
+    )
 }
 
 impl Rig {
@@ -166,6 +182,14 @@ impl Rig {
     async fn next_forecast(&self, wait: Duration) -> Option<Option<Forecast<'static>>> {
         let forecasts = self.forecasts.clone();
         tokio::task::spawn_blocking(move || forecasts.lock().unwrap().recv_timeout(wait).ok())
+            .await
+            .unwrap()
+    }
+
+    /// The page in the next state, as `next_forecast` gives the forecast.
+    async fn next_page(&self, wait: Duration) -> Option<Option<Vec<u8>>> {
+        let pages = self.pages.clone();
+        tokio::task::spawn_blocking(move || pages.lock().unwrap().recv_timeout(wait).ok())
             .await
             .unwrap()
     }
@@ -242,6 +266,7 @@ async fn a_fixed_home_needs_no_home_assistant() {
             home: Home {
                 connected: true,
                 time_zone: Some("Asia/Kolkata".into()),
+                ..Home::default()
             },
             widgets: Widgets::default(),
         },
@@ -287,6 +312,32 @@ async fn the_forecast_reaches_a_device_in_top_2() {
             degrees: 7,
             observed: UtcSeconds(1797086400)
         })
+    );
+}
+
+#[tokio::test]
+async fn the_page_comes_with_the_first_forecast_and_again_when_asked_for_and_changed() {
+    let rig = start_with_weather().await;
+    let first = rig.next_page(REAL_WAIT).await.unwrap().expect("no page");
+    let page = minicbor::decode::<protocol::weather::page::Page>(&first).unwrap();
+    // 15:00 UTC, the hour in progress; the fixture starts an hour before it.
+    assert_eq!(page.first_hour, UtcSeconds(1_797_087_600));
+    assert_eq!(
+        page.degrees.iter().collect::<Vec<_>>(),
+        [4, 5, 6, 3, 4, 5, 6]
+    );
+    rig.refresh.store(true, Ordering::Relaxed);
+    assert_eq!(rig.next_page(QUIET * 3).await, None);
+    // A changed forecast waits until a device asks.
+    rig.fake.push_hours("forecast_hourly_changed");
+    assert_eq!(rig.next_page(QUIET).await, None);
+    rig.refresh.store(true, Ordering::Relaxed);
+    let next = rig.next_page(REAL_WAIT).await.unwrap().expect("no page");
+    let page = minicbor::decode::<protocol::weather::page::Page>(&next).unwrap();
+    assert!(
+        page.steps
+            .iter()
+            .all(|step| step.snow && step.height == 204)
     );
 }
 

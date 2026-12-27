@@ -48,6 +48,8 @@ pub struct Fake {
     /// The fixture answered to a forecast subscription; `forecast_not_found` is an error reply.
     forecast: Arc<Mutex<&'static str>>,
     forecasts: broadcast::Sender<&'static str>,
+    /// Hourly forecasts to push; a subscription is answered with `forecast_hourly`.
+    hours: broadcast::Sender<&'static str>,
     /// The weather entity's live `last_reported`, when one is set. A template that reads it
     /// renders it; without one the template fails, as for a Home Assistant that has none.
     reported: Arc<Mutex<Option<String>>>,
@@ -86,6 +88,7 @@ impl Fake {
             change: broadcast::channel(8).0,
             forecast: Arc::new(Mutex::new("forecast_twice_daily")),
             forecasts: broadcast::channel(8).0,
+            hours: broadcast::channel(8).0,
             reported: Arc::default(),
             served: Arc::default(),
             template_refused: Arc::default(),
@@ -100,6 +103,7 @@ impl Fake {
         let (seen, connects) = (fake.seen.clone(), fake.connects.clone());
         let (zone, change) = (fake.zone.clone(), fake.change.clone());
         let (forecast, forecasts) = (fake.forecast.clone(), fake.forecasts.clone());
+        let hours = fake.hours.clone();
         let (reported, served) = (fake.reported.clone(), fake.served.clone());
         let template_refused = fake.template_refused.clone();
         let (template_late, template_first) =
@@ -122,6 +126,7 @@ impl Fake {
                     change: change.subscribe(),
                     forecast: forecast.clone(),
                     forecasts: forecasts.subscribe(),
+                    hours: hours.subscribe(),
                     reported: reported.clone(),
                     served: served.clone(),
                     template_refused: template_refused.clone(),
@@ -155,6 +160,20 @@ impl Fake {
     /// Sends a forecast event to the connections that have subscribed.
     pub fn push_forecast(&self, fixture: &'static str) {
         let _ = self.forecasts.send(fixture);
+    }
+
+    /// Sends an hourly forecast event to the connections that have subscribed.
+    pub fn push_hours(&self, fixture: &'static str) {
+        let _ = self.hours.send(fixture);
+    }
+
+    /// How many times a forecast of this type was subscribed to.
+    pub fn forecasts_asked(&self, forecast_type: &str) -> usize {
+        let seen = self.seen.lock().unwrap();
+        seen.iter()
+            .filter(|m| m["type"] == "weather/subscribe_forecast")
+            .filter(|m| m["forecast_type"] == forecast_type)
+            .count()
     }
 
     /// Makes this the weather entity's `last_reported` (RFC 3339) from now on.
@@ -224,6 +243,7 @@ struct Conn {
     change: broadcast::Receiver<()>,
     forecast: Arc<Mutex<&'static str>>,
     forecasts: broadcast::Receiver<&'static str>,
+    hours: broadcast::Receiver<&'static str>,
     reported: Arc<Mutex<Option<String>>>,
     served: Arc<Mutex<Option<String>>>,
     template_refused: Arc<Mutex<bool>>,
@@ -276,6 +296,7 @@ impl Conn {
 
     async fn answer(&mut self, ws: &mut Ws, behaviour: Behaviour) {
         let mut forecast_id = None;
+        let mut hours_id = None;
         let mut entities_id = None;
         // Template values held back until the entities have been sent.
         let mut held_values: Vec<Value> = Vec::new();
@@ -304,6 +325,12 @@ impl Conn {
                                 // Lets a test see the entities before the drop.
                                 close_at.get_or_insert(Instant::now() + LOSE_AFTER);
                             }
+                            continue;
+                        }
+                        "weather/subscribe_forecast" if request["forecast_type"] == "hourly" => {
+                            hours_id = Some(id);
+                            send(ws, fixture("subscribe_result", id)).await;
+                            send(ws, fixture("forecast_hourly", id)).await;
                             continue;
                         }
                         "weather/subscribe_forecast" => {
@@ -436,6 +463,11 @@ impl Conn {
                 }
                 Ok(name) = self.forecasts.recv() => {
                     if let Some(id) = forecast_id {
+                        send(ws, fixture(name, id)).await;
+                    }
+                }
+                Ok(name) = self.hours.recv() => {
+                    if let Some(id) = hours_id {
                         send(ws, fixture(name, id)).await;
                     }
                 }

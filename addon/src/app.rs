@@ -61,6 +61,8 @@ where
     let (zone_tx, zone_rx) = watch::channel(TimeZone::UTC);
     let (state_tx, state_rx) = watch::channel(None);
     let (periods_tx, periods_rx) = watch::channel(None);
+    let (hours_tx, hours_rx) = watch::channel(None);
+    let page_refresh = Arc::new(Notify::new());
     let (states_tx, states_rx) = watch::channel(States::default());
     let (answers_tx, answers_rx) = watch::channel(Answers::new());
     let widgets = match &source {
@@ -69,6 +71,8 @@ where
             weather: widgets.weather.clone().map(|entity| home::WeatherSource {
                 entity,
                 periods: periods_rx,
+                hours: hours_rx,
+                refresh: page_refresh.clone(),
                 states: states_rx,
             }),
             calendars: (!widgets.calendars.is_empty()).then(|| home::CalendarSource {
@@ -91,7 +95,8 @@ where
         move || shape::context(&zone_rx.borrow(), context_now()),
         timing,
     )
-    .refresh(refresh.clone());
+    .refresh(refresh.clone())
+    .refresh(page_refresh);
     if let Some(offering) = offering {
         server = server.offering(offering);
     }
@@ -113,6 +118,7 @@ where
                 let weather = widgets.weather.clone().map(|entity| ha::Weather {
                     entity,
                     out: periods_tx,
+                    hours: hours_tx,
                     retry_first: ha::session::FORECAST_RETRY_FIRST,
                 });
                 let followed = widgets.calendar_entities();

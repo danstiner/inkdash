@@ -203,6 +203,7 @@ fn start_forecast_wanting(
     let weather = Weather {
         entity: "weather.example".into(),
         out,
+        hours: watch::channel(None).0,
         retry_first: Duration::from_secs(1),
     };
     let url = fake.url.clone();
@@ -236,6 +237,7 @@ fn period(
         start: UtcMillis(start),
         daytime,
         temperature,
+        chance: None,
         condition,
     }
 }
@@ -317,10 +319,7 @@ async fn a_refused_subscription_is_tried_again_on_the_same_connection() {
     fake.set_forecast("forecast_not_found");
     let (_task, _home, mut forecast) = start_forecast(&fake);
     let wait = async {
-        while !fake
-            .seen_types()
-            .contains(&"weather/subscribe_forecast".into())
-        {
+        while fake.forecasts_asked("twice_daily") == 0 {
             sleep(Duration::from_millis(10)).await;
         }
     };
@@ -329,12 +328,7 @@ async fn a_refused_subscription_is_tried_again_on_the_same_connection() {
     fake.set_forecast("forecast_twice_daily");
     let got = has_periods(&mut forecast).await;
     assert_eq!(got.len(), 3);
-    let subscriptions = fake
-        .seen_types()
-        .iter()
-        .filter(|t| *t == "weather/subscribe_forecast")
-        .count();
-    assert_eq!(subscriptions, 2);
+    assert_eq!(fake.forecasts_asked("twice_daily"), 2);
     assert_eq!(fake.connects.lock().unwrap().len(), 1);
 }
 
@@ -370,12 +364,7 @@ async fn a_reconnect_subscribes_again_and_serves_the_new_forecast() {
     until_connects(&fake, 2).await;
     let got = periods_are(&mut forecast, |p| p.len() == 1).await;
     assert_eq!(got[0].condition, Some(Snowy));
-    let subscriptions = fake
-        .seen_types()
-        .iter()
-        .filter(|t| *t == "weather/subscribe_forecast")
-        .count();
-    assert_eq!(subscriptions, 2);
+    assert_eq!(fake.forecasts_asked("twice_daily"), 2);
 }
 
 fn client(fake: &Fake) -> (JoinHandle<Fatal>, Client) {

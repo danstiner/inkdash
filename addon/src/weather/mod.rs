@@ -1,5 +1,7 @@
 //! The forecast shaped into days, and the current temperature.
 
+pub mod page;
+
 use jiff::Timestamp;
 use jiff::civil::Date;
 use jiff::tz::TimeZone;
@@ -17,8 +19,27 @@ pub fn forecast(
     zone: &TimeZone,
     entity: Option<&State>,
 ) -> weather::Forecast<'static> {
+    weather::Forecast {
+        date: protocol::Date(epoch_day(today)),
+        days: pair::<DAYS_MAX>(periods, today, zone).map(|p| p.day()),
+        current: entity.and_then(reading),
+        page: None,
+    }
+}
+
+/// The periods of each of `N` local days from `today`.
+fn pair<'p, const N: usize>(
+    periods: &'p [Period],
+    today: Date,
+    zone: &TimeZone,
+) -> [Paired<'p>; N] {
     let first = epoch_day(today);
-    let mut paired: [Paired; DAYS_MAX] = Default::default();
+    let mut paired = [const {
+        Paired {
+            day: None,
+            nights: Vec::new(),
+        }
+    }; N];
     for period in periods {
         // A start out of range: the parser leaves these out, and a period built elsewhere is
         // skipped the same way.
@@ -41,12 +62,7 @@ pub fn forecast(
             pair.nights.push(period);
         }
     }
-    weather::Forecast {
-        date: protocol::Date(first),
-        days: paired.map(|p| p.day()),
-        current: entity.and_then(reading),
-        page: None,
-    }
+    paired
 }
 
 /// The temperature in the entity's state, in whole degrees of Home Assistant's unit.
@@ -102,7 +118,6 @@ pub fn temperature_unusable(entity: &State) -> bool {
 const NIGHT_ENDS_AT: i8 = 6;
 
 /// The periods of one local day.
-#[derive(Default)]
 struct Paired<'p> {
     /// The first daytime period.
     day: Option<&'p Period>,
@@ -152,6 +167,7 @@ mod tests {
             start: UtcMillis(zone().to_timestamp(start).unwrap().as_millisecond()),
             daytime,
             temperature: Some(t),
+            chance: None,
             condition,
         }
     }
