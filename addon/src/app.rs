@@ -14,7 +14,7 @@ use crate::ha::{self, Home};
 use crate::server::{self, Server, Timing};
 use crate::update::Offering;
 use crate::widgets::Widgets;
-use crate::{home, requests, shape};
+use crate::{home, requests, shape, todo};
 
 /// Where the home's time zone comes from.
 pub enum Source {
@@ -25,7 +25,7 @@ pub enum Source {
         widgets: Widgets,
     },
     /// No Home Assistant: the home stays as given, and the screen shows the clock if `widgets`
-    /// has one. It has no weather or calendars to show, and its cookbook is a sample.
+    /// has one. It has no weather, calendars or to-do list to show, and its cookbook is a sample.
     Fixed { home: Home, widgets: Widgets },
 }
 
@@ -63,6 +63,7 @@ where
     let (periods_tx, periods_rx) = watch::channel(None);
     let (states_tx, states_rx) = watch::channel(States::default());
     let (answers_tx, answers_rx) = watch::channel(Answers::new());
+    let (items_tx, items_rx) = watch::channel(None);
     let widgets = match &source {
         Source::HomeAssistant { widgets, .. } => home::Sources {
             clock: widgets.clock,
@@ -76,6 +77,10 @@ where
                 answers: answers_rx,
             }),
             actions: widgets.actions.clone(),
+            todo: widgets.todo.as_ref().map(|todo| home::TodoSource {
+                slot: todo.slot,
+                items: items_rx,
+            }),
         },
         Source::Fixed { widgets, .. } => home::Sources {
             clock: widgets.clock,
@@ -96,6 +101,19 @@ where
         server = server.offering(offering);
     }
     let (calls_tx, calls) = ha::call::channel();
+    let listing = {
+        let todo = match &source {
+            Source::HomeAssistant { widgets, .. } => widgets.todo.clone(),
+            Source::Fixed { .. } => None,
+        };
+        let client = calls_tx.clone();
+        async move {
+            match todo {
+                Some(todo) => todo::follow(client, todo.entity, items_tx).await,
+                None => std::future::pending().await,
+            }
+        }
+    };
     server = server.requests(match source {
         Source::Fixed { .. } => requests::sample(),
         Source::HomeAssistant { .. } => requests::home_assistant(calls_tx),
@@ -142,8 +160,9 @@ where
     };
     tokio::select! {
         ended = client => ended,
-        // The server never ends.
+        // The server never ends, and nor does the to-do list's reading.
         never = serving => match never {},
+        never = listing => match never {},
         () = shaping => "the shaping ended".into(),
     }
 }

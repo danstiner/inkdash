@@ -84,10 +84,8 @@ async fn a_calendar_two_widgets_show_is_one_problem() {
         "2026-12-17T10:30:00Z".parse::<Timestamp>().unwrap(),
     );
     let widgets = Sources {
-        clock: true,
-        weather: None,
         calendars: Some(CalendarSource { widgets, answers }),
-        actions: Vec::new(),
+        ..Sources::clock_only()
     };
     let task = tokio::spawn(run(home, zone, state, widgets, move || {
         start + begun.elapsed()

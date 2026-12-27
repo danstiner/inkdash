@@ -8,8 +8,8 @@ use jiff::{Span, Timestamp};
 use protocol::calendar::{Calendar, DAYS_MAX};
 use protocol::weather::Forecast;
 use protocol::{
-    Clock, Context, DashState, Day, LayoutId, Slot, SlotId, Slots, TimeZoneChange, UtcMillis,
-    UtcSeconds, Widget, overview,
+    Clock, Context, DashState, Day, LayoutId, Slot, SlotId, Slots, TimeZoneChange, TodoList,
+    UtcMillis, UtcSeconds, Widget, overview,
 };
 
 use crate::ha::forecast::Period;
@@ -198,14 +198,15 @@ pub fn calendar_days(zone: &TimeZone, now: Timestamp) -> usize {
 }
 
 /// The state to send: the overview layout, with the clock in the top row's wide slot, the weather
-/// in the slot beside it, and the calendars and the actions widgets in their slots, each where it
-/// is given.
+/// in the slot beside it, and the calendars, the actions widgets and the to-do list in their
+/// slots, each where it is given.
 pub fn state<'a>(
     context: Context,
     clock: Option<Clock<'a>>,
     weather: Option<Forecast>,
     calendars: Vec<(SlotId, Calendar<'a>)>,
     actions: &'a [ActionsWidget],
+    todo: Option<(SlotId, TodoList<'a>)>,
 ) -> DashState<'a> {
     let mut slots = Vec::new();
     slots.extend(clock.map(|clock| Slot {
@@ -223,6 +224,10 @@ pub fn state<'a>(
     slots.extend(actions.iter().map(|w| Slot {
         id: w.slot,
         widget: Widget::Actions(w.buttons.as_slice().into()),
+    }));
+    slots.extend(todo.map(|(id, list)| Slot {
+        id,
+        widget: Widget::Todo(list),
     }));
     DashState {
         context,
@@ -278,7 +283,14 @@ mod tests {
         let z = zone("America/New_York");
         let now = at("2025-12-09T03:00:00Z");
         let l = ClockLabels::at(&z, now);
-        let s = state(context(&z, now), Some(l.clock()), None, Vec::new(), &[]);
+        let s = state(
+            context(&z, now),
+            Some(l.clock()),
+            None,
+            Vec::new(),
+            &[],
+            None,
+        );
         assert_eq!(s.context, context(&z, now));
         assert_eq!(s.layout, LayoutId::OVERVIEW);
         assert_eq!(
@@ -290,7 +302,14 @@ mod tests {
         );
         // The weather follows the clock, in Top 2.
         let f = forecast(&z, now, &[], None);
-        let s = state(context(&z, now), Some(l.clock()), Some(f), Vec::new(), &[]);
+        let s = state(
+            context(&z, now),
+            Some(l.clock()),
+            Some(f),
+            Vec::new(),
+            &[],
+            None,
+        );
         assert_eq!(
             s.slots.iter().collect::<Vec<_>>(),
             [
@@ -309,7 +328,7 @@ mod tests {
             slot: overview::BOTTOM_2,
             buttons: vec![Action::Cook],
         }];
-        let s = state(context(&z, now), None, None, Vec::new(), &actions);
+        let s = state(context(&z, now), None, None, Vec::new(), &actions, None);
         assert_eq!(
             s.slots.iter().collect::<Vec<_>>(),
             [Slot {

@@ -19,6 +19,7 @@ pub mod server;
 pub mod shape;
 mod standalone_titlecase;
 pub mod text;
+pub mod todo;
 pub mod update;
 pub mod weather;
 pub mod widgets;
