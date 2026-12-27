@@ -54,6 +54,9 @@ pub struct Ingredient {
     pub title: Option<String>,
     pub quantity: Option<f64>,
     pub unit: Option<String>,
+    /// Mealie's own abbreviation of the unit, and its plural name.
+    pub unit_short: Option<String>,
+    pub unit_plural: Option<String>,
     pub food: Option<String>,
     /// The name of the recipe this line links to, which stands for the food.
     pub linked_recipe: Option<String>,
@@ -137,6 +140,8 @@ fn ingredient(ingredient: &Value) -> Ingredient {
         title: optional(ingredient, "title"),
         quantity: positive(&ingredient["quantity"]),
         unit: optional(&ingredient["unit"], "name"),
+        unit_short: optional(&ingredient["unit"], "abbreviation"),
+        unit_plural: optional(&ingredient["unit"], "plural_name"),
         food: optional(&ingredient["food"], "name"),
         linked_recipe: optional(&ingredient["referenced_recipe"], "name"),
         note: optional(ingredient, "note"),

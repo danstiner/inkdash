@@ -155,12 +155,15 @@ fn parts(ingredient: &mealie::Ingredient) -> (String, String) {
         .or(ingredient.linked_recipe.as_ref());
     let Some(food) = food else {
         let line = ingredient.display.as_ref().or(ingredient.note.as_ref());
-        return (String::new(), line.cloned().unwrap_or_default());
+        return (
+            String::new(),
+            line.map(|line| shortened(line)).unwrap_or_default(),
+        );
     };
-    let quantity = match (ingredient.quantity, &ingredient.unit) {
+    let quantity = match (ingredient.quantity, unit(ingredient)) {
         (Some(n), Some(unit)) => format!("{} {unit}", number(n)),
         (Some(n), None) => number(n),
-        (None, Some(unit)) => unit.clone(),
+        (None, Some(unit)) => unit.into(),
         (None, None) => String::new(),
     };
     let text = match &ingredient.note {
@@ -168,6 +171,51 @@ fn parts(ingredient: &mealie::Ingredient) -> (String, String) {
         None => food.clone(),
     };
     (quantity, text)
+}
+
+/// A parsed ingredient's unit: Mealie's abbreviation, else ours, else its name, plural over one.
+fn unit(ingredient: &mealie::Ingredient) -> Option<&str> {
+    let name = ingredient.unit.as_deref()?;
+    let many = ingredient.quantity.is_some_and(|n| n > 1.0);
+    let plural = ingredient.unit_plural.as_deref().filter(|_| many);
+    let ours = Some(short(name)).filter(|short| *short != name);
+    ingredient
+        .unit_short
+        .as_deref()
+        .or(ours)
+        .or(plural)
+        .or(Some(name))
+}
+
+/// A unit word as a cook writes it on a card, `tsp` for `Teaspoons`; any other word as it came.
+fn short(word: &str) -> &str {
+    let lower = word.to_lowercase();
+    match lower.strip_suffix('s').unwrap_or(&lower) {
+        "teaspoon" => "tsp",
+        "tablespoon" => "tbsp",
+        "ounce" => "oz",
+        "fluid ounce" => "fl oz",
+        "pound" => "lb",
+        "gram" => "g",
+        "kilogram" => "kg",
+        "milliliter" | "millilitre" => "ml",
+        _ => word,
+    }
+}
+
+/// A line Mealie has not parsed, with the unit after its leading amount short:
+/// `2 tablespoons soy sauce` to `2 tbsp soy sauce`.
+fn shortened(line: &str) -> String {
+    let (amount, rest) = line.split_at(line.find(char::is_alphabetic).unwrap_or(line.len()));
+    let (word, after) = rest.split_at(
+        rest.find(|c: char| !c.is_alphabetic())
+            .unwrap_or(rest.len()),
+    );
+    let unit = short(word);
+    if unit == word || !amount.contains(char::is_numeric) {
+        return line.into();
+    }
+    format!("{amount}{unit}{}", after.strip_prefix('.').unwrap_or(after))
 }
 
 struct Step {
@@ -354,6 +402,42 @@ mod tests {
         for (n, written) in cases {
             assert_eq!(number(n), written, "{n}");
         }
+    }
+
+    #[test]
+    fn a_unit_is_written_short_parsed_or_not() {
+        let parsed = |quantity: f64, unit: &str, short: Option<&str>, plural: Option<&str>| {
+            let ingredient = mealie::Ingredient {
+                quantity: Some(quantity),
+                unit: Some(unit.into()),
+                unit_short: short.map(Into::into),
+                unit_plural: plural.map(Into::into),
+                food: Some("oil".into()),
+                ..Default::default()
+            };
+            parts(&ingredient).0
+        };
+        assert_eq!(parsed(2.0, "teaspoon", None, Some("teaspoons")), "2 tsp");
+        assert_eq!(parsed(1.0, "Tablespoon", None, None), "1 tbsp");
+        // Mealie's own short form comes before ours, and a unit with neither is counted.
+        assert_eq!(parsed(2.0, "ounce", Some("oz."), None), "2 oz.");
+        assert_eq!(parsed(2.0, "cup", None, Some("cups")), "2 cups");
+        assert_eq!(parsed(1.0, "cup", None, Some("cups")), "1 cup");
+
+        let line = |text: &str| {
+            let ingredient = mealie::Ingredient {
+                display: Some(text.into()),
+                ..Default::default()
+            };
+            parts(&ingredient).1
+        };
+        assert_eq!(line("2 tablespoons soy sauce"), "2 tbsp soy sauce");
+        assert_eq!(line("1\u{bd} Teaspoons. salt"), "1\u{bd} tsp salt");
+        assert_eq!(line("16 ounces of mozzarella"), "16 oz of mozzarella");
+        // Only the unit after a leading amount.
+        assert_eq!(line("1 large onion"), "1 large onion");
+        assert_eq!(line("a tablespoon of oil"), "a tablespoon of oil");
+        assert_eq!(line("2 eggs, about 4 ounces"), "2 eggs, about 4 ounces");
     }
 
     #[test]
