@@ -23,6 +23,7 @@ mod runner;
 mod text;
 mod tokens;
 mod touch;
+mod update_notice;
 mod weather;
 
 use std::cell::RefCell;
@@ -676,6 +677,18 @@ fn main() {
                 battery_empty::the_screen_is_written_for_looking_at,
             ),
             Case::new(
+                "the_update_pop_up_changes_only_its_box",
+                update_notice::the_update_pop_up_changes_only_its_box,
+            ),
+            Case::new(
+                "the_update_pop_up_s_words_come_from_the_pack",
+                update_notice::the_update_pop_up_s_words_come_from_the_pack,
+            ),
+            Case::new(
+                "the_update_pop_up_is_written_for_looking_at",
+                update_notice::the_update_pop_up_is_written_for_looking_at,
+            ),
+            Case::new(
                 "the_mark_is_hidden_when_the_battery_is_unknown",
                 battery::the_mark_is_hidden_when_the_battery_is_unknown,
             ),
@@ -960,6 +973,10 @@ fn main() {
             Case::new(
                 "a_page_of_the_today_list_is_a_partial_update_over_its_card",
                 runner::a_page_of_the_today_list_is_a_partial_update_over_its_card,
+            ),
+            Case::new(
+                "the_update_pop_up_is_one_gc16_over_its_box",
+                runner::the_update_pop_up_is_one_gc16_over_its_box,
             ),
             Case::new(
                 "a_swipe_turns_the_page_and_taps_nothing",

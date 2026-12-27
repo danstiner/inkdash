@@ -63,4 +63,8 @@
     // The recipe page's two column labels.
     ("pack_cook_ingredients", "Ingredients"),
     ("pack_cook_method", "Method"),
+    // The update pop-up, shown just before the device restarts for an update: its heading and
+    // the line under it.
+    ("pack_updating", "Updating"),
+    ("pack_updating_back_soon", "Back in a moment"),
 ]
