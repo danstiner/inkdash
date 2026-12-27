@@ -1,8 +1,8 @@
 // The calendar: a TODAY label with its rows and, when there is room, a gap and a TOMORROW label
 // with its rows. `ui::calendar_widget::Shown` sets `CalendarText`: for each slot, the texts of
-// the two days and their rows. `CalendarPlace` says where the parts are. A slot with nothing
+// the two days and their rows. `CalendarPlacement` says where the parts are. A slot with nothing
 // to show draws nothing.
-import { CalendarPlace, Palette, Reach, Space, Size, Type } from "../design/tokens.slint";
+import { CalendarPlacement, Palette, Reach, Space, Size, Type } from "../design/tokens.slint";
 import { Body, BodyLarge, BodyRegular, BodySecondary, Label } from "../design/type.slint";
 import { SectionLabel } from "../design/text.slint";
 import { Hit } from "../design/controls.slint";
@@ -118,33 +118,33 @@ export component Calendar inherits Rectangle {
     // Where TOMORROW starts: under TODAY's label and its rows with the line under them, and the
     // gap. No item has this height, so a change of it moves only what draws.
     property <int> today-lines: root.today.rows + (root.today.more-shown ? 1 : 0);
-    property <length> tomorrow-y: (root.today.shown ? (1 + root.today-lines) * Size.row : 0) + (root.tomorrow.shown ? CalendarPlace.group-gap : 0);
+    property <length> tomorrow-y: (root.today.shown ? (1 + root.today-lines) * Size.row : 0) + (root.tomorrow.shown ? CalendarPlacement.group-gap : 0);
     property <length> author-y: root.height - Type.body-secondary.box-height;
     Day {
-        x: CalendarPlace.inset;
+        x: CalendarPlacement.inset;
         y: 0;
-        width: parent.width - 2 * CalendarPlace.inset;
+        width: parent.width - 2 * CalendarPlacement.inset;
         day: root.today;
         rows: CalendarText.today-rows[root.slot];
     }
     Day {
-        x: CalendarPlace.inset;
+        x: CalendarPlacement.inset;
         y: root.tomorrow-y;
-        width: parent.width - 2 * CalendarPlace.inset;
+        width: parent.width - 2 * CalendarPlacement.inset;
         day: root.tomorrow;
         rows: CalendarText.tomorrow-rows[root.slot];
     }
     // The slot's one control, which opens its calendar page: its tap box is the whole slot, as
     // far as the slot's reach goes.
     if root.today.shown: ActionLabel {
-        x: CalendarPlace.inset;
+        x: CalendarPlacement.inset;
         y: 0;
-        width: parent.width - 2 * CalendarPlace.inset;
+        width: parent.width - 2 * CalendarPlacement.inset;
         text: root.today.label;
         reach: {
-            left: CalendarPlace.inset + root.reach.left,
+            left: CalendarPlacement.inset + root.reach.left,
             top: root.reach.top,
-            right: CalendarPlace.inset + root.reach.right,
+            right: CalendarPlacement.inset + root.reach.right,
             bottom: root.height - Size.row + root.reach.bottom,
         };
         tapped => { PageEvents.open-calendar(root.slot); }
@@ -153,24 +153,24 @@ export component Calendar inherits Rectangle {
     // a short one is just over its author too, and is cut short with an ellipsis after its lines.
     // Aligning it to the bottom of a taller box instead cuts a quote that fills the box.
     if root.today.quote-shown: BodyLarge {
-        x: CalendarPlace.inset;
+        x: CalendarPlacement.inset;
         y: root.author-y - Space.xs - self.height;
-        width: parent.width - 2 * CalendarPlace.inset;
-        height: min(CalendarPlace.quote-lines, round(self.preferred-height / Type.body-large.line-pitch)) * Type.body-large.line-pitch;
+        width: parent.width - 2 * CalendarPlacement.inset;
+        height: min(CalendarPlacement.quote-lines, round(self.preferred-height / Type.body-large.line-pitch)) * Type.body-large.line-pitch;
         elide: true;
         text: root.today.quote;
     }
     if root.today.quote-shown: BodySecondary {
-        x: CalendarPlace.inset;
+        x: CalendarPlacement.inset;
         y: root.author-y;
-        width: parent.width - 2 * CalendarPlace.inset;
+        width: parent.width - 2 * CalendarPlacement.inset;
         elide: true;
         text: root.today.author;
     }
     if root.tomorrow.shown: SectionLabel {
-        x: CalendarPlace.inset;
+        x: CalendarPlacement.inset;
         y: root.tomorrow-y;
-        width: parent.width - 2 * CalendarPlace.inset;
+        width: parent.width - 2 * CalendarPlacement.inset;
         text: root.tomorrow.label;
     }
 }

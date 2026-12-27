@@ -113,7 +113,10 @@ impl Board {
 
     /// The inset of the label and the rows, and the time column's width.
     fn inset(&self) -> u16 {
-        self.app.global::<ui::CalendarPlace>().get_inset().round() as u16
+        self.app
+            .global::<ui::CalendarPlacement>()
+            .get_inset()
+            .round() as u16
     }
 
     fn lead(&self) -> u16 {
@@ -360,7 +363,10 @@ pub fn an_empty_day_says_so_and_draws_its_quote_at_the_foot() -> Result<(), Stri
     /// Body Large's line pitch.
     const PITCH: u16 = 64;
     let mut board = board(MIDDLE_1);
-    let lines = board.app.global::<ui::CalendarPlace>().get_quote_lines() as u16;
+    let lines = board
+        .app
+        .global::<ui::CalendarPlacement>()
+        .get_quote_lines() as u16;
     eq(lines, 3)?;
     // The author's row ends the slot, and the quote's lines end 8 px over it.
     let author = band(&board, board.slot.h - ROW, ROW);
