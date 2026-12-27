@@ -153,8 +153,8 @@ impl Navigation {
     }
 
     /// The request of `kind` ended: the page that waited for it opens at the next step, or has
-    /// failed. `take` swaps the frame that came last, if one came since the last take, with the
-    /// buffer it is given.
+    /// failed, and an open page shows a fresh copy that came. `take` swaps the frame that came
+    /// for the request, if one came, with the buffer it is given.
     pub fn ended(&mut self, kind: RequestKind, take: impl FnOnce(&mut Vec<u8>) -> bool) {
         self.cooking.ended(kind, take);
     }

@@ -13,7 +13,7 @@ fn no_copy(_: Page) -> bool {
 }
 
 #[test]
-fn a_cached_page_opens_at_once_and_requests_a_fresh_copy_quietly() {
+fn a_held_page_opens_at_once_and_requests_a_fresh_copy_quietly() {
     let mut view = View::default();
     let mut requested = None;
     view.tap(RECIPE, Some(7), |kind| requested.replace(kind).is_none());
@@ -21,7 +21,7 @@ fn a_cached_page_opens_at_once_and_requests_a_fresh_copy_quietly() {
     let etag = Some(7);
     let fresh = RequestKind::Recipe { id: ID, etag };
     assert_eq!(requested, Some(fresh));
-    // The fresh copy is for the next open, and its request failing changes nothing.
+    // Its request ending changes nothing here, with a fresh copy or without.
     assert!(!view.ended(fresh, no_copy));
     assert_eq!((view.shown, view.failed), (Some(RECIPE), None));
 }
@@ -31,7 +31,7 @@ fn a_page_without_a_copy_waits_and_opens_when_its_request_ends_with_one() {
     let mut view = View::default();
     view.tap(RECIPE, None, |_| true);
     assert_eq!((view.shown, view.waiting), (None, Some(RECIPE)));
-    // One page waits at a time, even when the second is cached: it requests nothing.
+    // One page waits at a time, even when the second is held: it requests nothing.
     view.tap(Page::Cookbook, Some(1), |_| panic!("requested"));
     assert_eq!((view.shown, view.waiting), (None, Some(RECIPE)));
     // Another request ending changes nothing.
