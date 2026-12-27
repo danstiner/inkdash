@@ -96,7 +96,7 @@ pub struct Runner<T, C: Controller> {
     cleaning: Vec<Rect>,
     /// How long the first render took.
     first_render: Duration,
-    /// A change was drawn since the looks were last taken: `step` takes them.
+    /// A change was drawn since the controls were last listed and their looks taken.
     unprepared: bool,
 }
 
@@ -274,7 +274,7 @@ impl<T, C: Controller> Runner<T, C> {
         for update in self.pipeline.advance(|_| {}, &zones) {
             self.send(update, clear_ghost);
         }
-        (self.boxes, self.unprepared) = (controls, true);
+        self.unprepared = true;
     }
 
     fn apply_redraw(&mut self, change: impl FnOnce(&T), clear_ghost: bool) {
@@ -302,7 +302,7 @@ impl<T, C: Controller> Runner<T, C> {
                 self.send(update, clear_ghost);
             }
         }
-        self.list();
+        self.unprepared = true;
     }
 
     fn send(&mut self, update: Update, clear_ghost: bool) {
@@ -357,7 +357,7 @@ impl<T, C: Controller> Runner<T, C> {
         };
         areas.clear();
         self.cleaning = areas;
-        self.list();
+        self.unprepared = true;
         done
     }
 
@@ -375,13 +375,8 @@ impl<T, C: Controller> Runner<T, C> {
         };
         self.scheduler.update(self.pipeline.first(&zones));
         (self.within, self.left) = (None, false);
-        self.list();
+        self.unprepared = true;
         Ok(())
-    }
-
-    /// Lists the controls on screen; `step` takes their looks.
-    fn list(&mut self) {
-        (self.boxes, self.unprepared) = ((self.controls)(self.pipeline.next()), true);
     }
 
     /// Takes the looks a change left to take.
@@ -389,6 +384,7 @@ impl<T, C: Controller> Runner<T, C> {
         if !std::mem::take(&mut self.unprepared) {
             return;
         }
+        self.boxes = (self.controls)(self.pipeline.next());
         let (pipeline, looks) = (&mut self.pipeline, &mut self.looks);
         self.scheduler.set_controls(&self.boxes, |boxes| {
             *looks += 1;
@@ -418,9 +414,9 @@ impl<T, C: Controller> Runner<T, C> {
             self.pipeline.tap(x, y);
             self.change(|_| {});
         }
-        // The looks of a change wait for the commands the panel can take, so an update's ink
-        // runs while they are drawn: a page's looks take as long as the page.
-        if !(sent && self.scheduler.waiting()) {
+        // The looks of a change wait for its updates' commands, so the ink runs while they
+        // are drawn: a page's looks take as long as the page.
+        if !self.scheduler.waiting() {
             self.prepare();
         }
         Ok(Step { sent, event })
