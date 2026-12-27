@@ -319,9 +319,9 @@ impl Scheduler {
 
     /// Queues `update`: it is shown on the real table once no press or release waits, and
     /// again in GC16 for `clear_ghost`. It waits for the release of a pressed control it
-    /// goes over. Every control it goes over is out of date and takes no touch until the
-    /// next `set_controls`, which must follow. A press there whose ink has not started is
-    /// forgotten.
+    /// goes over, unless it is that release (`releases`). Every control it goes over is out
+    /// of date and takes no touch until the next `set_controls`, which must follow. A press
+    /// there whose ink has not started is forgotten.
     ///
     /// Its levels are read from the kept frame when it is loaded, so an earlier DU update can
     /// read a grey that a later change made. So a GC16 update makes every queued update it
@@ -480,14 +480,31 @@ impl Scheduler {
         self.slots.iter().enumerate().any(held)
     }
 
+    /// Whether `update` is the release of every control pressed under it: none is still to
+    /// look pressed, and a GC16 over a control's whole area shows the page there as its
+    /// release would.
+    fn releases(&self, update: &Update) -> bool {
+        let gc16 = update.waveform == Waveform::Gc16;
+        let pressed = |i: &usize| self.slots[*i].panel && self.slots[*i].under(&update.area);
+        (0..self.slots.len())
+            .filter(pressed)
+            .all(|i| gc16 && !self.wants(i) && update.area.holds(self.slots[i].control.look.area))
+    }
+
     /// The control to show next: a press before a release, then whichever has waited longest.
-    /// A press waits for an update over it.
+    /// A press waits for an update over it, and a release for the oldest update when that
+    /// is its release.
     fn next_show(&self) -> Option<usize> {
+        let front = self.updates.front();
         let waiting = (0..self.slots.len()).filter_map(|i| {
             let (s, press) = (&self.slots[i], self.wants(i));
             let p = s.press.as_ref()?;
             let since = if press { p.timing.touch } else { p.timing.lift };
-            let free = !press || !(self.under_update(i) || self.behind(i));
+            let free = if press {
+                !(self.under_update(i) || self.behind(i))
+            } else {
+                !front.is_some_and(|u| s.under(&u.area) && self.releases(u))
+            };
             (s.panel != press && free).then_some((!press, since, i))
         });
         waiting.min().map(|(.., i)| i)
@@ -611,13 +628,24 @@ impl Scheduler {
         if self.fast && self.held.is_some_and(|i| self.slots[i].panel) {
             return self.table(c, false);
         }
-        // The oldest update, once no control under it is pressed. Nothing comes between its
-        // load and its shows.
-        let pressed = |u: &Update| self.slots.iter().any(|s| s.panel && s.under(&u.area));
-        if let Some(u) = self.updates.front().filter(|u| !pressed(u)) {
+        // The oldest update, once no control under it is pressed but those it releases.
+        // Nothing comes between its load and its shows.
+        if let Some(u) = self.updates.front().filter(|u| self.releases(u)) {
             if self.fast {
                 return self.table(c, false);
             }
+            // Its ink ends the presses under it: the last one's timing goes with the waveform.
+            let area = u.area;
+            for s in self.slots.iter_mut().filter(|s| s.panel && s.under(&area)) {
+                s.panel = false;
+                if let Some(mut p) = s.press.take() {
+                    p.timing.release_ink = now;
+                    self.running = Some(Running::Release(p.timing));
+                }
+            }
+            let Some(u) = self.updates.front() else {
+                return Ok(false);
+            };
             // A streamed whole update is the only one waiting; its levels are in memory.
             let loaded = std::mem::take(&mut self.loaded) && self.updates.len() == 1;
             if !loaded {
