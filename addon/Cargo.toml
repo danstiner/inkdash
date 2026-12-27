@@ -10,6 +10,7 @@ publish = false
 protocol = { path = "../crates/protocol" }
 appimage = { path = "../crates/appimage", features = ["sha256"] }
 localepack = { path = "../crates/localepack" }
+crc32fast = { version = "1.5.6", default-features = false }
 # Reads the options file, as a `Value`: one key doesn't need serde's derive.
 serde_json = "1.0.157"
 # Sets a flag on SIGTERM, so the wait ends without unsafe code or an async runtime.
