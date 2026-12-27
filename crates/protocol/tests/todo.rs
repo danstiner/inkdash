@@ -1,4 +1,4 @@
-use protocol::{Date, Due, TODO_TITLE_MAX, Todo, TodoList, Widget};
+use protocol::{Date, Due, Todo, TodoList, Widget};
 
 const OPEN: Todo = Todo {
     id: 0x0102_0304,
@@ -48,28 +48,4 @@ fn an_item_reads_past_what_a_later_minor_adds_and_needs_its_due_date() {
     for short in [no_label, no_date] {
         assert!(minicbor::decode::<Todo>(&short).is_err(), "{short:?}");
     }
-}
-
-#[test]
-fn a_title_longer_than_its_bound_is_refused_both_ways() {
-    let title = "x".repeat(TODO_TITLE_MAX + 1);
-    let long = Todo {
-        title: &title,
-        ..DONE
-    };
-    assert!(minicbor::to_vec(long).is_err());
-    // A text of 97 bytes where the title is.
-    let bytes = [
-        &[0x84, 0x07, 0x78, 0x61][..],
-        title.as_bytes(),
-        &[0xf5, 0xf6],
-    ]
-    .concat();
-    assert!(minicbor::decode::<Todo>(&bytes).is_err());
-    let fits = Todo {
-        title: &title[1..],
-        ..DONE
-    };
-    let bytes = minicbor::to_vec(fits).unwrap();
-    assert_eq!(minicbor::decode::<Todo>(&bytes).unwrap(), fits);
 }

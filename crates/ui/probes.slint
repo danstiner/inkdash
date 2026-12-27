@@ -1,6 +1,6 @@
 import { RecipePlacement, Type } from "design/tokens.slint";
 import { Body, BodyEmphasized, BodySecondary, BodySerif, Display, Label } from "design/type.slint";
-import { IngredientText } from "screens/recipe.slint";
+import { CrossOffText } from "design/text.slint";
 
 // Hidden texts the app measures. Both entries (app.slint, app-gallery.slint) have these and
 // declare their `App` properties, as Slint's Rust API has no inherited ones; only the gallery's
@@ -9,17 +9,14 @@ export component Probes {
     in property <string> display-text;
     in property <string> body-text;
     in property <string> body-secondary-text;
-    // The recipe page's measures of `lines-text`: the height it wraps to in each column's style
-    // and width, as an ingredient's text after `quantity-text`, and its width as a chip's text.
+    // The measures of `lines-text`: the height it wraps to as a step, as a heading in
+    // `lines-width`, and as cross-off words in `lines-width` after `quantity-text`; and its
+    // width as a chip's text.
     in property <string> lines-text;
     in property <string> quantity-text;
-    // The width a heading wraps in: the ingredients' column or the method's.
-    in property <length> heading-width;
-    // The width a to-do item's words wrap in.
-    in property <length> todo-width;
+    in property <length> lines-width;
     out property <length> ingredient-height: ingredient-probe.preferred-height;
     out property <length> heading-height: heading-probe.preferred-height;
-    out property <length> todo-height: todo-probe.preferred-height;
     out property <length> step-height: step-probe.preferred-height;
     out property <length> chip-width: chip-probe.preferred-width;
     out property <length> lead-width: lead-probe.preferred-width;
@@ -32,9 +29,8 @@ export component Probes {
     body-probe := Body { visible: false; text: root.body-text; }
     body-secondary-probe := BodySecondary { visible: false; text: root.body-secondary-text; }
     pager-probe := Body { visible: false; text: "12 / 12"; }
-    ingredient-probe := IngredientText { visible: false; quantity: root.quantity-text; words: root.lines-text; }
-    todo-probe := IngredientText { visible: false; width: root.todo-width; words: root.lines-text; }
-    heading-probe := Label { visible: false; wrap: word-wrap; width: root.heading-width; text: Type.label.caps ? root.lines-text.to-uppercase() : root.lines-text; }
+    ingredient-probe := CrossOffText { visible: false; width: root.lines-width; lead: root.quantity-text; words: root.lines-text; }
+    heading-probe := Label { visible: false; wrap: word-wrap; width: root.lines-width; text: Type.label.caps ? root.lines-text.to-uppercase() : root.lines-text; }
     step-probe := BodySerif { visible: false; wrap: word-wrap; width: RecipePlacement.step-width; text: root.lines-text; }
     chip-probe := BodyEmphasized { visible: false; text: root.lines-text; }
 }

@@ -87,7 +87,6 @@ pub struct Live {
     weather: Shown,
     /// The calendar widgets' lines, the ones on the panel.
     calendars: Calendars,
-    /// The to-do widget's rows, the ones on the panel.
     todos: Todos,
     /// The clock's text, as it is on the panel.
     drawn: ClockText,
@@ -170,6 +169,8 @@ impl Live {
         let offline = io.offline();
         let updating = io.updating();
         let battery = io.mark();
+        // Before any return: a tap this poll does not serve is not kept for a later one.
+        let mut turned = self.todos.asked();
         let state = self.held.state();
         let seen = Seen {
             state: state.as_ref(),
@@ -217,7 +218,7 @@ impl Live {
         };
         if let Some(ended) = net::take_ended() {
             log::info!("request {:?} ended: {:?}", ended.kind, ended.result);
-            self.todos.ended(ended.kind);
+            turned |= self.todos.ended(ended.kind);
             self.navigation
                 .ended(ended.kind, |into| io.take_response_data(into));
         }
@@ -262,7 +263,6 @@ impl Live {
         let timed = self.stated
             && dashboard::needs_draw(self.due, self.looked, now.map(UtcMillis::seconds));
         let cooked = cook != self.cook;
-        let turned = self.todos.asked();
         if !posted && !timed && !marked && !cooked && !turned && !restoring {
             return;
         }
@@ -270,9 +270,10 @@ impl Live {
         let text = dashboard::clock_text_on(&seen, &layout, &mut self.widest);
         // What the time alone changes is what the widgets on the layout say of themselves: the
         // clock's digits and labels on the minute, the weather's days at a local midnight or a
-        // change of offset, its reading at the minute its times are rounded to, and a
-        // calendar's lines at local hour boundaries, at midnight and when it goes stale. With
-        // no state the time changes nothing, and the loop waits for a wake.
+        // change of offset, its reading at the minute its times are rounded to, a calendar's
+        // lines at local hour boundaries, at midnight and when it goes stale, and a to-do
+        // item's date at the midnight that makes it overdue. With no state the time changes
+        // nothing, and the loop waits for a wake.
         self.due = dashboard::next_change(&seen, &layout, &self.calendars);
         self.looked = now.map(UtcMillis::seconds);
         // `show` gives the app what this keeps.

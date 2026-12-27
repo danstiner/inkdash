@@ -39,8 +39,8 @@ use crate::widgets::{ActionsWidget, CalendarWidget};
 /// reading to a device that has none is sent at once. A calendar that differs from the one last
 /// sent is sent as a whole state, at most every `PUSH_EVERY`.
 ///
-/// With a to-do widget the first state also waits for its list, for at most `ANSWER_WITHIN`, and
-/// from then on a list that changes is sent at once, with the weather and calendars last sent.
+/// A to-do list that changes after the first state is sent at once, with the weather and
+/// calendars last sent. The first state does not wait for the list.
 ///
 /// From the day's end, or a change of zone, until the state it calls for is sent, nothing else
 /// is sent: that state carries the weather and the calendars.
@@ -76,9 +76,6 @@ pub async fn run(
     let mut recheck_weather = false;
     // Whether a whole state is waiting for the calendars now.
     let mut waiting_for_calendars = false;
-    // Whether the first state is waiting for the to-do list, which has the weather's deadline,
-    // and whether the list changed since a state was sent.
-    let mut waiting_for_todo = false;
     let mut check_todo = false;
     // A whole state is due, after the day's end or a change of zone, and not sent yet.
     let mut rebuilding = false;
@@ -145,7 +142,8 @@ pub async fn run(
                 &actions,
                 todo.as_ref(),
             ));
-            sent_at = Some(Instant::now());
+            // `sent_at` stands: a tapped row waits on this state, and it must not put off a
+            // calendar's push.
             log::info!("to-do list sent");
         }
         if reshape {
@@ -168,10 +166,7 @@ pub async fn run(
             waiting_for_calendars = calendars
                 .as_ref()
                 .is_some_and(|c| !c.all_answered(&zone, at, forgiven));
-            waiting_for_todo = due.is_none()
-                && now_at < deadline
-                && todo.as_ref().is_some_and(|t| t.items.borrow().is_none());
-            if !waiting_for_weather && !waiting_for_calendars && !waiting_for_todo {
+            if !waiting_for_weather && !waiting_for_calendars {
                 let shaped_calendars = match &calendars {
                     Some(c) => c.shape(&zone, at, &mut last_problems),
                     None => Vec::new(),
@@ -285,8 +280,7 @@ pub async fn run(
             .filter(|at| *at > Instant::now())
             .or(weather_deadline)
             .filter(|_| waiting_for_weather);
-        let first_wait = weather_wait.or(weather_deadline.filter(|_| waiting_for_todo));
-        let wait_until = first_wait.unwrap_or_else(Instant::now);
+        let wait_until = weather_wait.unwrap_or_else(Instant::now);
         tokio::select! {
             changed = home.changed() => if changed.is_err() { return },
             () = sleep_until(due.unwrap_or_else(Instant::now)), if due.is_some() && !rebuilding => {
@@ -321,12 +315,9 @@ pub async fn run(
             changed = changed(list) => if changed.is_err() {
                 return;
             } else {
-                reshape |= waiting_for_todo;
                 check_todo = true;
             },
-            () = sleep_until(wait_until), if waiting_for_weather || waiting_for_todo => {
-                reshape = true;
-            },
+            () = sleep_until(wait_until), if waiting_for_weather => reshape = true,
             () = sleep_until(check_weather_at.unwrap_or_else(Instant::now)),
                 if check_weather_at.is_some() => {
                 (check_weather, check_weather_at) = (true, None);
@@ -1123,7 +1114,7 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
-    async fn the_first_state_waits_for_the_to_do_list_and_a_changed_list_is_sent_at_once() {
+    async fn a_to_do_list_that_changes_is_sent_at_once_in_its_slot() {
         let (_home, home_rx) = watch::channel(new_york());
         let (zone_tx, _) = watch::channel(TimeZone::UTC);
         let (state_tx, state) = watch::channel(None);
@@ -1145,7 +1136,6 @@ mod tests {
             done: false,
             due: None,
         };
-        // The titles of the list in the latest state.
         let titles = || -> Option<Vec<String>> {
             let state = state.borrow();
             let Ok(protocol::Read::Message(ToDevice::State(state))) =
@@ -1161,14 +1151,13 @@ mod tests {
                 _ => None,
             })
         };
+        // The first state does not wait for the list.
         sleep(Duration::from_secs(1)).await;
-        assert!(state.borrow().is_none());
+        assert!(state.borrow().is_some());
+        assert_eq!(titles(), None);
         items.send_replace(Some(vec![item("Bins")]));
         sleep(Duration::from_secs(1)).await;
         assert_eq!(titles(), Some(vec!["Bins".to_string()]));
-        items.send_replace(Some(vec![item("Bins"), item("Post")]));
-        sleep(Duration::from_secs(1)).await;
-        assert_eq!(titles().map(|titles| titles.len()), Some(2));
         task.abort();
     }
 

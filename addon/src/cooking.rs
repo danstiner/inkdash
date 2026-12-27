@@ -59,7 +59,7 @@ pub fn cookbook(listed: &[Listed], more: usize) -> (ETag, Vec<u8>) {
         }))
     };
     // Of the frame with no etag in it yet.
-    let etag = fnv1a(&frame(0));
+    let etag = crc32fast::hash(&frame(0));
     (etag, frame(etag))
 }
 
@@ -98,7 +98,7 @@ pub fn recipe(id: RecipeId, recipe: &mealie::Recipe) -> (ETag, Vec<u8>) {
         }))
     };
     // Of the frame with no etag in it yet.
-    let etag = fnv1a(&frame(0));
+    let etag = crc32fast::hash(&frame(0));
     (etag, frame(etag))
 }
 
@@ -384,13 +384,6 @@ fn uuid(text: &str) -> Option<RecipeId> {
 
 fn saturate(n: usize) -> u16 {
     u16::try_from(n).unwrap_or(u16::MAX)
-}
-
-/// 32-bit FNV-1a: the same bytes give the same etag in every build.
-fn fnv1a(bytes: &[u8]) -> ETag {
-    bytes.iter().fold(0x811c_9dc5, |hash, b| {
-        (hash ^ ETag::from(*b)).wrapping_mul(0x0100_0193)
-    })
 }
 
 #[cfg(test)]

@@ -7,40 +7,48 @@
 //! state says so, which a request that is done has sent already.
 
 use std::cell::Cell;
-use std::fmt::Write as _;
-use std::ops::Range;
 use std::rc::Rc;
 
 use localepack::Strings;
-use protocol::{RequestKind, TODOS_MAX, Todo};
+use protocol::{RequestKind, TODOS_MAX, TimeZone, Todo, TodoList, UtcSeconds};
 use slint::{ComponentHandle, Model, VecModel};
 
 use crate::calendar::More;
 use crate::dashboard::{self, Seen};
+use crate::recipe::{self, Column};
 use crate::strings::{Key, text};
-use crate::{App, Size, TodoPlacement, TodoRow, TodoRowKind, TodoText, recipe, slots};
+use crate::{App, Size, TodoPlacement, TodoRow, TodoRowKind, TodoText, slots};
+
+/// When the list next changes by itself after `now`: the next local midnight, while an open
+/// item is due today or later, as its date shows from the day after.
+pub fn changes_at(list: &TodoList, tz: &TimeZone, now: UtcSeconds) -> Option<UtcSeconds> {
+    let today = tz.date_at(now);
+    let waits = |todo: Todo| !todo.done && todo.due.is_some_and(|due| due.date >= today);
+    list.items.iter().any(waits).then(|| tz.next_day_start(now))
+}
 
 /// What the widget shows now, for one app.
 pub struct Shown {
-    /// The list's items, the first `len` in use; none while no slot draws a list.
+    /// The list's items, the first `len` in use.
     items: Vec<Item>,
     len: usize,
-    listed: bool,
     /// The items the add-on left out.
     more: u16,
+    /// Where the rows break into pages: the items, then the "+N more" if there is one.
+    column: Column<{ TODOS_MAX + 1 }>,
     /// The page shown, from 0.
     page: usize,
-    /// What a tap asked since the last look.
-    asked: Rc<Cell<Option<Ask>>>,
+    /// What a tap asked since the last poll, and what the poll took of it for its `update`.
+    tapped: Rc<Cell<Option<Ask>>>,
+    asked: Option<Ask>,
     /// The item whose request is out.
     pending: Option<u32>,
     rows: Rc<VecModel<TodoRow>>,
     /// The room for rows, px: for a list that fits whole, and over the pager.
     room: (u32, u32),
-    /// The height of the "+N more" row, its pattern, and where it is written.
-    more_height: u16,
+    /// The height of the "+N more" row, and its pattern.
+    more_height: u32,
     pattern: &'static str,
-    scratch: String,
     /// What was kept has not reached the app yet.
     dirty: bool,
 }
@@ -88,8 +96,8 @@ impl Item {
         changed
     }
 
-    fn height(&self) -> u16 {
-        recipe::ingredient_height(false, self.lines) as u16
+    fn height(&self) -> u32 {
+        recipe::ingredient_height(false, self.lines)
     }
 }
 
@@ -102,47 +110,49 @@ impl Shown {
         // A page of one-line items, and the "+N more" under them.
         let count = (room.0 / recipe::ingredient_height(false, 1)) as usize + 1;
         let rows = Rc::new(VecModel::from(vec![TodoRow::default(); count]));
-        let asked = Rc::new(Cell::new(None));
+        let tapped = Rc::new(Cell::new(None));
         let say = app.global::<TodoText>();
         say.set_rows(rows.clone().into());
         let turn = |forward| {
-            let asked = Rc::clone(&asked);
-            move || asked.set(Some(Ask::Turn(forward)))
+            let tapped = Rc::clone(&tapped);
+            move || tapped.set(Some(Ask::Turn(forward)))
         };
         say.on_previous(turn(false));
         say.on_next(turn(true));
-        let toggled = Rc::clone(&asked);
+        let toggled = Rc::clone(&tapped);
         say.on_toggled(move |row| toggled.set(usize::try_from(row).ok().map(Ask::Toggle)));
         Shown {
             items: Vec::with_capacity(TODOS_MAX),
             len: 0,
-            listed: false,
             more: 0,
+            column: Column::new(),
             page: 0,
-            asked,
+            tapped,
+            asked: None,
             pending: None,
             rows,
             room,
-            more_height: app.global::<Size>().get_row() as u16,
+            more_height: app.global::<Size>().get_row() as u32,
             pattern: text(pack, Key::PackCalendarMore),
-            scratch: String::new(),
-            dirty: false,
+            // The app does not know yet that the list is empty.
+            dirty: true,
         }
     }
 
-    /// Whether a tap or an ended request waits for the next `update`.
-    pub fn asked(&self) -> bool {
-        let asked = self.asked.take();
-        self.asked.set(asked);
-        asked.is_some() || self.dirty
+    /// Takes the tap since the last call for this poll's `update`, and says whether there was
+    /// one. Every poll calls it, so a tap whose poll made no `update`, with a page open say, is
+    /// dropped by the next and not served when the dashboard is back.
+    pub fn asked(&mut self) -> bool {
+        self.asked = self.tapped.take();
+        self.asked.is_some()
     }
 
     /// The request of `kind` ended, by its response or without one: the row that waited lets
-    /// go, whatever the result.
-    pub fn ended(&mut self, kind: RequestKind) {
-        if matches!(kind, RequestKind::SetTodo { .. }) && self.pending.take().is_some() {
-            self.dirty = true;
-        }
+    /// go, whatever the result. Says whether one did, which the next `update` shows.
+    pub fn ended(&mut self, kind: RequestKind) -> bool {
+        let let_go = matches!(kind, RequestKind::SetTodo { .. }) && self.pending.take().is_some();
+        self.dirty |= let_go;
+        let_go
     }
 
     /// Keeps the list `seen` has and serves what a tap asked: the pager's turn, or an item's
@@ -161,7 +171,7 @@ impl Shown {
         // The tap was on the page as drawn, which is the list as kept until now.
         if let Some(Ask::Toggle(row)) = asked
             && self.pending.is_none()
-            && let Some(item) = self.items[..self.len].get(self.breaks(self.page).0.start + row)
+            && let Some(item) = self.items[..self.len].get(self.column.page(self.page).start + row)
             && request(RequestKind::SetTodo {
                 id: item.id,
                 done: !item.done,
@@ -172,9 +182,7 @@ impl Shown {
         }
         let list = seen.state.and_then(slots::todo);
         let today = dashboard::local_date(seen);
-        let mut changed = self.listed != list.is_some();
-        self.listed = list.is_some();
-        let mut len = 0;
+        let (mut len, mut changed) = (0, false);
         for todo in list.iter().flat_map(|list| list.items.iter()) {
             if len == self.items.len() {
                 self.items.push(Item::default());
@@ -187,16 +195,25 @@ impl Shown {
             len += 1;
         }
         let more = list.map_or(0, |list| list.more);
-        changed |= len != self.len || more != self.more;
+        changed |= (len, more) != (self.len, self.more);
         (self.len, self.more) = (len, more);
+        if changed {
+            let heights = self.items[..len].iter().map(Item::height);
+            let rows = heights.chain((more > 0).then_some(self.more_height));
+            let plain = |height| recipe::Item {
+                height,
+                heading: false,
+                continues: false,
+            };
+            self.column.fit(rows.map(plain), 0, self.room);
+        }
         // A list that got shorter turns back to its last page.
-        let last = self.breaks(0).1 - 1;
         let page = match asked {
             Some(Ask::Turn(true)) => self.page + 1,
             Some(Ask::Turn(false)) => self.page.saturating_sub(1),
             _ => self.page,
         }
-        .min(last);
+        .min(self.column.pages() - 1);
         changed |= page != self.page;
         self.page = page;
         self.dirty |= changed;
@@ -208,38 +225,29 @@ impl Shown {
         if !std::mem::take(&mut self.dirty) {
             return;
         }
-        let (range, pages) = self.breaks(self.page);
-        self.scratch.clear();
-        // Writing to a String cannot fail.
-        let _ = write!(
-            self.scratch,
-            "{}",
-            More::new(self.pattern, self.more.into())
-        );
-        let mut y = 0.0;
+        let first = self.column.page(self.page).start;
+        let mut places = self.column.places(self.page, 0);
         for at in 0..self.rows.row_count() {
-            let place = range.start + at;
-            let row = match self.items[..self.len].get(place) {
-                _ if place >= range.end => TodoRow::default(),
-                Some(item) => TodoRow {
+            let row = match (places.next(), self.items[..self.len].get(first + at)) {
+                (None, _) => TodoRow::default(),
+                (Some((y, height)), Some(item)) => TodoRow {
                     kind: TodoRowKind::Item,
-                    y,
-                    height: item.height().into(),
+                    y: y as f32,
+                    height: height as f32,
                     text: item.title.as_str().into(),
                     done: item.done,
                     due: item.due.as_str().into(),
                     words_width: item.width,
                     waits: self.pending == Some(item.id),
                 },
-                None => TodoRow {
+                (Some((y, height)), None) => TodoRow {
                     kind: TodoRowKind::More,
-                    y,
-                    height: self.more_height.into(),
-                    text: self.scratch.as_str().into(),
+                    y: y as f32,
+                    height: height as f32,
+                    text: slint::format!("{}", More::new(self.pattern, self.more.into())),
                     ..TodoRow::default()
                 },
             };
-            y += row.height;
             if self.rows.row_data(at).as_ref() != Some(&row) {
                 self.rows.set_row_data(at, row);
             }
@@ -248,64 +256,39 @@ impl Shown {
         say.set_empty(self.len == 0 && self.more == 0);
         say.set_pending(self.pending.is_some());
         say.set_page(self.page as i32 + 1);
-        say.set_pages(pages as i32);
+        say.set_pages(self.column.pages() as i32);
     }
-
-    /// The rows of `page`, as places in the list with the "+N more" after its items, and how
-    /// many pages the list has.
-    fn breaks(&self, page: usize) -> (Range<usize>, usize) {
-        let mut heights = [0; TODOS_MAX + 1];
-        let mut count = 0;
-        for item in &self.items[..self.len] {
-            heights[count] = item.height();
-            count += 1;
-        }
-        if self.more > 0 {
-            heights[count] = self.more_height;
-            count += 1;
-        }
-        breaks(&heights[..count], self.room, page)
-    }
-}
-
-/// The rows of `page` and how many pages rows of these `heights` take: one when they fit
-/// `room.0`, and otherwise as many as hold them over the pager, in `room.1`. Rows never
-/// split, and one taller than a page sits alone.
-fn breaks(heights: &[u16], room: (u32, u32), page: usize) -> (Range<usize>, usize) {
-    let total: u32 = heights.iter().map(|&h| u32::from(h)).sum();
-    if total <= room.0 {
-        return (0..heights.len(), 1);
-    }
-    let (mut pages, mut start, mut used) = (1, 0, 0);
-    let mut rows = 0..0;
-    for (row, &height) in heights.iter().enumerate() {
-        if used > 0 && used + u32::from(height) > room.1 {
-            if pages - 1 == page {
-                rows = start..row;
-            }
-            (pages, start, used) = (pages + 1, row, 0);
-        }
-        used += u32::from(height);
-    }
-    if pages - 1 == page {
-        rows = start..heights.len();
-    }
-    (rows, pages)
 }
 
 #[cfg(test)]
 mod tests {
+    use protocol::{Date, Due};
+
     use super::*;
 
     #[test]
-    fn a_list_breaks_into_pages_only_when_it_does_not_fit_whole() {
-        // Whole, the pager's room is the list's.
-        assert_eq!(breaks(&[72; 10], (780, 668), 0), (0..10, 1));
-        // Over the pager a page holds nine; a row taller than a page sits alone.
-        let heights = [[72; 10].as_slice(), &[700, 72]].concat();
-        assert_eq!(breaks(&heights, (780, 668), 0), (0..9, 4));
-        assert_eq!(breaks(&heights, (780, 668), 1), (9..10, 4));
-        assert_eq!(breaks(&heights, (780, 668), 2), (10..11, 4));
-        assert_eq!(breaks(&heights, (780, 668), 3), (11..12, 4));
+    fn the_list_changes_at_midnight_only_while_an_open_item_is_not_yet_overdue() {
+        const UTC: TimeZone = TimeZone {
+            offset_s: 0,
+            next: None,
+        };
+        let item = |done, date| Todo {
+            id: 0,
+            title: "",
+            done,
+            due: Some(Due {
+                date: Date(date),
+                label: "",
+            }),
+        };
+        let at = |items: &[Todo]| {
+            let list = TodoList {
+                items: items.into(),
+                more: 0,
+            };
+            changes_at(&list, &UTC, UtcSeconds(86_400 + 60))
+        };
+        assert_eq!(at(&[item(false, 1)]), Some(UtcSeconds(2 * 86_400)));
+        assert_eq!(at(&[item(false, 0), item(true, 1)]), None);
     }
 }

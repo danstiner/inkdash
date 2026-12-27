@@ -37,6 +37,7 @@ impl Pages {
                 continues: false,
             }),
             0,
+            ROOM,
         );
         self.steps.fit(
             recipe.steps.iter().map(|s| Item {
@@ -45,6 +46,7 @@ impl Pages {
                 continues: s.continues,
             }),
             STEP_GAP,
+            ROOM,
         );
     }
 
@@ -146,12 +148,12 @@ pub struct StepRow<'a> {
 
 /// One item to place in a column.
 #[derive(Clone, Copy)]
-struct Item {
-    height: u32,
+pub(crate) struct Item {
+    pub(crate) height: u32,
     /// A heading stays on the page of the item after it.
-    heading: bool,
+    pub(crate) heading: bool,
     /// A part that continues stays on the page of the step it continues.
-    continues: bool,
+    pub(crate) continues: bool,
 }
 
 /// A column's breaks: which items each page holds. Items never split, and a column that fits
@@ -166,7 +168,7 @@ pub struct Column<const N: usize> {
 }
 
 impl<const N: usize> Column<N> {
-    const fn new() -> Self {
+    pub(crate) const fn new() -> Self {
         const { assert!(N <= u8::MAX as usize) };
         Column {
             starts: [0; N],
@@ -176,7 +178,8 @@ impl<const N: usize> Column<N> {
         }
     }
 
-    /// Breaks the items, with `gap` between neighbours on a page. Items past `N` are not paged.
+    /// Breaks the items, with `gap` between neighbours on a page, in `room`: the height of a
+    /// column that fits whole, and of one over its pager. Items past `N` are not paged.
     ///
     /// A break that would fall after a heading or before a continued part moves back to before
     /// that heading or that numbered step, unless the group is taller than a page. Then a
@@ -184,7 +187,12 @@ impl<const N: usize> Column<N> {
     ///
     /// An item taller than a page sits alone and the page cuts it. The wire's bounds on a
     /// step and an ingredient keep any but one of very wide letters under a page.
-    fn fit(&mut self, items: impl Iterator<Item = Item>, gap: u32) {
+    pub(crate) fn fit(
+        &mut self,
+        items: impl Iterator<Item = Item>,
+        gap: u32,
+        (whole, paged): (u32, u32),
+    ) {
         *self = Column::new();
         let mut heights = [0u16; N];
         // Whether the item may not start a page, and whether that is for a heading above it.
@@ -203,7 +211,7 @@ impl<const N: usize> Column<N> {
             self.len = i as u8 + 1;
         }
         self.heights = heights;
-        if total <= ROOM_WHOLE {
+        if total <= whole {
             return;
         }
         let len = usize::from(self.len);
@@ -211,7 +219,7 @@ impl<const N: usize> Column<N> {
         let mut start = 0;
         while start < len {
             let mut end = start + 1;
-            while end < len && height(&heights[start..=end]) <= ROOM_PAGED {
+            while end < len && height(&heights[start..=end]) <= paged {
                 end += 1;
             }
             if end < len {
@@ -224,7 +232,7 @@ impl<const N: usize> Column<N> {
                 while last + 1 < len && glued[last + 1] {
                     last += 1;
                 }
-                let fits = |to: usize| height(&heights[back..=to]) <= ROOM_PAGED;
+                let fits = |to: usize| height(&heights[back..=to]) <= paged;
                 if back > start && (fits(last) || headed[end] && fits(end)) {
                     end = back;
                 }
@@ -257,7 +265,7 @@ impl<const N: usize> Column<N> {
 
 impl<const N: usize> Column<N> {
     /// The top and height of each item on `page`, with `gap` between neighbours.
-    fn places(&self, page: usize, gap: u32) -> impl Iterator<Item = (u32, u32)> + '_ {
+    pub(crate) fn places(&self, page: usize, gap: u32) -> impl Iterator<Item = (u32, u32)> + '_ {
         self.heights[self.page(page)].iter().scan(0, move |y, &h| {
             let place = (*y, u32::from(h));
             *y += u32::from(h) + gap;
@@ -298,6 +306,7 @@ const _: () = assert!(STEP_LINE <= HEADING && HEADING <= INGREDIENT_ROW);
 const ROOM_WHOLE: u32 = 1132;
 /// Room for a column that pages: it stops above the pager.
 const ROOM_PAGED: u32 = 1004;
+const ROOM: (u32, u32) = (ROOM_WHOLE, ROOM_PAGED);
 /// A heading's line: the label row. A heading that wraps takes a row a line.
 const HEADING: u32 = 56;
 /// An ingredient row of one line, as tall as a row that takes a press, and what each line more
@@ -366,6 +375,7 @@ mod tests {
                 continues,
             }),
             gap,
+            ROOM,
         );
         pages(&c)
     }
@@ -379,6 +389,7 @@ mod tests {
                 continues: false,
             }),
             gap,
+            ROOM,
         );
         c
     }

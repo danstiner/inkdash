@@ -286,6 +286,7 @@ impl Window {
         );
         let app = &self.app;
         // Nothing takes a request here: a tap on an item does nothing.
+        self.todos.asked();
         self.todos
             .update(&seen, &|title, due| app.todo_lines(title, due), &mut |_| {
                 false

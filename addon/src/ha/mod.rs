@@ -300,8 +300,10 @@ struct Said {
     calendar_refused: HashMap<String, String>,
     /// The calendars whose odd answer has been warned of, until a valid one comes.
     calendar_odd: HashSet<String>,
-    /// The to-do list's refusal has been warned of, until a list comes.
+    /// The to-do list's refusal has been warned of, until a list comes, and its items left
+    /// out, until a list has none.
     todo_refused: bool,
+    todo_odd: bool,
 }
 
 #[derive(Clone, PartialEq)]
@@ -390,9 +392,14 @@ fn publish(
                     log::trace!("Home Assistant refused the forecast subscription again ({code})");
                 }
             }
-            Event::Todo(items) => match (todo, todo::items(&items)) {
-                (Some(todo), Some(items)) => {
-                    said.todo_refused = false;
+            Event::Todo(listed) => {
+                if let Some(todo) = todo {
+                    let items = todo::items(&listed);
+                    let odd = items.len() != listed.as_array().map_or(0, Vec::len);
+                    if odd && !said.todo_odd {
+                        log::warn!("to-do list: items with no summary or no uid are left out");
+                    }
+                    (said.todo_odd, said.todo_refused) = (odd, false);
                     todo.out.send_if_modified(|held| {
                         let news = held.as_ref() != Some(&items);
                         if news {
@@ -401,9 +408,7 @@ fn publish(
                         news
                     });
                 }
-                (Some(_), None) => log::warn!("to-do list: an item had no summary or no uid"),
-                (None, _) => {}
-            },
+            }
             // The entity and the code's message are left out: the entity names the house.
             Event::TodoRefused(code) => {
                 if !std::mem::replace(&mut said.todo_refused, true) {

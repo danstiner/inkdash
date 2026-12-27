@@ -61,6 +61,7 @@ pub fn the_list_wraps_dates_what_is_overdue_and_pages_what_does_not_fit() -> Res
             measured.set(measured.get() + 1);
             app.todo_lines(title, due)
         };
+        todos.asked();
         let changed = todos.update(&seen, &measure, &mut |_| false);
         todos.apply(&app);
         changed
@@ -124,11 +125,13 @@ pub fn a_tap_requests_the_item_and_its_row_waits_for_the_request_to_end() -> Res
         let seen = crate::clock::seen(&state, 0);
         crate::say(&app, &seen, &mut kept);
         let measure = |title: &str, due: &str| app.todo_lines(title, due);
+        let asked = todos.asked();
         todos.update(&seen, &measure, &mut |kind| {
             requested.borrow_mut().push(kind);
             true
         });
         todos.apply(&app);
+        asked
     };
     let say = app.global::<TodoText>();
     // Which rows wait, whether any takes a press, and the controls there are.
@@ -141,8 +144,7 @@ pub fn a_tap_requests_the_item_and_its_row_waits_for_the_request_to_end() -> Res
     look(&mut todos);
     eq(waits(), (vec![false, false], false, 2))?;
     say.invoke_toggled(1);
-    eq(todos.asked(), true)?;
-    look(&mut todos);
+    eq(look(&mut todos), true)?;
     let reopen = RequestKind::SetTodo {
         id: LIST[1].id,
         done: false,
@@ -150,9 +152,13 @@ pub fn a_tap_requests_the_item_and_its_row_waits_for_the_request_to_end() -> Res
     eq(requested.borrow().clone(), vec![reopen])?;
     eq(waits(), (vec![false, true], true, 0))?;
 
-    todos.ended(reopen);
-    eq(todos.asked(), true)?;
+    eq(todos.ended(reopen), true)?;
     look(&mut todos);
     eq(requested.borrow().len(), 1)?;
-    eq(waits(), (vec![false, false], false, 2))
+    eq(waits(), (vec![false, false], false, 2))?;
+
+    // A tap whose poll made no look, with a page open say, is not served by a later one.
+    say.invoke_toggled(0);
+    eq((todos.asked(), look(&mut todos)), (true, false))?;
+    eq(requested.borrow().len(), 1)
 }

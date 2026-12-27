@@ -585,6 +585,31 @@ pub fn paging_through_every_view_ends_on_a_fresh_render() -> Result<(), String> 
     eq(gallery, Gallery::default())
 }
 
+/// The update pop-up reaches the panel with no touch, as one GC16 over its box and its shadow:
+/// the firmware waits for the runner to settle on it, then restarts.
+pub fn the_update_pop_up_is_one_gc16_over_its_box() -> Result<(), String> {
+    let mut rig = rig(|app| ui::gallery::show(app, View::Dashboard))?;
+    rig.settle()?;
+    rig.r.controller().log.clear();
+    rig.r.change(|app| ui::update_notice::show(app, None));
+    rig.settle()?;
+    let shows: Vec<(Rect, Waveform)> = (rig.r.controller().log.iter())
+        .filter_map(|(_, c)| match *c {
+            Command::Show(area, waveform) => Some((area, waveform)),
+            _ => None,
+        })
+        .collect();
+    eq(shows.len(), 1)?;
+    let (area, waveform) = shows[0];
+    eq(waveform, Waveform::Gc16)?;
+    eq(area.holds(crate::update_notice::BOX), true)?;
+    let screen = E1003.screen();
+    eq(
+        u32::from(area.w) * u32::from(area.h) < u32::from(screen.w) * u32::from(screen.h) / 4,
+        true,
+    )
+}
+
 pub fn a_swipe_turns_the_page_and_taps_nothing() -> Result<(), String> {
     let mut gallery = Gallery::default();
     while gallery.view() != View::Controls {

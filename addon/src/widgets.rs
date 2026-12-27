@@ -331,14 +331,12 @@ impl Widget {
                     at(NEEDS_LIST)
                 })?)))
             }
-            ("clock" | "weather" | "calendar" | "actions" | "todo", _) => {
-                Err(at(match slot.takes {
-                    Takes::Clock => "takes only the clock",
-                    Takes::Weather => "takes only the weather",
-                    Takes::CalendarOrTodo => "takes only a calendar or the to-do list",
-                    Takes::CalendarOrActions => "takes only a calendar or the actions widget",
-                }))
-            }
+            (name, _) if WIDGET_NAMES.contains(&name) => Err(at(match slot.takes {
+                Takes::Clock => "takes only the clock",
+                Takes::Weather => "takes only the weather",
+                Takes::CalendarOrTodo => "takes only a calendar or the to-do list",
+                Takes::CalendarOrActions => "takes only a calendar or the actions widget",
+            })),
             _ => Err(at(NEEDS_WIDGET)),
         }
     }
