@@ -81,6 +81,11 @@ device.request.tap_to_wire_ms 10
 device.loop.cache/press_ink.median_us 121914
 device.loop.cache/sector_step.median_us 90781
 
+# A touch on a cookbook row that opens the recipe page, from the lift to the page's ink: a tap lifts
+# while its press still inks, a hold once its release is ready. Measured 3,300,621 and 2,150,972.
+device.loop.open/tap.median_us 3795714
+device.loop.open/hold.median_us 2473618
+
 device.looks.controls_us 694783
 
 # internal_ram is set from what the product needs: at its worst (Wi-Fi, the link, its threads, a page

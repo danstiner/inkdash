@@ -108,7 +108,7 @@ Controls never overlap: a test holds the drawn boxes of every page apart. `Sched
 5. a look that is not in memory, the held control's first;
 6. the fast table again, once no press is in progress.
 
-`Runner::step` calls the scheduler before it draws anything, so a press or a release starts ahead of any drawing.
+`Runner::step` calls the scheduler before it draws anything, so a press or a release starts ahead of any drawing. A change only lists its controls; `step` takes their looks once it has no command left to send for an update, so the update's ink runs while they are drawn. On the device a page's looks take about as long as its draw. A touch reported before that step takes them at once: it presses the page as it now is.
 
 ## The clock
 

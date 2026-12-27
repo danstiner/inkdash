@@ -99,6 +99,12 @@ impl<'a> Device<'a> {
         Ok(())
     }
 
+    /// When the waveform now running over `area` started.
+    #[cfg(feature = "bench")]
+    pub fn started(&self, area: Rect) -> Option<Instant> {
+        self.running.filter(|r| r.2 == area).map(|r| r.0)
+    }
+
     /// Takes the running waveform, as ended now. Once per waveform, so one line each.
     fn end(&mut self) -> Option<Shown> {
         let (at, what, area, sent) = self.running.take()?;

@@ -436,6 +436,8 @@ pub fn a_page_change_prepares_the_new_page_s_controls() -> Result<(), String> {
     let mut rig = rig(|app| app.set_view(View::Type))?;
     eq((ui::controls(rig.r.next()).len(), rig.r.looks()), (0, 0))?;
     rig.redraw(|app| app.set_view(View::Controls));
+    // The looks wait for the page's show: its ink runs while they are drawn.
+    eq(rig.r.looks(), 0)?;
     rig.settle()?;
     let (taps, calm) = (
         taps_of(rig.r.next()),
