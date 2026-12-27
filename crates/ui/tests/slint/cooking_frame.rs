@@ -3,7 +3,7 @@
 
 use golden::eq;
 use render::{Rect, Surface, Update, Waveform, Zones};
-use slint::{ComponentHandle, Model, ModelRc};
+use slint::{ComponentHandle, ModelRc};
 use ui::{ActionButtons, ActionKind, ClockText, Cooking, View, WidgetKind};
 
 use crate::looks::pipeline;
@@ -13,9 +13,8 @@ use crate::{ink_in, ink_inside, page, show, sized};
 const MAIN: Rect = Rect::new(32, 184, 1340, 1188);
 const TIME: Rect = Rect::new(1436, 32, 312, 128);
 const FAILURE: Rect = Rect::new(1436, 1316, 404, 56);
-/// The actions widget's slot in `sized`, at the margins, and Bottom 4 of the dashboard.
+/// The actions widget's slot in `sized`, at the margins.
 const SLOT: Rect = Rect::new(32, 32, 404, 224);
-const BOTTOM_4: Rect = Rect::new(1436, 1148, 404, 224);
 
 fn clock(app: &ui::App, hours: &str, rest: &str) {
     let text = app.global::<ClockText>();
@@ -92,39 +91,28 @@ fn set_buttons(app: &ui::App, slot: usize, buttons: usize) {
         .set_by_slot(ModelRc::from(slots.as_slice()));
 }
 
-pub fn the_action_buttons_tap_boxes_fill_the_slot_and_go_on_by_its_reach() -> Result<(), String> {
+pub fn an_action_button_has_the_same_tap_box_wherever_it_stands() -> Result<(), String> {
     let (surface, app) = actions(1);
     let button = ui::controls(&app)[0];
     // Its circle, 12 px inside the control, starts with the label 8 px into the slot.
     eq(button.drawn, Rect::new(32 - 4, 32 + 56, 112, 112))?;
-    eq(button.tap, SLOT)?;
+    // The button's box and 19 px each side, half the way to a neighbour's box, down to the
+    // foot of its word.
+    eq(button.tap, Rect::new(32 - 23, 32 + 56, 150, 168))?;
     // The longest failure stays in the slot, in the label's place.
     app.global::<Cooking>()
         .set_failure("W".repeat(80).as_str().into());
     ink_inside(&page(&surface), SLOT).map(|_| ())?;
 
-    // Three fill the slot: each tap box goes halfway to the next circle, edge to edge.
+    // Three stand a tap box apart, and the first is where it is alone.
     let (_surface, app) = actions(3);
     let taps: Vec<_> = ui::controls(&app).iter().map(|c| c.tap).collect();
     eq(
         taps,
         vec![
-            Rect::new(32, 32, 127, 224),
-            Rect::new(32 + 127, 32, 150, 224),
-            Rect::new(32 + 277, 32, 127, 224),
+            Rect::new(32 - 23, 32 + 56, 150, 168),
+            Rect::new(32 + 127, 32 + 56, 150, 168),
+            Rect::new(32 + 277, 32 + 56, 150, 168),
         ],
-    )?;
-
-    let (_surface, app) = show(View::Dashboard);
-    app.get_widgets().set_row_data(8, WidgetKind::Actions);
-    set_buttons(&app, 8, 1);
-    let tap = ui::controls(&app)[0].tap;
-    eq(
-        (
-            tap.x < BOTTOM_4.x,
-            tap.right() > BOTTOM_4.right(),
-            tap.bottom() > BOTTOM_4.bottom(),
-        ),
-        (true, true, true),
     )
 }
