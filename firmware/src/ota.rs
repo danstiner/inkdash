@@ -484,6 +484,8 @@ impl link::Updates for Updates {
         // The restart is deliberate: the guard this boot may hold for the pack it loaded, if the
         // first frame is not drawn yet, is not a crash's.
         crate::fonts::settled();
+        // Before the flag, so a crash while the pop-up draws leads to a normal boot.
+        announce(&self.handle);
         crate::rtc::request_update();
         crate::net::restart()
     }
@@ -509,7 +511,24 @@ impl link::Updates for Updates {
         // not.
         #[cfg(feature = "bench")]
         crate::bench_boot::pull_written();
+        announce(&self.handle);
         crate::net::restart()
+    }
+}
+
+/// Has the UI say that the device restarts for an update: the panel keeps its image through a
+/// restart, and would look alive. Returns once the pop-up is on the panel, or when
+/// `RESTART_NOTICE_LIMIT` runs out, so the restart always comes.
+fn announce(handle: &Handle) {
+    // The bench's loops draw their own pages and would not answer.
+    if cfg!(feature = "bench") {
+        return;
+    }
+    if !handle.say_restart() {
+        log::warn!(
+            "update pop-up: not on the panel within {}; restarting",
+            show(link::RESTART_NOTICE_LIMIT)
+        );
     }
 }
 

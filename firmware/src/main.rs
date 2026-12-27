@@ -429,6 +429,9 @@ fn serve(board: &mut board::Board, io: &io::Io, declared: u16) -> anyhow::Result
     let mut failing = Streak::new(NOTE_EVERY);
 
     loop {
+        if io.restart_asked() {
+            say_updating(&mut runner, io);
+        }
         live.poll(&mut runner, io);
         let step = match runner.step() {
             Ok(step) => step,
@@ -506,6 +509,33 @@ fn serve(board: &mut board::Board, io: &io::Io, declared: u16) -> anyhow::Result
             BRIEFLY
         };
         listen(&mut runner, timeout);
+    }
+}
+
+/// The link thread restarts the device for an update once this has answered. Shows the pop-up
+/// over what is showing and stays here: no page draws again, and no touch reaches the runner.
+fn say_updating(runner: &mut Runner<ui::App, Device>, io: &io::Io) -> ! {
+    let t = Instant::now();
+    runner.controller().refresh_temperature();
+    runner.change(|app| ui::update_notice::show(app, fonts::strings()));
+    let (mut told, mut failed) = (false, false);
+    loop {
+        // A panel that fails never settles, and the link thread's wait runs out.
+        if let Err(e) = runner.step()
+            && !std::mem::replace(&mut failed, true)
+        {
+            log::error!("update pop-up: panel step: {e:?}");
+        }
+        if !told && runner.settled() {
+            told = true;
+            io.restart_shown();
+            log::info!(
+                "update pop-up: on the panel after {} ms",
+                t.elapsed().as_millis()
+            );
+        }
+        // The report is dropped: nothing takes a touch from here.
+        let _ = runner.controller().listen(BRIEFLY);
     }
 }
 
