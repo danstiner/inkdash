@@ -534,3 +534,33 @@ fn a_late_refusal_of_an_earlier_read_leaves_the_current_one() {
     let answer = feed(&mut s, "template_reported", current, t1 + secs(1)).unwrap();
     assert!(matches!(answer.events[..], [Event::Reported(Some(_))]));
 }
+
+#[test]
+fn a_request_is_answered_under_its_id_however_late_and_a_refusal_gives_the_code() {
+    let (token, t0) = (Secret::new(TOKEN), Instant::now());
+    let mut s = answered(&token, t0);
+    let (id, step) = s.request("config_entries/get", serde_json::json!({"domain": "x"}), t0);
+    let sent: serde_json::Value = serde_json::from_str(&step.send[0]).unwrap();
+    assert_eq!(sent["id"], id);
+    assert_eq!(sent["domain"], "x");
+    // Any other command open this long ends the connection.
+    let late = t0 + secs(45);
+    let pong = serde_json::json!({"id": id + 1, "type": "pong"});
+    assert!(s.tick(t0 + secs(31)).is_ok());
+    s.on_text(&pong.to_string(), t0 + secs(31)).unwrap();
+    assert!(s.tick(late).is_ok());
+    let reply = serde_json::json!({"id": id, "type": "result", "success": true, "result": [1]});
+    let outcome = Ok(serde_json::json!([1]));
+    assert_eq!(
+        s.on_text(&reply.to_string(), late).unwrap().events,
+        [Event::Answered { id, outcome }]
+    );
+    let (id, _) = s.request("config_entries/get", serde_json::json!({}), late);
+    let error = serde_json::json!({"code": "unknown_command", "message": "invented"});
+    let reply = serde_json::json!({"id": id, "type": "result", "success": false, "error": error});
+    let outcome = Err("unknown_command".into());
+    assert_eq!(
+        s.on_text(&reply.to_string(), late).unwrap().events,
+        [Event::Answered { id, outcome }]
+    );
+}

@@ -3,10 +3,11 @@ mod fixtures;
 
 use std::time::Duration;
 
+use addon::ha::call::{CallError, Client};
 use addon::ha::forecast::Period;
 use addon::ha::states::{EntityId, States};
 use addon::ha::{Fatal, Home, Weather, run};
-use fake_ha::{Behaviour::*, Fake};
+use fake_ha::{Behaviour::*, Fake, Reply};
 use protocol::weather::Condition::{self, ClearNight, PartlyCloudy, Snowy};
 use protocol::{Secret, UtcMillis};
 use serde_json::json;
@@ -24,10 +25,19 @@ fn start_wanting(fake: &Fake, wanted: Vec<EntityId>) -> (JoinHandle<Fatal>, watc
     let (tx, rx) = watch::channel(Home::default());
     let (states, _) = watch::channel(States::default());
     let url = fake.url.clone();
-    let task =
-        tokio::spawn(
-            async move { run(&url, Secret::new(TOKEN), tx, states, wanted, None, None).await },
-        );
+    let task = tokio::spawn(async move {
+        run(
+            &url,
+            Secret::new(TOKEN),
+            tx,
+            states,
+            wanted,
+            None,
+            None,
+            addon::ha::call::channel().1,
+        )
+        .await
+    });
     (task, rx)
 }
 
@@ -205,6 +215,7 @@ fn start_forecast_wanting(
             wanted,
             Some(weather),
             None,
+            addon::ha::call::channel().1,
         )
         .await
     });
@@ -365,4 +376,124 @@ async fn a_reconnect_subscribes_again_and_serves_the_new_forecast() {
         .filter(|t| *t == "weather/subscribe_forecast")
         .count();
     assert_eq!(subscriptions, 2);
+}
+
+fn client(fake: &Fake) -> (JoinHandle<Fatal>, Client) {
+    let (client, calls) = addon::ha::call::channel();
+    let (home, _) = watch::channel(Home::default());
+    let (states, _) = watch::channel(States::default());
+    let url = fake.url.clone();
+    let task = tokio::spawn(async move {
+        run(
+            &url,
+            Secret::new(TOKEN),
+            home,
+            states,
+            Vec::new(),
+            None,
+            None,
+            calls,
+        )
+        .await
+    });
+    (task, client)
+}
+
+const WITHIN: Duration = Duration::from_secs(5);
+
+fn recipes() -> serde_json::Value {
+    json!({"context": {"id": "invented"}, "response": {"recipes": []}})
+}
+
+#[tokio::test]
+async fn a_service_call_returns_its_response_and_sends_the_data_asked_for() {
+    let fake = Fake::start(vec![Serve]).await;
+    fake.set_reply("mealie.get_recipes", Reply::Result(recipes()));
+    let (_task, client) = client(&fake);
+    let data = json!({"config_entry_id": "e1", "result_limit": 5});
+    let answer = client.call_service("mealie", "get_recipes", data.clone(), WITHIN);
+    assert_eq!(
+        bounded("the answer", answer).await,
+        Ok(json!({"recipes": []}))
+    );
+    let seen = fake.seen.lock().unwrap();
+    let call = seen.iter().find(|m| m["type"] == "call_service").unwrap();
+    assert_eq!(call["domain"], "mealie");
+    assert_eq!(call["service"], "get_recipes");
+    assert_eq!(call["service_data"], data);
+    assert_eq!(call["return_response"], true);
+}
+
+#[tokio::test]
+async fn a_refused_call_gives_the_code_and_a_silent_one_times_out_on_one_connection() {
+    let fake = Fake::start(vec![Serve]).await;
+    fake.set_reply("mealie.get_recipe", Reply::Refuse("not_found"));
+    fake.set_reply("mealie.get_recipes", Reply::Silence);
+    let (_task, client) = client(&fake);
+    let refused = client.call_service("mealie", "get_recipe", json!({}), WITHIN);
+    assert_eq!(
+        bounded("the refusal", refused).await,
+        Err(CallError::Refused("not_found".into()))
+    );
+    let silent = Duration::from_millis(300);
+    let slow = client.call_service("mealie", "get_recipes", json!({}), silent);
+    assert_eq!(bounded("the timeout", slow).await, Err(CallError::TimedOut));
+    fake.set_reply("mealie.get_recipes", Reply::Result(recipes()));
+    let next = client.call_service("mealie", "get_recipes", json!({}), WITHIN);
+    assert!(bounded("the next answer", next).await.is_ok());
+    assert_eq!(fake.connects.lock().unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn a_call_open_when_the_connection_drops_is_lost_and_the_next_one_is_answered() {
+    let fake = Fake::start(vec![Serve]).await;
+    fake.set_reply("mealie.get_recipes", Reply::Close);
+    let (_task, client) = client(&fake);
+    let lost = client.call_service("mealie", "get_recipes", json!({}), WITHIN);
+    assert_eq!(bounded("the loss", lost).await, Err(CallError::Lost));
+    fake.set_reply("mealie.get_recipes", Reply::Result(recipes()));
+    // Made while the client reconnects: it waits for the connection, and is not made twice.
+    let again = client.call_service("mealie", "get_recipes", json!({}), WITHIN);
+    assert!(
+        bounded("the answer after the reconnect", again)
+            .await
+            .is_ok()
+    );
+    let seen = fake.seen.lock().unwrap();
+    let calls = seen.iter().filter(|m| m["type"] == "call_service");
+    assert_eq!(calls.count(), 2);
+}
+
+#[tokio::test]
+async fn a_call_that_timed_out_while_disconnected_is_never_sent() {
+    let fake = Fake::start(vec![Drop, Serve]).await;
+    fake.set_reply("mealie.get_recipes", Reply::Result(recipes()));
+    let (_task, client) = client(&fake);
+    let short = Duration::from_millis(200);
+    let call = client.call_service("mealie", "get_recipes", json!({}), short);
+    assert_eq!(bounded("the timeout", call).await, Err(CallError::TimedOut));
+    // The client reconnects after its first wait of 1 s.
+    sleep(Duration::from_millis(2500)).await;
+    assert_eq!(fake.connects.lock().unwrap().len(), 2);
+    assert!(!fake.seen_types().contains(&"call_service".to_string()));
+}
+
+#[tokio::test]
+async fn the_config_entry_lookup_gives_the_first_loaded_entry_or_none() {
+    let fake = Fake::start(vec![Serve]).await;
+    let entries = json!([
+        {"entry_id": "e0", "domain": "mealie", "state": "setup_error"},
+        {"entry_id": "e1", "domain": "mealie", "state": "loaded"},
+        {"entry_id": "e2", "domain": "mealie", "state": "loaded"},
+    ]);
+    fake.set_reply("config_entries/get", Reply::Result(entries));
+    let (_task, client) = client(&fake);
+    let found = client.config_entry("mealie", WITHIN);
+    assert_eq!(bounded("the entry", found).await, Ok(Some("e1".into())));
+    let asked = fake.seen.lock().unwrap().last().cloned().unwrap();
+    assert_eq!(asked["domain"], "mealie");
+    let not_loaded = json!([{"entry_id": "e0", "domain": "mealie", "state": "not_loaded"}]);
+    fake.set_reply("config_entries/get", Reply::Result(not_loaded));
+    let none = client.config_entry("mealie", WITHIN);
+    assert_eq!(bounded("the answer", none).await, Ok(None));
 }

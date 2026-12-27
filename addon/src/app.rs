@@ -129,6 +129,7 @@ where
                     Vec::new(),
                     weather,
                     calendars,
+                    ha::call::channel().1,
                 )
                 .await;
                 format!("the Home Assistant client ended: {ended:?}")
