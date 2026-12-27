@@ -153,8 +153,9 @@ pub fn a_press_inks_its_row_a_release_says_which_and_a_note_takes_none() -> Resu
 }
 
 /// The Cook button makes one request and waits. Its page opens when the request ends and the
-/// cookbook has come, then follows its pager, the minute and Close. A request that ends
-/// without a cookbook leaves a failure, which the next tap takes away.
+/// cookbook has come, then follows its pager and the minute. A row opens its recipe the same
+/// way, and Up goes from the recipe to the cookbook page and from there to the dashboard. A
+/// request that ends without a cookbook leaves a failure, which the next tap takes away.
 pub fn the_cook_button_waits_for_the_cookbook_and_its_page_follows_its_taps() -> Result<(), String>
 {
     use std::time::Instant;

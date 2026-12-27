@@ -66,8 +66,9 @@ pub enum Draw {
 
 /// The page over the dashboard, as one app's taps open and close it. A tap on a calendar
 /// widget opens its slot's page, and a tap on the Cook button the cookbook page, where a tap
-/// on a row opens its recipe, both by the rules of [`cooking`]. The page's Close, an hour
-/// without a touch, or a slot that no longer holds a calendar the page may show closes it.
+/// on a row opens its recipe, both by the rules of [`cooking`]. The page's Close, Up from a
+/// page with none above it, an hour without a touch, or a slot that no longer holds a calendar
+/// the page may show closes it.
 ///
 /// Whether the page is open belongs to the device alone and is never sent, so a restart shows
 /// the dashboard. The idle hour is counted on the monotonic clock: a step of the wall clock can
