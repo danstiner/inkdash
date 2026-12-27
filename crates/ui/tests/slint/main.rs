@@ -14,9 +14,11 @@ mod four_bits;
 mod glyphs;
 mod icons;
 mod looks;
+mod measure;
 mod navigation;
 mod offline;
 mod reach;
+mod recipe;
 mod runner;
 mod text;
 mod tokens;
@@ -640,8 +642,8 @@ fn main() {
                 battery::the_mark_is_light_grey_with_a_two_pixel_outline,
             ),
             Case::new(
-                "the_mark_is_a_large_empty_outline_in_light_grey",
-                battery_empty::the_mark_is_a_large_empty_outline_in_light_grey,
+                "the_mark_is_a_large_empty_outline_in_ink",
+                battery_empty::the_mark_is_a_large_empty_outline_in_ink,
             ),
             Case::new(
                 "the_notice_is_in_the_pop_up_frame",
@@ -1072,12 +1074,19 @@ fn main() {
                 cooking_frame::a_minute_is_du_inside_the_time_s_cut,
             ),
             Case::new(
-                "the_action_buttons_tap_boxes_fill_the_slot_and_go_on_by_its_reach",
-                cooking_frame::the_action_buttons_tap_boxes_fill_the_slot_and_go_on_by_its_reach,
+                "an_action_button_has_the_same_tap_box_wherever_it_stands",
+                cooking_frame::an_action_button_has_the_same_tap_box_wherever_it_stands,
             ),
             Case::new("the_rows_and_the_pager_keep_to_the_main_area_and_no_tap_boxes_meet", cookbook::the_rows_and_the_pager_keep_to_the_main_area_and_no_tap_boxes_meet),
             Case::new("a_page_turn_is_gc16_inside_the_main_area", cookbook::a_page_turn_is_gc16_inside_the_main_area),
             Case::new("a_press_inks_its_row_a_release_says_which_and_a_note_takes_none", cookbook::a_press_inks_its_row_a_release_says_which_and_a_note_takes_none),
+            Case::new("the_cook_button_waits_for_the_cookbook_and_its_page_follows_its_taps", cookbook::the_cook_button_waits_for_the_cookbook_and_its_page_follows_its_taps),
+            Case::new("a_tick_is_one_du_update_in_its_box_and_a_second_look_sends_nothing", recipe::a_tick_is_one_du_update_in_its_box_and_a_second_look_sends_nothing),
+            Case::new("a_page_turn_is_gc16_over_its_own_column", recipe::a_page_turn_is_gc16_over_its_own_column),
+            Case::new(
+                "texts_wrap_in_each_columns_width_and_a_heading_in_the_one_it_is_given",
+                measure::texts_wrap_in_each_columns_width_and_a_heading_in_the_one_it_is_given,
+            ),
         ],
     )
 }

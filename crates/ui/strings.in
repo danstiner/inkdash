@@ -60,4 +60,7 @@
     ("actions", "Actions"),
     // The cookbook page's title.
     ("pack_cook_title", "What's cooking?"),
+    // The recipe page's two column labels.
+    ("pack_cook_ingredients", "Ingredients"),
+    ("pack_cook_method", "Method"),
 ]

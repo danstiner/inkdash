@@ -24,7 +24,7 @@ use render::{Mailbox, Queue};
 use sht4x::schedule::{Schedule, Step};
 
 use crate::gauge::{self, Monitor};
-use crate::live::Update;
+use crate::live::{RESPONSE_DATA_BYTES, Update};
 use crate::touch::{Stamped, Stats, Touch};
 
 /// Above Wi-Fi's 23: a late touch is felt, and Wi-Fi tolerates a few milliseconds. The task
@@ -54,6 +54,9 @@ struct Shared {
     reports: Queue<Stamped>,
     /// What the link thread last posted, for the UI loop.
     mail: Mailbox<Update>,
+    /// The cookbook or recipe the link heard last, as its frame's bytes, for the UI loop to take
+    /// when its request ends.
+    response_data: Mailbox<Vec<u8>>,
     /// Whether the dashboard says the add-on is out of reach. Beside the mailbox because a post
     /// must carry a whole `Update`, which the watcher has not got.
     offline: AtomicBool,
@@ -92,6 +95,23 @@ impl Handle {
     pub fn post(&self, fill: impl FnOnce(&mut Update)) {
         self.shared.mail.post(fill);
         self.shared.reports.wake();
+    }
+
+    /// Keeps a cookbook's or a recipe's frame for the UI loop, in the place of one it has not
+    /// taken. It wakes nothing: the response that follows the frame does.
+    pub fn post_response_data(&self, frame: &[u8]) {
+        self.shared.response_data.post(|held| {
+            held.clear();
+            // The buffers that pass through here were all made with this room.
+            if frame.len() > RESPONSE_DATA_BYTES {
+                log::warn!(
+                    "dropped a frame of {} bytes: over {RESPONSE_DATA_BYTES}",
+                    frame.len()
+                );
+                return;
+            }
+            held.extend_from_slice(frame);
+        });
     }
 }
 
@@ -145,6 +165,7 @@ pub fn pair() -> (Io, Worker) {
         wake: Notification::new(),
         reports: Queue::new(QUEUE),
         mail: Mailbox::new(Update::new()),
+        response_data: Mailbox::new(Vec::with_capacity(RESPONSE_DATA_BYTES)),
         offline: AtomicBool::new(false),
         updating: AtomicBool::new(false),
         stats: Stats::default(),
@@ -172,6 +193,12 @@ impl Io {
     /// Swaps the link's last post for `into`, if there is one the UI has not taken.
     pub fn take_update(&self, into: &mut Update) -> bool {
         self.shared.mail.take(into)
+    }
+
+    /// Swaps the cookbook or recipe the link heard last for `into`, if one came since the last
+    /// take. `into` was made with room for `RESPONSE_DATA_BYTES`.
+    pub fn take_response_data(&self, into: &mut Vec<u8>) -> bool {
+        self.shared.response_data.take(into)
     }
 
     /// Whether the add-on is out of reach, as the watcher last said.

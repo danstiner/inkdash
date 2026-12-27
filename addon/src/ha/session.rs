@@ -58,6 +58,12 @@ pub enum Fail {
 #[derive(Debug, PartialEq)]
 pub enum Event {
     SignedIn,
+    /// The end of the request with this id (see `Session::request`): its `result`, or the
+    /// error code of a refusal.
+    Answered {
+        id: u64,
+        outcome: Result<Value, String>,
+    },
     TimeZone(String),
     /// The `event` of a `subscribe_entities` message.
     Entities(Value),
@@ -110,6 +116,9 @@ enum Kind {
     /// been read, so it is not held to `ANSWER_WITHIN`.
     Update,
     Ping,
+    /// A request that returns its answer. It is not held to `ANSWER_WITHIN`: its caller has a
+    /// limit of its own, and Home Assistant may be waiting on a slow integration.
+    Call,
 }
 
 enum Stage {
@@ -299,7 +308,7 @@ impl<'a> Session<'a> {
         let late = self
             .pending
             .values()
-            .filter(|(kind, _)| !matches!(kind, Kind::Ping | Kind::Update))
+            .filter(|(kind, _)| !matches!(kind, Kind::Ping | Kind::Update | Kind::Call))
             .map(|(_, sent)| *sent + ANSWER_WITHIN)
             .min();
         [
@@ -327,7 +336,7 @@ impl<'a> Session<'a> {
             return broken("sign-in timed out");
         }
         if self.pending.values().any(|(kind, sent)| {
-            !matches!(kind, Kind::Ping | Kind::Update) && now >= *sent + ANSWER_WITHIN
+            !matches!(kind, Kind::Ping | Kind::Update | Kind::Call) && now >= *sent + ANSWER_WITHIN
         }) {
             return broken("a command went unanswered for 30 s");
         }
@@ -473,6 +482,23 @@ impl<'a> Session<'a> {
         }
     }
 
+    pub fn signed_in(&self) -> bool {
+        matches!(self.stage, Stage::SignedIn)
+    }
+
+    /// Sends the command of this `kind`, with `extra` as its other fields, and gives its id.
+    /// Its answer comes as `Event::Answered`, however late. Only for a session that is signed
+    /// in.
+    pub fn request(&mut self, kind: &str, extra: Value, now: Instant) -> (u64, Step) {
+        let id = self.next_id;
+        let send = vec![self.command(Kind::Call, kind, extra, now)];
+        let step = Step {
+            send,
+            events: Vec::new(),
+        };
+        (id, step)
+    }
+
     /// Asks Home Assistant to read the subscribed calendars from their sources, at most once
     /// in `CALENDAR_REFRESH_EVERY`; the subscriptions then deliver what was read. Subscribing
     /// again would not do: Home Assistant answers a subscription from the copy it holds, which
@@ -574,7 +600,7 @@ impl<'a> Session<'a> {
 
     pub fn on_text(&mut self, text: &str, now: Instant) -> Result<Step, Fail> {
         // The parse error and the message are left out of any error: neither is ours to print.
-        let Ok(message) = serde_json::from_str::<Value>(text) else {
+        let Ok(mut message) = serde_json::from_str::<Value>(text) else {
             return broken("a message was not JSON");
         };
         let kind = message["type"].as_str().unwrap_or("");
@@ -609,7 +635,7 @@ impl<'a> Session<'a> {
                 self.subscribe_forecast(now, &mut step);
             }
             (Stage::AwaitOk, "auth_invalid") => return Err(Fail::Refused),
-            (Stage::SignedIn, "result") => self.result(&message, now, &mut step)?,
+            (Stage::SignedIn, "result") => self.result(&mut message, now, &mut step)?,
             (Stage::SignedIn, "pong") => {
                 let known = message["id"]
                     .as_u64()
@@ -650,13 +676,21 @@ impl<'a> Session<'a> {
         Ok(step)
     }
 
-    fn result(&mut self, message: &Value, now: Instant, step: &mut Step) -> Result<(), Fail> {
-        let Some((kind, _)) = message["id"]
-            .as_u64()
-            .and_then(|id| self.pending.remove(&id))
-        else {
+    fn result(&mut self, message: &mut Value, now: Instant, step: &mut Step) -> Result<(), Fail> {
+        let id = message["id"].as_u64();
+        let Some((id, (kind, _))) = id.and_then(|id| Some((id, self.pending.remove(&id)?))) else {
             return broken("a result answered nothing");
         };
+        if kind == Kind::Call {
+            let outcome = if message["success"] == true {
+                Ok(message["result"].take())
+            } else {
+                // Only the code: the message can name an entity.
+                Err(error_code(&message["error"]["code"]).into())
+            };
+            step.events.push(Event::Answered { id, outcome });
+            return Ok(());
+        }
         if let Kind::Calendar(i) = kind
             && self.calendars.lanes[i].id != message["id"].as_u64()
         {

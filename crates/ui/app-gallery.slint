@@ -19,11 +19,12 @@ import { Reaching } from "gallery/reach.slint";
 import { TouchSizes } from "gallery/touch.slint";
 import { CookingPage } from "gallery/cooking.slint";
 import { CookbookPage } from "screens/cookbook.slint";
+import { RecipePage } from "screens/recipe.slint";
 import { SizedNavigation, SizedPage } from "gallery/navigation.slint";
 
 export * from "common.slint";
 
-export enum View { type, controls, fit, sized-buttons, sized-checkbox, sized-icon, sized-navigation, sized-page, reach, dashboard, sized-widgets, reach-widget, touch-sizes, cuts, samples, battery-empty, calendar-page, cooking, cookbook-page }
+export enum View { type, controls, fit, sized-buttons, sized-checkbox, sized-icon, sized-navigation, sized-page, reach, dashboard, sized-widgets, reach-widget, touch-sizes, cuts, samples, battery-empty, calendar-page, cooking, cookbook-page, recipe-page }
 
 // The production build's `App` (app.slint) with the gallery's pages beside the dashboard.
 export component App inherits Window {
@@ -48,11 +49,19 @@ export component App inherits Window {
     // only this entry has it.
     in property <string> headline-probe-text;
     out property <length> headline-text-width: headline-probe.preferred-width;
+    // The recipe page's measures of `lines-probe-text`, for `App::quantity_lines` and the like.
+    in property <string> lines-probe-text;
+    in property <length> heading-probe-width;
+    out property <length> quantity-probe-height: probes.quantity-height;
+    out property <length> ingredient-probe-height: probes.ingredient-height;
+    out property <length> heading-probe-height: probes.heading-height;
+    out property <length> step-probe-height: probes.step-height;
+    out property <length> chip-probe-width: probes.chip-width;
     width: Screen.width;
     height: Screen.height;
     background: white;
     default-font-family: Type.sans;
-    probes := Probes { display-text: root.display-probe-text; body-text: root.body-probe-text; body-secondary-text: root.body-secondary-probe-text; }
+    probes := Probes { display-text: root.display-probe-text; body-text: root.body-probe-text; body-secondary-text: root.body-secondary-probe-text; lines-text: root.lines-probe-text; heading-width: root.heading-probe-width; }
     headline-probe := Headline { visible: false; text: root.headline-probe-text; }
     // The widget View.sized-widgets shows; none is the stand-in.
     in property <WidgetKind> probe-widget;
@@ -71,7 +80,7 @@ export component App inherits Window {
     // View.sized-navigation's pager.
     in property <int> probe-page: 2;
     in property <int> probe-pages: 3;
-    // Back's word on View.sized-page, and whether View.cooking has its chevron; empty for a page with no Back.
+    // Back's word on View.sized-page; empty for a page with no Back.
     in property <string> probe-back: "Gallery";
     // View.touch-sizes: the size of each column, and which of its targets (eight to a column) are inked.
     in property <[length]> touch-sizes;
@@ -122,8 +131,9 @@ export component App inherits Window {
         target-tapped(i) => { root.target-tapped(i); }
         tapped(n) => { root.tapped(n); }
     }
-    if view == View.cooking: CookingPage { title: root.probe-title; back: root.probe-back != ""; tapped(n) => { root.tapped(n); } }
-    if view == View.cookbook-page: CookbookPage { closed => { root.tapped("close"); } }
+    if view == View.cooking: CookingPage { title: root.probe-title; tapped(n) => { root.tapped(n); } }
+    if view == View.cookbook-page: CookbookPage { went-up => { root.tapped("up"); PageEvents.up(); } closed => { root.tapped("close"); PageEvents.close(); } }
+    if view == View.recipe-page: RecipePage { went-up => { root.tapped("up"); PageEvents.up(); } closed => { root.tapped("close"); PageEvents.close(); } }
     if view == View.sized-page: SizedPage {
         w: root.probe-width;
         h: root.probe-height;

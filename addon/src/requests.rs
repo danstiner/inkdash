@@ -8,6 +8,10 @@ use protocol::cooking::{Cookbook, Entry, RecipeId};
 use protocol::{ETag, Request, RequestKind, RequestResult, Response, ToDevice, encode};
 use tokio::time::{Instant, timeout_at};
 
+use crate::cooking;
+use crate::ha::call::{CallError, Client};
+use crate::ha::mealie::Mealie;
+
 /// Handles a request of any kind; one it has nothing for is `Unknown`. It gives a read's
 /// encoded cookbook or recipe, to write before the response, and the result. The frame is
 /// `None` for a write, and when the device's copy is current. Its future is dropped at the
@@ -91,4 +95,52 @@ pub fn sample() -> Handler {
             }
         })
     })
+}
+
+/// A Home Assistant home's handler: its cookbook and recipes are the Mealie integration's.
+pub fn home_assistant(client: Client) -> Handler {
+    Box::new(move |kind| {
+        let client = client.clone();
+        Box::pin(async move {
+            let held = match kind {
+                RequestKind::Cookbook { etag } | RequestKind::Recipe { etag, .. } => etag,
+                _ => return (None, RequestResult::Unknown),
+            };
+            let read = async {
+                let Some(mealie) = Mealie::find(client, RESPOND_WITHIN).await? else {
+                    return Ok(None);
+                };
+                Ok(Some(if let RequestKind::Recipe { id, .. } = kind {
+                    let recipe = mealie.recipe(&cooking::hyphenated(id)).await?;
+                    cooking::recipe(id, &recipe)
+                } else {
+                    let (listed, more) = mealie.recipes().await?;
+                    cooking::cookbook(&listed, more)
+                }))
+            };
+            answer(read.await, held)
+        })
+    })
+}
+
+/// A read's frame and result, for a device that holds `held`: no frame when its copy is
+/// current. `None` was read when Home Assistant has no Mealie integration loaded.
+fn answer(
+    read: Result<Option<(ETag, Vec<u8>)>, CallError>,
+    held: Option<ETag>,
+) -> (Option<Vec<u8>>, RequestResult) {
+    match read {
+        Ok(Some((etag, frame))) => {
+            let frame = (held != Some(etag)).then_some(frame);
+            (frame, RequestResult::Done)
+        }
+        Ok(None) => {
+            log::warn!("requests: Home Assistant has no loaded Mealie integration");
+            (None, RequestResult::Home)
+        }
+        Err(e) => {
+            log::warn!("requests: a read from Mealie failed: {e:?}");
+            (None, RequestResult::Home)
+        }
+    }
 }

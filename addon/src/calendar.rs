@@ -2,28 +2,19 @@
 
 use std::cmp::Ordering;
 
-use icu_properties::CodePointMapData;
-use icu_properties::props::GeneralCategory;
-use icu_segmenter::GraphemeClusterSegmenter;
 use jiff::Timestamp;
 use jiff::civil::Date as CivilDate;
 use protocol::calendar::{Calendar, DAYS_MAX, EVENTS_MAX, Event, TITLE_MAX, When};
 use protocol::{Date, TimeZone, UtcSeconds};
 
 use crate::ha::calendar::{Answer, RawEvent};
-use crate::text::display;
+use crate::text::{cut, display, trim};
 
 /// The most events of one day that are sent. This is the add-on's choice, not a bound of the
 /// wire: the calendar may carry up to [`EVENTS_MAX`] events over all its days.
 pub const DAY_EVENTS: usize = 20;
 
 const _: () = assert!(DAYS_MAX * DAY_EVENTS <= EVENTS_MAX);
-
-/// What a title ends in when it is cut.
-const ELLIPSIS: &str = "\u{2026}";
-
-/// The longest title that is cut and still fits with the ellipsis, in bytes.
-const CUT_MAX: usize = TITLE_MAX - ELLIPSIS.len();
 
 /// One widget's calendar: the events to send and how many each day has in all.
 ///
@@ -276,7 +267,7 @@ fn read(raw: &RawEvent) -> Read {
     Read::Usable(Owned {
         when,
         tentative,
-        title: cut(&full),
+        title: cut(&full, TITLE_MAX),
         full,
     })
 }
@@ -325,53 +316,16 @@ fn timed(raw: &RawEvent) -> Option<When> {
     })
 }
 
-/// The title as sent: when it is over [`TITLE_MAX`] bytes, cut at a grapheme boundary and ended
-/// with an ellipsis.
-fn cut(title: &str) -> String {
-    if title.len() <= TITLE_MAX {
-        return title.to_string();
-    }
-    let at = boundaries(title)
-        .into_iter()
-        .take_while(|&at| at <= CUT_MAX)
-        .last()
-        .unwrap_or(0);
-    format!("{}{ELLIPSIS}", trim(&title[..at]))
-}
-
-/// The text without the grapheme clusters at its ends that hold only whitespace and invisible
-/// format characters. A cluster with anything else, such as a flag's tag characters after its
-/// base, stays whole.
-fn trim(text: &str) -> &str {
-    let format = CodePointMapData::<GeneralCategory>::new();
-    let blank = |cluster: &str| {
-        cluster
-            .chars()
-            .all(|c| c.is_whitespace() || format.get(c) == GeneralCategory::Format)
-    };
-    let at = boundaries(text);
-    let clusters = || at.windows(2).map(|w| (w[0], w[1]));
-    let start = clusters()
-        .find(|&(from, to)| !blank(&text[from..to]))
-        .map_or(text.len(), |(from, _)| from);
-    let end = clusters()
-        .rev()
-        .find(|&(from, to)| !blank(&text[from..to]))
-        .map_or(start, |(_, to)| to);
-    &text[start..end]
-}
-
-/// The byte offsets of the grapheme cluster boundaries, the first and the last included.
-fn boundaries(text: &str) -> Vec<usize> {
-    GraphemeClusterSegmenter::new().segment_str(text).collect()
-}
-
 #[cfg(test)]
 mod tests {
     use serde_json::{Value, json};
 
     use super::*;
     use crate::shape;
+    use crate::text::ELLIPSIS;
+
+    /// The longest title that is cut and still fits with the ellipsis, in bytes.
+    const CUT_MAX: usize = TITLE_MAX - ELLIPSIS.len();
 
     fn zone(name: &str, now: Timestamp) -> TimeZone {
         shape::context(&jiff::tz::TimeZone::get(name).unwrap(), now).tz
@@ -383,12 +337,12 @@ mod tests {
 
     /// A title trimmed and cut.
     fn title(summary: &str) -> String {
-        cut(trim(summary))
+        cut(trim(summary), TITLE_MAX)
     }
 
     /// A title as the add-on prepares it.
     fn prepared(summary: &str) -> String {
-        cut(&display(trim(summary)))
+        cut(&display(trim(summary)), TITLE_MAX)
     }
 
     fn now() -> Timestamp {

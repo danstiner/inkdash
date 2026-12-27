@@ -1,5 +1,5 @@
 //! The cookbook page, drawn: its rows and pager keep to the main area, a page turn changes the
-//! list alone, and a tap says which row.
+//! list alone, and a tap says which row. And how the Cook button opens it.
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -47,7 +47,7 @@ fn book(recipes: usize, more: u16) -> Cookbook<'static> {
 fn shown(book: &Cookbook<'static>, at: usize) -> (Surface, ui::App) {
     let (surface, app) = show(View::CookbookPage);
     let said = view(book, None, at, room(&app));
-    Shown::new(&app).show(&app, &said);
+    Shown::new(&app).show(&app, &said, None);
     (surface, app)
 }
 
@@ -58,9 +58,9 @@ pub fn the_rows_and_the_pager_keep_to_the_main_area_and_no_tap_boxes_meet() -> R
         let p = page(&surface);
         let controls = ui::controls(&app);
         let inside: Vec<_> = controls.iter().filter(|c| MAIN.holds(c.tap)).collect();
-        // Close alone is in the header.
+        // Up and Close are in the header.
         let header = controls.len() - inside.len();
-        eq((recipes, header, inside.len()), (recipes, 1, rows + pager))?;
+        eq((recipes, header, inside.len()), (recipes, 2, rows + pager))?;
         for (i, control) in inside.iter().take(rows).enumerate() {
             let r = row(i as u16);
             // The whole row takes the tap; the press inks its words, from its left.
@@ -83,11 +83,11 @@ pub fn a_page_turn_is_gc16_inside_the_main_area() -> Result<(), String> {
     let mut p = pipeline(View::CookbookPage);
     let room = room(p.next());
     let mut shown = Shown::new(p.next());
-    shown.show(p.next(), &view(&book, None, 0, room));
+    shown.show(p.next(), &view(&book, None, 0, room), None);
     let zones = Zones::default();
     p.first(&zones);
     let second = view(&book, None, 1, room);
-    let sent = p.advance(|app| shown.show(app, &second), &zones);
+    let sent = p.advance(|app| shown.show(app, &second, None), &zones);
     let bleed = 2 * ui::INK_BLEED;
     let grown = Rect::new(
         MAIN.x - bleed,
@@ -99,11 +99,11 @@ pub fn a_page_turn_is_gc16_inside_the_main_area() -> Result<(), String> {
         .iter()
         .all(|u| u.waveform == Waveform::Gc16 && grown.holds(u.area));
     eq((!sent.is_empty(), list), (true, true)).map_err(|e| format!("{sent:?}: {e}"))?;
-    // The second page has three rows: the fourth is gone, and so are the rows' taps. Close,
-    // three rows and the pager's Previous are left.
+    // The second page has three rows: the fourth is gone, and so are the rows' taps. Up and
+    // Close, three rows and the pager's Previous are left.
     let after = Image::of(p.shown());
     eq(ink_in(&after, row(3)), None)?;
-    eq(ui::controls(p.next()).len(), 1 + 3 + 1)
+    eq(ui::controls(p.next()).len(), 2 + 3 + 1)
 }
 
 pub fn a_press_inks_its_row_a_release_says_which_and_a_note_takes_none() -> Result<(), String> {
@@ -115,16 +115,25 @@ pub fn a_press_inks_its_row_a_release_says_which_and_a_note_takes_none() -> Resu
     list.on_picked(move |i| log.borrow_mut().push(i));
     let before = page(&surface);
     eq(ink_in(&before, row(3)).is_some(), true)?;
-    eq(ui::controls(&app).len(), 1 + 3)?;
+    eq(ui::controls(&app).len(), 2 + 3)?;
 
     let at = centre(row(1));
     let controls = ui::controls(&app);
     let inked = controls.iter().find(|c| c.tap == row(1)).ok_or("no row")?;
     surface.press(at.0, at.1);
-    eq(page(&surface).changed_from(&before), Some(inked.drawn))?;
+    let pressed = page(&surface);
+    eq(pressed.changed_from(&before), Some(inked.drawn))?;
     eq(said.borrow().len(), 0)?;
     surface.release(at.0, at.1);
     eq(&page(&surface), &before)?;
+    // A row that waits for its recipe looks pressed, and no row takes a press meanwhile: Up and
+    // Close are left.
+    let cooking = app.global::<ui::Cooking>();
+    list.set_pending(1);
+    cooking.set_pending(true);
+    eq((&page(&surface), ui::controls(&app).len()), (&pressed, 2))?;
+    list.set_pending(-1);
+    cooking.set_pending(false);
     let note = centre(row(3));
     surface.press(note.0, note.1);
     eq(&page(&surface), &before)?;
@@ -141,4 +150,123 @@ pub fn a_press_inks_its_row_a_release_says_which_and_a_note_takes_none() -> Resu
     surface.press(at.0, at.1);
     surface.release(at.0, at.1);
     eq(*turned.borrow(), 1)
+}
+
+/// The Cook button makes one request and waits. Its page opens when the request ends and the
+/// cookbook has come, then follows its pager and the minute. A row opens its recipe the same
+/// way, and Up goes from the recipe to the cookbook page and from there to the dashboard. A
+/// request that ends without a cookbook leaves a failure, which the next tap takes away.
+pub fn the_cook_button_waits_for_the_cookbook_and_its_page_follows_its_taps() -> Result<(), String>
+{
+    use std::time::Instant;
+
+    use protocol::cooking::{Ingredient, Recipe};
+    use protocol::{RequestKind, ToDevice, UtcSeconds, encode};
+    use ui::cooking::Page;
+    use ui::navigation::{Draw, Navigation};
+
+    let (_surface, app) = show(View::Dashboard);
+    let mut navigation = Navigation::new(&app, 64 * 1024);
+    let events = app.global::<ui::PageEvents>();
+    let list = app.global::<CookbookList>();
+    let kind = RequestKind::Cookbook { etag: None };
+    let at = Instant::now();
+    let requests = RefCell::new(Vec::new());
+    let step = |navigation: &mut Navigation, minute: i64| {
+        let now = Some(UtcSeconds(minute * 60));
+        navigation.step(None, now, at, None, false, |kind| {
+            requests.borrow_mut().push(kind);
+            true
+        })
+    };
+
+    // A tap makes the request, and a second tap none while the first waits.
+    for _ in 0..2 {
+        events.invoke_open_cooking();
+        eq(step(&mut navigation, 0), Draw::Dashboard)?;
+    }
+    eq(
+        (requests.borrow().clone(), navigation.cooking().waiting),
+        (vec![kind], Some(Page::Cookbook)),
+    )?;
+
+    // Seventeen recipes: fourteen rows over a pager, then three.
+    let mut came = encode(&ToDevice::Cookbook(book(17, 0)));
+    navigation.ended(kind, |into| {
+        std::mem::swap(into, &mut came);
+        true
+    });
+    eq(step(&mut navigation, 0), Draw::Opened)?;
+    navigation.show(&app, None, &Default::default());
+    eq(
+        (app.get_view(), list.get_shown(), list.get_page()),
+        (View::CookbookPage, 14, 1),
+    )?;
+    eq(step(&mut navigation, 0), Draw::Same)?;
+    list.invoke_next();
+    eq(step(&mut navigation, 0), Draw::Changed)?;
+    navigation.show(&app, None, &Default::default());
+    eq((list.get_shown(), list.get_page()), (3, 2))?;
+    // The minute: the time in the frame.
+    eq(step(&mut navigation, 1), Draw::Changed)?;
+
+    // A row waits for its recipe, pressed, and the recipe opens when it has come. A tick
+    // changes it, and Up is the cookbook page as it was left.
+    let id = RecipeId([14; 16]);
+    let recipe = RequestKind::Recipe { id, etag: None };
+    list.invoke_picked(0);
+    eq(step(&mut navigation, 1), Draw::Changed)?;
+    navigation.show(&app, None, &Default::default());
+    eq(
+        (requests.borrow().last().copied(), list.get_pending()),
+        (Some(recipe), 0),
+    )?;
+    let mut came = encode(&ToDevice::Recipe(Recipe {
+        id,
+        etag: 1,
+        name: "Soup",
+        meta: "",
+        ingredients: [Ingredient {
+            heading: false,
+            quantity: "1",
+            text: "leek",
+        }]
+        .as_slice()
+        .into(),
+        steps: [].as_slice().into(),
+        more: 0,
+    }));
+    navigation.ended(recipe, |into| {
+        std::mem::swap(into, &mut came);
+        true
+    });
+    eq(step(&mut navigation, 1), Draw::Opened)?;
+    navigation.show(&app, None, &Default::default());
+    eq(app.get_view(), View::RecipePage)?;
+    app.global::<ui::Recipe>().invoke_ticked(0);
+    eq(step(&mut navigation, 1), Draw::Changed)?;
+    events.invoke_up();
+    eq(step(&mut navigation, 1), Draw::Opened)?;
+    navigation.show(&app, None, &Default::default());
+    eq(
+        (app.get_view(), list.get_page(), list.get_pending()),
+        (View::CookbookPage, 2, -1),
+    )?;
+
+    // Up from the cookbook page is the dashboard.
+    events.invoke_up();
+    eq(step(&mut navigation, 1), Draw::Closed)?;
+    eq(navigation.cooking(), Default::default())?;
+
+    events.invoke_open_cooking();
+    step(&mut navigation, 2);
+    navigation.ended(kind, |_| false);
+    eq(step(&mut navigation, 2), Draw::Dashboard)?;
+    eq(navigation.cooking().failed, Some(Page::Cookbook))?;
+    events.invoke_open_cooking();
+    step(&mut navigation, 2);
+    eq(
+        (navigation.cooking().failed, requests.borrow().len()),
+        (None, 4),
+    )
 }
