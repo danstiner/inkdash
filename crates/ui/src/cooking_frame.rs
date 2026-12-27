@@ -4,6 +4,7 @@ use localepack::Strings;
 use slint::ComponentHandle;
 
 use crate::cooking::{Page, View};
+use crate::dashboard::ClockText;
 use crate::strings::{Key, text};
 use crate::{App, Cooking};
 
@@ -20,4 +21,11 @@ pub fn show(app: &App, pack: Option<Strings<'_>>, view: &View) {
         cooking.set_failure(failure.into());
     }
     cooking.set_pending(view.waiting.is_some());
+}
+
+/// Gives the side column its time. Slint redraws only a text that changed.
+pub fn show_clock(app: &App, text: &ClockText) {
+    let clock = app.global::<crate::ClockText>();
+    clock.set_hours(text.hours.as_str().into());
+    clock.set_rest(format!("{}{}", text.separator, text.minutes).into());
 }

@@ -1078,6 +1078,7 @@ fn main() {
             Case::new("the_rows_and_the_pager_keep_to_the_main_area_and_no_tap_boxes_meet", cookbook::the_rows_and_the_pager_keep_to_the_main_area_and_no_tap_boxes_meet),
             Case::new("a_page_turn_is_gc16_inside_the_main_area", cookbook::a_page_turn_is_gc16_inside_the_main_area),
             Case::new("a_press_inks_its_row_a_release_says_which_and_a_note_takes_none", cookbook::a_press_inks_its_row_a_release_says_which_and_a_note_takes_none),
+            Case::new("the_cook_button_waits_for_the_cookbook_and_its_page_follows_its_taps", cookbook::the_cook_button_waits_for_the_cookbook_and_its_page_follows_its_taps),
         ],
     )
 }
