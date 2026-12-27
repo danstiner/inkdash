@@ -9,16 +9,13 @@ use protocol::cooking::{DURATIONS_MAX, Ingredient, Recipe, RecipeId, Step};
 use slint::{ComponentHandle, Model, VecModel};
 
 use crate::recipe::{
-    self, CHIP, CHIP_GAP, CHIP_PAD, CHIP_ROOM, Pages, StepRow, Ticks, chip_places, chip_rows,
+    self, CHIP, CHIP_GAP, CHIP_PAD, CHIP_ROOM, INGREDIENT_ITEMS, Pages, STEP_ITEMS, StepRow, Ticks,
+    chip_places, chip_rows,
 };
 use crate::strings::{Key, text};
 use crate::timers::length;
 use crate::{App, ChipItem, IngredientItem, ItemKind, Recipe as Say, StepItem};
 
-/// The most items a page holds: a column has 1132 px, and the least an item takes is a
-/// heading's 56 (an ingredient's), or a heading's and the gap to the next (a step's).
-const INGREDIENT_ITEMS: usize = 20;
-const STEP_ITEMS: usize = 14;
 const CHIP_ITEMS: usize = STEP_ITEMS * DURATIONS_MAX;
 
 /// A column of the page.
@@ -102,7 +99,7 @@ impl Page {
     }
 
     /// Gives `app` the pages the columns are on, of the `recipe` that was opened. An item is
-    /// set only where it differs, so a tick redraws one box and a turn one column.
+    /// set only where it differs, so a tick redraws one row and a turn one column.
     pub fn show(&self, app: &App, recipe: &Recipe<'_>, pack: Option<Strings<'_>>) {
         let say = app.global::<Say>();
         say.set_title(recipe.name.into());
@@ -166,8 +163,7 @@ fn ingredient_height(app: &App, i: &Ingredient<'_>) -> u32 {
     let lines = if i.heading {
         app.ingredient_heading_lines(i.text)
     } else {
-        app.ingredient_lines(i.text)
-            .max(app.quantity_lines(i.quantity))
+        app.ingredient_lines(i.quantity, i.text)
     };
     recipe::ingredient_height(i.heading, lines)
 }

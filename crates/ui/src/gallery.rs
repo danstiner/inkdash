@@ -78,8 +78,8 @@ fn show_clock(app: &App) {
     clock.set_rest(":41".into());
 }
 
-/// A recipe of 48 steps with both columns paged, headings and chips.
-fn show_recipe(app: &App) {
+/// Gives `with` the sample recipe: 48 steps, both columns paged, headings and chips.
+pub fn sample_recipe<R>(with: impl FnOnce(&Recipe<'_>) -> R) -> R {
     const FOODS: [&str; 6] = [
         "plain flour, sifted",
         "unsalted butter, cold and cubed",
@@ -131,11 +131,20 @@ fn show_recipe(app: &App) {
         steps: steps.as_slice().into(),
         more: 0,
     };
+    with(&recipe)
+}
+
+/// The sample recipe with two rows crossed off, one of them wrapped.
+fn show_recipe(app: &App) {
     app.set_view(View::RecipePage);
     show_clock(app);
-    let mut page = crate::recipe_page::Page::new(app);
-    page.open(app, &recipe, None);
-    page.show(app, &recipe, None);
+    sample_recipe(|recipe| {
+        let mut page = crate::recipe_page::Page::new(app);
+        page.open(app, recipe, None);
+        page.tick(2);
+        page.tick(3);
+        page.show(app, recipe, None);
+    });
 }
 
 /// The cookbook page's first page, of a cookbook long enough for a pager.

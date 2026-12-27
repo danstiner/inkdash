@@ -8,15 +8,10 @@ use crate::show;
 pub fn texts_wrap_in_each_columns_width_and_a_heading_in_the_one_it_is_given() -> Result<(), String>
 {
     let (_surface, app) = show(ui::View::Type);
-    // A quantity has 136 px: "1 cup" fits, a long one wraps.
-    eq(app.quantity_lines("1 cup"), 1)?;
-    eq(app.quantity_lines("1 1/2 tablespoons") >= 2, true)?;
-    // An ingredient has 356 px, a step 644.
-    eq(app.ingredient_lines("plain flour"), 1)?;
-    eq(
-        app.ingredient_lines("plain flour, sifted twice through a fine sieve into the bowl") >= 3,
-        true,
-    )?;
+    // An ingredient's words have 404 px, the bold quantity and the text as one, and a step 660.
+    eq(app.ingredient_lines("1 cup", "plain flour"), 1)?;
+    eq(app.ingredient_lines("", "unsalted butter, cubed"), 1)?;
+    eq(app.ingredient_lines("250 g", "unsalted butter, cubed"), 2)?;
     eq(app.step_lines("Stir."), 1)?;
     let long = "Stir the pot well and keep stirring until it is smooth, then taste it. ".repeat(3);
     eq(app.step_lines(&long) >= 6, true)?;

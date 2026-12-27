@@ -172,7 +172,7 @@ pub fn every_style_holds_its_ink() -> Result<(), String> {
     let (surface, app) = show(View::Fit);
     let p = page(&surface);
     let (g, t) = (app.global::<ui::Grid>(), app.global::<ui::Type>());
-    let gap = app.global::<ui::Space>().get_xxl();
+    let gap = app.global::<ui::Space>().get_l();
     let mut y = g.get_margin();
     for s in t.get_all().iter() {
         let h = s.box_height;
@@ -246,7 +246,7 @@ fn fit_baselines() -> Result<Vec<(String, f32, f32, f32)>, String> {
     let (surface, app) = show(View::Fit);
     let p = page(&surface);
     let (g, t) = (app.global::<ui::Grid>(), app.global::<ui::Type>());
-    let gap = app.global::<ui::Space>().get_xxl();
+    let gap = app.global::<ui::Space>().get_l();
     let mut y = g.get_margin();
     let mut out = vec![];
     for s in t.get_all().iter() {

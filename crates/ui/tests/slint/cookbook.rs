@@ -16,7 +16,7 @@ use crate::looks::pipeline;
 use crate::{centre, ink_in, page, show};
 
 /// The frame's main area.
-const MAIN: Rect = Rect::new(32, 184, 1340, 1188);
+const MAIN: Rect = Rect::new(32, 184, 1184, 1188);
 
 fn row(i: u16) -> Rect {
     Rect::new(MAIN.x, MAIN.y + 72 * i, MAIN.w, 72)
