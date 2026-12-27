@@ -106,7 +106,7 @@ fn meta(recipe: &mealie::Recipe) -> String {
     let yields = match (&recipe.yield_text, recipe.yield_quantity, recipe.servings) {
         (Some(text), Some(n), _) => Some(format!("{} {text}", number(n))),
         (Some(text), None, _) => Some(text.clone()),
-        (None, _, Some(n)) if n == 1.0 => Some("1 serving".into()),
+        (None, _, Some(1.0)) => Some("1 serving".into()),
         (None, _, Some(n)) => Some(format!("{} servings", number(n))),
         (None, _, None) => None,
     };
