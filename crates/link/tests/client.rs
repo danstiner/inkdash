@@ -1164,7 +1164,9 @@ fn a_request_is_written_once_and_its_result_or_its_connections_end_reaches_the_s
                 &mut || None,
                 &mut link::Idle,
                 &mut link::Feed::off(),
-                &mut Link::new(4096).with_request_slot(&SLOT).with_bulk(deliver),
+                &mut Link::new(4096)
+                    .with_request_slot(&SLOT)
+                    .with_response_data(deliver),
                 &mut |c, _| changes.push(c),
             );
             changes
