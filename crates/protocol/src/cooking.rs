@@ -40,8 +40,8 @@ pub const STEPS_MAX: usize = 48;
 pub const STEP_MAX: usize = 300;
 /// The most timers one step offers.
 pub const DURATIONS_MAX: usize = 3;
-/// The shortest timer, in seconds: the countdown shows minutes.
-pub const DURATION_MIN_S: u32 = 60;
+/// The shortest timer, in seconds.
+pub const DURATION_MIN_S: u32 = 1;
 /// The longest timer, in seconds: a day.
 pub const DURATION_MAX_S: u32 = 24 * 60 * 60;
 
@@ -122,7 +122,7 @@ impl Step<'_> {
         }
         let mut timers = self.durations.iter();
         if timers.any(|secs| !(DURATION_MIN_S..=DURATION_MAX_S).contains(&secs)) {
-            return Err("timer outside a minute to a day");
+            return Err("timer outside a second to a day");
         }
         Ok(())
     }

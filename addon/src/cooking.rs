@@ -7,6 +7,7 @@ use std::cmp::Reverse;
 use protocol::cooking::{self as wire, RecipeId};
 use protocol::{ETag, ToDevice, encode};
 
+use crate::durations;
 use crate::ha::mealie::{self, Listed};
 use crate::text::{boundaries, cut, display, trim};
 
@@ -240,17 +241,30 @@ fn steps(all: &[mealie::Step]) -> (Vec<Step>, usize) {
             };
             rows.push((source, heading));
         }
+        let body = display(trim(&step.text));
+        // The step's own timer, then those its text names: read before the split, which may cut
+        // through a time, and put under the last part, where the step ends.
         let own = step.duration_seconds.and_then(|s| u32::try_from(s).ok());
         let timed = wire::DURATION_MIN_S..=wire::DURATION_MAX_S;
-        // Its timers go on the first part.
-        let mut durations: Vec<u32> = own.into_iter().filter(|s| timed.contains(s)).collect();
-        let body = display(trim(&step.text));
-        for (n, part) in split(&body, wire::STEP_MAX).into_iter().enumerate() {
+        let mut durations: Vec<u32> = Vec::new();
+        for secs in own.into_iter().chain(durations::find(&body)) {
+            let new = timed.contains(&secs) && !durations.contains(&secs);
+            if new && durations.len() < wire::DURATIONS_MAX {
+                durations.push(secs);
+            }
+        }
+        let parts = split(&body, wire::STEP_MAX);
+        let last = parts.len().saturating_sub(1);
+        for (n, part) in parts.into_iter().enumerate() {
             let part = Step {
                 heading: false,
                 continues: n > 0,
                 text: part.to_string(),
-                durations: std::mem::take(&mut durations),
+                durations: if n == last {
+                    std::mem::take(&mut durations)
+                } else {
+                    Vec::new()
+                },
             };
             rows.push((source, part));
         }
