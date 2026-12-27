@@ -21,11 +21,11 @@ pub struct CookingPages {
 }
 
 impl CookingPages {
-    /// `bulk` is the most bytes a cookbook's frame has.
-    pub fn new(app: &App, bulk: usize) -> CookingPages {
+    /// `response_data_bytes` is the most bytes a cookbook's frame has.
+    pub fn new(app: &App, response_data_bytes: usize) -> CookingPages {
         CookingPages {
             view: View::default(),
-            book: Vec::with_capacity(bulk),
+            book: Vec::with_capacity(response_data_bytes),
             page: 0,
             shown: Shown::new(app),
             room: cookbook_screen::room(app),

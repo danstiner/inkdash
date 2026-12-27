@@ -34,7 +34,7 @@ use crate::clock;
 use crate::device::Device;
 use crate::fonts;
 use crate::io::Io;
-use crate::live::{BULK_BYTES, Update};
+use crate::live::{RESPONSE_DATA_BYTES, Update};
 use crate::net;
 use crate::ota;
 use crate::sleep;
@@ -109,7 +109,7 @@ impl Live {
         let widest = Widest::new(runner.next().measure_clock_digits());
         let weather = Shown::new();
         let calendars = Calendars::new(runner.next(), fonts::strings());
-        let navigation = Navigation::new(runner.next(), BULK_BYTES);
+        let navigation = Navigation::new(runner.next(), RESPONSE_DATA_BYTES);
         Live {
             held: Update::new(),
             stated: false,
@@ -199,7 +199,8 @@ impl Live {
         };
         if let Some(ended) = net::take_ended() {
             log::info!("request {:?} ended: {:?}", ended.kind, ended.result);
-            self.navigation.ended(ended.kind, |into| io.take_bulk(into));
+            self.navigation
+                .ended(ended.kind, |into| io.take_response_data(into));
         }
         let draw = self.navigation.step(
             state.as_ref(),
