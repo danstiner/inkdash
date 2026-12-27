@@ -159,7 +159,7 @@ async fn a_recipe_is_read_by_its_id_and_shaped_for_the_page() {
         shown,
         [
             (true, "", "Base"),
-            (false, "1\u{bd} cup", "rice, rinsed"),
+            (false, "1\u{202f}\u{bd} cup", "rice, rinsed"),
             (false, "", "a pinch of salt"),
             (false, "1", "Stock"),
         ]
