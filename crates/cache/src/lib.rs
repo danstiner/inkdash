@@ -17,7 +17,6 @@
 #![no_std]
 #![forbid(unsafe_code)]
 
-mod crc;
 mod index;
 
 use index::Entry;
@@ -123,7 +122,7 @@ impl Cache {
         flash
             .read(SLOTS_AT + slot * SLOT, out)
             .map_err(Error::Flash)?;
-        if crc::crc32(out) != entry.crc {
+        if crc32fast::hash(out) != entry.crc {
             self.entries[slot] = Entry::default();
             return Ok(None);
         }
@@ -182,7 +181,7 @@ impl Cache {
             self.write = Some(write);
             return Ok(());
         }
-        write.entry.crc = crc::crc32(body);
+        write.entry.crc = crc32fast::hash(body);
         write.entry.last_read = self.next_read();
         self.entries[write.slot] = write.entry;
         // The other sector, so the index on flash stays whole until this one is.

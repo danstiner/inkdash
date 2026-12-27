@@ -6,6 +6,7 @@ import { BatteryEmpty } from "screens/battery-empty.slint";
 import { CalendarPage } from "screens/calendar.slint";
 import { CookbookPage } from "screens/cookbook.slint";
 import { RecipePage } from "screens/recipe.slint";
+import { UpdateNotice, Updating } from "screens/update-notice.slint";
 import { PageEvents } from "design/navigation.slint";
 
 export * from "common.slint";
@@ -51,4 +52,6 @@ export component App inherits Window {
     if view == View.calendar-page: CalendarPage { closed => { PageEvents.close(); } }
     if view == View.cookbook-page: CookbookPage { went-up => { PageEvents.up(); } closed => { PageEvents.close(); } }
     if view == View.recipe-page: RecipePage { went-up => { PageEvents.up(); } closed => { PageEvents.close(); } }
+    // Last, so it is over every view.
+    if Updating.shown: UpdateNotice {}
 }

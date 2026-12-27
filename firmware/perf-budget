@@ -64,7 +64,7 @@ device.pure.reduce_us 131712
 device.pure.reduce_cut_us 132850
 device.pure.diff_us 60322
 device.pure.pack_us 40355
-device.pure.hash_us 95767
+device.pure.hash_us 92725
 
 device.load.whole_ms 508
 device.load.narrow_us 998
