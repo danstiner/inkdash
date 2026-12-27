@@ -817,10 +817,9 @@ fn open_recipe(runner: &mut Runner<ui::App, Device>) -> anyhow::Result<()> {
         }
         inks.sort_unstable();
         log::info!(
-            "bench [open/{name}]: {} us best, {} us median of {OPENS} (slowest {} us)",
+            "bench [open/{name}]: {} us best, {} us median of {OPENS}",
             inks[0],
-            inks[OPENS / 2],
-            inks[OPENS - 1]
+            inks[OPENS / 2]
         );
     }
     Ok(())
