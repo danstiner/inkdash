@@ -634,18 +634,6 @@ impl Scheduler {
             if self.fast {
                 return self.table(c, false);
             }
-            // Its ink ends the presses under it: the last one's timing goes with the waveform.
-            let area = u.area;
-            for s in self.slots.iter_mut().filter(|s| s.panel && s.under(&area)) {
-                s.panel = false;
-                if let Some(mut p) = s.press.take() {
-                    p.timing.release_ink = now;
-                    self.running = Some(Running::Release(p.timing));
-                }
-            }
-            let Some(u) = self.updates.front() else {
-                return Ok(false);
-            };
             // A streamed whole update is the only one waiting; its levels are in memory.
             let loaded = std::mem::take(&mut self.loaded) && self.updates.len() == 1;
             if !loaded {
@@ -654,8 +642,17 @@ impl Scheduler {
             let ghost = u.clear_ghost.then_some(Waveform::Gc16);
             let shows = [Some(u.waveform), ghost].into_iter().flatten();
             debug_assert!(self.shows.is_empty());
-            self.shows.extend(shows.map(|waveform| (u.area, waveform)));
+            let over = u.area;
+            self.shows.extend(shows.map(|waveform| (over, waveform)));
             self.updates.pop_front();
+            // Its ink ends the presses under it: the last one's timing goes with the waveform.
+            for s in self.slots.iter_mut().filter(|s| s.panel && s.under(&over)) {
+                s.panel = false;
+                if let Some(mut p) = s.press.take() {
+                    p.timing.release_ink = c.now();
+                    self.running = Some(Running::Release(p.timing));
+                }
+            }
             // With nothing to load, its first show is this step's command.
             if loaded && let Some((area, waveform)) = self.shows.pop_front() {
                 c.show(area, waveform)?;
