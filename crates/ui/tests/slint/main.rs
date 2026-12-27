@@ -21,6 +21,7 @@ mod reach;
 mod recipe;
 mod runner;
 mod text;
+mod timers;
 mod todo;
 mod tokens;
 mod touch;
@@ -62,6 +63,7 @@ struct Kept {
     widest: ui::clock::Widest,
     weather: ui::weather_widget::Shown,
     calendars: ui::calendar_widget::Shown,
+    timers: ui::timers_widget::Shown,
 }
 
 impl Kept {
@@ -70,6 +72,7 @@ impl Kept {
             widest: ui::clock::Widest::new(app.measure_clock_digits()),
             weather: ui::weather_widget::Shown::new(),
             calendars: ui::calendar_widget::Shown::new(app, None),
+            timers: Default::default(),
         }
     }
 }
@@ -83,6 +86,9 @@ fn say(app: &ui::App, seen: &ui::dashboard::Seen, kept: &mut Kept) {
         &mut kept.weather,
         &mut kept.calendars,
     );
+    let layout = ui::slots::Layout::of(seen.state);
+    kept.timers.update(seen, &layout, None);
+    kept.timers.apply(app);
 }
 
 /// A press: the bounds of what it changed on the page, and `within` before it and during it.
@@ -940,6 +946,10 @@ fn main() {
                 runner::a_touch_during_a_long_load_is_stamped_when_it_happened,
             ),
             Case::new(
+                "looks_wait_for_an_update_queued_behind_a_waveform",
+                runner::looks_wait_for_an_update_queued_behind_a_waveform,
+            ),
+            Case::new(
                 "a_page_change_prepares_the_new_page_s_controls",
                 runner::a_page_change_prepares_the_new_page_s_controls,
             ),
@@ -1103,6 +1113,10 @@ fn main() {
             Case::new("a_page_opens_from_the_cache_and_the_pages_name_the_frames_they_hold", cookbook::a_page_opens_from_the_cache_and_the_pages_name_the_frames_they_hold),
             Case::new("a_pressed_row_is_crossed_off_and_back_in_du_and_a_second_look_sends_nothing", recipe::a_pressed_row_is_crossed_off_and_back_in_du_and_a_second_look_sends_nothing),
             Case::new("a_page_turn_is_gc16_over_its_own_column", recipe::a_page_turn_is_gc16_over_its_own_column),
+            Case::new(
+                "three_rows_fill_the_slot_and_a_fourth_brings_the_pager",
+                timers::three_rows_fill_the_slot_and_a_fourth_brings_the_pager,
+            ),
             Case::new(
                 "texts_wrap_in_each_columns_width_and_a_heading_in_the_one_it_is_given",
                 measure::texts_wrap_in_each_columns_width_and_a_heading_in_the_one_it_is_given,

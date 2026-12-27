@@ -5,12 +5,14 @@ use std::pin::Pin;
 use std::time::Duration;
 
 use protocol::cooking::{Cookbook, Entry, RecipeId};
-use protocol::{ETag, Request, RequestKind, RequestResult, Response, ToDevice, encode};
+use protocol::{ETag, Request, RequestKind, RequestResult, Response, ToDevice, UtcSeconds, encode};
+use tokio::sync::watch;
 use tokio::time::{Instant, timeout_at};
 
 use crate::cooking;
 use crate::ha::call::{CallError, Client};
 use crate::ha::mealie::Mealie;
+use crate::timers::{self, TimerList};
 
 /// Handles a request of any kind; one it has nothing for is `Unknown`. It gives a read's
 /// encoded cookbook or recipe, to write before the response, and the result. The frame is
@@ -28,9 +30,12 @@ pub type Handler = Box<
 const RESPOND_WITHIN: Duration = Duration::from_secs(8);
 
 /// What to write for `device`'s `request`, which arrived at `arrived`: the frame, if any, then
-/// the response.
+/// the response. A timer request is done on `timers`, the add-on's own, at `now`; `handler`
+/// has the rest.
 pub async fn respond(
     handler: &Handler,
+    timers: &watch::Sender<TimerList>,
+    now: UtcSeconds,
     device: &str,
     request: Request,
     arrived: Instant,
@@ -47,9 +52,12 @@ pub async fn respond(
         | RequestKind::Resume { .. }
         | RequestKind::Dismiss { .. } => RequestResult::Unconfirmed,
     };
-    let (frame, result) = timeout_at(arrived + RESPOND_WITHIN, handler(kind))
-        .await
-        .unwrap_or((None, late));
+    let (frame, result) = match timers::apply(timers, kind, now) {
+        Some(result) => (None, result),
+        None => timeout_at(arrived + RESPOND_WITHIN, handler(kind))
+            .await
+            .unwrap_or((None, late)),
+    };
     log::info!("requests: {device} #{seq} {kind:?}: {result:?}");
     (frame, Response { seq, result })
 }

@@ -312,19 +312,19 @@ fn split(text: &str, max: usize) -> Vec<&str> {
     parts
 }
 
-/// A quantity as a cook writes it: `2½`, `1 1/3`, `1.25`. Only the quarters and the half have
-/// a glyph in the device's fonts; thirds and eighths are written out. A third is matched to a
-/// thousandth, as Mealie stores it.
+/// A quantity as a cook writes it: `2 ½`, `1 1/3`, `1.25`. Only the quarters and the half have
+/// a glyph in the device's fonts, set a narrow no-break space (U+202F) off a whole number;
+/// thirds and eighths are written out. A third is matched to a thousandth, as Mealie stores it.
 fn number(n: f64) -> String {
     const FRACTIONS: [(f64, &str); 9] = [
         (1.0 / 8.0, " 1/8"),
-        (1.0 / 4.0, "\u{bc}"),
+        (1.0 / 4.0, "\u{202f}\u{bc}"),
         (1.0 / 3.0, " 1/3"),
         (3.0 / 8.0, " 3/8"),
-        (1.0 / 2.0, "\u{bd}"),
+        (1.0 / 2.0, "\u{202f}\u{bd}"),
         (5.0 / 8.0, " 5/8"),
         (2.0 / 3.0, " 2/3"),
-        (3.0 / 4.0, "\u{be}"),
+        (3.0 / 4.0, "\u{202f}\u{be}"),
         (7.0 / 8.0, " 7/8"),
     ];
     let (whole, part) = (n.floor(), n - n.floor());
@@ -397,8 +397,8 @@ mod tests {
         let cases = [
             (2.0, "2"),
             (0.5, "\u{bd}"),
-            (2.5, "2\u{bd}"),
-            (1.25, "1\u{bc}"),
+            (2.5, "2\u{202f}\u{bd}"),
+            (1.25, "1\u{202f}\u{bc}"),
             (0.333, "1/3"),
             (1.3333333, "1 1/3"),
             (0.125, "1/8"),

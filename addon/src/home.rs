@@ -18,7 +18,7 @@ use crate::ha::states::{EntityId, States};
 use crate::server::Encoded;
 use crate::shape::{self, ClockLabels};
 use crate::weather::{reading, without_stale_reading};
-use crate::widgets::{ActionsWidget, CalendarWidget};
+use crate::widgets::{CalendarWidget, FixedWidget};
 
 /// Shapes a state when the time zone is first known, when it changes and when the home's
 /// day or offset changes, until a sender of `home` or of the weather or calendars is dropped.
@@ -54,7 +54,7 @@ pub async fn run(
         clock,
         mut weather,
         mut calendars,
-        actions,
+        fixed,
     } = widgets;
     let mut seen: Option<String> = None;
     let mut due: Option<Instant> = None;
@@ -150,14 +150,7 @@ pub async fn run(
                     None => Vec::new(),
                 };
                 log_calendar_days(&zone, at, &shaped_calendars, &mut last_days);
-                state.send_replace(shaped(
-                    &zone,
-                    at,
-                    clock,
-                    latest,
-                    &shaped_calendars,
-                    &actions,
-                ));
+                state.send_replace(shaped(&zone, at, clock, latest, &shaped_calendars, &fixed));
                 (sent_weather, sent_calendars, sent_at) =
                     (latest, shaped_calendars, Some(Instant::now()));
                 push_at = None;
@@ -210,7 +203,7 @@ pub async fn run(
                         clock,
                         Some(latest),
                         &sent_calendars,
-                        &actions,
+                        &fixed,
                     ));
                     (sent_weather, sent_at) = (Some(latest), Some(Instant::now()));
                     log::info!("weather sent: {reason}");
@@ -229,7 +222,7 @@ pub async fn run(
                 let ready = sent_at.map_or_else(Instant::now, |sent| sent + PUSH_EVERY);
                 if Instant::now() >= ready {
                     log_calendar_days(&zone, at, &changed, &mut last_days);
-                    state.send_replace(shaped(&zone, at, clock, sent_weather, &changed, &actions));
+                    state.send_replace(shaped(&zone, at, clock, sent_weather, &changed, &fixed));
                     log::info!("{}", pushed(&sent_calendars, &changed));
                     (sent_calendars, sent_at) = (changed, Some(Instant::now()));
                 } else {
@@ -294,8 +287,8 @@ pub struct Sources {
     pub clock: bool,
     pub weather: Option<WeatherSource>,
     pub calendars: Option<CalendarSource>,
-    /// The actions widgets: the option says all there is to them.
-    pub actions: Vec<ActionsWidget>,
+    /// The widgets with no source: the option says all there is to them.
+    pub fixed: Vec<FixedWidget>,
 }
 
 impl Sources {
@@ -305,7 +298,7 @@ impl Sources {
             clock: true,
             weather: None,
             calendars: None,
-            actions: Vec::new(),
+            fixed: Vec::new(),
         }
     }
 }
@@ -533,7 +526,7 @@ fn shaped(
     clock: bool,
     weather: Option<Forecast>,
     calendars: &[Placed],
-    actions: &[ActionsWidget],
+    fixed: &[FixedWidget],
 ) -> Encoded {
     let labels = ClockLabels::at(zone, now);
     let events: Vec<_> = calendars
@@ -552,7 +545,7 @@ fn shaped(
         clock.then(|| labels.clock()),
         weather,
         widgets,
-        actions,
+        fixed,
     );
     Some(protocol::encode(&ToDevice::State(state)).into())
 }
@@ -1308,7 +1301,7 @@ mod tests {
                 widgets,
                 answers: answers_rx,
             }),
-            actions: Vec::new(),
+            fixed: Vec::new(),
         };
         let task = tokio::spawn(run(home_rx, zone_tx, state_tx, widgets, move || {
             start + begun.elapsed()

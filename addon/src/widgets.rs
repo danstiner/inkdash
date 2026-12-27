@@ -19,16 +19,23 @@ pub struct Widgets {
     pub weather: Option<EntityId>,
     /// The calendar widgets, in the order of their slots.
     pub calendars: Vec<CalendarWidget>,
-    /// The actions widgets, in the order of their slots.
-    pub actions: Vec<ActionsWidget>,
+    /// The widgets the option says all there is to, in the order of their slots.
+    pub fixed: Vec<FixedWidget>,
 }
 
-/// An actions widget: the slot it fills and its buttons, left to right.
+/// A widget with no source to follow: the slot it fills and what it is.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct ActionsWidget {
+pub struct FixedWidget {
     pub slot: SlotId,
-    /// At least one, each once.
-    pub buttons: Vec<Action>,
+    pub kind: Fixed,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Fixed {
+    /// Its buttons, left to right: at least one, each once.
+    Actions(Vec<Action>),
+    /// The timers every state carries.
+    Timers,
 }
 
 /// A calendar widget: the slot it fills and the calendars it shows.
@@ -46,7 +53,7 @@ impl Default for Widgets {
             clock: true,
             weather: None,
             calendars: Vec::new(),
-            actions: Vec::new(),
+            fixed: Vec::new(),
         }
     }
 }
@@ -71,7 +78,7 @@ impl Widgets {
             clock: false,
             weather: None,
             calendars: Vec::new(),
-            actions: Vec::new(),
+            fixed: Vec::new(),
         };
         for (position, (entry, slot)) in entries.iter().zip(&SLOTS).enumerate() {
             match Widget::read(position, slot, entry)? {
@@ -82,9 +89,9 @@ impl Widgets {
                     slot: slot.id,
                     calendars,
                 }),
-                Some(Widget::Actions(buttons)) => widgets.actions.push(ActionsWidget {
+                Some(Widget::Fixed(kind)) => widgets.fixed.push(FixedWidget {
                     slot: slot.id,
-                    buttons,
+                    kind,
                 }),
             }
         }
@@ -111,13 +118,13 @@ impl std::fmt::Debug for Widgets {
             .field("weather_set", &self.weather.is_some())
             .field("calendar_widgets", &self.calendars.len())
             .field("calendars", &self.calendar_entities().len())
-            .field("actions_widgets", &self.actions.len())
+            .field("fixed_widgets", &self.fixed.len())
             .finish()
     }
 }
 
 /// The widgets the option names, as `config.yaml`'s schema lists them.
-pub const WIDGET_NAMES: [&str; 4] = ["clock", "weather", "calendar", "actions"];
+pub const WIDGET_NAMES: [&str; 5] = ["clock", "weather", "calendar", "actions", "timers"];
 
 /// The buttons an actions widget names, as `config.yaml`'s schema lists them.
 pub const BUTTON_NAMES: [&str; 1] = ["cook"];
@@ -130,9 +137,10 @@ pub const SLOT_COUNT: usize = SLOTS.len();
 enum Takes {
     Clock,
     Weather,
-    Calendar,
-    /// A bottom slot: a calendar or the actions widget.
-    CalendarOrActions,
+    /// A calendar or the timers.
+    Middle,
+    /// A calendar or the actions widget.
+    Bottom,
 }
 
 /// A slot of the screen.
@@ -148,33 +156,13 @@ struct Slot {
 const SLOTS: [Slot; 9] = [
     Slot::new("the first top slot", overview::TOP_1, Takes::Clock),
     Slot::new("the second top slot", overview::TOP_2, Takes::Weather),
-    Slot::new("the first middle slot", overview::MIDDLE_1, Takes::Calendar),
-    Slot::new(
-        "the second middle slot",
-        overview::MIDDLE_2,
-        Takes::Calendar,
-    ),
-    Slot::new("the third middle slot", overview::MIDDLE_3, Takes::Calendar),
-    Slot::new(
-        "the first bottom slot",
-        overview::BOTTOM_1,
-        Takes::CalendarOrActions,
-    ),
-    Slot::new(
-        "the second bottom slot",
-        overview::BOTTOM_2,
-        Takes::CalendarOrActions,
-    ),
-    Slot::new(
-        "the third bottom slot",
-        overview::BOTTOM_3,
-        Takes::CalendarOrActions,
-    ),
-    Slot::new(
-        "the fourth bottom slot",
-        overview::BOTTOM_4,
-        Takes::CalendarOrActions,
-    ),
+    Slot::new("the first middle slot", overview::MIDDLE_1, Takes::Middle),
+    Slot::new("the second middle slot", overview::MIDDLE_2, Takes::Middle),
+    Slot::new("the third middle slot", overview::MIDDLE_3, Takes::Middle),
+    Slot::new("the first bottom slot", overview::BOTTOM_1, Takes::Bottom),
+    Slot::new("the second bottom slot", overview::BOTTOM_2, Takes::Bottom),
+    Slot::new("the third bottom slot", overview::BOTTOM_3, Takes::Bottom),
+    Slot::new("the fourth bottom slot", overview::BOTTOM_4, Takes::Bottom),
 ];
 
 impl Slot {
@@ -192,7 +180,7 @@ enum Widget {
     Clock,
     Weather(EntityId),
     Calendar(Vec<EntityId>),
-    Actions(Vec<Action>),
+    Fixed(Fixed),
 }
 
 impl Widget {
@@ -250,7 +238,7 @@ impl Widget {
                     || at(NEEDS_ENTITY),
                 )?)))
             }
-            ("calendar", Takes::Calendar | Takes::CalendarOrActions) => {
+            ("calendar", Takes::Middle | Takes::Bottom) => {
                 if entity.is_some() {
                     return Err(at("a calendar takes calendars and no entity"));
                 }
@@ -270,7 +258,7 @@ impl Widget {
                 }
                 Ok(Some(Widget::Calendar(ids)))
             }
-            ("actions", Takes::CalendarOrActions) => {
+            ("actions", Takes::Bottom) => {
                 if entity.is_some() || calendars.is_some() {
                     return Err(at("the actions widget takes buttons and nothing else"));
                 }
@@ -287,13 +275,19 @@ impl Widget {
                         actions.push(action);
                     }
                 }
-                Ok(Some(Widget::Actions(actions)))
+                Ok(Some(Widget::Fixed(Fixed::Actions(actions))))
             }
-            ("clock" | "weather" | "calendar" | "actions", _) => Err(at(match slot.takes {
+            ("timers", Takes::Middle) => {
+                if entity.is_some() || calendars.is_some() {
+                    return Err(at("the timers take no settings"));
+                }
+                Ok(Some(Widget::Fixed(Fixed::Timers)))
+            }
+            (name, _) if WIDGET_NAMES.contains(&name) => Err(at(match slot.takes {
                 Takes::Clock => "takes only the clock",
                 Takes::Weather => "takes only the weather",
-                Takes::Calendar => "takes only a calendar",
-                Takes::CalendarOrActions => "takes only a calendar or the actions widget",
+                Takes::Middle => "takes only a calendar or the timers",
+                Takes::Bottom => "takes only a calendar or the actions widget",
             })),
             _ => Err(at(NEEDS_WIDGET)),
         }
@@ -302,7 +296,7 @@ impl Widget {
 
 const SETTINGS: [&str; 4] = ["widget", "entity", "calendars", "buttons"];
 
-const NEEDS_WIDGET: &str = "must name a widget: clock, weather, calendar or actions";
+const NEEDS_WIDGET: &str = "must name a widget: clock, weather, calendar, actions or timers";
 const NEEDS_BUTTONS: &str = "needs buttons, a list of button names such as cook";
 
 const NEEDS_ENTITY: &str =
@@ -437,13 +431,32 @@ mod tests {
     }
 
     #[test]
+    fn the_timers_are_read_in_a_middle_slot_with_no_settings() {
+        let timers = json!({"widget": "timers"});
+        assert_eq!(
+            read(at(4, timers.clone())).unwrap().fixed,
+            [FixedWidget {
+                slot: overview::MIDDLE_3,
+                kind: Fixed::Timers,
+            }]
+        );
+        let bottom = read(at(6, timers)).err().unwrap();
+        assert!(
+            bottom.contains("only a calendar or the actions"),
+            "{bottom}"
+        );
+        let set = json!({"widget": "timers", "entity": "weather.hidden_house"});
+        assert!(read(at(4, set)).err().unwrap().contains("no settings"));
+    }
+
+    #[test]
     fn the_actions_widget_is_read_in_a_bottom_slot_with_its_buttons_each_once() {
         let actions = json!({"widget": "actions", "buttons": ["cook", "cook"]});
         assert_eq!(
-            read(at(6, actions.clone())).unwrap().actions,
-            [ActionsWidget {
+            read(at(6, actions.clone())).unwrap().fixed,
+            [FixedWidget {
                 slot: overview::BOTTOM_2,
-                buttons: vec![Action::Cook],
+                kind: Fixed::Actions(vec![Action::Cook]),
             }]
         );
         let middle = read(at(4, actions)).err().unwrap();

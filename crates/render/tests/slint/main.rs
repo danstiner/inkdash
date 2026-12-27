@@ -1325,10 +1325,8 @@ fn a_whole_screen_advance_while_a_control_is_held_ends_with_the_page() -> Result
     eq(r.shown().levels == expected, true)?;
     eq(r.controller().panel.levels == expected, true)?;
     eq(r.controller().under_driven(), 0)?;
-    eq(
-        shows(&mut r, before),
-        vec![Waveform::Du, Waveform::Gc16, Waveform::Gc16],
-    )?;
+    // The update is the release too: one GC16, at the lift.
+    eq(shows(&mut r, before), vec![Waveform::Du, Waveform::Gc16])?;
     eq(
         (r.du_areas().areas().len(), r.du_areas().whole()),
         (0, false),

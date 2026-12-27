@@ -44,6 +44,8 @@ pub enum Widget<'a> {
     Todo(TodoList<'a>),
     /// Round buttons side by side.
     Actions(Actions<'a>),
+    /// The state's timers, which every slot that shows them shares.
+    Timers,
     Unknown,
 }
 
@@ -52,6 +54,7 @@ const KIND_WEATHER: u64 = 1;
 const KIND_CALENDAR: u64 = 2;
 const KIND_TODO: u64 = 3;
 const KIND_ACTIONS: u64 = 4;
+const KIND_TIMERS: u64 = 5;
 /// What `Unknown` is written as. No reader knows it, so it reads back as `Unknown`.
 const KIND_UNKNOWN: u64 = u16::MAX as u64;
 
@@ -111,6 +114,10 @@ impl<'b, C> Decode<'b, C> for Widget<'b> {
             KIND_CALENDAR => Widget::Calendar(d.decode()?),
             KIND_TODO => Widget::Todo(d.decode()?),
             KIND_ACTIONS => Widget::Actions(d.decode()?),
+            KIND_TIMERS => {
+                d.skip()?;
+                Widget::Timers
+            }
             _ => {
                 d.skip()?;
                 Widget::Unknown
@@ -135,6 +142,7 @@ impl<C> Encode<C> for Widget<'_> {
             Widget::Calendar(calendar) => e.u64(KIND_CALENDAR)?.encode(calendar)?,
             Widget::Todo(list) => e.u64(KIND_TODO)?.encode(list)?,
             Widget::Actions(actions) => e.u64(KIND_ACTIONS)?.encode(actions)?,
+            Widget::Timers => e.u64(KIND_TIMERS)?.null()?,
             Widget::Unknown => e.u64(KIND_UNKNOWN)?.null()?,
         };
         Ok(())

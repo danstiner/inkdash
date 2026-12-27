@@ -96,7 +96,7 @@ Controls never overlap: a test holds the drawn boxes of every page apart. `Sched
 - A press is shown in full even if the finger lifts sooner (`Scheduler::wants`).
 - The kept frame always holds the screen with nothing pressed. A look is drawn into the pressed frame, and a touch does not reach the Slint component until it lifts as a tap (`Runner::step`). So nothing is swapped in or out of the kept frame, and a change during a hold is drawn into it like any other.
 - The firmware loads everything into one image buffer. An update over a control's area overwrites the look waiting there, so that control is out of date and takes no touch until its look is taken and loaded again (`Scheduler::update`, `Scheduler::set_controls`). A control with no update over it keeps its look.
-- An update over a pressed control waits for its release.
+- An update over a pressed control waits for its release. A GC16 update over the control's whole area is that release, once the finger is up and the press's ink has run: it goes in the release's place and shows the page there, so a tap that turns the page costs no waveform of its own.
 - Nothing is read from the pressed frame outside a live look's area, and the frame is grey outside them so that a test shows it if anything is.
 
 **The order of commands.** `Scheduler::step` sends one command at a time (a table switch, a load or a display) and none while the controller is busy, since it ignores a display command during a waveform. Its order:
@@ -108,7 +108,7 @@ Controls never overlap: a test holds the drawn boxes of every page apart. `Sched
 5. a look that is not in memory, the held control's first;
 6. the fast table again, once no press is in progress.
 
-`Runner::step` calls the scheduler before it draws anything, so a press or a release starts ahead of any drawing.
+`Runner::step` calls the scheduler before it draws anything, so a press or a release starts ahead of any drawing. A change only notes that its looks are due; `step` takes them once no update waits for a command, even behind a waveform that is running, so the update's ink runs while they are drawn. On the device a page's looks take about as long as its draw. A touch reported before that step takes them at once: it presses the page as it now is.
 
 ## The clock
 

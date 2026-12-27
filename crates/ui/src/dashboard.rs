@@ -476,10 +476,10 @@ pub fn wait_until(due: UtcSeconds, now: UtcMillis) -> Duration {
 
 /// When the dashboard next changes by itself after `seen.now`: the earliest of what the widgets
 /// of `layout` say of themselves. The clock changes at the next minute; each calendar slot, the
-/// weather and the to-do list at their own times (their `changes_at`). None before a state and
-/// a clock reading, and when nothing on the layout changes with time alone. It is always after
-/// `seen.now`: an instant a widget names at or before `seen.now` has already happened and is
-/// skipped.
+/// weather and the to-do list at their own times (their `changes_at`), and the timers when a
+/// countdown reads differently. None before a state and a clock reading, and when nothing on
+/// the layout changes with time alone. It is always after `seen.now`: an instant a widget names
+/// at or before `seen.now` has already happened and is skipped.
 pub fn next_change(seen: &Seen, layout: &Layout, calendars: &Calendars) -> Option<UtcSeconds> {
     let (state, now) = state_now(seen)?;
     let clock = layout.has_clock().then(|| now.next_minute());
@@ -488,8 +488,10 @@ pub fn next_change(seen: &Seen, layout: &Layout, calendars: &Calendars) -> Optio
         .and_then(|forecast| weather::changes_at(&forecast, &state.context.tz, now));
     let todo =
         slots::todo(state).and_then(|list| todo_widget::changes_at(&list, &state.context.tz, now));
+    let timers = state.timers.filter(|_| layout.has_timers());
+    let timers = crate::timers::changes_at(timers, now, true);
     let calendars = calendars.changes_at(seen, layout);
-    earliest_after(now, [clock, weather, calendars, todo])
+    earliest_after(now, [clock, weather, calendars, todo, timers])
 }
 
 /// The earliest of the instants after `now`; those at or before it have already happened.

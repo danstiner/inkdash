@@ -68,18 +68,23 @@ impl Layout {
     pub fn has_weather(&self) -> bool {
         self.widgets.contains(&WidgetKind::Weather)
     }
+
+    /// Whether the timers are drawn in some slot.
+    pub fn has_timers(&self) -> bool {
+        self.widgets.contains(&WidgetKind::Timers)
+    }
 }
 
 /// The kinds each slot can draw, by the slot's number. A new kind is listed in the slots that
 /// draw it.
 const CAN_DRAW: [&[WidgetKind]; SLOTS] = {
-    use WidgetKind::{Actions, Calendar as Cal, Clock, Todo, Weather};
+    use WidgetKind::{Actions, Calendar as Cal, Clock, Timers, Todo, Weather};
     [
         &[Clock],
         &[Weather],
-        &[Cal, Todo],
-        &[Cal, Todo],
-        &[Cal, Todo],
+        &[Cal, Todo, Timers],
+        &[Cal, Todo, Timers],
+        &[Cal, Todo, Timers],
         &[Cal, Actions],
         &[Cal, Actions],
         &[Cal, Actions],
@@ -172,6 +177,7 @@ fn kind_of(widget: &Widget<'_>) -> WidgetKind {
         Widget::Calendar(_) => WidgetKind::Calendar,
         Widget::Actions(_) => WidgetKind::Actions,
         Widget::Todo(_) => WidgetKind::Todo,
+        Widget::Timers => WidgetKind::Timers,
         // A kind this build does not know leaves its slot empty.
         Widget::Unknown => WidgetKind::None,
     }
