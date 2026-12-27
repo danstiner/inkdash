@@ -7,7 +7,7 @@ const ENTRY: usize = 24;
 pub(crate) const LEN: usize = 8 + SLOTS * ENTRY + 4;
 const _: () = assert!(LEN <= SECTOR);
 
-/// What a slot holds. An empty slot has a `used` of 0; one that holds a message, more.
+/// What a slot holds. An empty slot has a `last_read` of 0; one that holds a message, more.
 #[derive(Clone, Copy, Default)]
 pub(crate) struct Entry {
     pub key: u64,
@@ -15,8 +15,8 @@ pub(crate) struct Entry {
     pub len: u32,
     /// The body's CRC-32.
     pub crc: u32,
-    /// The count of reads and writes at its last one.
-    pub used: u32,
+    /// The cache's count of reads when it was last read or written.
+    pub last_read: u32,
 }
 
 pub(crate) fn encode(sequence: u32, entries: &[Entry; SLOTS]) -> [u8; LEN] {
@@ -25,7 +25,7 @@ pub(crate) fn encode(sequence: u32, entries: &[Entry; SLOTS]) -> [u8; LEN] {
     b[4..8].copy_from_slice(&sequence.to_le_bytes());
     for (e, b) in entries.iter().zip(b[8..].as_chunks_mut::<ENTRY>().0) {
         b[0..8].copy_from_slice(&e.key.to_le_bytes());
-        for (i, field) in [e.etag, e.len, e.crc, e.used].into_iter().enumerate() {
+        for (i, field) in [e.etag, e.len, e.crc, e.last_read].into_iter().enumerate() {
             b[8 + 4 * i..][..4].copy_from_slice(&field.to_le_bytes());
         }
     }
@@ -48,7 +48,7 @@ pub(crate) fn decode(b: &[u8; LEN]) -> Option<(u32, [Entry; SLOTS])> {
             etag: u32_at(at + 8),
             len: u32_at(at + 12),
             crc: u32_at(at + 16),
-            used: u32_at(at + 20),
+            last_read: u32_at(at + 20),
         };
     }
     Some((u32_at(4), entries))
