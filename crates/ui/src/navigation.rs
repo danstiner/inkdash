@@ -6,6 +6,7 @@ use std::time::{Duration, Instant};
 
 use localepack::Strings;
 use protocol::{DashState, RequestKind, UtcMillis, UtcSeconds};
+use render::Direction;
 use slint::ComponentHandle;
 
 use crate::calendar_screen::{self, Shown};
@@ -14,8 +15,8 @@ use crate::cooking_pages::{self, CookingPages};
 use crate::dashboard::ClockText;
 use crate::recipe_page::Column;
 use crate::{
-    App, CookbookList, PageEvents, Recipe, View, calendar_page, cooking, cooking_frame, dashboard,
-    slots,
+    App, CookbookList, CookingPlacement, Grid, PageEvents, PageFrame, Recipe, RecipePlacement,
+    View, calendar_page, cooking, cooking_frame, dashboard, slots,
 };
 
 /// How long an open page may go untouched before it closes.
@@ -83,6 +84,9 @@ pub struct Navigation {
     /// The calendar page's room and line, from the app's tokens.
     size: (u16, u16),
     cooking: CookingPages,
+    /// A cooking page's main area, px from the app's tokens: its top, its right edge, and
+    /// where a recipe's method starts.
+    main: [f32; 3],
     /// The cooking page's place as of the last step.
     placed: cooking_pages::Place,
     /// When the open page next changes by itself, and the instant of its last look.
@@ -122,6 +126,12 @@ impl Navigation {
         recipe.on_steps_previous(ask(Ask::TurnColumn(Column::Steps, false)));
         recipe.on_steps_next(ask(Ask::TurnColumn(Column::Steps, true)));
         let cooking = CookingPages::new(app, response_data_bytes);
+        let margin = app.global::<Grid>().get_margin();
+        let main = [
+            app.global::<PageFrame>().get_content_y(),
+            margin + app.global::<CookingPlacement>().get_main_width(),
+            margin + app.global::<RecipePlacement>().get_method_x(),
+        ];
         Navigation {
             open: None,
             asked,
@@ -129,6 +139,7 @@ impl Navigation {
             size: calendar_screen::room_and_line(app),
             placed: cooking.place(),
             cooking,
+            main,
             due: None,
             looked: None,
         }
@@ -139,6 +150,32 @@ impl Navigation {
         if let Some((_, touched)) = &mut self.open {
             *touched = at;
         }
+    }
+
+    /// A swipe that began at `start` asks what a control of the open cooking page does. Up or
+    /// down from the main area is the pager of the list under `start`: a recipe's column, or
+    /// the cookbook's page. To the right from the header over the main area is Up.
+    pub fn swiped(&mut self, direction: Direction, start: (u16, u16)) {
+        let (x, y) = (f32::from(start.0), f32::from(start.1));
+        let [top, right, method] = self.main;
+        if !matches!(self.open, Some((Open::Cooking, _))) || x >= right {
+            return;
+        }
+        let ask = match direction {
+            Direction::Right if y < top => Ask::Up,
+            Direction::Up | Direction::Down if y >= top => {
+                let forward = direction == Direction::Up;
+                match self.cooking.view.shown {
+                    Some(cooking::Page::Recipe(_)) if x < method => {
+                        Ask::TurnColumn(Column::Ingredients, forward)
+                    }
+                    Some(cooking::Page::Recipe(_)) => Ask::TurnColumn(Column::Steps, forward),
+                    _ => Ask::Turn(forward),
+                }
+            }
+            _ => return,
+        };
+        self.asked.set(Some(ask));
     }
 
     /// Closes the open page, lets go of a Cook button that waits, and drops what a tap asked:

@@ -138,9 +138,12 @@ impl Live {
     }
 
     /// Runs for each event the runner hands over, before the page turns for it: a touch, so
-    /// the open page, if any, is not idle.
-    pub fn event(&mut self, _: Page, _: Event) {
+    /// the open page, if any, is not idle, and a swipe is that page's.
+    pub fn event(&mut self, _: Page, event: Event) {
         self.navigation.touched(Instant::now());
+        if let Event::Swipe(direction, start) = event {
+            self.navigation.swiped(direction, start);
+        }
     }
 
     /// Draws what a post or the time has changed since the last call. The clock is read once,

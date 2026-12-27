@@ -83,8 +83,8 @@ impl Page {
     /// touch-sizes page after the gallery's last. Returns whether it did.
     pub fn turn(&mut self, event: Event) -> bool {
         match event {
-            Event::TwoFingers | Event::Swipe(Direction::Left) => self.next(),
-            Event::Swipe(Direction::Right) => self.previous(),
+            Event::TwoFingers | Event::Swipe(Direction::Left, _) => self.next(),
+            Event::Swipe(Direction::Right, _) => self.previous(),
             _ => return false,
         }
         true

@@ -368,3 +368,107 @@ pub fn a_page_opens_from_the_cache_and_the_pages_name_the_frames_they_hold() -> 
         vec![(Page::Cookbook, 1, &cached.cookbook[..])],
     )
 }
+
+/// A swipe up or down turns the list under its start, the cookbook's or one of a recipe's
+/// columns, and a swipe to the right from the header over the main area is Up. Any other
+/// swipe is nothing, and so is every swipe with no page open.
+pub fn a_swipe_turns_the_list_under_its_start_and_goes_up_from_the_header() -> Result<(), String> {
+    use std::time::Instant;
+
+    use protocol::{RequestKind, ToDevice, UtcSeconds, encode};
+    use render::Direction::{Down, Left, Right, Up};
+    use ui::navigation::{Draw, Navigation};
+
+    // Inside the header's title, each column of a recipe, and the side column.
+    const HEADER: (u16, u16) = (600, 80);
+    const INGREDIENTS: (u16, u16) = (100, 700);
+    const METHOD: (u16, u16) = (800, 700);
+    const SIDE: (u16, u16) = (1500, 700);
+
+    let (_surface, app) = show(View::Dashboard);
+    let mut navigation = Navigation::new(&app, 64 * 1024);
+    let at = Instant::now();
+    let step = |navigation: &mut Navigation| {
+        let draw = navigation.step(None, Some(UtcSeconds(0)), at, None, false, &mut |_| true);
+        navigation.show(&app, None, &Default::default());
+        draw
+    };
+    let come = |navigation: &mut Navigation, kind, message: &ToDevice<'_>| {
+        let mut came = encode(message);
+        navigation.ended(kind, |into| {
+            std::mem::swap(into, &mut came);
+            true
+        });
+        eq(step(navigation), Draw::Opened)
+    };
+    let list = app.global::<CookbookList>();
+    let recipe = app.global::<ui::Recipe>();
+    // The cookbook's page, then the recipe's ingredients' and its method's.
+    let pages = || {
+        (
+            list.get_page(),
+            recipe.get_ingredients_page(),
+            recipe.get_steps_page(),
+        )
+    };
+
+    navigation.swiped(Right, HEADER);
+    navigation.swiped(Up, METHOD);
+    eq(step(&mut navigation), Draw::Dashboard)?;
+
+    app.global::<ui::PageEvents>().invoke_open_cooking();
+    step(&mut navigation);
+    let book = ToDevice::Cookbook(book(17, 0));
+    come(&mut navigation, RequestKind::Cookbook { etag: None }, &book)?;
+    for (direction, from, draw, page) in [
+        (Up, SIDE, Draw::Same, 1),
+        (Up, HEADER, Draw::Same, 1),
+        (Up, METHOD, Draw::Changed, 2),
+        (Right, METHOD, Draw::Same, 2),
+        (Down, INGREDIENTS, Draw::Changed, 1),
+        (Down, INGREDIENTS, Draw::Same, 1),
+    ] {
+        navigation.swiped(direction, from);
+        eq((step(&mut navigation), list.get_page()), (draw, page))?;
+    }
+
+    let soup = crate::recipe::recipe(40, 30);
+    list.invoke_picked(0);
+    step(&mut navigation);
+    let kind = RequestKind::Recipe {
+        id: RecipeId([0; 16]),
+        etag: None,
+    };
+    come(
+        &mut navigation,
+        kind,
+        &ToDevice::Recipe(protocol::cooking::Recipe {
+            id: RecipeId([0; 16]),
+            ..soup
+        }),
+    )?;
+    for (direction, from, draw, columns) in [
+        (Up, SIDE, Draw::Same, (1, 1)),
+        (Up, HEADER, Draw::Same, (1, 1)),
+        (Left, HEADER, Draw::Same, (1, 1)),
+        (Right, METHOD, Draw::Same, (1, 1)),
+        (Up, INGREDIENTS, Draw::Changed, (2, 1)),
+        (Up, METHOD, Draw::Changed, (2, 2)),
+        (Down, METHOD, Draw::Changed, (2, 1)),
+        (Down, METHOD, Draw::Same, (2, 1)),
+    ] {
+        navigation.swiped(direction, from);
+        eq(
+            (step(&mut navigation), pages()),
+            (draw, (1, columns.0, columns.1)),
+        )?;
+    }
+
+    navigation.swiped(Right, HEADER);
+    eq(
+        (step(&mut navigation), app.get_view()),
+        (Draw::Opened, View::CookbookPage),
+    )?;
+    navigation.swiped(Right, HEADER);
+    eq(step(&mut navigation), Draw::Closed)
+}
