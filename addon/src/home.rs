@@ -76,7 +76,6 @@ pub async fn run(
     let mut recheck_weather = false;
     // Whether a whole state is waiting for the calendars now.
     let mut waiting_for_calendars = false;
-    // Whether the to-do list changed since a state was sent.
     let mut check_todo = false;
     // A whole state is due, after the day's end or a change of zone, and not sent yet.
     let mut rebuilding = false;
@@ -1137,7 +1136,6 @@ mod tests {
             done: false,
             due: None,
         };
-        // The titles of the list in the latest state.
         let titles = || -> Option<Vec<String>> {
             let state = state.borrow();
             let Ok(protocol::Read::Message(ToDevice::State(state))) =

@@ -12,7 +12,6 @@ use serde_json::Value;
 
 use crate::text::{cut, display};
 
-/// An item as Home Assistant lists it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Item {
     pub uid: String,
@@ -99,7 +98,6 @@ pub fn id(uid: &str) -> u32 {
 }
 
 impl Shaped {
-    /// The items as the wire takes them.
     pub fn todos(&self) -> Vec<Todo<'_>> {
         let items = self.items.iter().map(|item| Todo {
             id: item.id,
