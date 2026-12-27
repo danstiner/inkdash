@@ -20,7 +20,7 @@ pub const MAX_S: u32 = cooking::DURATION_MAX_S;
 /// - A compound adds units in falling order, on one line: `1 hour 20 minutes`, `1h, 30m`,
 ///   `1 hour and 5 minutes`.
 /// - A range gives its shorter end: `10-12 minutes`, `10 to 12 minutes`, `30 seconds to 1 minute`.
-/// - One under a second, one over [`MAX_S`] and a repeat are dropped, and so is anything past
+/// - One under [`MIN_S`], one over [`MAX_S`] and a repeat are dropped, and so is anything past
 ///   [`MAX`]. A fraction of a second rounds to the nearest; `a second` is no time (`a second time`).
 pub fn find(text: &str) -> Vec<u32> {
     // Every dash a recipe is typed with reads as a hyphen.
@@ -544,12 +544,10 @@ mod tests {
     }
 
     #[test]
-    fn drops_under_a_second_over_a_day_and_repeats() {
-        assert_eq!(find("Stir 1 second"), [1]);
+    fn drops_under_ten_seconds_over_a_day_and_repeats() {
+        assert_eq!(find("Stir 10 seconds"), [MIN_S]);
+        assert_eq!(find("Stir 9 seconds"), Vec::<u32>::new());
         assert_eq!(find("Stir 0.5 minutes"), [30]);
-        // Not rounded up to one.
-        assert_eq!(find("Stir half a second"), Vec::<u32>::new());
-        assert_eq!(find("Stir 0.01 minutes"), Vec::<u32>::new());
         // "A second" is the one after the first, as often as a time too short to count.
         assert_eq!(find("Fold a second time, give it a sec"), Vec::<u32>::new());
         assert_eq!(find("Chill 24 hours"), [MAX_S]);
