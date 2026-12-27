@@ -143,6 +143,32 @@ fn rewriting_a_key_replaces_it_in_the_same_slot() {
 }
 
 #[test]
+fn a_write_begun_over_an_open_one_replaces_it() {
+    let mut f = Fake::new();
+    let mut c = Cache::open(&mut f).unwrap();
+    put(&mut c, &mut f, Kind::Recipe, 1, 10, &body(9000, 0)).unwrap();
+    // Two sectors into rewriting recipe 1 a newer frame of it arrives; one sector into writing
+    // recipe 2, a frame of recipe 3.
+    for (open, steps, newer) in [(1, 2, 1), (2, 1, 3)] {
+        let abandoned = body(9000, 99);
+        assert!(c.begin(Kind::Recipe, open, 50, abandoned.len()));
+        for _ in 0..steps {
+            c.step(&mut f, &abandoned).unwrap();
+        }
+        let whole = body(5000, newer as u8);
+        put(&mut c, &mut f, Kind::Recipe, newer, 60, &whole).unwrap();
+    }
+    for cache in [&mut c, &mut Cache::open(&mut f).unwrap()] {
+        for (key, held) in [(1, true), (2, false), (3, true)] {
+            let etag = cache.etag(Kind::Recipe, key);
+            assert_eq!(etag, held.then_some(60), "recipe {key}");
+            let want = held.then(|| body(5000, key as u8));
+            assert_eq!(get(cache, &mut f, Kind::Recipe, key), want, "recipe {key}");
+        }
+    }
+}
+
+#[test]
 fn the_oldest_written_gives_way_after_a_restart_too() {
     let mut f = Fake::new();
     let mut c = Cache::open(&mut f).unwrap();

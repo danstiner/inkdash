@@ -33,8 +33,8 @@ pub const SECTOR: usize = 4096;
 /// The bytes of a slot's header; the body follows.
 pub const HEADER: usize = header::LEN;
 
-/// The bytes of a slot, header included: the link's 68 KiB bulk buffer and the header, in
-/// whole sectors.
+/// The bytes of a slot, header included: room for the largest message kept, in whole sectors.
+/// A write touches only the sectors its message covers, so the room costs flash and no time.
 pub const SLOT: usize = 72 * 1024;
 
 /// The most body bytes a slot holds.
