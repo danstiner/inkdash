@@ -53,7 +53,6 @@ pub struct Shown {
     dirty: bool,
 }
 
-/// What a tap asked.
 #[derive(Clone, Copy)]
 enum Ask {
     /// The pager, forward or not.
