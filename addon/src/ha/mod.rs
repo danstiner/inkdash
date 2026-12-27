@@ -1,6 +1,7 @@
 //! The Home Assistant client.
 
 pub mod calendar;
+pub mod call;
 pub mod forecast;
 pub mod session;
 pub mod states;
@@ -13,12 +14,15 @@ use std::time::Duration;
 use futures_util::{SinkExt, StreamExt};
 use jiff::Timestamp;
 use protocol::Secret;
-use tokio::sync::{Notify, watch};
+use serde_json::Value;
+use tokio::sync::{Notify, mpsc, oneshot, watch};
+use tokio::time::error::Elapsed;
 use tokio::time::{Instant, sleep, timeout, timeout_at};
 use tokio_tungstenite::tungstenite::Message;
 
 use crate::weather::temperature_unusable;
 use calendar::{Answer, Answers};
+use call::{Call, CallError};
 use forecast::Period;
 use session::{Backoff, Event, Fail, Session};
 use states::{EntityId, States};
@@ -65,7 +69,12 @@ pub enum Fatal {
 /// The weather entity is subscribed too, so its state reaches `states`. `weather.out` is the
 /// latest forecast's periods; `null`, an empty forecast, a refused subscription and a lost
 /// connection make it none. `calendars.out` holds the latest answer of each calendar, and is
-/// emptied when a connection drops.
+/// emptied when a connection drops. `calls` are the requests of a `call::Client`: they wait
+/// while there is no connection, and those open when one drops are lost.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "each argument is a separate feed"
+)]
 pub async fn run(
     url: &str,
     token: Secret,
@@ -74,6 +83,7 @@ pub async fn run(
     wanted: Vec<EntityId>,
     weather: Option<Weather>,
     calendars: Option<Calendars>,
+    mut calls: mpsc::Receiver<Call>,
 ) -> Fatal {
     let mut backoff = Backoff::new();
     let mut said = Said::default();
@@ -86,7 +96,7 @@ pub async fn run(
     };
     loop {
         let mut read_config = false;
-        let Err(ended) = converse(url, &token, &out, &mut said, &mut read_config).await;
+        let Err(ended) = converse(url, &token, &out, &mut said, &mut read_config, &mut calls).await;
         home.send_modify(|h| h.connected = false);
         states.send_modify(|s| s.clear());
         // The forecast's return after a reconnect is news again.
@@ -142,6 +152,7 @@ async fn converse(
     out: &Out<'_>,
     said: &mut Said,
     read_config: &mut bool,
+    calls: &mut mpsc::Receiver<Call>,
 ) -> Result<Infallible, Fail> {
     let connect = timeout(
         session::ANSWER_WITHIN,
@@ -177,27 +188,43 @@ async fn converse(
     }
     // The first entities event holds every entity that exists, so it settles which are missing.
     let mut counted = wanted.is_empty();
+    // Dropped with the connection, which ends each as `Lost`.
+    let mut waiting = Waiting::new();
     loop {
         let next = tokio::select! {
-            next = timeout_at(deadline(&session), rx.next()) => Some(next),
-            () = refresh_asked(calendars) => None,
+            next = timeout_at(deadline(&session), rx.next()) => Heard::Socket(next),
+            () = refresh_asked(calendars) => Heard::Refresh,
+            Some(call) = calls.recv(), if session.signed_in() => Heard::Call(call),
         };
         // Read once the wait has ended: a command stamped with the time before the wait would
         // count the wait against its answer window.
         let now = Instant::now().into_std();
         let step = match next {
-            None => session.refresh_calendars(now),
-            Some(Err(_)) => session.tick(now)?,
-            Some(Ok(Some(Ok(Message::Text(text))))) => session.on_text(text.as_str(), now)?,
-            Some(Ok(Some(Ok(Message::Close(_)))) | Ok(None)) => {
+            Heard::Refresh => session.refresh_calendars(now),
+            Heard::Call(call) => {
+                // A caller that has given up is forgotten, and not served: a service must not
+                // run late.
+                waiting.retain(|_, reply| !reply.is_closed());
+                if call.reply.is_closed() {
+                    continue;
+                }
+                let (id, step) = session.request(&call.kind, call.extra, now);
+                waiting.insert(id, call.reply);
+                step
+            }
+            Heard::Socket(Err(_)) => session.tick(now)?,
+            Heard::Socket(Ok(Some(Ok(Message::Text(text))))) => {
+                session.on_text(text.as_str(), now)?
+            }
+            Heard::Socket(Ok(Some(Ok(Message::Close(_)))) | Ok(None)) => {
                 return Err(Fail::Broken("closed by Home Assistant".into()));
             }
-            Some(Ok(Some(Ok(_)))) => continue,
-            Some(Ok(Some(Err(e)))) => {
+            Heard::Socket(Ok(Some(Ok(_)))) => continue,
+            Heard::Socket(Ok(Some(Err(e)))) => {
                 return Err(Fail::Broken(format!("socket error: {}", kind(&e))));
             }
         };
-        *read_config |= publish(step.events, out, &mut counted, said);
+        *read_config |= publish(step.events, out, &mut counted, said, &mut waiting);
         for text in step.send {
             // A peer that stops reading must not hang the client.
             match timeout_at(deadline(&session), tx.send(Message::text(text))).await {
@@ -208,6 +235,18 @@ async fn converse(
         }
     }
 }
+
+/// What ended a connection's wait.
+enum Heard {
+    /// The socket's next message, or the session's deadline.
+    Socket(Result<Option<Result<Message, tokio_tungstenite::tungstenite::Error>>, Elapsed>),
+    /// A device asked for the calendars now.
+    Refresh,
+    Call(Call),
+}
+
+/// The callers of the requests sent on a connection, by command id.
+type Waiting = HashMap<u64, oneshot::Sender<Result<Value, CallError>>>;
 
 /// Completes when a device asks for the calendars now; never when none are followed.
 async fn refresh_asked(calendars: Option<&Calendars>) {
@@ -261,7 +300,13 @@ impl Said {
 }
 
 /// True when the events include the config.
-fn publish(events: Vec<Event>, out: &Out, counted: &mut bool, said: &mut Said) -> bool {
+fn publish(
+    events: Vec<Event>,
+    out: &Out,
+    counted: &mut bool,
+    said: &mut Said,
+    waiting: &mut Waiting,
+) -> bool {
     let Out {
         home,
         states,
@@ -272,6 +317,12 @@ fn publish(events: Vec<Event>, out: &Out, counted: &mut bool, said: &mut Said) -
     let mut read_config = false;
     for event in events {
         match event {
+            Event::Answered { id, outcome } => {
+                if let Some(reply) = waiting.remove(&id) {
+                    // A caller that has given up is not there to take it.
+                    let _ = reply.send(outcome.map_err(CallError::Refused));
+                }
+            }
             Event::SignedIn => {
                 log::info!("signed in to Home Assistant");
                 home.send_modify(|h| h.connected = true);
@@ -524,7 +575,13 @@ mod tests {
             calendars: None,
         };
         let refused = vec![Event::ForecastRefused("invalid_entity_id".into())];
-        publish(refused, &out, &mut true, &mut Said::default());
+        publish(
+            refused,
+            &out,
+            &mut true,
+            &mut Said::default(),
+            &mut Waiting::new(),
+        );
         assert_eq!(*held_rx.borrow(), None);
     }
 }

@@ -187,6 +187,7 @@ mod states {
                 wanted,
                 None,
                 None,
+                addon::ha::call::channel().1,
             )
             .await
         });
