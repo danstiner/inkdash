@@ -1,12 +1,14 @@
-//! The cookbook as the wire carries it, shaped from what Mealie answered.
+//! The cookbook and a recipe as the wire carries them, shaped from what Mealie answered.
+//!
+//! What a cap leaves out is counted in a `more`, and a text that is cut ends in `…`.
 
 use std::cmp::Reverse;
 
 use protocol::cooking::{self as wire, RecipeId};
 use protocol::{ETag, ToDevice, encode};
 
-use crate::ha::mealie::Listed;
-use crate::text::{cut, display, trim};
+use crate::ha::mealie::{self, Listed};
+use crate::text::{boundaries, cut, display, trim};
 
 /// The cookbook's etag and frame. The recipes most recently made come first, then those never
 /// made, A to Z. `more` is how many recipes Mealie has that `listed` leaves out.
@@ -60,6 +62,230 @@ pub fn cookbook(listed: &[Listed], more: usize) -> (ETag, Vec<u8>) {
     (etag, frame(etag))
 }
 
+/// The etag and frame of the recipe the device asked for as `id`.
+pub fn recipe(id: RecipeId, recipe: &mealie::Recipe) -> (ETag, Vec<u8>) {
+    let (ingredients, more_ingredients) = ingredients(&recipe.ingredients);
+    let (steps, more_steps) = steps(&recipe.steps);
+    let name = shown(&recipe.name, wire::TITLE_MAX);
+    let meta = shown(&meta(recipe), wire::TITLE_MAX);
+    let rows: Vec<wire::Ingredient> = ingredients
+        .iter()
+        .map(|(heading, quantity, text)| wire::Ingredient {
+            heading: *heading,
+            quantity,
+            text,
+        })
+        .collect();
+    let steps: Vec<wire::Step> = steps
+        .iter()
+        .map(|step| wire::Step {
+            heading: step.heading,
+            continues: step.continues,
+            text: &step.text,
+            durations: step.durations.as_slice().into(),
+        })
+        .collect();
+    let frame = |etag| {
+        encode(&ToDevice::Recipe(wire::Recipe {
+            id,
+            etag,
+            name: &name,
+            meta: &meta,
+            ingredients: rows.as_slice().into(),
+            steps: steps.as_slice().into(),
+            more: saturate(more_ingredients + more_steps),
+        }))
+    };
+    // Of the frame with no etag in it yet.
+    let etag = fnv1a(&frame(0));
+    (etag, frame(etag))
+}
+
+/// The yield, else the servings, then the total time: `4 servings · 1 h 20 min`.
+fn meta(recipe: &mealie::Recipe) -> String {
+    let yields = match (&recipe.yield_text, recipe.yield_quantity, recipe.servings) {
+        (Some(text), Some(n), _) => Some(format!("{} {text}", number(n))),
+        (Some(text), None, _) => Some(text.clone()),
+        (None, _, Some(n)) if n == 1.0 => Some("1 serving".into()),
+        (None, _, Some(n)) => Some(format!("{} servings", number(n))),
+        (None, _, None) => None,
+    };
+    let minutes = recipe.total_time_seconds.unwrap_or(0) / 60;
+    let time = match (minutes / 60, minutes % 60) {
+        (0, 0) => None,
+        (0, m) => Some(format!("{m} min")),
+        (h, 0) => Some(format!("{h} h")),
+        (h, m) => Some(format!("{h} h {m} min")),
+    };
+    let parts: Vec<String> = yields.into_iter().chain(time).collect();
+    parts.join(" \u{b7} ")
+}
+
+/// The rows as `(heading, quantity, text)`, and how many ingredients the cap left out. A row
+/// with nothing to show is dropped, and the cut never ends on a heading.
+fn ingredients(all: &[mealie::Ingredient]) -> (Vec<(bool, String, String)>, usize) {
+    let mut rows = Vec::new();
+    for ingredient in all {
+        if let Some(title) = &ingredient.title {
+            let title = shown(title, wire::INGREDIENT_MAX);
+            rows.push((true, String::new(), title));
+        }
+        let (quantity, text) = parts(ingredient);
+        if !(quantity.is_empty() && text.is_empty()) {
+            let quantity = shown(&quantity, wire::QUANTITY_MAX);
+            rows.push((false, quantity, shown(&text, wire::INGREDIENT_MAX)));
+        }
+    }
+    let cut = rows.iter().skip(wire::INGREDIENTS_MAX);
+    let more = cut.filter(|(heading, ..)| !heading).count();
+    rows.truncate(wire::INGREDIENTS_MAX);
+    while rows.last().is_some_and(|(heading, ..)| *heading) {
+        rows.pop();
+    }
+    (rows, more)
+}
+
+/// An ingredient's quantity and text. With a food (or a linked recipe, whose name stands for
+/// it) they come from its parts. With none, Mealie's own line is the text: it holds the amount,
+/// and leaves out a quantity of 1 that nobody wrote.
+fn parts(ingredient: &mealie::Ingredient) -> (String, String) {
+    let food = ingredient
+        .food
+        .as_ref()
+        .or(ingredient.linked_recipe.as_ref());
+    let Some(food) = food else {
+        let line = ingredient.display.as_ref().or(ingredient.note.as_ref());
+        return (String::new(), line.cloned().unwrap_or_default());
+    };
+    let quantity = match (ingredient.quantity, &ingredient.unit) {
+        (Some(n), Some(unit)) => format!("{} {unit}", number(n)),
+        (Some(n), None) => number(n),
+        (None, Some(unit)) => unit.clone(),
+        (None, None) => String::new(),
+    };
+    let text = match &ingredient.note {
+        Some(note) => format!("{food}, {note}"),
+        None => food.clone(),
+    };
+    (quantity, text)
+}
+
+struct Step {
+    heading: bool,
+    continues: bool,
+    text: String,
+    durations: Vec<u32>,
+}
+
+/// The steps with their headings, long ones split, and how many steps the cap left out. A step
+/// that does not fit whole is left out whole, and the cut never ends on a heading.
+fn steps(all: &[mealie::Step]) -> (Vec<Step>, usize) {
+    // Each row with the step it came from.
+    let mut rows: Vec<(usize, Step)> = Vec::new();
+    for (source, step) in all.iter().enumerate() {
+        if let Some(title) = &step.title {
+            let heading = Step {
+                heading: true,
+                continues: false,
+                text: shown(title, wire::STEP_MAX),
+                durations: Vec::new(),
+            };
+            rows.push((source, heading));
+        }
+        let own = step.duration_seconds.and_then(|s| u32::try_from(s).ok());
+        let timed = wire::DURATION_MIN_S..=wire::DURATION_MAX_S;
+        // Its timers go on the first part.
+        let mut durations: Vec<u32> = own.into_iter().filter(|s| timed.contains(s)).collect();
+        let body = display(trim(&step.text));
+        for (n, part) in split(&body, wire::STEP_MAX).into_iter().enumerate() {
+            let part = Step {
+                heading: false,
+                continues: n > 0,
+                text: part.to_string(),
+                durations: std::mem::take(&mut durations),
+            };
+            rows.push((source, part));
+        }
+    }
+    let mut kept = rows.len().min(wire::STEPS_MAX);
+    if let Some((cut, _)) = rows.get(kept) {
+        while kept > 0 && rows[kept - 1].0 == *cut {
+            kept -= 1;
+        }
+    }
+    while kept > 0 && rows[kept - 1].1.heading {
+        kept -= 1;
+    }
+    let left_out = rows[kept..].iter().filter(|(_, row)| !row.heading);
+    let mut left_out: Vec<usize> = left_out.map(|(source, _)| *source).collect();
+    left_out.dedup();
+    rows.truncate(kept);
+    let rows = rows.into_iter().map(|(_, row)| row).collect();
+    (rows, left_out.len())
+}
+
+/// `text` in parts of at most `max` bytes, each cut after the last sentence that fits, else at
+/// the last space, else between grapheme clusters.
+fn split(text: &str, max: usize) -> Vec<&str> {
+    let mut parts = Vec::new();
+    let mut rest = text;
+    while rest.len() > max {
+        let fits = boundaries(rest).into_iter().take_while(|&at| at <= max);
+        // A single cluster longer than a part is cut between characters.
+        let limit = fits.last().filter(|&at| at > 0).unwrap_or_else(|| {
+            let whole = (1..=max).rev().find(|&at| rest.is_char_boundary(at));
+            whole.unwrap_or(max)
+        });
+        let head = &rest[..limit];
+        let mut ends = head.match_indices(['.', '!', '?']).map(|(at, _)| at + 1);
+        let sentence = ends.rfind(|&at| rest[at..].starts_with(' '));
+        let cut = sentence.or_else(|| head.rfind(' ')).filter(|&at| at > 0);
+        let (part, tail) = rest.split_at(cut.unwrap_or(limit));
+        parts.push(part.trim_end());
+        rest = tail.trim_start();
+    }
+    if !rest.is_empty() {
+        parts.push(rest);
+    }
+    parts
+}
+
+/// A quantity as a cook writes it: `2½`, `1 1/3`, `1.25`. Only the quarters and the half have
+/// a glyph in the device's fonts; thirds and eighths are written out. A third is matched to a
+/// thousandth, as Mealie stores it.
+fn number(n: f64) -> String {
+    const FRACTIONS: [(f64, &str); 9] = [
+        (1.0 / 8.0, " 1/8"),
+        (1.0 / 4.0, "\u{bc}"),
+        (1.0 / 3.0, " 1/3"),
+        (3.0 / 8.0, " 3/8"),
+        (1.0 / 2.0, "\u{bd}"),
+        (5.0 / 8.0, " 5/8"),
+        (2.0 / 3.0, " 2/3"),
+        (3.0 / 4.0, "\u{be}"),
+        (7.0 / 8.0, " 7/8"),
+    ];
+    let (whole, part) = (n.floor(), n - n.floor());
+    if part < 1e-9 {
+        return format!("{whole}");
+    }
+    if let Some((_, written)) = FRACTIONS.iter().find(|(f, _)| (part - f).abs() < 1e-3) {
+        let whole = if whole > 0.0 {
+            format!("{whole}")
+        } else {
+            String::new()
+        };
+        return format!("{whole}{written}").trim_start().to_string();
+    }
+    // The shortest text that reads back, unless that is float noise.
+    let exact = format!("{n}");
+    if exact.len() <= 5 {
+        return exact;
+    }
+    let rounded = format!("{n:.2}");
+    rounded.trim_end_matches('0').trim_end_matches('.').into()
+}
+
 /// A recipe's category names, as sent.
 fn filed(recipe: &Listed) -> impl Iterator<Item = String> + '_ {
     let names = recipe.categories.iter();
@@ -69,6 +295,19 @@ fn filed(recipe: &Listed) -> impl Iterator<Item = String> + '_ {
 /// `text` as the device draws it, in at most `max` bytes.
 fn shown(text: &str, max: usize) -> String {
     cut(&display(trim(text)), max)
+}
+
+/// A recipe id in the hyphenated form Mealie uses.
+pub fn hyphenated(id: RecipeId) -> String {
+    let hex = format!("{:032x}", u128::from_be_bytes(id.0));
+    let groups = [
+        &hex[..8],
+        &hex[8..12],
+        &hex[12..16],
+        &hex[16..20],
+        &hex[20..],
+    ];
+    groups.join("-")
 }
 
 /// The 16 bytes of a UUID in the hyphenated form Mealie uses.
@@ -97,6 +336,75 @@ mod tests {
     use protocol::{Read, decode};
 
     use super::*;
+
+    #[test]
+    fn a_quantity_is_written_as_a_cook_would() {
+        let cases = [
+            (2.0, "2"),
+            (0.5, "\u{bd}"),
+            (2.5, "2\u{bd}"),
+            (1.25, "1\u{bc}"),
+            (0.333, "1/3"),
+            (1.3333333, "1 1/3"),
+            (0.125, "1/8"),
+            (0.2, "0.2"),
+            (2.675, "2.675"),
+            (0.1 + 0.2, "0.3"),
+        ];
+        for (n, written) in cases {
+            assert_eq!(number(n), written, "{n}");
+        }
+    }
+
+    #[test]
+    fn a_long_text_is_split_after_a_sentence_else_at_a_space_else_between_clusters() {
+        assert_eq!(split("One. Two. Three.", 12), ["One. Two.", "Three."]);
+        assert_eq!(split("one two three", 9), ["one two", "three"]);
+        assert_eq!(split("abcdefgh", 3), ["abc", "def", "gh"]);
+        // A flag is two characters and stays whole.
+        let flags = "\u{1f1e9}\u{1f1ea}".repeat(3);
+        assert_eq!(
+            split(&flags, 12),
+            [&flags[..8], &flags[8..16], &flags[16..]]
+        );
+    }
+
+    #[test]
+    fn steps_over_the_cap_are_left_out_whole_and_counted_once_each() {
+        let step = |title: Option<&str>, text: String| mealie::Step {
+            title: title.map(Into::into),
+            text,
+            duration_seconds: None,
+        };
+        let mut all: Vec<mealie::Step> = (0..wire::STEPS_MAX - 4)
+            .map(|n| step(None, format!("Step {n}.")))
+            .collect();
+        // Three parts, of which one would fit: none is kept, nor the heading before it.
+        let long = "A sentence of words. ".repeat(40);
+        assert_eq!(split(long.trim(), wire::STEP_MAX).len(), 3);
+        all.push(step(Some("Sauce"), "Simmer.".into()));
+        all.push(step(Some("To finish"), long));
+        all.push(step(None, "Serve.".into()));
+        let (rows, more) = steps(&all);
+        assert_eq!(rows.len(), wire::STEPS_MAX - 2);
+        assert_eq!(rows.last().unwrap().text, "Simmer.");
+        assert_eq!(more, 2);
+    }
+
+    #[test]
+    fn ingredients_over_the_cap_are_counted_and_no_heading_is_left_last() {
+        let row = |title: Option<&str>| mealie::Ingredient {
+            title: title.map(Into::into),
+            note: Some("salt".into()),
+            ..Default::default()
+        };
+        let mut all = vec![row(None); wire::INGREDIENTS_MAX - 1];
+        all.extend([row(Some("Topping")), row(None)]);
+        let (rows, more) = ingredients(&all);
+        assert_eq!(rows.len(), wire::INGREDIENTS_MAX - 1);
+        assert!(rows.iter().all(|(heading, ..)| !heading));
+        assert_eq!(more, 2);
+    }
 
     #[test]
     fn recipes_and_categories_over_the_caps_are_counted_and_long_names_cut() {

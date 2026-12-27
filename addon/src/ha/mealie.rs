@@ -33,6 +33,44 @@ pub struct Listed {
     pub last_made: Option<String>,
 }
 
+/// One recipe, whole.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Recipe {
+    pub name: String,
+    pub servings: Option<f64>,
+    pub yield_quantity: Option<f64>,
+    /// What the yield is of, such as `loaves`.
+    pub yield_text: Option<String>,
+    pub total_time_seconds: Option<u64>,
+    pub ingredients: Vec<Ingredient>,
+    pub steps: Vec<Step>,
+}
+
+/// An ingredient as Mealie holds it. A parsed one has a quantity, unit and food; an unparsed
+/// one has its whole text in `note`.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Ingredient {
+    /// A heading that starts a group of ingredients.
+    pub title: Option<String>,
+    pub quantity: Option<f64>,
+    pub unit: Option<String>,
+    pub food: Option<String>,
+    /// The name of the recipe this line links to, which stands for the food.
+    pub linked_recipe: Option<String>,
+    pub note: Option<String>,
+    /// Mealie's own text for the whole line.
+    pub display: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Step {
+    /// A heading that starts a group of steps.
+    pub title: Option<String>,
+    pub text: String,
+    /// The step's own timer.
+    pub duration_seconds: Option<u64>,
+}
+
 impl Mealie {
     /// `None` when Home Assistant has no loaded Mealie entry. Each read is given `within`.
     pub async fn find(client: Client, within: Duration) -> Result<Option<Mealie>, CallError> {
@@ -56,6 +94,24 @@ impl Mealie {
         Ok((listed, more))
     }
 
+    /// The recipe with this id, in Mealie's hyphenated form.
+    pub async fn recipe(&self, id: &str) -> Result<Recipe, CallError> {
+        let data = json!({"config_entry_id": self.entry_id, "recipe_id": id});
+        let answer = self.call("get_recipe", data).await?;
+        let recipe = &answer["recipe"];
+        let ingredients = recipe["ingredients"].as_array().ok_or(CallError::Odd)?;
+        let steps = recipe["instructions"].as_array().ok_or(CallError::Odd)?;
+        Ok(Recipe {
+            name: text(recipe, "name")?,
+            servings: positive(&recipe["recipe_servings"]),
+            yield_quantity: positive(&recipe["recipe_yield_quantity"]),
+            yield_text: optional(recipe, "recipe_yield"),
+            total_time_seconds: recipe["total_time_seconds"].as_u64(),
+            ingredients: ingredients.iter().map(ingredient).collect(),
+            steps: steps.iter().map(step).collect::<Result<_, _>>()?,
+        })
+    }
+
     async fn call(&self, service: &str, data: Value) -> Result<Value, CallError> {
         self.client
             .call_service(DOMAIN, service, data, self.within)
@@ -74,6 +130,37 @@ fn listed(recipe: &Value) -> Result<Listed, CallError> {
             .collect::<Result<_, _>>()?,
         last_made: recipe["last_made"].as_str().map(Into::into),
     })
+}
+
+fn ingredient(ingredient: &Value) -> Ingredient {
+    Ingredient {
+        title: optional(ingredient, "title"),
+        quantity: positive(&ingredient["quantity"]),
+        unit: optional(&ingredient["unit"], "name"),
+        food: optional(&ingredient["food"], "name"),
+        linked_recipe: optional(&ingredient["referenced_recipe"], "name"),
+        note: optional(ingredient, "note"),
+        display: optional(ingredient, "display"),
+    }
+}
+
+fn step(step: &Value) -> Result<Step, CallError> {
+    Ok(Step {
+        title: optional(step, "title"),
+        text: text(step, "text")?,
+        duration_seconds: step["duration_seconds"].as_u64(),
+    })
+}
+
+/// A number Mealie means: it sends 0 for one that is not set.
+fn positive(value: &Value) -> Option<f64> {
+    value.as_f64().filter(|n| n.is_finite() && *n > 0.0)
+}
+
+/// A string field that may be missing, `null` or empty.
+fn optional(value: &Value, key: &str) -> Option<String> {
+    let text = value[key].as_str().filter(|text| !text.is_empty());
+    text.map(Into::into)
 }
 
 /// A string field that must be there.

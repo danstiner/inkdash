@@ -7,7 +7,7 @@ mod fixtures;
 use addon::ha::{Fatal, Home, run};
 use addon::requests::{self, Handler};
 use fake_ha::{Behaviour::Serve, Fake, Reply};
-use protocol::cooking::Cookbook;
+use protocol::cooking::{Cookbook, RecipeId};
 use protocol::{Read, RequestKind, RequestResult, Secret, ToDevice, decode};
 use serde_json::{Value, json};
 use tokio::sync::watch;
@@ -104,4 +104,94 @@ async fn a_home_with_no_mealie_or_a_refused_read_fails_the_request() {
     fake.set_reply("config_entries/get", Reply::Result(json!([])));
     let none = handler(RequestKind::Cookbook { etag: None }).await;
     assert_eq!(none, (None, RequestResult::Home));
+}
+
+#[tokio::test]
+async fn a_recipe_is_read_by_its_id_and_shaped_for_the_page() {
+    let fake = Fake::start(vec![Serve]).await;
+    let long = format!("Stir. {}", "Keep stirring. ".repeat(30));
+    let recipe = json!({
+        "recipe_id": id(9), "name": "Mushroom risotto",
+        "recipe_servings": 4.0, "recipe_yield_quantity": 0.0, "recipe_yield": null,
+        "total_time_seconds": 4800,
+        "ingredients": [
+            {"title": "Base", "quantity": 1.5, "unit": {"name": "cup"}, "food": {"name": "rice"},
+             "note": "rinsed", "display": "1 1/2 cup rice, rinsed"},
+            {"title": null, "quantity": 0.0, "unit": null, "food": null,
+             "note": "a pinch of salt", "display": "a pinch of salt"},
+            {"title": null, "quantity": 1.0, "unit": null, "food": null, "note": "",
+             "display": "1 Stock", "referenced_recipe": {"name": "Stock"}},
+            {"title": null, "quantity": 0.0, "unit": null, "food": null, "note": null,
+             "display": null},
+        ],
+        "instructions": [
+            {"title": "Prep", "text": "Chop the mushrooms.", "duration_seconds": null},
+            {"title": null, "text": long, "duration_seconds": 1200},
+            {"title": null, "text": "Rest.", "duration_seconds": 30},
+        ],
+    });
+    reply(&fake, "mealie.get_recipe", json!({ "recipe": recipe }));
+    let (_task, handler) = handler(&fake);
+    let asked = RecipeId([9; 16]);
+
+    let request = RequestKind::Recipe {
+        id: asked,
+        etag: None,
+    };
+    let (frame, result) = handler(request).await;
+    assert_eq!(result, RequestResult::Done);
+    let frame = frame.unwrap();
+    let Ok(Read::Message(ToDevice::Recipe(recipe))) = decode::<ToDevice>(&frame) else {
+        panic!("not a recipe");
+    };
+    assert_eq!(recipe.id, asked);
+    assert_eq!(recipe.name, "Mushroom risotto");
+    assert_eq!(recipe.meta, "4 servings \u{b7} 1 h 20 min");
+    let rows: Vec<_> = recipe.ingredients.iter().collect();
+    let shown: Vec<(bool, &str, &str)> = rows
+        .iter()
+        .map(|r| (r.heading, r.quantity, r.text))
+        .collect();
+    assert_eq!(
+        shown,
+        [
+            (true, "", "Base"),
+            (false, "1\u{bd} cup", "rice, rinsed"),
+            (false, "", "a pinch of salt"),
+            (false, "1", "Stock"),
+        ]
+    );
+    let steps: Vec<_> = recipe.steps.iter().collect();
+    let timers = |n: usize| steps[n].durations.iter().collect::<Vec<u32>>();
+    let kinds: Vec<(bool, bool)> = steps.iter().map(|s| (s.heading, s.continues)).collect();
+    assert_eq!(
+        kinds,
+        [
+            (true, false),
+            (false, false),
+            (false, false),
+            (false, true),
+            (false, false)
+        ]
+    );
+    assert_eq!(steps[1].text, "Chop the mushrooms.");
+    // The long step is cut after a sentence, and its timer is on its first part.
+    assert!(steps[2].text.starts_with("Stir. Keep") && steps[2].text.ends_with("stirring."));
+    assert!(steps[3].text.starts_with("Keep stirring."));
+    assert_eq!((timers(2), timers(3)), (vec![1200], vec![]));
+    // Half a minute is under the shortest timer.
+    assert_eq!((steps[4].text, timers(4)), ("Rest.", vec![]));
+    assert_eq!(recipe.more, 0);
+    let seen = fake.seen.lock().unwrap().clone();
+    let call = seen.iter().find(|m| m["type"] == "call_service").unwrap();
+    assert_eq!(
+        call["service_data"]["recipe_id"],
+        "09090909-0909-0909-0909-090909090909"
+    );
+
+    let held = RequestKind::Recipe {
+        id: asked,
+        etag: Some(recipe.etag),
+    };
+    assert_eq!(handler(held).await, (None, RequestResult::Done));
 }
