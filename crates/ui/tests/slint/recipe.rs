@@ -18,7 +18,7 @@ fn leak<T>(items: Vec<T>) -> &'static [T] {
 
 /// A recipe of `ingredients` rows, a heading first, and `steps` parts, two chips under every
 /// fourth.
-fn recipe(ingredients: usize, steps: usize) -> Recipe<'static> {
+pub fn recipe(ingredients: usize, steps: usize) -> Recipe<'static> {
     let name = |what: &str, i: usize| -> &'static str { Box::leak(format!("{what} {i}").into()) };
     let rows = (0..ingredients).map(|i| Ingredient {
         heading: i == 0,

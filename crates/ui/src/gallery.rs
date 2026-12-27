@@ -301,8 +301,8 @@ impl Gallery {
     /// swipe to the right (the previous). Returns whether it did.
     pub fn turn(&mut self, event: Event) -> bool {
         match event {
-            Event::TwoFingers | Event::Swipe(Direction::Left) => self.next(),
-            Event::Swipe(Direction::Right) => self.previous(),
+            Event::TwoFingers | Event::Swipe(Direction::Left, _) => self.next(),
+            Event::Swipe(Direction::Right, _) => self.previous(),
             _ => return false,
         }
         true
@@ -347,11 +347,12 @@ mod tests {
     #[test]
     fn two_fingers_and_swipes_turn_the_page_and_a_tap_does_not() {
         let mut gallery = Gallery::default();
-        assert!(gallery.turn(Event::TwoFingers) && gallery.turn(Event::Swipe(Direction::Left)));
+        let swipe = |direction| Event::Swipe(direction, (9, 9));
+        assert!(gallery.turn(Event::TwoFingers) && gallery.turn(swipe(Direction::Left)));
         assert_eq!(gallery.name(), views()[2].0);
-        assert!(gallery.turn(Event::Swipe(Direction::Right)));
+        assert!(gallery.turn(swipe(Direction::Right)));
         assert_eq!(gallery.name(), views()[1].0);
-        let other = [Event::Tap((9, 9)), Event::Up, Event::Swipe(Direction::Up)];
+        let other = [Event::Tap((9, 9)), Event::Up, swipe(Direction::Up)];
         assert!(!other.into_iter().any(|event| gallery.turn(event)));
         assert_eq!(gallery.name(), views()[1].0);
     }
