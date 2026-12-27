@@ -130,7 +130,7 @@ async fn a_recipe_is_read_by_its_id_and_shaped_for_the_page() {
         "instructions": [
             {"title": "Prep", "text": "Chop the mushrooms.", "duration_seconds": null},
             {"title": null, "text": long, "duration_seconds": 1200},
-            {"title": null, "text": "Rest.", "duration_seconds": 30},
+            {"title": null, "text": "Rest.", "duration_seconds": 0},
         ],
     });
     reply(&fake, "mealie.get_recipe", json!({ "recipe": recipe }));
@@ -183,7 +183,7 @@ async fn a_recipe_is_read_by_its_id_and_shaped_for_the_page() {
     assert!(steps[2].text.starts_with("Stir for 20") && steps[2].text.ends_with("stirring."));
     assert!(steps[3].text.starts_with("Keep stirring."));
     assert_eq!((timers(2), timers(3)), (vec![], vec![1200, 300]));
-    // Half a minute is under the shortest timer.
+    // No time is no timer.
     assert_eq!((steps[4].text, timers(4)), ("Rest.", vec![]));
     assert_eq!(recipe.more, 0);
     let seen = fake.seen.lock().unwrap().clone();

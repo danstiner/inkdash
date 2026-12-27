@@ -4,7 +4,7 @@ use protocol::cooking;
 
 /// The most a step offers; later ones are dropped.
 pub const MAX: usize = cooking::DURATIONS_MAX;
-/// The shortest offered, in seconds: the countdown shows minutes.
+/// The shortest offered, in seconds.
 pub const MIN_S: u32 = cooking::DURATION_MIN_S;
 /// The longest offered, in seconds: a day, the longest a timer runs.
 pub const MAX_S: u32 = cooking::DURATION_MAX_S;
@@ -19,10 +19,9 @@ pub const MAX_S: u32 = cooking::DURATION_MAX_S;
 /// - Anything ambiguous gives nothing, never a part of it: `1,500 minutes`, `1990s`, `1h30`.
 /// - A compound adds units in falling order, on one line: `1 hour 20 minutes`, `1h, 30m`,
 ///   `1 hour and 5 minutes`.
-/// - A range gives its shorter end: `10-12 minutes`, `10 to 12 minutes`, `1 to 2 hours`. One that
-///   starts under [`MIN_S`] gives its longer end: `30 seconds to 1 minute`.
-/// - One under [`MIN_S`], one over [`MAX_S`] and a repeat are dropped, and so is anything past [`MAX`].
-///   A rounded fraction of a second is kept as the nearest second.
+/// - A range gives its shorter end: `10-12 minutes`, `10 to 12 minutes`, `30 seconds to 1 minute`.
+/// - One under a second, one over [`MAX_S`] and a repeat are dropped, and so is anything past
+///   [`MAX`]. A fraction of a second rounds to the nearest; `a second` is no time (`a second time`).
 pub fn find(text: &str) -> Vec<u32> {
     // Every dash a recipe is typed with reads as a hyphen.
     let dash = |ch| match ch {
@@ -82,15 +81,9 @@ fn compound(c: &[char], at: usize) -> Option<(u32, usize)> {
     if let Some(other) = range_sep(c, end)
         && let Some((far, e)) = compound(c, other)
     {
-        return Some((range_end(secs, far), e));
+        return Some((secs.min(far), e));
     }
     Some((secs, end))
-}
-
-/// The end of a range to offer: the shorter, or the longer when the shorter is under [`MIN_S`].
-fn range_end(a: u32, b: u32) -> u32 {
-    let (short, long) = (a.min(b), a.max(b));
-    if short < MIN_S { long } else { short }
 }
 
 /// One quantity and unit, or a range sharing a unit (`10-12 minutes`): `(seconds, end, rank)`.
@@ -103,7 +96,7 @@ fn single(c: &[char], at: usize) -> Option<(u32, usize, usize)> {
     }
     let (high, end) = quantity(c, range_sep(c, end)?)?;
     let (unit, rank, e) = unit_after(c, end, high)?;
-    Some((range_end(seconds(low, unit), seconds(high, unit)), e, rank))
+    Some((seconds(low, unit).min(seconds(high, unit)), e, rank))
 }
 
 /// The unit after `value`: at once, after `of a`/`of an` (`3/4 of an hour`), or for less than
@@ -148,10 +141,14 @@ fn fraction_words(c: &[char], at: usize) -> Option<(Ratio, usize)> {
 /// A number as `(numerator, denominator)`.
 type Ratio = (u64, u64);
 
-/// The ratio in seconds per unit, rounded to the nearest second.
+/// The ratio in seconds per unit, rounded to the nearest second. Under one second it is none,
+/// not rounded up to one.
 fn seconds((n, d): Ratio, unit: u64) -> u32 {
-    let s = (u128::from(n) * u128::from(unit) * 2 + u128::from(d)) / (2 * u128::from(d));
-    u32::try_from(s).unwrap_or(u32::MAX)
+    let (n, d) = (u128::from(n) * u128::from(unit), u128::from(d));
+    if n < d {
+        return 0;
+    }
+    u32::try_from((n * 2 + d) / (2 * d)).unwrap_or(u32::MAX)
 }
 
 /// A quantity and an optional ` and a half`: `2`, `1/2`, `two and a half`.
@@ -177,6 +174,8 @@ fn base_quantity(c: &[char], at: usize) -> Option<(Ratio, usize)> {
         return Some(fraction);
     }
     match first.as_str() {
+        // "a second time" is the one after the first.
+        "a" if matches!(word(c, skip_spaces(c, end)).0.as_str(), "second" | "sec") => None,
         "a" | "an" => Some(((1, 1), end)),
         "half" => {
             // "half an hour", "half a minute"
@@ -461,12 +460,15 @@ mod tests {
             ("Bake ⅓ hour", &[20 * M]),
             ("Bake an hour", &[H]),
             ("Bake half an hour", &[30 * M]),
-            ("Bake half a minute then a minute", &[M]),
+            ("Bake half a minute then a minute", &[30, M]),
             ("Bake two hours", &[2 * H]),
             ("Bake for ONE hour", &[H]),
             ("Bake 5m", &[5 * M]),
             ("Bake 2h", &[2 * H]),
-            ("Rest 1/3 minute is 20 seconds, then 1/3 hour", &[20 * M]),
+            (
+                "Rest 1/3 minute is 20 seconds, then 1/3 hour",
+                &[20, 20 * M],
+            ),
             ("Rest 2 h", &[2 * H]),
             ("Bake 1,5 hours", &[90 * M]),
             ("Cook for 5 more minutes", &[5 * M]),
@@ -533,10 +535,8 @@ mod tests {
             ("1,5 to 2 hours", &[90 * M]),
             // A number word before the time is no part of it.
             ("each one 3 to 4 minutes", &[3 * M]),
-            // The longer end, when the shorter is under a minute.
-            ("30 seconds to 1 minute", &[M]),
-            ("45 to 90 seconds", &[90]),
-            ("30 to 45 seconds", &[]),
+            ("30 seconds to 1 minute", &[30]),
+            ("45 to 90 seconds", &[45]),
         ];
         for (text, want) in table {
             assert_eq!(find(text), *want, "{text}");
@@ -544,11 +544,14 @@ mod tests {
     }
 
     #[test]
-    fn drops_under_a_minute_over_a_day_and_repeats() {
-        assert_eq!(find("Stir 59 seconds"), Vec::<u32>::new());
-        assert_eq!(find("Stir 60 seconds"), [M]);
-        assert_eq!(find("Stir 0.5 minutes"), Vec::<u32>::new());
-        assert_eq!(find("Stir a second"), Vec::<u32>::new());
+    fn drops_under_a_second_over_a_day_and_repeats() {
+        assert_eq!(find("Stir 1 second"), [1]);
+        assert_eq!(find("Stir 0.5 minutes"), [30]);
+        // Not rounded up to one.
+        assert_eq!(find("Stir half a second"), Vec::<u32>::new());
+        assert_eq!(find("Stir 0.01 minutes"), Vec::<u32>::new());
+        // "A second" is the one after the first, as often as a time too short to count.
+        assert_eq!(find("Fold a second time, give it a sec"), Vec::<u32>::new());
         assert_eq!(find("Chill 24 hours"), [MAX_S]);
         assert_eq!(find("Chill 25 hours"), Vec::<u32>::new());
         assert_eq!(find("Chill 24 hours 1 minute"), Vec::<u32>::new());
