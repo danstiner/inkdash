@@ -8,7 +8,7 @@ use protocol::{ETag, Read, RequestKind, ToDevice, decode};
 
 use crate::cookbook_page::{self, Room, Row};
 use crate::cookbook_screen::{self, Shown};
-use crate::cooking::{Page, View};
+use crate::cooking::{Page, Source, View};
 use crate::recipe::Ticks;
 use crate::recipe_page::{self, Column};
 use crate::{App, cooking_frame};
@@ -31,6 +31,13 @@ pub struct CookingPages {
     held: [Option<(Page, ETag)>; 2],
 }
 
+/// A frame the pages hold, as it came.
+pub struct Held<'a> {
+    pub page: Page,
+    pub etag: ETag,
+    pub frame: &'a [u8],
+}
+
 /// See [`CookingPages::place`].
 pub type Place = (View, usize, (Ticks, [usize; 2]), Option<ETag>);
 
@@ -51,16 +58,28 @@ impl CookingPages {
     }
 
     /// A tap on the Cook button.
-    pub fn tap(&mut self, request: impl FnOnce(RequestKind) -> bool) {
-        self.open(Page::Cookbook, request);
+    pub fn tap(&mut self, source: &mut impl Source) {
+        self.open(Page::Cookbook, source);
     }
 
-    /// Opens `page` from its held copy, or has it wait for one.
-    fn open(&mut self, page: Page, request: impl FnOnce(RequestKind) -> bool) {
-        self.view.tap(page, self.etag(page), request);
+    /// Opens `page` from the cached copy, or from the held one when `source` has none, or has
+    /// it wait for one.
+    fn open(&mut self, page: Page, source: &mut impl Source) {
+        let (i, frames) = (index(page), [&mut self.book, &mut self.recipe]);
+        source.load(page, frames[i]);
+        self.held[i] = named(frames[i]);
+        self.view
+            .tap(page, self.etag(page), |kind| source.request(kind));
         if self.view.shown == Some(page) {
             self.renew(page);
         }
+    }
+
+    /// The frames the pages hold, the cookbook's first, for the caller to cache.
+    pub fn held(&self) -> impl Iterator<Item = Held<'_>> {
+        let frames = [&self.book, &self.recipe];
+        let named = self.held.iter().zip(frames);
+        named.filter_map(|(held, frame)| held.map(|(page, etag)| Held { page, etag, frame }))
     }
 
     /// The `etag` of the held copy of `page`.
@@ -79,12 +98,7 @@ impl CookingPages {
     }
 
     /// A tap on the row at `row` of the cookbook page's page.
-    pub fn pick(
-        &mut self,
-        row: usize,
-        pack: Option<Strings<'_>>,
-        request: impl FnOnce(RequestKind) -> bool,
-    ) {
+    pub fn pick(&mut self, row: usize, pack: Option<Strings<'_>>, source: &mut impl Source) {
         let picked = cookbook(&self.book).and_then(|book| {
             let view = cookbook_page::view(&book, pack, self.page, self.room);
             match view.rows().nth(row) {
@@ -93,7 +107,7 @@ impl CookingPages {
             }
         });
         if let Some(id) = picked {
-            self.open(Page::Recipe(id), request);
+            self.open(Page::Recipe(id), source);
         }
     }
 
@@ -104,14 +118,9 @@ impl CookingPages {
         let Some(page) = Page::of(kind) else {
             return;
         };
-        let i = index(page);
-        let frame = if i == 0 {
-            &mut self.book
-        } else {
-            &mut self.recipe
-        };
-        if take(frame) {
-            self.held[i] = named(frame);
+        let (i, frames) = (index(page), [&mut self.book, &mut self.recipe]);
+        if take(frames[i]) {
+            self.held[i] = named(frames[i]);
             self.renew(page);
         }
         let held = self.etag(page).is_some();

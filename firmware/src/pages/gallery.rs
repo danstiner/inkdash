@@ -246,6 +246,11 @@ impl Live {
         }
     }
 
+    /// The gallery keeps nothing in flash.
+    pub fn keep(&mut self) -> bool {
+        false
+    }
+
     /// How long the loop may wait with nothing to do.
     pub fn wait(&self) -> Duration {
         match self.demo {
