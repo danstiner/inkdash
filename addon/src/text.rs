@@ -1,7 +1,8 @@
 //! Text as the device draws it.
 
-use icu_properties::CodePointSetData;
-use icu_properties::props::{Emoji, EmojiModifier, RegionalIndicator};
+use icu_properties::props::{Emoji, EmojiModifier, GeneralCategory, RegionalIndicator};
+use icu_properties::{CodePointMapData, CodePointSetData};
+use icu_segmenter::GraphemeClusterSegmenter;
 use unicode_normalization::UnicodeNormalization;
 
 /// U+FE0F, which asks for emoji presentation: the device's shaper sends a cluster to the emoji
@@ -41,6 +42,50 @@ fn prepare(text: &str) -> String {
         }
     }
     out
+}
+
+/// What a text ends in when it is cut.
+pub const ELLIPSIS: &str = "\u{2026}";
+
+/// `text` in at most `max` bytes: a longer one is cut at a grapheme boundary and ended with an
+/// ellipsis.
+pub fn cut(text: &str, max: usize) -> String {
+    if text.len() <= max {
+        return text.to_string();
+    }
+    let at = boundaries(text)
+        .into_iter()
+        .take_while(|&at| at <= max - ELLIPSIS.len())
+        .last()
+        .unwrap_or(0);
+    format!("{}{ELLIPSIS}", trim(&text[..at]))
+}
+
+/// The text without the grapheme clusters at its ends that hold only whitespace and invisible
+/// format characters. A cluster with anything else, such as a flag's tag characters after its
+/// base, stays whole.
+pub fn trim(text: &str) -> &str {
+    let format = CodePointMapData::<GeneralCategory>::new();
+    let blank = |cluster: &str| {
+        cluster
+            .chars()
+            .all(|c| c.is_whitespace() || format.get(c) == GeneralCategory::Format)
+    };
+    let at = boundaries(text);
+    let clusters = || at.windows(2).map(|w| (w[0], w[1]));
+    let start = clusters()
+        .find(|&(from, to)| !blank(&text[from..to]))
+        .map_or(text.len(), |(from, _)| from);
+    let end = clusters()
+        .rev()
+        .find(|&(from, to)| !blank(&text[from..to]))
+        .map_or(start, |(_, to)| to);
+    &text[start..end]
+}
+
+/// The byte offsets of the grapheme cluster boundaries, the first and the last included.
+fn boundaries(text: &str) -> Vec<usize> {
+    GraphemeClusterSegmenter::new().segment_str(text).collect()
 }
 
 #[cfg(test)]
