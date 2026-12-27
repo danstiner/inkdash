@@ -1172,12 +1172,13 @@ fn a_request_is_written_once_and_its_result_or_its_connections_end_reaches_the_s
             changes
         })
     };
+    let cookbook = protocol::RequestKind::Cookbook { etag: None };
     // Made with the link down: written when it comes up.
-    assert!(SLOT.request(pause(1), Instant::now()));
+    assert!(SLOT.request(cookbook, Instant::now()));
     let handle = connect();
     let (mut ws, _) = accept(&listener);
     let first = request(&mut ws);
-    assert_eq!(first.kind, pause(1));
+    assert_eq!(first.kind, cookbook);
 
     let book = encode(&ToDevice::Cookbook(protocol::cooking::Cookbook {
         etag: 9,
@@ -1199,15 +1200,18 @@ fn a_request_is_written_once_and_its_result_or_its_connections_end_reaches_the_s
         }
         thread::sleep(Duration::from_millis(5));
     };
-    assert_eq!((ended.kind, ended.result), (pause(1), Some(result)));
+    assert_eq!((ended.kind, ended.result), (cookbook, Some(result)));
     // The frame was delivered before its response ended the request.
     assert_eq!(*DELIVERED.lock().unwrap(), book);
 
-    // The connection ends with the second in flight: it has ended, and the UI is told.
+    // The connection ends with the second in flight: it has ended, and the UI is told. A
+    // cookbook that comes for it is one it did not request, and is dropped.
     assert!(SLOT.request(pause(2), Instant::now()));
     assert_eq!(request(&mut ws).kind, pause(2));
+    ws.send(Message::Binary(book.clone().into())).unwrap();
     ws.close(None).ok();
     let changes = handle.join().unwrap();
+    assert_eq!(*DELIVERED.lock().unwrap(), book);
     let ends = changes.iter().filter(|c| **c == Change::RequestEnded);
     assert_eq!(
         (ends.count(), changes.last()),

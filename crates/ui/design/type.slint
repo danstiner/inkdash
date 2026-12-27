@@ -24,4 +24,17 @@ export component Body inherits Styled { style: Type.body; }
 export component BodyRegular inherits Styled { style: Type.body-regular; }
 export component BodyEmphasized inherits Styled { style: Type.body-emphasized; }
 export component BodySecondary inherits Styled { style: Type.body-secondary; color: Palette.secondary; }
+export component BodySerif inherits Styled { style: Type.body-serif; wrap: word-wrap; }
+export component BodySerifEmphasized inherits Styled { style: Type.body-serif-emphasized; }
+// Body Regular with marked runs: its text is `@markdown`, `**bold**` in Body Emphasized's weight
+// and `~~struck~~` crossed out, and it wraps. Slint gives a StyledText no line pitch: its lines
+// are the font's natural height apart (`Type.natural-line`), not Body's.
+// TODO: make the runs without `@markdown`, which Slint parses as it runs: pulldown-cmark and
+// htmlparser are most of the 228 KB this added to the image. Slint's span types are public
+// (`i-slint-common`), but a `StyledText` cannot be made from them: see if Slint will expose that.
+export component BodyMarked inherits StyledText {
+    default-font-family: Type.body-regular.family;
+    default-font-size: Type.body-regular.size;
+    default-color: Palette.ink;
+}
 export component Label inherits Styled { style: Type.label; }

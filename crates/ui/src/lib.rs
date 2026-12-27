@@ -78,22 +78,14 @@ impl App {
         self.get_body_secondary_text_width()
     }
 
-    /// The lines `text` wraps to as an ingredient's quantity.
-    pub fn quantity_lines(&self, text: &str) -> u32 {
+    /// The lines an ingredient's `quantity` and `text` wrap to as its row's words.
+    pub fn ingredient_lines(&self, quantity: &str, text: &str) -> u32 {
+        self.set_quantity_probe_text(quantity.into());
         self.set_lines_probe_text(text.into());
-        lines(
-            self.get_quantity_probe_height(),
-            self.global::<Type>().get_body_emphasized(),
-        )
-    }
-
-    /// The lines `text` wraps to as an ingredient's text.
-    pub fn ingredient_lines(&self, text: &str) -> u32 {
-        self.set_lines_probe_text(text.into());
-        lines(
-            self.get_ingredient_probe_height(),
-            self.global::<Type>().get_body_regular(),
-        )
+        // The row's words are a StyledText, whose lines are the font's natural height apart.
+        let types = self.global::<Type>();
+        let pitch = types.get_natural_line() * types.get_body_regular().size;
+        (self.get_ingredient_probe_height() / pitch).round() as u32
     }
 
     /// The lines `text` wraps to as a heading, in capitals, in the ingredients' column.
@@ -122,7 +114,7 @@ impl App {
         self.set_lines_probe_text(text.into());
         lines(
             self.get_step_probe_height(),
-            self.global::<Type>().get_body_large(),
+            self.global::<Type>().get_body_serif(),
         )
     }
 

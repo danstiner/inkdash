@@ -34,6 +34,7 @@ use ui::weather_widget::Shown;
 
 use crate::clock;
 use crate::device::Device;
+use crate::flash_cache::Store;
 use crate::fonts;
 use crate::io::Io;
 use crate::live::{RESPONSE_DATA_BYTES, Update};
@@ -102,6 +103,8 @@ pub struct Live {
     cleaned: Option<Date>,
     /// The page open over the dashboard.
     navigation: Navigation,
+    /// The flash cache the cooking pages open from, if it opened.
+    store: Option<Store>,
     /// What the Cook button on the panel shows.
     cook: ui::cooking::View,
 }
@@ -129,14 +132,18 @@ impl Live {
             looked: None,
             cleaned: None,
             navigation,
+            store: Store::open(),
             cook: ui::cooking::View::default(),
         }
     }
 
     /// Runs for each event the runner hands over, before the page turns for it: a touch, so
-    /// the open page, if any, is not idle.
-    pub fn event(&mut self, _: Page, _: Event) {
+    /// the open page, if any, is not idle, and a swipe is that page's.
+    pub fn event(&mut self, _: Page, event: Event) {
         self.navigation.touched(Instant::now());
+        if let Event::Swipe(direction, start) = event {
+            self.navigation.swiped(direction, start);
+        }
     }
 
     /// Draws what a post or the time has changed since the last call. The clock is read once,
@@ -210,7 +217,7 @@ impl Live {
             at,
             fonts::strings(),
             posted,
-            net::request,
+            &mut Copies(&mut self.store),
         );
         let cook = self.navigation.cooking();
         match draw {
@@ -357,6 +364,12 @@ impl Live {
         }
     }
 
+    /// Does a sector of the flash cache's work, if it has any, and says whether it did.
+    pub fn keep(&mut self) -> bool {
+        let held = self.navigation.held();
+        self.store.as_mut().is_some_and(|store| store.keep(held))
+    }
+
     /// Whether a page turn may be drawn. The dashboard has no other page.
     pub fn draws(&self) -> bool {
         true
@@ -383,6 +396,21 @@ impl Live {
         };
         let request = net::request_expires_at().map(|ends| ends.saturating_duration_since(at));
         request.map_or(wait, |request| request.min(wait)).min(IDLE)
+    }
+}
+
+/// The cooking pages' copies: from the cache, if it opened, and by request of the add-on.
+struct Copies<'a>(&'a mut Option<Store>);
+
+impl ui::cooking::Source for Copies<'_> {
+    fn load(&mut self, page: ui::cooking::Page, into: &mut Vec<u8>) {
+        if let Some(store) = self.0 {
+            store.load(page, into);
+        }
+    }
+
+    fn request(&mut self, kind: protocol::RequestKind) -> bool {
+        net::request(kind)
     }
 }
 

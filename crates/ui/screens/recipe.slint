@@ -1,14 +1,12 @@
-// The recipe page in the cooking frame: the title and its meta line, the ingredients with a tick
-// box each, and the method with its duration chips, each column with its own pager.
+// The recipe page in the cooking frame: the title and its meta line, the ingredients, each
+// crossed off by a tap, and the method with its duration chips, each column with its own pager.
 // `ui::recipe_page::Page` sets `Recipe` from `ui::recipe`'s breaks, which decide what each page
 // holds and where every item sits; the page only places what it is given.
 import { CookingPlacement, Grid, Palette, RecipePlacement, Reach, Size, Space, Type } from "../design/tokens.slint";
 import { Hit } from "../design/controls.slint";
-import { Cut } from "../design/cut.slint";
-import { Icon } from "../design/icons.slint";
 import { Pager } from "../design/navigation.slint";
 import { SectionLabel } from "../design/text.slint";
-import { BodyEmphasized, BodyLarge, BodyRegular, BodySecondary, Label, Title } from "../design/type.slint";
+import { BodyEmphasized, BodyMarked, BodySecondary, BodySerif, BodySerifEmphasized, Label } from "../design/type.slint";
 import { CookingFrame } from "cooking.slint";
 
 // An item is empty (nothing drawn, no tap), a heading, or a row or step.
@@ -65,61 +63,41 @@ export global Recipe {
     callback steps-next();
 }
 
-// An ingredient row, with its tick box. The row is the control; a press inks the box alone, and
-// the box is black and white, so a tick is one DU.
+// An ingredient's words: its quantity in bold, then its text, wrapping as one line of text
+// does, and crossed out when it is ticked. `Probes` measures a row with the same.
+export component IngredientText inherits BodyMarked {
+    in property <string> quantity;
+    in property <string> words;
+    in property <bool> struck;
+    property <styled-text> plain: root.quantity == "" ? @markdown("\{root.words}") : @markdown("**\{root.quantity}** \{root.words}");
+    width: RecipePlacement.ingredients-width;
+    text: root.struck ? @markdown("~~\{root.plain}~~") : root.plain;
+}
+
+// An ingredient row. The row is the control: a press inks it whole, which leaves it black and
+// white, so the line that crosses it off is one DU.
 component IngredientRow inherits Rectangle {
     in property <IngredientItem> item;
     callback tapped();
     property <bool> down: touch.pressed;
+    background: root.down ? Palette.ink : Palette.paper;
     if root.item.kind == ItemKind.heading: Label {
         wrap: word-wrap;
-        x: 0;
+        x: RecipePlacement.ingredient-inset;
         y: Space.xs / 2;
-        width: parent.width;
+        width: RecipePlacement.ingredients-width;
         height: parent.height - Space.xs;
         text: Type.label.caps ? root.item.text.to-uppercase() : root.item.text;
     }
-    if root.item.kind == ItemKind.item: Rectangle {
-        // The box and the two texts share one inset from the row's top.
-        property <length> inset: Space.xs;
-        width: parent.width;
-        height: parent.height;
-        Rectangle {
-            x: 0;
-            y: parent.inset + (Type.body-regular.box-height - Size.box) / 2;
-            width: Size.box;
-            height: Size.box;
-            border-width: Size.stroke;
-            border-color: Palette.ink;
-            background: root.down ? Palette.ink : Palette.paper;
-            Cut { width: parent.width; height: parent.height; }
-            if root.item.ticked: Icon {
-                x: 0;
-                y: 0;
-                name: "check";
-                size: Size.box;
-                stroke: Size.check-stroke;
-                ink: root.down ? Palette.paper : Palette.ink;
-            }
-        }
-        BodyEmphasized {
-            wrap: word-wrap;
-            x: RecipePlacement.quantity-x;
-            y: parent.inset;
-            width: RecipePlacement.quantity-width;
-            height: parent.height - 2 * parent.inset;
-            text: root.item.quantity;
-            vertical-alignment: top;
-        }
-        BodyRegular {
-            wrap: word-wrap;
-            x: RecipePlacement.text-x;
-            y: parent.inset;
-            width: RecipePlacement.text-width;
-            height: parent.height - 2 * parent.inset;
-            text: root.item.text;
-            vertical-alignment: top;
-        }
+    if root.item.kind == ItemKind.item: IngredientText {
+        x: RecipePlacement.ingredient-inset;
+        y: RecipePlacement.ingredient-y;
+        height: parent.height - self.y;
+        quantity: root.item.quantity;
+        words: root.item.text;
+        struck: root.item.ticked;
+        default-color: root.down ? Palette.paper : Palette.ink;
+        vertical-alignment: top;
     }
     touch := Hit {
         reach: { left: 0, top: 0, right: 0, bottom: 0 };
@@ -130,7 +108,7 @@ component IngredientRow inherits Rectangle {
     }
 }
 
-// A step: its number in Title, on the baseline of the text's first line, then the text.
+// A step: its number in bold, then the text.
 component StepRow inherits Rectangle {
     in property <StepItem> item;
     if root.item.kind == ItemKind.heading: Label {
@@ -144,13 +122,13 @@ component StepRow inherits Rectangle {
     if root.item.kind == ItemKind.item: Rectangle {
         width: parent.width;
         height: parent.height;
-        Title {
+        BodySerifEmphasized {
             x: 0;
-            y: Type.body-large.baseline - Type.title.baseline;
+            y: 0;
             width: RecipePlacement.step-x;
             text: root.item.number;
         }
-        BodyLarge {
+        BodySerif {
             x: RecipePlacement.step-x;
             y: 0;
             width: RecipePlacement.step-width;
@@ -188,9 +166,9 @@ export component RecipePage inherits Rectangle {
             text: Recipe.method-label;
         }
         for ingredient in Recipe.ingredients: IngredientRow {
-            x: 0;
+            x: -RecipePlacement.ingredient-inset;
             y: RecipePlacement.items-y + ingredient.y;
-            width: RecipePlacement.ingredients-width;
+            width: RecipePlacement.ingredients-width + 2 * RecipePlacement.ingredient-inset;
             height: ingredient.height;
             item: ingredient;
             visible: ingredient.kind != ItemKind.none;

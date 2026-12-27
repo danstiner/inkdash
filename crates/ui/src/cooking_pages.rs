@@ -4,11 +4,11 @@
 
 use localepack::Strings;
 use protocol::cooking::{Cookbook, Recipe};
-use protocol::{Read, RequestKind, ToDevice, decode};
+use protocol::{ETag, Read, RequestKind, ToDevice, decode};
 
 use crate::cookbook_page::{self, Room, Row};
 use crate::cookbook_screen::{self, Shown};
-use crate::cooking::{Page, View};
+use crate::cooking::{Page, Source, View};
 use crate::recipe::Ticks;
 use crate::recipe_page::{self, Column};
 use crate::{App, cooking_frame};
@@ -26,10 +26,20 @@ pub struct CookingPages {
     recipe: Vec<u8>,
     unmeasured: bool,
     recipe_page: recipe_page::Page,
+    /// What `book` and `recipe` hold, when it is a whole frame: the page it is a copy of, and
+    /// its `etag`.
+    held: [Option<(Page, ETag)>; 2],
+}
+
+/// A frame the pages hold, as it came.
+pub struct Held<'a> {
+    pub page: Page,
+    pub etag: ETag,
+    pub frame: &'a [u8],
 }
 
 /// See [`CookingPages::place`].
-pub type Place = (View, usize, (Ticks, [usize; 2]));
+pub type Place = (View, usize, (Ticks, [usize; 2]), Option<ETag>);
 
 impl CookingPages {
     /// `response_data_bytes` is the most bytes a cookbook's or a recipe's frame has.
@@ -43,43 +53,78 @@ impl CookingPages {
             recipe: Vec::with_capacity(response_data_bytes),
             unmeasured: false,
             recipe_page: recipe_page::Page::new(app),
+            held: [None; 2],
         }
     }
 
-    /// A tap on the Cook button. Nothing is cached, so the page waits for its copy.
-    pub fn tap(&mut self, request: impl FnOnce(RequestKind) -> bool) {
-        self.view.tap(Page::Cookbook, None, request);
+    /// A tap on the Cook button.
+    pub fn tap(&mut self, source: &mut impl Source) {
+        self.open(Page::Cookbook, source);
     }
 
-    /// A tap on the row at `row` of the cookbook page's page: its recipe waits for its copy.
-    pub fn pick(
-        &mut self,
-        row: usize,
-        pack: Option<Strings<'_>>,
-        request: impl FnOnce(RequestKind) -> bool,
-    ) {
-        let Some(book) = cookbook(&self.book) else {
+    /// Opens `page` from the cached copy, or from the held one when `source` has none, or has
+    /// it wait for one.
+    fn open(&mut self, page: Page, source: &mut impl Source) {
+        let (i, frames) = (index(page), [&mut self.book, &mut self.recipe]);
+        source.load(page, frames[i]);
+        self.held[i] = named(frames[i]);
+        self.view
+            .tap(page, self.etag(page), |kind| source.request(kind));
+        if self.view.shown == Some(page) {
+            self.renew(page);
+        }
+    }
+
+    /// The frames the pages hold, the cookbook's first, for the caller to cache.
+    pub fn held(&self) -> impl Iterator<Item = Held<'_>> {
+        let frames = [&self.book, &self.recipe];
+        let named = self.held.iter().zip(frames);
+        named.filter_map(|(held, frame)| held.map(|(page, etag)| Held { page, etag, frame }))
+    }
+
+    /// The `etag` of the held copy of `page`.
+    fn etag(&self, page: Page) -> Option<ETag> {
+        let (of, etag) = self.held[index(page)]?;
+        (of == page).then_some(etag)
+    }
+
+    /// `page` is opened, or has a new copy: the cookbook page starts at its first page, and a
+    /// recipe is measured again.
+    fn renew(&mut self, page: Page) {
+        match page {
+            Page::Cookbook => self.page = 0,
+            Page::Recipe(_) => self.unmeasured = true,
+        }
+    }
+
+    /// A tap on the row at `row` of the cookbook page's page.
+    pub fn pick(&mut self, row: usize, pack: Option<Strings<'_>>, source: &mut impl Source) {
+        let picked = cookbook(&self.book).and_then(|book| {
+            let view = cookbook_page::view(&book, pack, self.page, self.room);
+            match view.rows().nth(row) {
+                Some(Row::Recipe(entry)) => Some(entry.id),
+                _ => None,
+            }
+        });
+        if let Some(id) = picked {
+            self.open(Page::Recipe(id), source);
+        }
+    }
+
+    /// The request of `kind` ended. `take` swaps the frame that came for it, if one came, with
+    /// the buffer it is given: the frame takes the place of the page's held copy, on the open
+    /// page too.
+    pub fn ended(&mut self, kind: RequestKind, take: impl FnOnce(&mut Vec<u8>) -> bool) {
+        let Some(page) = Page::of(kind) else {
             return;
         };
-        let view = cookbook_page::view(&book, pack, self.page, self.room);
-        if let Some(Row::Recipe(entry)) = view.rows().nth(row) {
-            self.view.tap(Page::Recipe(entry.id), None, request);
+        let (i, frames) = (index(page), [&mut self.book, &mut self.recipe]);
+        if take(frames[i]) {
+            self.held[i] = named(frames[i]);
+            self.renew(page);
         }
-    }
-
-    /// The request of `kind` ended. `take` swaps the frame that came last, if one came since
-    /// the last take, with the buffer it is given.
-    pub fn ended(&mut self, kind: RequestKind, take: impl FnOnce(&mut Vec<u8>) -> bool) {
-        let (book, kept) = (&mut self.book, &mut self.recipe);
-        let waited = self.view.ended(kind, |page| match page {
-            Page::Cookbook => take(book) && cookbook(book).is_some(),
-            Page::Recipe(id) => take(kept) && recipe(kept).is_some_and(|recipe| recipe.id == id),
-        });
-        match self.view.shown {
-            Some(Page::Cookbook) if waited => self.page = 0,
-            Some(Page::Recipe(_)) if waited => self.unmeasured = true,
-            _ => {}
-        }
+        let held = self.etag(page).is_some();
+        self.view.ended(kind, |_| held);
     }
 
     /// Up from a recipe: the cookbook page as it was left. False when no page is above the
@@ -117,7 +162,8 @@ impl CookingPages {
 
     /// What a draw of the open page depends on, besides the minute.
     pub fn place(&self) -> Place {
-        (self.view, self.page, self.recipe_page.place())
+        let etag = self.view.shown.and_then(|page| self.etag(page));
+        (self.view, self.page, self.recipe_page.place(), etag)
     }
 
     /// Gives `app` the frame's failure row and the open page: the cookbook page's list, with
@@ -143,6 +189,20 @@ impl CookingPages {
                 .position(|row| matches!(row, Row::Recipe(entry) if Page::Recipe(entry.id) == page))
         });
         self.shown.show(app, &view, pending);
+    }
+}
+
+/// Which of `book` and `recipe` holds `page`.
+fn index(page: Page) -> usize {
+    usize::from(page != Page::Cookbook)
+}
+
+/// The page `frame` is a copy of, and its `etag`.
+fn named(frame: &[u8]) -> Option<(Page, ETag)> {
+    match decode::<ToDevice>(frame) {
+        Ok(Read::Message(ToDevice::Cookbook(book))) => Some((Page::Cookbook, book.etag)),
+        Ok(Read::Message(ToDevice::Recipe(recipe))) => Some((Page::Recipe(recipe.id), recipe.etag)),
+        _ => None,
     }
 }
 
