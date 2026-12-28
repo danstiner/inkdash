@@ -37,6 +37,14 @@ thread_local! {
     static LAST_WINDOW: RefCell<Option<Rc<MinimalSoftwareWindow>>> = const { RefCell::new(None) };
     /// Whether the next window keeps its last frame and redraws only what changed.
     static TRACKING: Cell<bool> = const { Cell::new(false) };
+    /// The painter `paint_with` left for the surface being made.
+    static NEXT_PAINTER: RefCell<Option<Painter>> = const { RefCell::new(None) };
+}
+
+/// Gives the surface being made its painter: for the `make` of `Surface::new`, which has the
+/// component and not yet its surface.
+pub fn paint_with(painter: Painter) {
+    NEXT_PAINTER.set(Some(painter));
 }
 
 struct InkPlatform {
@@ -85,9 +93,9 @@ impl Counts {
     }
 }
 
-/// Darkens a blended line before it is reduced to levels: called as `paint(y, x, greys)`, where
-/// `greys` are the line's pixels from column `x`. It paints over Slint's ink, so it lightens a grey
-/// only where Slint draws nothing.
+/// Paints on a blended line before it is reduced to levels: called as `paint(y, x, greys)`, where
+/// `greys` are the line's pixels from column `x`. Slint draws the painted place in a white of its
+/// own, and only the pixels still of that white are painted: what Slint has over the place stays.
 pub type Painter = Box<dyn FnMut(u16, u16, &mut [Grey])>;
 
 /// The window of one Slint component, drawn into a panel's levels.
@@ -122,6 +130,7 @@ impl Surface {
             start: Instant::now(),
         }));
         LAST_WINDOW.with(|l| l.borrow_mut().take());
+        NEXT_PAINTER.take();
         TRACKING.set(tracking);
         let component = make();
         TRACKING.set(false);
@@ -138,7 +147,7 @@ impl Surface {
             tracking,
             renders: Cell::new(0),
             counts: Counts::default(),
-            painter: RefCell::new(None),
+            painter: RefCell::new(NEXT_PAINTER.take()),
         };
         if tracking {
             surface.window.request_redraw();

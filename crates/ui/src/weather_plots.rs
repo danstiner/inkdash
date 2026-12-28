@@ -1,15 +1,22 @@
 //! The weather page's painter: the lines, dots and bars of its two plots, which Slint cannot draw a
 //! line at a time. No trigonometry, whose last bit differs between platforms.
 
-use std::any::Any;
 use std::cell::RefCell;
+use std::ops::Range;
 
-use render::{Grey, Painter};
-use slint::{ComponentHandle, Model, ModelNotify, ModelTracker};
+use render::{E1003, Grey, Painter};
+use slint::ComponentHandle;
 
-use crate::weather_page::{BAR_PX, BAR_RULES, BASE_Y, HOUR_PX, LEFT, Plots, RIGHT, StepPx};
-use crate::{App, Updating, View, WeatherPagePlacement, WeatherPageText};
+use crate::weather_page::{
+    BAR_PX, BAR_RULES, BASE_Y, DAY_PX, DAYS, HOUR_PX, LEFT, Plots, RIGHT, StepPx,
+};
+use crate::{App, View, WeatherPagePlacement};
 
+/// Two pixels of the plots' place, in either grey Slint draws it in (screens/weather.slint), white
+/// on the panel. Another pair has something over the plots, a number or a pop-up, and is left. One
+/// pixel is not enough: the faintest edge of a letter is often of such a grey too.
+const PLACE: [[Grey; 2]; 2] = [[Grey(253); 2], [Grey(254); 2]];
+const PAPER: Grey = Grey(255);
 /// The panel's lightest level but one.
 const RULE_GREY: u8 = 13 * 17;
 /// The freezing line's dashes and the gaps between them.
@@ -22,64 +29,102 @@ const RING_HALF: f32 = 2.0;
 /// The outline of a bar of snow.
 const OUTLINE_PX: u16 = 4;
 
-/// The plots as the app holds them: a model without rows, so that telling Slint of a change
-/// redraws the box that reads it.
-#[derive(Default)]
-pub(crate) struct Held {
-    pub plots: RefCell<Option<Plots>>,
-    pub notify: ModelNotify,
+/// The rows of the day columns' sides beside each plot. Under the second `WeatherPagePlacement`
+/// has them go on.
+const SIDES: [Range<u16>; 2] = [740..1060, 1172..1296];
+const SIDE_PX: u16 = 2;
+
+thread_local! {
+    /// What this thread's app shows on its weather page.
+    static PLOTS: RefCell<Option<Plots>> = const { RefCell::new(None) };
 }
 
-impl Model for Held {
-    type Data = i32;
-
-    fn row_count(&self) -> usize {
-        0
-    }
-
-    fn row_data(&self, _: usize) -> Option<i32> {
-        None
-    }
-
-    fn model_tracker(&self) -> &dyn ModelTracker {
-        &self.notify
-    }
-
-    fn as_any(&self) -> &dyn Any {
-        self
-    }
+/// Has the painter paint `plots` from now on. Returns whether they differ from the last ones;
+/// Slint draws their place again only when `WeatherPageText.repaint` changes.
+pub(crate) fn hold(plots: &Plots) -> bool {
+    PLOTS.with_borrow_mut(|held| {
+        let changed = held.as_ref() != Some(plots);
+        if changed {
+            *held = Some(plots.clone());
+        }
+        changed
+    })
 }
 
-/// Paints the plots `app` holds while it shows the weather page. Whoever makes a surface that can
-/// show the page sets it once.
-pub fn painter(app: &App) -> Painter {
+/// Paints the plots held, where `app`'s weather page has their place.
+pub(crate) fn painter(app: &App) -> Painter {
     let placement = app.global::<WeatherPagePlacement>();
     let top = placement.get_plots_y() as u16;
     let rows = top..top + placement.get_plots_height() as u16;
     let app = app.as_weak();
+    let mut brush = Brush::new();
     Box::new(move |y, x, line| {
-        if !rows.contains(&y) {
+        let shown = || app.upgrade().map(|app| app.get_view()) == Some(View::WeatherPage);
+        if !rows.contains(&y) || !shown() {
             return;
         }
-        let Some(app) = app.upgrade() else { return };
-        // The update pop-up is over the plots, and only its box is drawn from then on.
-        if app.get_view() != View::WeatherPage || app.global::<Updating>().get_shown() {
-            return;
-        }
-        let held = app.global::<WeatherPageText>().get_plots();
-        let Some(held) = held.as_any().downcast_ref::<Held>() else {
-            return;
-        };
-        if let Some(plots) = &*held.plots.borrow() {
-            paint_line(plots, y, x, line);
-        }
+        PLOTS.with_borrow(|plots| {
+            if let Some(plots) = plots {
+                brush.paint(plots, y, x, line);
+            }
+        });
     })
 }
 
-/// Paints the plots into row `y`, whose first pixel is column `x`. It only darkens, but for the
-/// insides of the hollow dots and the bars of snow, which are paper.
-fn paint_line(plots: &Plots, y: u16, x: u16, line: &mut [Grey]) {
-    let mut row = Row { x, line };
+struct Brush {
+    /// The plots' own line: paper between two of them.
+    own: Vec<Grey>,
+    /// The parts of it that are painted. Only they are compared with Slint's line: most lines are
+    /// nearly empty, and a comparison is per pixel.
+    parts: Vec<Range<usize>>,
+}
+
+impl Brush {
+    fn new() -> Brush {
+        Brush {
+            own: vec![PAPER; usize::from(E1003.width)],
+            parts: Vec::new(),
+        }
+    }
+
+    /// Paints row `y`, whose first pixel is column `x`, where `line` is of `PLACE`. Its pixels
+    /// are an even number: Slint's lines are on the panel's 4-px grid.
+    fn paint(&mut self, plots: &Plots, y: u16, x: u16, line: &mut [Grey]) {
+        let (own, parts) = (&mut self.own[..line.len()], &mut self.parts);
+        paint_line(
+            plots,
+            y,
+            Row {
+                x,
+                line: own,
+                parts,
+            },
+        );
+        for part in &self.parts {
+            let pairs = part.start / 2..part.end.div_ceil(2);
+            let own = &self.own.as_chunks().0[pairs.clone()];
+            for (pair, own) in line.as_chunks_mut().0[pairs].iter_mut().zip(own) {
+                if PLACE.contains(pair) {
+                    *pair = *own;
+                }
+            }
+        }
+        for part in self.parts.drain(..) {
+            self.own[part].fill(PAPER);
+        }
+    }
+}
+
+/// Paints the plots' row `y`. It only darkens, but for the insides of the hollow dots and the bars
+/// of snow, which are paper.
+fn paint_line(plots: &Plots, y: u16, mut row: Row) {
+    let x = row.x;
+    if SIDES.iter().any(|rows| rows.contains(&y)) {
+        for column in 0..=DAYS as u16 {
+            let side = LEFT + column * DAY_PX - SIDE_PX / 2;
+            row.part(side, side + SIDE_PX).fill(Grey(RULE_GREY));
+        }
+    }
     let on = |middle: u16| y + 1 == middle || y == middle;
     if y >= BASE_Y - BAR_PX {
         if BAR_RULES.into_iter().any(on) {
@@ -117,18 +162,24 @@ fn paint_line(plots: &Plots, y: u16, x: u16, line: &mut [Grey]) {
     }
 }
 
-/// A line of the screen from column `x`.
+/// The plots' own line of the screen, from column `x`.
 struct Row<'a> {
     x: u16,
     line: &'a mut [Grey],
+    /// What `part` gave out.
+    parts: &'a mut Vec<Range<usize>>,
 }
 
 impl Row<'_> {
-    /// The line's pixels in the columns `from..to`.
+    /// The line's pixels in the columns `from..to`, to paint.
     fn part(&mut self, from: u16, to: u16) -> &mut [Grey] {
         let at = |x: u16| usize::from(x.saturating_sub(self.x)).min(self.line.len());
         let (from, to) = (at(from), at(to));
-        &mut self.line[from..to.max(from)]
+        let part = from..to.max(from);
+        if !part.is_empty() {
+            self.parts.push(part.clone());
+        }
+        &mut self.line[part]
     }
 
     fn bar(&mut self, bar: &StepPx, y: u16) {
@@ -138,8 +189,7 @@ impl Row<'_> {
         let whole = self.part(left, right);
         whole.iter_mut().for_each(|g| g.0 = g.0.min(level));
         if bar.snow && !edge {
-            self.part(left + OUTLINE_PX, right - OUTLINE_PX)
-                .fill(Grey(255));
+            self.part(left + OUTLINE_PX, right - OUTLINE_PX).fill(PAPER);
         }
     }
 
@@ -222,15 +272,16 @@ mod tests {
     #[test]
     fn a_part_of_a_line_is_painted_as_the_whole_is() {
         let plots = plots(&degrees(), &[step(4, true); 48]);
-        let blank = || vec![Grey(255); usize::from(E1003.width)];
+        let blank = || vec![Grey(253); usize::from(E1003.width)];
+        let mut brush = Brush::new();
         let mut painted = 0;
         for y in 0..E1003.height {
             let mut whole = blank();
-            paint_line(&plots, y, 0, &mut whole);
+            brush.paint(&plots, y, 0, &mut whole);
             painted += usize::from(whole != blank());
             for from in [100, 204, 516] {
-                let mut part = vec![Grey(255); 300];
-                paint_line(&plots, y, from, &mut part);
+                let mut part = vec![Grey(253); 300];
+                brush.paint(&plots, y, from, &mut part);
                 assert!(
                     part == whole[usize::from(from)..][..300],
                     "row {y} from {from}"
@@ -248,8 +299,8 @@ mod tests {
         let column = |x: u16| -> Vec<u8> {
             (BASE_Y - 63..BASE_Y)
                 .map(|y| {
-                    let mut line = vec![Grey(255); usize::from(E1003.width)];
-                    paint_line(&plots, y, 0, &mut line);
+                    let mut line = vec![Grey(254); usize::from(E1003.width)];
+                    Brush::new().paint(&plots, y, 0, &mut line);
                     let mut levels = vec![0; line.len() / 4];
                     E1003.reduce(&line, 0, y, &Zones::default(), &mut levels);
                     E1003.unpack(E1003.width, &levels)[usize::from(x)]
