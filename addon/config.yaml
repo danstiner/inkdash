@@ -14,6 +14,7 @@ options:
   log_level: info
   updates: packs
   weather_alerts_entity: ""
+  weather_flags: []
   weather_readings: []
   widgets:
     - widget: clock
@@ -23,6 +24,11 @@ schema:
   updates: list(off|packs|all)
   weather_alerts_entity: str?
   weather_entity: str?
+  weather_flags:
+    - label: str
+      threshold: int
+      days:
+        - str
   weather_readings:
     - entity: str
       attribute: str?

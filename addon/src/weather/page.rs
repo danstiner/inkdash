@@ -6,8 +6,7 @@ use jiff::{Timestamp, ToSpan};
 use protocol::UtcSeconds;
 use protocol::weather::Condition;
 use protocol::weather::page::{
-    Alert, FLAGS_MAX, HOURS_MAX, NO_CONDITION, PAGE_DAYS, Packed, Page, PageDay, Reading, Scale,
-    Step,
+    Alert, HOURS_MAX, NO_CONDITION, PAGE_DAYS, Packed, Page, PageDay, Reading, Scale, Step,
 };
 
 use super::alerts::AlertBuilt;
@@ -35,6 +34,7 @@ pub struct Inputs<'a> {
     pub alerts: &'a [AlertBuilt],
     /// Each reading's label and value.
     pub readings: &'a [(&'a str, String)],
+    pub flags: &'a [Vec<String>; PAGE_DAYS],
 }
 
 const HOUR_MS: i64 = 3_600_000;
@@ -107,7 +107,7 @@ pub fn build(inputs: &Inputs<'_>) -> Option<Built> {
         first_hour: first,
         degrees: degrees.as_slice().into(),
         conditions: &conditions,
-        days: days.map(|d| day(&d, now)),
+        days: std::array::from_fn(|i| day(&days[i], &inputs.flags[i], now)),
         first_step: first,
         steps: steps.as_slice().into(),
         scale: Scale {
@@ -123,7 +123,7 @@ pub fn build(inputs: &Inputs<'_>) -> Option<Built> {
 }
 
 /// A day column. A daytime that is over gives neither its icon nor its chance.
-fn day(paired: &Paired<'_>, now: i64) -> PageDay<'static> {
+fn day<'a>(paired: &Paired<'_>, flags: &'a [String], now: i64) -> PageDay<'a> {
     let nights = &paired.nights;
     let daytime = paired.day.filter(|day| {
         let ends = nights
@@ -140,7 +140,7 @@ fn day(paired: &Paired<'_>, now: i64) -> PageDay<'static> {
             .filter_map(|p| p.chance)
             .max(),
         total: "",
-        flags: [""; FLAGS_MAX],
+        flags: std::array::from_fn(|i| flags.get(i).map_or("", String::as_str)),
     }
 }
 
@@ -199,6 +199,7 @@ mod tests {
             freezing: 32,
             alerts: &[],
             readings: &[],
+            flags: &Default::default(),
         });
         with(built.as_ref().and_then(Built::page).and_then(|p| p.read()))
     }

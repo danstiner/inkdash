@@ -1,6 +1,7 @@
 //! The forecast shaped into days, and the current temperature.
 
 pub mod alerts;
+pub mod flags;
 pub mod page;
 pub mod readings;
 
@@ -11,9 +12,13 @@ use jiff::civil::Date;
 use jiff::tz::TimeZone;
 use protocol::UtcSeconds;
 use protocol::weather::{self, DAYS_MAX, Day, Reading};
+use serde_json::Value;
 
 use crate::ha::forecast::{Period, degrees};
 use crate::ha::states::{EntityId, State};
+use crate::text::display;
+use crate::widgets::entity_id;
+use flags::FlagOption;
 use readings::ReadingOption;
 
 /// What the weather page shows besides the weather entity's forecast, as the options set it.
@@ -22,14 +27,60 @@ pub struct PageSources {
     /// The sensor of the weather alerts.
     pub alerts: Option<EntityId>,
     pub readings: Vec<ReadingOption>,
+    pub flags: Vec<FlagOption>,
 }
 
 impl PageSources {
     /// The entities it needs the states of, each once.
     pub fn entities(&self) -> BTreeSet<EntityId> {
         let readings = self.readings.iter().map(|reading| &reading.entity);
-        self.alerts.iter().chain(readings).cloned().collect()
+        let figures = self.flags.iter().flat_map(|flag| &flag.days);
+        let entities = self.alerts.iter().chain(readings).chain(figures);
+        entities.cloned().collect()
     }
+}
+
+/// The entries of the list that the option `name` holds, each as `read` gives it or with what
+/// is wrong with it. An error names an entry by its position, and never repeats what it holds.
+fn read_list<T>(
+    name: &str,
+    option: Option<&Value>,
+    read: impl Fn(&Value) -> Result<T, String>,
+) -> Result<Vec<T>, String> {
+    let entries = match option {
+        None | Some(Value::Null) => return Ok(Vec::new()),
+        Some(Value::Array(entries)) => entries.iter().enumerate(),
+        Some(_) => return Err(format!("the option {name} must be a list")),
+    };
+    entries
+        .map(|(i, entry)| {
+            read(entry).map_err(|what| format!("the option {name} entry {} {what}", i + 1))
+        })
+        .collect()
+}
+
+/// The entity `id` names, of any domain.
+fn any_entity(id: &Value) -> Result<EntityId, String> {
+    let domain = id.as_str().and_then(|id| id.split_once('.'));
+    let domain = domain.map_or(String::new(), |(domain, _)| format!("{domain}."));
+    entity_id(id, &domain, || "needs an entity".into())
+}
+
+/// The text `entry` has under `key` as the device draws it, on one line. None for a blank one.
+fn text(entry: &Value, key: &str) -> Option<String> {
+    let text = one_line(entry.get(key)?.as_str()?);
+    (!text.trim().is_empty()).then_some(text)
+}
+
+/// The label of `entry`, of at most `most` bytes.
+fn label(entry: &Value, most: usize) -> Result<String, String> {
+    text(entry, "label")
+        .filter(|label| label.len() <= most)
+        .ok_or_else(|| format!("needs a label of 1 to {most} bytes"))
+}
+
+fn one_line(text: &str) -> String {
+    display(&text.replace(char::is_control, " "))
 }
 
 /// The forecast from `today`: the periods paired into local days, with the entity's reading if

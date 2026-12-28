@@ -16,6 +16,7 @@ use addon::app::{self, Parts, Source};
 use addon::ha::Home;
 use addon::server::Timing;
 use addon::weather::PageSources;
+use addon::weather::flags::FlagOption;
 use addon::weather::readings::ReadingOption;
 use addon::widgets::Widgets;
 use fake_ha::{Behaviour::Serve, Fake};
@@ -105,6 +106,11 @@ async fn start_at(zone: &str, at: &str, weather_entity: Option<&str>) -> Rig {
                     attribute: Some("humidity".into()),
                     label: "Humidity".into(),
                     unit: Some("%".into()),
+                }],
+                flags: vec![FlagOption {
+                    label: "Alerts".into(),
+                    threshold: 1,
+                    days: vec!["sensor.example_alerts".into()],
                 }],
             },
         },
@@ -354,7 +360,7 @@ async fn the_page_comes_with_the_first_forecast_and_again_when_asked_for_and_cha
 }
 
 #[tokio::test]
-async fn a_new_alert_is_sent_when_a_device_asks() {
+async fn a_new_alert_and_flag_are_sent_when_a_device_asks() {
     let rig = start_with_weather().await;
     rig.next_page(REAL_WAIT).await.unwrap().expect("no page");
     let subscribed = rig.fake.seen.lock().unwrap().iter().any(|m| {
@@ -372,6 +378,8 @@ async fn a_new_alert_is_sent_when_a_device_asks() {
     let page = minicbor::decode::<protocol::weather::page::Page>(&next).unwrap();
     let names: Vec<_> = page.alerts.iter().map(|a| (a.name, a.text)).collect();
     assert_eq!(names, [("Invented Watch", "Something may happen.")]);
+    // The sensor's state is how many there are, which is a flag's figure here.
+    assert_eq!(page.days[0].flags, ["Alerts 1", ""]);
 }
 
 #[tokio::test]

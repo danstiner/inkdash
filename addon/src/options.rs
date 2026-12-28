@@ -1,7 +1,7 @@
 use std::path::Path;
 
 use crate::offer::Updates;
-use crate::weather::{PageSources, readings};
+use crate::weather::{PageSources, flags, readings};
 use crate::widgets::{Widgets, entity_id};
 
 /// The shortest `device_token` the add-on accepts.
@@ -31,6 +31,7 @@ impl Options {
         "updates",
         "weather_alerts_entity",
         "weather_entity",
+        "weather_flags",
         "weather_readings",
         "widgets",
     ];
@@ -79,6 +80,7 @@ impl Options {
             weather_page: PageSources {
                 alerts: alerts.transpose()?,
                 readings: readings::read_options(json.get("weather_readings"))?,
+                flags: flags::read_options(json.get("weather_flags"))?,
             },
             widgets,
         })
@@ -135,6 +137,7 @@ impl std::fmt::Debug for Options {
             .field("updates", &self.updates)
             .field("weather_alerts", &self.weather_page.alerts.is_some())
             .field("weather_readings", &self.weather_page.readings.len())
+            .field("weather_flags", &self.weather_page.flags.len())
             .field("widgets", &self.widgets)
             .finish()
     }

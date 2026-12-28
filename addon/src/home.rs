@@ -22,7 +22,7 @@ use crate::server::Encoded;
 use crate::shape::{self, ClockLabels};
 use crate::todo;
 use crate::weather::{
-    PageSources, alerts, freezing, page, reading, readings, without_stale_reading,
+    PageSources, alerts, flags, freezing, page, reading, readings, without_stale_reading,
 };
 use crate::widgets::{CalendarWidget, FixedWidget};
 
@@ -508,6 +508,7 @@ fn page_to_send(
             freezing,
             alerts: &sensor.map_or_else(Vec::new, |sensor| alerts::alerts(sensor, now)),
             readings: &readings,
+            flags: &flags::flags(&source.page.flags, &states),
         }),
         _ => sent,
     }
