@@ -1,0 +1,103 @@
+// The to-do list: a label, one page of its items, and a pager when there is more than one page.
+// An item's words are an ingredient's of the recipe page: they wrap, and are crossed out when
+// it is done. `ui::todo_widget::Shown` sets `TodoText` and decides what each page holds and
+// where every row sits; the widget only places what it is given.
+import { Reach, RecipePlacement, Size, Space, TodoPlacement } from "../design/tokens.slint";
+import { Pager } from "../design/navigation.slint";
+import { CrossOffText, SectionLabel } from "../design/text.slint";
+import { BodySecondary } from "../design/type.slint";
+import { Strings } from "strings.slint";
+
+// A row is empty (nothing drawn), an item, or the list's "+N more".
+export enum TodoRowKind { none, item, more }
+
+// A row: where it sits (y from the first row's top) and its height.
+export struct TodoRow {
+    kind: TodoRowKind,
+    y: length,
+    height: length,
+    // An item's title, or the "+N more".
+    text: string,
+    done: bool,
+    // The due date of an item that is overdue, at the right of its first line, and the width
+    // that leaves its words.
+    due: string,
+    words-width: length,
+}
+
+export global TodoText {
+    // A fixed model, the unused rows empty.
+    in property <[TodoRow]> rows;
+    in property <bool> empty;
+    // From 1. The pager shows over one page.
+    in property <int> page: 1;
+    in property <int> pages: 1;
+    callback previous();
+    callback next();
+}
+
+component Row inherits Rectangle {
+    in property <TodoRow> item;
+    if root.item.kind == TodoRowKind.item: CrossOffText {
+        x: TodoPlacement.inset;
+        y: TodoPlacement.words-y + RecipePlacement.ingredient-y;
+        width: root.item.words-width;
+        height: parent.height - self.y;
+        words: root.item.text;
+        struck: root.item.done;
+        vertical-alignment: top;
+    }
+    if root.item.kind == TodoRowKind.item: BodySecondary {
+        x: 0;
+        y: TodoPlacement.words-y;
+        width: parent.width - TodoPlacement.inset;
+        text: root.item.due;
+        horizontal-alignment: right;
+    }
+    if root.item.kind == TodoRowKind.more: BodySecondary {
+        x: TodoPlacement.inset;
+        y: 0;
+        width: parent.width - 2 * TodoPlacement.inset;
+        height: parent.height;
+        text: root.item.text;
+        vertical-alignment: center;
+    }
+}
+
+export component Todo inherits Rectangle {
+    in property <Reach> reach;
+    SectionLabel {
+        elide: true;
+        x: TodoPlacement.inset;
+        y: 0;
+        width: parent.width - 2 * TodoPlacement.inset;
+        text: Strings.todo;
+    }
+    if TodoText.empty: BodySecondary {
+        x: TodoPlacement.inset;
+        y: Size.row;
+        width: parent.width - 2 * TodoPlacement.inset;
+        height: Size.row;
+        text: Strings.todo-nothing;
+        vertical-alignment: center;
+    }
+    for row in TodoText.rows: Row {
+        x: 0;
+        y: Size.row + row.y;
+        width: parent.width;
+        height: row.height;
+        item: row;
+        visible: row.kind != TodoRowKind.none;
+    }
+    Pager {
+        x: 0;
+        y: parent.height - self.height;
+        width: parent.width;
+        height: Size.control;
+        page: TodoText.page;
+        pages: TodoText.pages;
+        reach: { left: 0, top: Space.xs, right: 0, bottom: root.reach.bottom };
+        previous => { TodoText.previous(); }
+        next => { TodoText.next(); }
+    }
+}

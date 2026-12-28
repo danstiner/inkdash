@@ -1,5 +1,5 @@
 import { Size, Space, Type } from "tokens.slint";
-import { Body, BodyEmphasized, BodySecondary, Label } from "type.slint";
+import { Body, BodyEmphasized, BodyMarked, BodySecondary, Label } from "type.slint";
 
 // A small heading over a group. Capitals are the style's choice and do nothing to a script
 // without case.
@@ -16,6 +16,16 @@ export component SectionLabel inherits Rectangle {
         text: Type.label.caps ? root.text.to-uppercase() : root.text;
         vertical-alignment: center;
     }
+}
+
+// Words that wrap as one text, after a lead in bold if there is one, and crossed out when
+// struck: an ingredient, a to-do item. `Probes` measures a row with the same.
+export component CrossOffText inherits BodyMarked {
+    in property <string> lead;
+    in property <string> words;
+    in property <bool> struck;
+    property <styled-text> plain: root.lead == "" ? @markdown("\{root.words}") : @markdown("**\{root.lead}** \{root.words}");
+    text: root.struck ? @markdown("~~\{root.plain}~~") : root.plain;
 }
 
 // One line in a list. The detail keeps its width; the text gives way and ends in an ellipsis.

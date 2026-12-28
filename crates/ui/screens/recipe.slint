@@ -6,8 +6,8 @@
 import { CookingPlacement, Grid, Palette, RecipePlacement, Reach, Size, Space, Type } from "../design/tokens.slint";
 import { Hit } from "../design/controls.slint";
 import { Pager } from "../design/navigation.slint";
-import { SectionLabel } from "../design/text.slint";
-import { BodyEmphasized, BodyMarked, BodySecondary, BodySerif, BodySerifEmphasized, Label } from "../design/type.slint";
+import { CrossOffText, SectionLabel } from "../design/text.slint";
+import { BodyEmphasized, BodySecondary, BodySerif, BodySerifEmphasized, Label } from "../design/type.slint";
 import { CookingFrame } from "cooking.slint";
 
 // An item is empty (nothing drawn, no tap), a heading, or a row or step.
@@ -68,17 +68,6 @@ export global Recipe {
     callback steps-next();
 }
 
-// An ingredient's words: its quantity in bold, then its text, wrapping as one line of text
-// does, and crossed out when it is ticked. `Probes` measures a row with the same.
-export component IngredientText inherits BodyMarked {
-    in property <string> quantity;
-    in property <string> words;
-    in property <bool> struck;
-    property <styled-text> plain: root.quantity == "" ? @markdown("\{root.words}") : @markdown("**\{root.quantity}** \{root.words}");
-    width: RecipePlacement.ingredients-width;
-    text: root.struck ? @markdown("~~\{root.plain}~~") : root.plain;
-}
-
 // An ingredient row. The row is the control: a press inks it whole, which leaves it black and
 // white, so the line that crosses it off is one DU.
 component IngredientRow inherits Rectangle {
@@ -94,11 +83,12 @@ component IngredientRow inherits Rectangle {
         height: parent.height - Space.xs;
         text: Type.label.caps ? root.item.text.to-uppercase() : root.item.text;
     }
-    if root.item.kind == ItemKind.item: IngredientText {
+    if root.item.kind == ItemKind.item: CrossOffText {
         x: RecipePlacement.ingredient-inset;
         y: RecipePlacement.ingredient-y;
+        width: RecipePlacement.ingredients-width;
         height: parent.height - self.y;
-        quantity: root.item.quantity;
+        lead: root.item.quantity;
         words: root.item.text;
         struck: root.item.ticked;
         default-color: root.down ? Palette.paper : Palette.ink;

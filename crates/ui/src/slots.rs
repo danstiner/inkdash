@@ -3,7 +3,7 @@
 
 use protocol::calendar::Calendar;
 use protocol::weather::Forecast;
-use protocol::{Actions, Clock, DashState, LayoutId, Widget};
+use protocol::{Actions, Clock, DashState, LayoutId, TodoList, Widget};
 
 use crate::WidgetKind;
 
@@ -78,13 +78,13 @@ impl Layout {
 /// The kinds each slot can draw, by the slot's number. A new kind is listed in the slots that
 /// draw it.
 const CAN_DRAW: [&[WidgetKind]; SLOTS] = {
-    use WidgetKind::{Actions, Calendar as Cal, Clock, Timers, Weather};
+    use WidgetKind::{Actions, Calendar as Cal, Clock, Timers, Todo, Weather};
     [
         &[Clock],
         &[Weather],
-        &[Cal, Timers],
-        &[Cal, Timers],
-        &[Cal, Timers],
+        &[Cal, Todo, Timers],
+        &[Cal, Todo, Timers],
+        &[Cal, Todo, Timers],
         &[Cal, Actions],
         &[Cal, Actions],
         &[Cal, Actions],
@@ -132,6 +132,14 @@ pub fn actions<'a>(state: &DashState<'a>, slot: usize) -> Option<Actions<'a>> {
     }
 }
 
+/// The to-do list in the first slot that holds one and can draw it: the screen shows one list.
+pub fn todo<'a>(state: &DashState<'a>) -> Option<TodoList<'a>> {
+    first_drawn(state, |widget| match widget {
+        Widget::Todo(list) => Some(list),
+        _ => None,
+    })
+}
+
 /// The widget in `slot`, when the slot can draw its kind.
 fn drawn<'a>(state: &DashState<'a>, slot: usize) -> Option<Widget<'a>> {
     let widget = placed(state).get(slot).copied().flatten()?;
@@ -168,6 +176,7 @@ fn kind_of(widget: &Widget<'_>) -> WidgetKind {
         Widget::Weather(_) => WidgetKind::Weather,
         Widget::Calendar(_) => WidgetKind::Calendar,
         Widget::Actions(_) => WidgetKind::Actions,
+        Widget::Todo(_) => WidgetKind::Todo,
         Widget::Timers => WidgetKind::Timers,
         // A kind this build does not know leaves its slot empty.
         Widget::Unknown => WidgetKind::None,

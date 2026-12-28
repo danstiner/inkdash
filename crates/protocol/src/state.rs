@@ -7,6 +7,7 @@ use crate::calendar::Calendar;
 use crate::locale::Locale;
 use crate::time::{TimeZone, UtcMillis, UtcSeconds};
 use crate::timer::Timers;
+use crate::todo::TodoList;
 use crate::weather::Forecast;
 
 /// One local day: when it starts and how the clock writes it. The add-on writes the labels
@@ -40,6 +41,7 @@ pub enum Widget<'a> {
     Clock(Clock<'a>),
     Weather(Forecast),
     Calendar(Calendar<'a>),
+    Todo(TodoList<'a>),
     /// Round buttons side by side.
     Actions(Actions<'a>),
     /// The state's timers, which every slot that shows them shares.
@@ -50,7 +52,7 @@ pub enum Widget<'a> {
 const KIND_CLOCK: u64 = 0;
 const KIND_WEATHER: u64 = 1;
 const KIND_CALENDAR: u64 = 2;
-// 3 is left for the todo list.
+const KIND_TODO: u64 = 3;
 const KIND_ACTIONS: u64 = 4;
 const KIND_TIMERS: u64 = 5;
 /// What `Unknown` is written as. No reader knows it, so it reads back as `Unknown`.
@@ -110,6 +112,7 @@ impl<'b, C> Decode<'b, C> for Widget<'b> {
             KIND_CLOCK => Widget::Clock(d.decode()?),
             KIND_WEATHER => Widget::Weather(d.decode()?),
             KIND_CALENDAR => Widget::Calendar(d.decode()?),
+            KIND_TODO => Widget::Todo(d.decode()?),
             KIND_ACTIONS => Widget::Actions(d.decode()?),
             KIND_TIMERS => {
                 d.skip()?;
@@ -137,6 +140,7 @@ impl<C> Encode<C> for Widget<'_> {
             Widget::Clock(clock) => e.u64(KIND_CLOCK)?.encode(clock)?,
             Widget::Weather(forecast) => e.u64(KIND_WEATHER)?.encode(forecast)?,
             Widget::Calendar(calendar) => e.u64(KIND_CALENDAR)?.encode(calendar)?,
+            Widget::Todo(list) => e.u64(KIND_TODO)?.encode(list)?,
             Widget::Actions(actions) => e.u64(KIND_ACTIONS)?.encode(actions)?,
             Widget::Timers => e.u64(KIND_TIMERS)?.null()?,
             Widget::Unknown => e.u64(KIND_UNKNOWN)?.null()?,
