@@ -1,6 +1,6 @@
 //! The cooking pages' part of [`Navigation`](crate::navigation::Navigation): the copies the
-//! open page draws from, the cookbook page's place in its list, and the recipe page's ticks
-//! and pages.
+//! open page draws from, the cookbook page's place in its list, and the recipe page's ticks,
+//! pages and waiting chip.
 
 use localepack::Strings;
 use protocol::cooking::{Cookbook, Recipe};
@@ -39,7 +39,7 @@ pub struct Held<'a> {
 }
 
 /// See [`CookingPages::place`].
-pub type Place = (View, usize, (Ticks, [usize; 2]), Option<ETag>);
+pub type Place = (View, usize, (Ticks, [usize; 2], Option<u32>), Option<ETag>);
 
 impl CookingPages {
     /// `response_data_bytes` is the most bytes a cookbook's or a recipe's frame has.
@@ -113,8 +113,9 @@ impl CookingPages {
 
     /// The request of `kind` ended. `take` swaps the frame that came for it, if one came, with
     /// the buffer it is given: the frame takes the place of the page's held copy, on the open
-    /// page too.
+    /// page too. A timer's request lets its chip go.
     pub fn ended(&mut self, kind: RequestKind, take: impl FnOnce(&mut Vec<u8>) -> bool) {
+        self.recipe_page.ended(kind);
         let Some(page) = Page::of(kind) else {
             return;
         };
@@ -140,6 +141,14 @@ impl CookingPages {
     /// A tap on the ingredient at `index` of the open recipe.
     pub fn ticked(&mut self, index: usize) {
         self.recipe_page.tick(index);
+    }
+
+    /// A tap on the chip at `index` of the open recipe's method page.
+    pub fn start(&mut self, index: usize, source: &mut impl Source) {
+        if let Some(recipe) = recipe(&self.recipe) {
+            self.recipe_page
+                .start(&recipe, index, |kind| source.request(kind));
+        }
     }
 
     /// A pager of the recipe page.
