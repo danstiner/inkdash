@@ -255,6 +255,7 @@ impl Window {
         // The calendar words are the built-in English ones.
         let calendars = Calendars::new(&app, None);
         let todos = ui::todo_widget::Shown::new(&app, None);
+        let timers = ui::timers_widget::Shown::new(&app);
         Window {
             surface,
             app,
@@ -262,7 +263,7 @@ impl Window {
             weather: Shown::new(),
             calendars,
             todos,
-            timers: Default::default(),
+            timers,
         }
     }
 
@@ -295,7 +296,8 @@ impl Window {
             });
         self.todos.apply(app);
         let layout = ui::slots::Layout::of(seen.state);
-        self.timers.update(&seen, &layout, None);
+        self.timers.asked();
+        self.timers.update(&seen, &layout, None, &mut |_| false);
         self.timers.apply(&self.app);
         let cut = ui::cuts(&self.app);
         let frame = self.surface.render(&Zones {

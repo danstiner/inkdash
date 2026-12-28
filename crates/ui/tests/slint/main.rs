@@ -72,7 +72,7 @@ impl Kept {
             widest: ui::clock::Widest::new(app.measure_clock_digits()),
             weather: ui::weather_widget::Shown::new(),
             calendars: ui::calendar_widget::Shown::new(app, None),
-            timers: Default::default(),
+            timers: ui::timers_widget::Shown::new(app),
         }
     }
 }
@@ -87,7 +87,7 @@ fn say(app: &ui::App, seen: &ui::dashboard::Seen, kept: &mut Kept) {
         &mut kept.calendars,
     );
     let layout = ui::slots::Layout::of(seen.state);
-    kept.timers.update(seen, &layout, None);
+    kept.timers.update(seen, &layout, None, &mut |_| false);
     kept.timers.apply(app);
 }
 
@@ -1121,6 +1121,10 @@ fn main() {
             Case::new(
                 "three_rows_fill_the_slot_and_a_fourth_brings_the_pager",
                 timers::three_rows_fill_the_slot_and_a_fourth_brings_the_pager,
+            ),
+            Case::new(
+                "a_mark_requests_its_change_and_waits_pressed_until_the_request_ends",
+                timers::a_mark_requests_its_change_and_waits_pressed_until_the_request_ends,
             ),
             Case::new(
                 "texts_wrap_in_each_columns_width_and_a_heading_in_the_one_it_is_given",

@@ -1,7 +1,10 @@
 // The timers widget for a middle slot: the house's timers, three to a page, each with its name
-// and a countdown to read from across the room. `ui::timers_widget::Shown` sets `TimerRows`.
+// and a countdown to read from across the room, and its marks: pause or resume, and dismiss.
+// `ui::timers_widget::Shown` sets `TimerRows` and hears its taps.
 import { Palette, Reach, Size, Space, Type } from "../design/tokens.slint";
 import { Display, Headline, Label, Title } from "../design/type.slint";
+import { Hit } from "../design/controls.slint";
+import { Icon } from "../design/icons.slint";
 import { Pager } from "../design/navigation.slint";
 
 export struct TimerRow {
@@ -11,13 +14,48 @@ export struct TimerRow {
     first: string,
     second: string,
     lines: bool,
+    paused: bool,
     finished: bool,
+    // The mark whose request is under way: it stays pressed until the request ends.
+    toggling: bool,
+    dismissing: bool,
 }
 
 export global TimerRows {
     in property <[TimerRow]> rows;
     // The page asked for, from 1: kept here, as the dashboard goes while a page is open.
     in-out property <int> page: 1;
+    // A tap on the row's pause or resume mark, and on its dismiss mark.
+    callback toggled(row: int);
+    callback dismissed(row: int);
+}
+
+// An icon button on a timer's row, in the row's ink: paper on a finished row. It has no box of
+// its own until pressed, as a long countdown's digits may reach under it.
+component Mark inherits Rectangle {
+    in property <string> icon;
+    in property <color> ink;
+    in property <color> paper;
+    in property <bool> pending;
+    in property <Reach> reach;
+    callback tapped();
+    property <bool> down: touch.pressed || root.pending;
+    width: Size.control;
+    height: Size.control;
+    background: root.down ? root.ink : transparent;
+    Icon {
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        name: root.icon;
+        ink: root.down ? root.paper : root.ink;
+    }
+    touch := Hit {
+        reach: root.reach;
+        box-width: root.width;
+        box-height: root.height;
+        enabled: root.visible && !root.pending;
+        clicked => { root.tapped(); }
+    }
 }
 
 export component Timers inherits Rectangle {
@@ -33,6 +71,7 @@ export component Timers inherits Rectangle {
         height: Size.timer-row;
         if i >= root.first && i < root.first + root.per-page: Rectangle {
             property <color> ink: row.finished ? Palette.paper : Palette.ink;
+            property <color> paper: row.finished ? Palette.ink : Palette.paper;
             // What the number and the lower line stand on.
             property <length> baseline: Space.xl + Type.display.baseline;
             background: row.finished ? Palette.ink : transparent;
@@ -71,6 +110,27 @@ export component Timers inherits Rectangle {
                     color: ink;
                     text: row.second;
                 }
+            }
+            // The marks' ink ends a little above the number's baseline. A finished timer can
+            // only be dismissed.
+            if !row.finished: Mark {
+                x: parent.width - 2 * self.width;
+                y: baseline - Size.timer-mark-rise - self.height / 2;
+                icon: row.paused ? "play" : "pause";
+                ink: ink;
+                paper: paper;
+                pending: row.toggling;
+                tapped => { TimerRows.toggled(i); }
+            }
+            Mark {
+                x: parent.width - self.width;
+                y: baseline - Size.timer-mark-rise - self.height / 2;
+                icon: "close";
+                ink: ink;
+                paper: paper;
+                pending: row.dismissing;
+                reach: { right: root.reach.right };
+                tapped => { TimerRows.dismissed(i); }
             }
         }
     }

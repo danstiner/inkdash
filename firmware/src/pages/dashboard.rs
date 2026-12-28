@@ -124,6 +124,7 @@ impl Live {
         let calendars = Calendars::new(runner.next(), fonts::strings());
         let todos = Todos::new(runner.next(), fonts::strings());
         let navigation = Navigation::new(runner.next(), RESPONSE_DATA_BYTES);
+        let timers = ui::timers_widget::Shown::new(runner.next());
         Live {
             held: Update::new(),
             stated: false,
@@ -132,7 +133,7 @@ impl Live {
             weather,
             calendars,
             todos,
-            timers: Default::default(),
+            timers,
             drawn: ClockText::default(),
             layout: Layout::FRESH,
             offline: false,
@@ -173,7 +174,7 @@ impl Live {
         let updating = io.updating();
         let battery = io.mark();
         // Before any return: a tap this poll does not serve is not kept for a later one.
-        let mut turned = self.todos.asked();
+        let mut turned = self.todos.asked() | self.timers.asked();
         let state = self.held.state();
         let seen = Seen {
             state: state.as_ref(),
@@ -221,7 +222,7 @@ impl Live {
         };
         if let Some(ended) = net::take_ended() {
             log::info!("request {:?} ended: {:?}", ended.kind, ended.result);
-            turned |= self.todos.ended(ended.kind);
+            turned |= self.todos.ended(ended.kind) | self.timers.ended(ended.kind);
             self.navigation
                 .ended(ended.kind, |into| io.take_response_data(into));
         }
@@ -290,7 +291,9 @@ impl Live {
             &|title, due| runner.next().todo_lines(title, due),
             &mut net::request,
         );
-        let timers = self.timers.update(&seen, &layout, fonts::strings());
+        let timers = self
+            .timers
+            .update(&seen, &layout, fonts::strings(), &mut net::request);
         if text == self.drawn
             && !marked
             && !cooked
