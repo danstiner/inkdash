@@ -8,8 +8,7 @@ use minicbor::encode::{self, Encoder, Write};
 use minicbor::{Decode, Encode};
 
 use super::Condition;
-use crate::list::Fields;
-use crate::state::has_item;
+use crate::list::{Fields, List};
 use crate::time::UtcSeconds;
 
 /// The most hours a page holds: five days.
@@ -67,12 +66,9 @@ impl Page<'_> {
         Condition::from_number(u64::from(*self.conditions.get(i)?))
     }
 
-    /// Every bound of the page.
+    /// Every bound of the page but its lists', which they check themselves.
     pub fn check(&self) -> Result<(), &'static str> {
         let long = |text: &str, max: usize| text.len() > max;
-        if self.degrees.len() > HOURS_MAX {
-            return Err("too many hours");
-        }
         if self.conditions.len() != self.degrees.len() {
             return Err("conditions and hours differ in number");
         }
@@ -89,9 +85,6 @@ impl Page<'_> {
                 return Err("a day's text is too long");
             }
         }
-        if self.steps.len() > STEPS_MAX {
-            return Err("too many steps");
-        }
         self.steps.iter().try_for_each(|step| step.check())?;
         if long(self.scale.caption, CAPTION_MAX)
             || long(self.scale.low, RULE_LABEL_MAX)
@@ -99,18 +92,12 @@ impl Page<'_> {
         {
             return Err("the scale's text is too long");
         }
-        if self.readings.len() > READINGS_MAX {
-            return Err("too many readings");
-        }
         if self
             .readings
             .iter()
             .any(|r| long(r.label, LABEL_MAX) || long(r.value, VALUE_MAX))
         {
             return Err("a reading's text is too long");
-        }
-        if self.alerts.len() > ALERTS_MAX {
-            return Err("too many alerts");
         }
         if self
             .alerts
@@ -168,47 +155,17 @@ impl<'b, C> Decode<'b, C> for Page<'b> {
     }
 }
 
-/// A forecast's page, built in memory to send or left encoded in the received bytes.
+/// A forecast's page as its bytes, which were checked when they were read.
 ///
 /// A widget holding a page read out would be over 500 bytes, and the device lays out nine at a
-/// time on a stack sized to what it measured; this is three words.
-#[derive(Clone, Copy)]
-pub struct Packed<'a>(PackedRepr<'a>);
-
-#[derive(Clone, Copy)]
-enum PackedRepr<'a> {
-    Built(&'a Page<'a>),
-    Wire(&'a [u8]),
-}
+/// time on a stack sized to what it measured; this is two words.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Packed<'a>(&'a [u8]);
 
 impl<'a> Packed<'a> {
-    /// The page. Reading a forecast checked the bytes already, so this is `None` only for a
-    /// fault that reading would have refused.
+    /// The page: always one, for the bytes read as one before.
     pub fn read(&self) -> Option<Page<'a>> {
-        match self.0 {
-            PackedRepr::Built(page) => Some(*page),
-            PackedRepr::Wire(bytes) => minicbor::decode(bytes).ok(),
-        }
-    }
-}
-
-impl<'a> From<&'a Page<'a>> for Packed<'a> {
-    fn from(page: &'a Page<'a>) -> Self {
-        Packed(PackedRepr::Built(page))
-    }
-}
-
-impl PartialEq for Packed<'_> {
-    fn eq(&self, other: &Self) -> bool {
-        self.read() == other.read()
-    }
-}
-
-impl Eq for Packed<'_> {}
-
-impl std::fmt::Debug for Packed<'_> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        self.read().fmt(f)
+        minicbor::decode(self.0).ok()
     }
 }
 
@@ -218,11 +175,9 @@ impl<C> Encode<C> for Packed<'_> {
         e: &mut Encoder<W>,
         _: &mut C,
     ) -> Result<(), encode::Error<W::Error>> {
-        let page = self
-            .read()
-            .ok_or_else(|| encode::Error::message("a page that does not read"))?;
-        e.encode(page)?;
-        Ok(())
+        e.writer_mut()
+            .write_all(self.0)
+            .map_err(encode::Error::write)
     }
 }
 
@@ -230,7 +185,7 @@ impl<'b, C> Decode<'b, C> for Packed<'b> {
     fn decode(d: &mut Decoder<'b>, _: &mut C) -> Result<Self, decode::Error> {
         let start = d.position();
         d.decode::<Page>()?;
-        Ok(Packed(PackedRepr::Wire(&d.input()[start..d.position()])))
+        Ok(Packed(&d.input()[start..d.position()]))
     }
 }
 
@@ -351,146 +306,7 @@ pub struct Alert<'a> {
     pub text: &'a str,
 }
 
-pub type Degrees<'a> = Items<'a, i16, HOURS_MAX>;
-pub type Steps<'a> = Items<'a, Step, STEPS_MAX>;
-pub type Readings<'a> = Items<'a, Reading<'a>, READINGS_MAX>;
-pub type Alerts<'a> = Items<'a, Alert<'a>, ALERTS_MAX>;
-
-/// At most `MAX` items, built in memory to send or left encoded in the received bytes.
-///
-/// Reading checks every item once, then walks the bytes again on demand, so a received list
-/// allocates nothing. The array may have no set length.
-#[derive(Clone, Copy)]
-pub struct Items<'a, T, const MAX: usize>(Repr<'a, T>);
-
-#[derive(Clone, Copy)]
-enum Repr<'a, T> {
-    List(&'a [T]),
-    Wire(&'a [u8]),
-}
-
-impl<'a, T: Decode<'a, ()> + Copy, const MAX: usize> Items<'a, T, MAX> {
-    pub fn iter(&self) -> impl Iterator<Item = T> + use<'a, T, MAX> {
-        match self.0 {
-            Repr::List(items) => Iter::List(items.iter()),
-            Repr::Wire(bytes) => {
-                let mut d = Decoder::new(bytes);
-                match d.array() {
-                    Ok(left) => Iter::Wire { d, left },
-                    Err(_) => Iter::List([].iter()),
-                }
-            }
-        }
-    }
-
-    pub fn len(&self) -> usize {
-        match self.0 {
-            Repr::List(items) => items.len(),
-            Repr::Wire(bytes) => match Decoder::new(bytes).array() {
-                Ok(Some(n)) => n as usize,
-                Ok(None) => self.iter().count(),
-                Err(_) => 0,
-            },
-        }
-    }
-
-    pub fn is_empty(&self) -> bool {
-        self.len() == 0
-    }
-}
-
-/// Walks [`Items`]. Reading checked the bytes already, so it stops at the first fault rather
-/// than reporting one.
-enum Iter<'a, T> {
-    List(std::slice::Iter<'a, T>),
-    Wire {
-        d: Decoder<'a>,
-        /// Items to go; `None` when the array has no set length.
-        left: Option<u64>,
-    },
-}
-
-impl<'a, T: Decode<'a, ()> + Copy> Iterator for Iter<'a, T> {
-    type Item = T;
-
-    fn next(&mut self) -> Option<T> {
-        match self {
-            Iter::List(items) => items.next().copied(),
-            Iter::Wire { d, left } => {
-                match left {
-                    Some(0) => return None,
-                    Some(n) => *n -= 1,
-                    None if d.datatype().ok()? == minicbor::data::Type::Break => return None,
-                    None => {}
-                }
-                d.decode().ok()
-            }
-        }
-    }
-}
-
-impl<'a, T: Decode<'a, ()> + Copy + PartialEq, const MAX: usize> PartialEq for Items<'a, T, MAX> {
-    fn eq(&self, other: &Self) -> bool {
-        self.iter().eq(other.iter())
-    }
-}
-
-impl<'a, T: Decode<'a, ()> + Copy + Eq, const MAX: usize> Eq for Items<'a, T, MAX> {}
-
-impl<'a, T: Decode<'a, ()> + Copy + std::fmt::Debug, const MAX: usize> std::fmt::Debug
-    for Items<'a, T, MAX>
-{
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_list().entries(self.iter()).finish()
-    }
-}
-
-impl<'a, T, const MAX: usize> From<&'a [T]> for Items<'a, T, MAX> {
-    fn from(items: &'a [T]) -> Self {
-        Items(Repr::List(items))
-    }
-}
-
-impl<'b, C, T: Decode<'b, ()> + Copy, const MAX: usize> Decode<'b, C> for Items<'b, T, MAX> {
-    fn decode(d: &mut Decoder<'b>, _: &mut C) -> Result<Self, decode::Error> {
-        let start = d.position();
-        let len = d.array()?;
-        let too_many = || decode::Error::message("too many items").at(start);
-        // A set length is refused before any item is read.
-        if len.is_some_and(|n| n > MAX as u64) {
-            return Err(too_many());
-        }
-        let mut read = 0;
-        while has_item(d, len, read)? {
-            if read == MAX as u64 {
-                return Err(too_many());
-            }
-            d.decode::<T>()?;
-            read += 1;
-        }
-        // The break that ends an array of no set length.
-        if len.is_none() {
-            d.skip()?;
-        }
-        Ok(Items(Repr::Wire(&d.input()[start..d.position()])))
-    }
-}
-
-impl<'a, C, T: Decode<'a, ()> + Encode<()> + Copy, const MAX: usize> Encode<C>
-    for Items<'a, T, MAX>
-{
-    fn encode<W: Write>(
-        &self,
-        e: &mut Encoder<W>,
-        _: &mut C,
-    ) -> Result<(), encode::Error<W::Error>> {
-        if self.len() > MAX {
-            return Err(encode::Error::message("too many items"));
-        }
-        e.array(self.len() as u64)?;
-        for item in self.iter() {
-            e.encode(item)?;
-        }
-        Ok(())
-    }
-}
+pub type Degrees<'a> = List<'a, i16, HOURS_MAX>;
+pub type Steps<'a> = List<'a, Step, STEPS_MAX>;
+pub type Readings<'a> = List<'a, Reading<'a>, READINGS_MAX>;
+pub type Alerts<'a> = List<'a, Alert<'a>, ALERTS_MAX>;
