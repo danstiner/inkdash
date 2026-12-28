@@ -69,7 +69,7 @@ fn follow(fake: &Fake, entities: &[&str]) -> watch::Receiver<Answers> {
         out,
         retry_first: Duration::from_millis(100),
         wall: Box::new(move || start + SignedDuration::try_from(began.elapsed()).unwrap()),
-        refresh: Default::default(),
+        refresh: watch::channel(()).1,
     };
     let url = fake.url.clone();
     tokio::spawn(async move {
