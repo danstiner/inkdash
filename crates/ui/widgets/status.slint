@@ -13,10 +13,9 @@ export global Status {
     // An update is being fetched or installed.
     in property <bool> updating;
     // The battery mark's lit segments, 0 to 4, or -1 when the battery is unknown and the mark is
-    // hidden. While plugged in they are the level held from before, and four once charged;
-    // otherwise they are the voltage's level.
+    // hidden.
     in property <int> battery: -1;
-    // Input power is good, which the mark says with a bolt.
+    // Input power is good: a bolt takes the mark's place.
     in property <bool> plugged-in;
 }
 
@@ -47,19 +46,17 @@ export component OfflineMark inherits Rectangle {
 
 // The bottom margin's tray. Every icon has its own place, and a place with no icon is empty, so
 // nothing moves when another comes or goes and a change redraws only its own icon's area. The
-// places, left to right: the plugged-in bolt, the battery's body, the offline mark (when it is not
-// under the clock's date), the update's icon. The layout puts the body on the middle of the
-// screen by `body-x`.
+// places, left to right: the battery's body, which the bolt takes while plugged in, the offline
+// mark (when it is not under the clock's date), the update's icon. The layout puts the body on
+// the middle of the screen.
 export component StatusTray inherits Rectangle {
-    // The body's x in the tray, after the bolt's place and a gap.
-    out property <length> body-x: Size.bolt-box + Space.xs;
-    property <length> marks-x: self.body-x + Size.battery-body + Size.tray-gap;
+    property <length> marks-x: Size.battery-body + Size.tray-gap;
     property <length> pitch: Size.status + Space.xs;
     width: self.marks-x + 2 * self.pitch - Space.xs;
     height: Size.status;
     property <length> battery-y: (Size.status - Size.battery-tall) / 2;
-    if Status.battery >= 0: Icon {
-        x: root.body-x;
+    if Status.battery >= 0 && !Status.plugged-in: Icon {
+        x: 0;
         y: root.battery-y;
         name: "battery-" + Status.battery;
         size: Size.battery-body;
@@ -67,8 +64,8 @@ export component StatusTray inherits Rectangle {
         stroke: Size.battery-line;
         ink: Palette.battery;
     }
-    if Status.battery >= 0 && Status.plugged-in: Icon {
-        x: 0;
+    if Status.plugged-in: Icon {
+        x: (Size.battery-body - Size.bolt-box) / 2;
         y: root.battery-y;
         name: "bolt";
         size: Size.bolt-box;

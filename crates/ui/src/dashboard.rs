@@ -311,7 +311,9 @@ pub fn show(
 pub fn show_battery(app: &App, mark: Option<battery::Mark>) -> bool {
     let status = app.global::<crate::Status>();
     let (segments, plugged_in) = match mark {
-        Some(mark) => (i32::from(mark.segments), mark.plugged_in),
+        // The bolt stands alone: a level cannot be measured while charging.
+        Some(mark) if mark.plugged_in => (0, true),
+        Some(mark) => (i32::from(mark.segments), false),
         None => (-1, false),
     };
     let changed = status.get_battery() != segments || status.get_plugged_in() != plugged_in;
