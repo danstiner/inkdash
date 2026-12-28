@@ -87,7 +87,7 @@ weather_readings:
     label: Sunset
 ```
 
-A number is rounded to a whole one. Without a `unit`, a state has its entity's own and an attribute has none. A time is shown as hours and minutes, and an entity without a value as a dash. A value has 12 bytes. One made of two, such as "9 mph SW", needs a template sensor in Home Assistant (`sensor.wind` above). Readings are read when the page is opened, and go with each state that is sent anyway.
+A number is rounded to a whole one, which suits temperatures, humidity and wind but not rain in inches; a template sensor whose state is text, such as "0.04 in", is shown as it is. Without a `unit`, a state has its entity's own and an attribute has none. A time is shown as hours and minutes, and an entity without a value as a dash. A value has 12 bytes. One made of two, such as "9 mph SW", needs a template sensor in Home Assistant (`sensor.wind` above). Readings are read when the page is opened, and go with each state that is sent anyway.
 
 The temperature is left out at the first hourly check after the last report the add-on read is over two hours old, which can be up to about three hours after the integration last reported. From then the screen shows no temperature.
 
