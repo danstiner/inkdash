@@ -140,7 +140,7 @@ async fn a_recipe_is_read_by_its_id_and_shaped_for_the_page() {
     let recipe = json!({
         "recipe_id": id(9), "name": "Mushroom risotto",
         "recipe_servings": 4.0, "recipe_yield_quantity": 0.0, "recipe_yield": null,
-        "total_time_seconds": 4800,
+        "prep_time_seconds": 1200, "perform_time_seconds": 3600, "total_time_seconds": 4800,
         "ingredients": [
             {"title": "Base", "quantity": 1.5, "unit": {"name": "cup"}, "food": {"name": "rice"},
              "note": "rinsed", "display": "1 1/2 cup rice, rinsed"},
@@ -173,7 +173,8 @@ async fn a_recipe_is_read_by_its_id_and_shaped_for_the_page() {
     };
     assert_eq!(recipe.id, asked);
     assert_eq!(recipe.name, "Mushroom risotto");
-    assert_eq!(recipe.meta, "4 servings \u{b7} 1 h 20 min");
+    let meta = "4 servings \u{b7} Prep 20 min \u{b7} Cook 1 h \u{b7} Total 1 h 20 min";
+    assert_eq!(recipe.meta, meta);
     let rows: Vec<_> = recipe.ingredients.iter().collect();
     let shown: Vec<(bool, &str, &str)> = rows
         .iter()

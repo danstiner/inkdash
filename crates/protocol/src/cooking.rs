@@ -83,7 +83,7 @@ pub struct Recipe<'a> {
     pub etag: ETag,
     /// At most [`TITLE_MAX`] bytes.
     pub name: &'a str,
-    /// Servings or yield, then the total time: at most [`TITLE_MAX`] bytes.
+    /// Servings or yield, then the times: at most [`TITLE_MAX`] bytes.
     pub meta: &'a str,
     pub ingredients: List<'a, Ingredient<'a>, INGREDIENTS_MAX>,
     pub steps: List<'a, Step<'a>, STEPS_MAX>,
