@@ -64,6 +64,16 @@ where
     let (states_tx, states_rx) = watch::channel(States::default());
     let (answers_tx, answers_rx) = watch::channel(Answers::new());
     let (items_tx, items_rx) = watch::channel(None);
+    let todo_writes = match &source {
+        Source::HomeAssistant { widgets, .. } => {
+            widgets.todo.as_ref().map(|todo| requests::TodoWrites {
+                entity: todo.entity.clone(),
+                items: items_rx.clone(),
+                state: state_rx.clone(),
+            })
+        }
+        Source::Fixed { .. } => None,
+    };
     let widgets = match &source {
         Source::HomeAssistant { widgets, .. } => home::Sources {
             clock: widgets.clock,
@@ -103,7 +113,7 @@ where
     let (calls_tx, calls) = ha::call::channel();
     server = server.requests(match source {
         Source::Fixed { .. } => requests::sample(),
-        Source::HomeAssistant { .. } => requests::home_assistant(calls_tx),
+        Source::HomeAssistant { .. } => requests::home_assistant(calls_tx, todo_writes),
     });
     let serving = server::serve(listener, server);
     let wall = now.clone();
