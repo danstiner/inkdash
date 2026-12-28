@@ -212,20 +212,13 @@ pub fn slint(runs: u32, report: &mut dyn FnMut(Sample), count: &mut dyn FnMut(St
     }
 }
 
-/// A surface showing `view`, with what is painted on it.
-fn surface(view: View) -> (Surface, App) {
-    let (surface, app) = Surface::new(E1003, || show(view));
-    surface.set_painter(Some(ui::weather_plots::painter(&app)));
-    (surface, app)
-}
-
 /// Draws every page once, to nowhere. What Slint and the renderer keep for the text lands in
 /// the heap now, in one place, while no frame is held: on a device with little memory the
 /// screen-sized frames then find the room in one piece.
 fn warm_caches(views: &[(&str, View)]) {
     let zones = Zones::default();
     for &(_, view) in views {
-        let (surface, app) = surface(view);
+        let (surface, app) = Surface::new(E1003, || show(view));
         surface.draw(&[E1003.screen()], &zones, |_, _, levels| {
             black_box(levels);
         });
@@ -273,7 +266,7 @@ fn cold_draws(
         .map(|_| {
             spawn(stack, waits, move || {
                 install_fonts().expect("fonts install on a new thread");
-                let (surface, app) = surface(view);
+                let (surface, app) = Surface::new(E1003, || show(view));
                 let start = Instant::now();
                 black_box(surface.render(&zones));
                 let us = start.elapsed().as_micros() as u64;
@@ -289,7 +282,7 @@ fn cold_draws(
     {
         let split = spawn(stack, waits, move || {
             install_fonts().expect("fonts install on a new thread");
-            let (surface, app) = surface(view);
+            let (surface, app) = Surface::new(E1003, || show(view));
             let split = profiled(|| {
                 black_box(surface.render(&zones));
             });
@@ -313,7 +306,7 @@ fn warm_draws(
     #[cfg_attr(not(feature = "profile"), allow(unused))] count: &mut dyn FnMut(String),
 ) {
     let zones = Zones::default();
-    let (surface, app) = surface(view);
+    let (surface, app) = Surface::new(E1003, || show(view));
     report(timed(
         name(&["page", page, "warm"]),
         runs,

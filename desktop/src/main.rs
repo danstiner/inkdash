@@ -70,7 +70,6 @@ pub(crate) fn install_fonts() -> bool {
 /// the dashboard.
 fn draw(view: ui::View) -> render::Frame {
     let (surface, app) = Surface::new(E1003, ui::app);
-    surface.set_painter(Some(ui::weather_plots::painter(&app)));
     ui::gallery::show(&app, view);
     app.show().expect("the window shows");
     let cut = ui::cuts(&app);

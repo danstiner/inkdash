@@ -263,11 +263,10 @@ export global WeatherPagePlacement {
     pure public function day-x(column: int) -> length {
         return 112px + column * self.day-width;
     }
-    // Where their sides are drawn: beside the days' words, and beside each plot.
+    // Where Slint draws their sides: beside the days' words, and under the plots.
     out property <[Stretch]> sides: [
         { y: 536px, height: 116px },
-        { y: 740px, height: 320px },
-        { y: 1172px, height: 176px },
+        { y: 1296px, height: 52px },
     ];
     // The bar over today's column.
     out property <length> today-y: 520px;
@@ -288,9 +287,9 @@ export global WeatherPagePlacement {
     out property <length> chance-y: 1300px;
     // What is painted, both plots: a dot is up to 10 px past their sides.
     out property <length> plots-x: 100px;
-    out property <length> plots-y: 744px;
+    out property <length> plots-y: 740px;
     out property <length> plots-width: 1704px;
-    out property <length> plots-height: 552px;
+    out property <length> plots-height: 556px;
     // The rules' labels end here.
     out property <length> labels-right: 96px;
     // A dot's number is centred in a box this wide, a minus and two digits' or three digits'.
