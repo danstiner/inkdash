@@ -173,20 +173,21 @@ async fn a_recipe_is_read_by_its_id_and_shaped_for_the_page() {
     };
     assert_eq!(recipe.id, asked);
     assert_eq!(recipe.name, "Mushroom risotto");
-    let meta = "4 servings \u{b7} Prep 20 min \u{b7} Cook 1 h \u{b7} Total 1 h 20 min";
-    assert_eq!(recipe.meta, meta);
+    assert_eq!((recipe.yields, recipe.yield_text), (4.0, ""));
+    let times = "Prep 20 min \u{b7} Cook 1 h \u{b7} Total 1 h 20 min";
+    assert_eq!(recipe.times, times);
     let rows: Vec<_> = recipe.ingredients.iter().collect();
-    let shown: Vec<(bool, &str, &str)> = rows
+    let shown: Vec<(bool, f32, &str, &str)> = rows
         .iter()
-        .map(|r| (r.heading, r.quantity, r.text))
+        .map(|r| (r.heading, r.amount, r.unit, r.text))
         .collect();
     assert_eq!(
         shown,
         [
-            (true, "", "Base"),
-            (false, "1\u{202f}\u{bd} cup", "rice, rinsed"),
-            (false, "", "a pinch of salt"),
-            (false, "1", "Stock"),
+            (true, 0.0, "", "Base"),
+            (false, 1.5, "cup", "rice, rinsed"),
+            (false, 0.0, "", "a pinch of salt"),
+            (false, 1.0, "", "Stock"),
         ]
     );
     let steps: Vec<_> = recipe.steps.iter().collect();

@@ -25,10 +25,12 @@ use index::Entry;
 pub const SECTOR: usize = 4096;
 
 /// The bytes of a slot: room for the largest message kept, in whole sectors. A write touches
-/// only the sectors its message covers, so the room costs flash and no time.
-pub const SLOT: usize = 72 * 1024;
+/// only the sectors its message covers, so the room costs flash and no time. A picture that
+/// fills a middle slot of the screen, 504 x 756 at 4 bits a pixel, is 186 KiB before it is
+/// compressed, so it fits whatever it shows.
+pub const SLOT: usize = 192 * 1024;
 
-pub const SLOTS: usize = 64;
+pub const SLOTS: usize = 32;
 
 /// Where the slots start: after the index's two sectors.
 const SLOTS_AT: usize = 2 * SECTOR;
@@ -36,7 +38,8 @@ const SLOTS_AT: usize = 2 * SECTOR;
 /// The bytes of the region.
 pub const REGION: usize = SLOTS_AT + SLOTS * SLOT;
 
-/// The layout version. An index of another one reads as none.
+/// The layout version, the index's first bytes whatever the layout: an index of another one
+/// reads as none, and a build that must keep what an older one held can tell them apart.
 const FORMAT: u32 = 1;
 
 /// The region. Offsets are bytes from its start.

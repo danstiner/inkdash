@@ -76,6 +76,8 @@ fn show_clock(app: &App) {
     let clock = app.global::<ClockText>();
     clock.set_hours("9".into());
     clock.set_rest(":41".into());
+    clock.set_weekday("Thursday".into());
+    clock.set_date("1 January".into());
 }
 
 /// Gives `with` the sample recipe: 48 steps, both columns paged, headings and chips.
@@ -88,7 +90,14 @@ pub fn sample_recipe<R>(with: impl FnOnce(&Recipe<'_>) -> R) -> R {
         "short ribs, trimmed",
         "carrots, peeled and cut in thick rounds",
     ];
-    const QUANTITIES: [&str; 6] = ["2½ cups", "250 g", "1 tbsp", "750 ml", "1.5 kg", "3"];
+    const QUANTITIES: [(f32, &str, &str); 6] = [
+        (2.5, "cup", "cups"),
+        (250.0, "g", ""),
+        (1.0, "tbsp", ""),
+        (750.0, "ml", ""),
+        (1.5, "kg", ""),
+        (3.0, "", ""),
+    ];
     const METHOD: [&str; 5] = [
         "Heat the oven to 160 degrees and season the short ribs well on all sides.",
         "Bring a large pot of salted water to the boil and cook the pasta until just tender, then drain it and keep a cup of the water.",
@@ -98,9 +107,16 @@ pub fn sample_recipe<R>(with: impl FnOnce(&Recipe<'_>) -> R) -> R {
     ];
     let ingredients: [Ingredient<'_>; 40] = std::array::from_fn(|i| {
         let heading = i % 14 == 0;
+        let (amount, unit, unit_plural) = if heading {
+            (0.0, "", "")
+        } else {
+            QUANTITIES[i % 6]
+        };
         Ingredient {
             heading,
-            quantity: if heading { "" } else { QUANTITIES[i % 6] },
+            amount,
+            unit,
+            unit_plural,
             text: if heading {
                 "For the sauce"
             } else {
@@ -126,7 +142,9 @@ pub fn sample_recipe<R>(with: impl FnOnce(&Recipe<'_>) -> R) -> R {
         id: RecipeId([9; 16]),
         etag: 1,
         name: "Slow-braised short ribs with red wine",
-        meta: "Serves 4 \u{b7} 3 hr 30 min",
+        yields: 4.0,
+        yield_text: "",
+        times: "Prep 20 min \u{b7} Cook 3 h 10 min \u{b7} Total 3 h 30 min",
         ingredients: ingredients.as_slice().into(),
         steps: steps.as_slice().into(),
         more: 0,

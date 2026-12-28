@@ -12,7 +12,7 @@ mod plan;
 
 use std::fmt;
 
-pub use emoji::{emoji_font, emoji_set};
+pub use emoji::{STARS, emoji_font, emoji_set};
 pub use merge::{chars, excluded, lacking};
 pub use plan::{NewGlyph, Plan};
 
