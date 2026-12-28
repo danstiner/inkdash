@@ -236,10 +236,14 @@ pub fn the_cook_button_waits_for_the_cookbook_and_its_page_follows_its_taps() ->
         id,
         etag: 1,
         name: "Soup",
-        meta: "",
+        yields: 0.0,
+        yield_text: "",
+        times: "",
         ingredients: [Ingredient {
             heading: false,
-            quantity: "1",
+            amount: 1.0,
+            unit: "",
+            unit_plural: "",
             text: "leek",
         }]
         .as_slice()

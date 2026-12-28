@@ -142,9 +142,10 @@ impl Cb {
 #[derive(Clone)]
 struct Rc {
     name: usize,
-    meta: usize,
+    yield_text: usize,
+    times: usize,
     ingredients: usize,
-    quantity: usize,
+    unit: usize,
     ingredient: usize,
     steps: usize,
     step: usize,
@@ -155,9 +156,10 @@ impl Default for Rc {
     fn default() -> Self {
         Rc {
             name: 20,
-            meta: 16,
+            yield_text: 6,
+            times: 16,
             ingredients: 3,
-            quantity: 5,
+            unit: 5,
             ingredient: 30,
             steps: 3,
             step: 120,
@@ -170,9 +172,10 @@ impl Rc {
     fn largest() -> Self {
         Rc {
             name: TITLE_MAX,
-            meta: TITLE_MAX,
+            yield_text: YIELD_MAX,
+            times: TITLE_MAX,
             ingredients: INGREDIENTS_MAX,
-            quantity: QUANTITY_MAX,
+            unit: UNIT_MAX,
             ingredient: INGREDIENT_MAX,
             steps: STEPS_MAX,
             step: STEP_MAX,
@@ -183,15 +186,18 @@ impl Rc {
     fn raw(&self, s: Style) -> Vec<u8> {
         let mut out = vec![0x84, 1, 0, 7];
         let mut e = Encoder::new(&mut out);
-        s.open(&mut e, 7);
+        s.open(&mut e, 9);
         e.bytes(&[7; 16]).unwrap().u32(u32::MAX).unwrap();
         e.str(&"n".repeat(self.name)).unwrap();
-        e.str(&"é".repeat(self.meta / 2)).unwrap();
+        e.f32(4.0).unwrap();
+        e.str(&"y".repeat(self.yield_text)).unwrap();
+        e.str(&"é".repeat(self.times / 2)).unwrap();
         s.list(&mut e, self.ingredients);
         for _ in 0..self.ingredients {
-            s.open(&mut e, 3);
-            e.bool(false).unwrap();
-            e.str(&"q".repeat(self.quantity)).unwrap();
+            s.open(&mut e, 5);
+            e.bool(false).unwrap().f32(1.5).unwrap();
+            e.str(&"u".repeat(self.unit)).unwrap();
+            e.str(&"u".repeat(self.unit)).unwrap();
             e.str(&"i".repeat(self.ingredient)).unwrap();
             s.close(&mut e);
         }
@@ -216,14 +222,17 @@ impl Rc {
 
     fn with<R>(&self, f: impl FnOnce(&Recipe) -> R) -> R {
         let name = "n".repeat(self.name);
-        let meta = "é".repeat(self.meta / 2);
-        let quantity = "q".repeat(self.quantity);
+        let yield_text = "y".repeat(self.yield_text);
+        let times = "é".repeat(self.times / 2);
+        let unit = "u".repeat(self.unit);
         let ingredient = "i".repeat(self.ingredient);
         let step = "s".repeat(self.step);
         let ingredients: Vec<_> = (0..self.ingredients)
             .map(|_| Ingredient {
                 heading: false,
-                quantity: &quantity,
+                amount: 1.5,
+                unit: &unit,
+                unit_plural: &unit,
                 text: &ingredient,
             })
             .collect();
@@ -239,7 +248,9 @@ impl Rc {
             id: ID,
             etag: u32::MAX,
             name: &name,
-            meta: &meta,
+            yields: 4.0,
+            yield_text: &yield_text,
+            times: &times,
             ingredients: List::from(&ingredients[..]),
             steps: List::from(&steps[..]),
             more: u16::MAX,
@@ -294,7 +305,9 @@ fn a_small_cookbook_is_these_bytes_and_reads_back() {
 fn a_small_recipe_is_these_bytes_and_reads_back() {
     let ingredients = [Ingredient {
         heading: false,
-        quantity: "2",
+        amount: 2.0,
+        unit: "",
+        unit_plural: "",
         text: "onions",
     }];
     let steps = [Step {
@@ -307,22 +320,24 @@ fn a_small_recipe_is_these_bytes_and_reads_back() {
         id: ID,
         etag: 2,
         name: "Soup",
-        meta: "Serves 4",
+        yields: 4.0,
+        yield_text: "",
+        times: "1 h",
         ingredients: List::from(&ingredients[..]),
         steps: List::from(&steps[..]),
         more: 0,
     };
     let message = ToDevice::Recipe(recipe);
     let expected = [
-        &[0x84, 1, 0, 7, 0x87, 0x50][..],
+        &[0x84, 1, 0, 7, 0x89, 0x50][..],
         &[7; 16],
         &[2, 0x64],
         b"Soup",
-        &[0x68],
-        b"Serves 4",
-        &[0x81, 0x83, 0xf4, 0x61],
-        b"2",
-        &[0x66],
+        // 4.0 as a float, no yield text.
+        &[0xfa, 0x40, 0x80, 0, 0, 0x60, 0x63],
+        b"1 h",
+        // 2.0 as a float, no unit and no plural.
+        &[0x81, 0x85, 0xf4, 0xfa, 0x40, 0, 0, 0, 0x60, 0x60, 0x66],
         b"onions",
         &[0x81, 0x84, 0xf4, 0xf4, 0x65],
         b"Chop.",
@@ -349,7 +364,7 @@ fn the_largest_cookbook_is_this_many_bytes_and_reads_back() {
 #[test]
 fn the_largest_recipe_is_this_many_bytes_and_reads_back() {
     let bytes = Rc::largest().with(|r| write(&ToDevice::Recipe(*r)).unwrap());
-    assert_eq!(bytes.len(), 27_782);
+    assert_eq!(bytes.len(), 28_133);
     assert!(bytes.len() <= 28 * 1024);
     assert_eq!(bytes, Rc::largest().raw(Style::default()));
     let ToDevice::Recipe(r) = read(&bytes).unwrap() else {
@@ -405,11 +420,12 @@ fn a_cookbook_id_that_is_not_16_bytes_is_refused() {
 #[test]
 fn every_recipe_bound_holds_at_the_bound_and_is_refused_one_past_it_both_ways() {
     type Set = fn(&mut Rc, usize);
-    let bounds: [(&str, Set, usize); 7] = [
+    let bounds: [(&str, Set, usize); 8] = [
         ("name", |r, n| r.name = n, TITLE_MAX),
-        ("meta", |r, n| r.meta = n, TITLE_MAX),
+        ("yield text", |r, n| r.yield_text = n, YIELD_MAX),
+        ("times", |r, n| r.times = n, TITLE_MAX),
         ("ingredients", |r, n| r.ingredients = n, INGREDIENTS_MAX),
-        ("quantity", |r, n| r.quantity = n, QUANTITY_MAX),
+        ("unit", |r, n| r.unit = n, UNIT_MAX),
         ("ingredient text", |r, n| r.ingredient = n, INGREDIENT_MAX),
         ("steps", |r, n| r.steps = n, STEPS_MAX),
         ("step text", |r, n| r.step = n, STEP_MAX),
@@ -418,7 +434,7 @@ fn every_recipe_bound_holds_at_the_bound_and_is_refused_one_past_it_both_ways() 
         let mut at = Rc::default();
         set(&mut at, bound);
         let mut over = at.clone();
-        set(&mut over, bound + if what == "meta" { 2 } else { 1 });
+        set(&mut over, bound + if what == "times" { 2 } else { 1 });
         let bytes = at.raw(Style::default());
         assert_eq!(
             at.with(|r| write(&ToDevice::Recipe(*r))),
@@ -506,7 +522,9 @@ fn a_heading_step_that_continues_or_has_timers_is_refused() {
             id: ID,
             etag: 1,
             name: "Soup",
-            meta: "",
+            yields: 0.0,
+            yield_text: "",
+            times: "",
             ingredients: List::from(&[][..]),
             steps: List::from(steps),
             more: 0,

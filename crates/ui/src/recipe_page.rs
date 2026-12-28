@@ -146,7 +146,9 @@ impl Page {
     pub fn show(&self, app: &App, recipe: &Recipe<'_>, pack: Option<Strings<'_>>) {
         let say = app.global::<Say>();
         say.set_title(recipe.name.into());
-        say.set_meta(recipe.meta.into());
+        let mut written = String::new();
+        write_meta(recipe, pack, &mut written);
+        say.set_meta(written.as_str().into());
         say.set_ingredients_label(text(pack, Key::PackCookIngredients).into());
         say.set_method_label(text(pack, Key::PackCookMethod).into());
         let kind = |heading| {
@@ -159,14 +161,18 @@ impl Page {
         let ingredients = self.pages.ingredients_on(recipe, self.on[0], self.ticks);
         fill(
             &self.ingredients,
-            ingredients.map(|row| IngredientItem {
-                kind: kind(row.heading),
-                row: row.index as i32,
-                y: row.y as f32,
-                height: row.height as f32,
-                ticked: row.ticked,
-                quantity: row.quantity.into(),
-                text: row.text.into(),
+            ingredients.map(|row| {
+                written.clear();
+                recipe::write_quantity(&row.ingredient, &mut written);
+                IngredientItem {
+                    kind: kind(row.heading),
+                    row: row.index as i32,
+                    y: row.y as f32,
+                    height: row.height as f32,
+                    ticked: row.ticked,
+                    quantity: written.as_str().into(),
+                    text: row.text.into(),
+                }
             }),
         );
         let steps = || self.pages.steps_on(recipe, self.on[1]);
@@ -225,11 +231,38 @@ fn fit<T: Clone + PartialEq + 'static>(model: &VecModel<T>, items: impl Iterator
     }
 }
 
+/// Writes the line under the title: what the recipe makes, then its times.
+fn write_meta(recipe: &Recipe<'_>, pack: Option<Strings<'_>>, out: &mut String) {
+    if recipe.yields > 0.0 {
+        let one = (recipe.yields - 1.0).abs() < 1e-3;
+        let (before, after) = match (recipe.yield_text, one) {
+            ("", true) => text(pack, Key::PackCookServing).split_once("{}"),
+            ("", false) => text(pack, Key::PackCookServings).split_once("{}"),
+            (made, _) => Some(("", made)),
+        }
+        .unwrap_or_default();
+        out.push_str(before);
+        recipe::write_count(recipe.yields, out);
+        if !recipe.yield_text.is_empty() {
+            out.push(' ');
+        }
+        out.push_str(after);
+    } else {
+        out.push_str(recipe.yield_text);
+    }
+    if !(out.is_empty() || recipe.times.is_empty()) {
+        out.push_str(" \u{b7} ");
+    }
+    out.push_str(recipe.times);
+}
+
 fn ingredient_height(app: &App, i: &Ingredient<'_>) -> u32 {
     let lines = if i.heading {
         app.ingredient_heading_lines(i.text)
     } else {
-        app.ingredient_lines(i.quantity, i.text)
+        let mut quantity = String::new();
+        recipe::write_quantity(i, &mut quantity);
+        app.ingredient_lines(&quantity, i.text)
     };
     recipe::ingredient_height(i.heading, lines)
 }
