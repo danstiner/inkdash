@@ -509,6 +509,7 @@ fn page_to_send(
             alerts: &sensor.map_or_else(Vec::new, |sensor| alerts::alerts(sensor, now)),
             readings: &readings,
             flags: &flags::flags(&source.page.flags, &states),
+            amounts: &[],
         }),
         _ => sent,
     }

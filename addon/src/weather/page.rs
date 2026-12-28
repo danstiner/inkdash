@@ -1,18 +1,22 @@
 //! The weather page's data, shaped from the hourly and the twice-daily forecast.
 
+use std::ops::Range;
+
 use jiff::civil::Time;
 use jiff::tz::TimeZone;
 use jiff::{Timestamp, ToSpan};
 use protocol::UtcSeconds;
 use protocol::weather::Condition;
 use protocol::weather::page::{
-    Alert, HOURS_MAX, NO_CONDITION, PAGE_DAYS, Packed, Page, PageDay, Reading, Scale, Step,
+    Alert, HOURS_MAX, NO_CONDITION, PAGE_DAYS, Packed, Page, PageDay, Reading, STEPS_MAX, Scale,
+    Step,
 };
 
 use super::alerts::AlertBuilt;
 use super::{Paired, pair};
 use crate::ha::forecast::Period;
 use crate::ha::hourly::Hour;
+use crate::noaa::Amount;
 
 /// A page as it is sent, which is also how two are compared.
 #[derive(Clone, Debug, PartialEq)]
@@ -35,6 +39,9 @@ pub struct Inputs<'a> {
     /// Each reading's label and value.
     pub readings: &'a [(&'a str, String)],
     pub flags: &'a [Vec<String>; PAGE_DAYS],
+    /// What falls, in steps without a gap. Empty, or over before the page's first hour, the
+    /// page shows the forecast's chances in their place.
+    pub amounts: &'a [Amount],
 }
 
 const HOUR_MS: i64 = 3_600_000;
@@ -74,20 +81,19 @@ pub fn build(inputs: &Inputs<'_>) -> Option<Built> {
         .iter()
         .map(|h| h.condition.map_or(NO_CONDITION, |c| c as u8))
         .collect();
-    // Steps have no gaps, so they end where a chance is not known.
-    let steps: Vec<Step> = hours
-        .iter()
-        .map_while(|h| {
-            Some(Step {
-                hours: 1,
-                height: (u32::from(h.chance?) * CERTAIN_HEIGHT / 100) as u8,
-                level: CHANCE_LEVEL,
-                snow: matches!(h.condition, Some(Condition::Snowy | Condition::SnowyRainy)),
-            })
-        })
-        .collect();
+    let first = first.div_euclid(1000);
+    let (first_step, steps, scale) = amount_bars(inputs.amounts, first, end.div_euclid(1000))
+        .unwrap_or_else(|| chance_bars(&hours, first));
     let days: [Paired<'_>; PAGE_DAYS] = pair(inputs.periods, today, inputs.zone);
-    let first = UtcSeconds(first.div_euclid(1000));
+    let totals: [String; PAGE_DAYS] = std::array::from_fn(|i| {
+        let midnight = |days: usize| {
+            let date = today.checked_add((days as i64).days()).ok()?;
+            let midnight = date.to_datetime(Time::midnight());
+            Some(inputs.zone.to_timestamp(midnight).ok()?.as_second())
+        };
+        let day = midnight(i).zip(midnight(i + 1));
+        day.map_or(String::new(), |(from, to)| total(inputs.amounts, from..to))
+    });
     let alerts: Vec<Alert<'_>> = inputs
         .alerts
         .iter()
@@ -104,22 +110,88 @@ pub fn build(inputs: &Inputs<'_>) -> Option<Built> {
         .map(|(label, value)| Reading { label, value })
         .collect();
     let page = Page {
-        first_hour: first,
+        first_hour: UtcSeconds(first),
         degrees: degrees.as_slice().into(),
         conditions: &conditions,
-        days: std::array::from_fn(|i| day(&days[i], &inputs.flags[i], now)),
-        first_step: first,
+        days: std::array::from_fn(|i| PageDay {
+            total: &totals[i],
+            ..day(&days[i], &inputs.flags[i], now)
+        }),
+        first_step: UtcSeconds(first_step),
         steps: steps.as_slice().into(),
-        scale: Scale {
-            caption: "Chance",
-            low: "50%",
-            high: "100%",
-        },
+        scale,
         freezing: inputs.freezing,
         readings: readings.as_slice().into(),
         alerts: alerts.as_slice().into(),
     };
     minicbor::to_vec(page).ok().map(Built)
+}
+
+/// The first step's start, the steps and their scale.
+type Bars = (i64, Vec<Step>, Scale<'static>);
+
+/// A bar for each hour that has a chance, as tall as it.
+fn chance_bars(hours: &[&Hour], first: i64) -> Bars {
+    // Steps have no gaps, so they end where a chance is not known.
+    let steps = hours.iter().map_while(|h| {
+        Some(Step {
+            hours: 1,
+            height: (u32::from(h.chance?) * CERTAIN_HEIGHT / 100) as u8,
+            level: CHANCE_LEVEL,
+            snow: matches!(h.condition, Some(Condition::Snowy | Condition::SnowyRainy)),
+        })
+    });
+    let scale = Scale {
+        caption: "Chance",
+        low: "50%",
+        high: "100%",
+    };
+    (first, steps.collect(), scale)
+}
+
+/// A bar for each amount from the one in progress at `first` to `end`, as tall as its inches an
+/// hour and as dark as its chance. None when no amount reaches `first`.
+fn amount_bars(amounts: &[Amount], first: i64, end: i64) -> Option<Bars> {
+    let from = amounts.iter().position(|amount| amount.end() > first)?;
+    let steps = amounts[from..].iter().take_while(|a| a.start < end);
+    let steps = steps.take(STEPS_MAX).map(|amount| Step {
+        hours: amount.hours,
+        // A tenth of an inch an hour is the plot's height, which puts the scale's rules, as
+        // those of a chance, at two and four fifths of it.
+        height: (u32::from(amount.liquid) * 255 / (10 * u32::from(amount.hours))).min(255) as u8,
+        // One of ten shades for each ten percent.
+        level: 11 - (amount.chance / 10).min(9),
+        snow: amount.snow > 0,
+    });
+    let scale = Scale {
+        caption: "Inches per hour",
+        low: "0.04",
+        high: "0.08",
+    };
+    Some((amounts[from].start, steps.collect(), scale))
+}
+
+/// What falls in `day`, as text: the snow's depth when there is any, or else the rain. A step
+/// that is partly in the day counts for that part. Empty for next to nothing.
+fn total(amounts: &[Amount], day: Range<i64>) -> String {
+    let sum = |figure: fn(&Amount) -> u16| -> f64 {
+        let parts = amounts.iter().map(|amount| {
+            let within = amount.end().min(day.end) - amount.start.max(day.start);
+            let part = within.max(0) as f64 / (amount.end() - amount.start) as f64;
+            f64::from(figure(amount)) * part
+        });
+        parts.sum()
+    };
+    let (snow, rain) = (sum(|a| a.snow) / 10.0, sum(|a| a.liquid) / 100.0);
+    if snow >= 1.0 {
+        format!("{snow:.0} in snow")
+    } else if snow >= 0.05 {
+        format!("{snow:.1} in snow")
+    } else if rain >= 0.05 {
+        format!("{rain:.1} in")
+    } else {
+        String::new()
+    }
 }
 
 /// A day column. A daytime that is over gives neither its icon nor its chance.
@@ -200,6 +272,7 @@ mod tests {
             alerts: &[],
             readings: &[],
             flags: &Default::default(),
+            amounts: &[],
         });
         with(built.as_ref().and_then(Built::page).and_then(|p| p.read()))
     }
@@ -301,6 +374,81 @@ mod tests {
                 steps,
                 [(1, 0, 6, false), (1, 102, 6, false), (1, 204, 6, true)]
             );
+        });
+    }
+
+    /// The page at `NOW` with `amounts`, handed to `with`.
+    fn with_amounts<R>(amounts: &[Amount], with: impl FnOnce(Page<'_>) -> R) -> R {
+        let built = build(&Inputs {
+            hours: &hours("2026-11-26T11:00", 48),
+            periods: &[],
+            zone: &zone(),
+            now: at(NOW),
+            freezing: 32,
+            alerts: &[],
+            readings: &[],
+            flags: &Default::default(),
+            amounts,
+        });
+        with(built.unwrap().page().unwrap().read().unwrap())
+    }
+
+    fn amount(local: &str, hours: u8, liquid: u16, snow: u16, chance: u8) -> Amount {
+        Amount {
+            start: at(local).as_second(),
+            hours,
+            liquid,
+            snow,
+            chance,
+        }
+    }
+
+    #[test]
+    fn an_amount_bar_is_as_tall_as_its_inches_an_hour_and_as_dark_as_its_chance() {
+        let amounts = [
+            amount("2026-11-26T10:00", 1, 99, 0, 99),
+            amount("2026-11-26T11:00", 1, 5, 0, 95),
+            amount("2026-11-26T12:00", 1, 20, 0, 0),
+            amount("2026-11-26T13:00", 6, 30, 1, 50),
+        ];
+        with_amounts(&amounts, |page| {
+            // The hour that is over is left out.
+            assert_eq!(page.first_step, page.first_hour);
+            let steps: Vec<_> = page.steps.iter().collect();
+            let step = |hours, height, level, snow| Step {
+                hours,
+                height,
+                level,
+                snow,
+            };
+            let expected = [
+                step(1, 127, 2, false),
+                step(1, 255, 11, false),
+                step(6, 127, 6, true),
+            ];
+            assert_eq!(steps, expected);
+            assert_eq!(page.scale.caption, "Inches per hour");
+        });
+        // Amounts that are all over give the chances back.
+        with_amounts(&amounts[..1], |page| {
+            assert_eq!((page.steps.len(), page.scale.caption), (48, "Chance"));
+        });
+    }
+
+    #[test]
+    fn a_days_total_is_its_snow_or_else_its_rain() {
+        let amounts = [
+            amount("2026-11-26T11:00", 1, 4, 0, 50),
+            // Half of it falls on the 27th.
+            amount("2026-11-26T18:00", 12, 120, 0, 50),
+            amount("2026-11-27T06:00", 12, 10, 0, 50),
+            amount("2026-11-28T00:00", 12, 40, 23, 50),
+            amount("2026-11-29T00:00", 12, 8, 6, 50),
+            amount("2026-11-30T00:00", 12, 4, 0, 50),
+        ];
+        with_amounts(&amounts, |page| {
+            let totals = page.days.map(|day| day.total.to_owned());
+            assert_eq!(totals, ["0.6 in", "0.7 in", "2 in snow", "0.6 in snow", ""]);
         });
     }
 }
