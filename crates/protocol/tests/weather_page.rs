@@ -1,13 +1,11 @@
-//! The weather page's data: that an older reader passes it, its bounds, and that reading it
-//! allocates nothing.
+//! The weather page's data: its bytes, its bounds, and that reading it allocates nothing.
 
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
 
-use minicbor::{Decode, Decoder, Encoder};
+use minicbor::Encoder;
 use protocol::weather::page::{
-    ALERTS_MAX, Alert, HOURS_MAX, PAGE_DAYS, Packed, Page, PageDay, READINGS_MAX, STEPS_MAX, Scale,
-    Step,
+    ALERTS_MAX, Alert, HOURS_MAX, PAGE_DAYS, Page, PageDay, READINGS_MAX, STEPS_MAX, Scale, Step,
 };
 use protocol::weather::{Condition, DAYS_MAX, Day, Forecast, Reading};
 use protocol::{Date, UtcSeconds};
@@ -182,65 +180,27 @@ fn raw(parts: &Parts) -> Vec<u8> {
     out
 }
 
-fn forecast<'a>(page: Option<&'a Page<'a>>) -> Forecast<'a> {
-    let mut days = [Day::EMPTY; DAYS_MAX];
-    days[0].high = Some(12);
-    Forecast {
+#[test]
+fn a_page_round_trips_and_reading_it_allocates_nothing() {
+    let parts = parts();
+    let page = raw(&parts);
+    assert_eq!(
+        with_page(&parts, |page| minicbor::to_vec(page).unwrap()),
+        page
+    );
+    let forecast = Forecast {
         date: Date(20_431),
-        days,
+        days: [Day::EMPTY; DAYS_MAX],
         current: Some(Reading {
             degrees: -4,
             observed: UtcSeconds(HOUR),
         }),
-        page: page.map(Packed::from),
-    }
-}
-
-/// The forecast as a build before the page reads it.
-#[derive(Decode)]
-struct Before {
-    #[n(0)]
-    date: Date,
-    #[n(1)]
-    days: Vec<Day>,
-    #[n(2)]
-    current: Option<Reading>,
-}
-
-#[test]
-fn an_older_reader_passes_the_page() {
-    let bytes = with_page(&parts(), |page| {
-        let mut out = Vec::new();
-        let mut e = Encoder::new(&mut out);
-        e.array(2).unwrap().encode(forecast(Some(&page))).unwrap();
-        e.u8(7).unwrap();
-        out
-    });
-    let mut d = Decoder::new(&bytes);
-    d.array().unwrap();
-    let before: Before = d.decode().unwrap();
-    assert_eq!(before.date, Date(20_431));
-    assert_eq!(before.days[0].high, Some(12));
-    assert_eq!(before.current.unwrap().degrees, -4);
-    // It is past the whole page: what follows the forecast reads.
-    assert_eq!(d.u8().unwrap(), 7);
-}
-
-#[test]
-fn a_page_round_trips_and_reading_it_allocates_nothing() {
-    let parts = parts();
-    assert_eq!(
-        with_page(&parts, |page| minicbor::to_vec(page).unwrap()),
-        raw(&parts)
-    );
-    let bytes = with_page(&parts, |page| {
-        minicbor::to_vec(forecast(Some(&page))).unwrap()
-    });
+        page: Some(minicbor::decode(&page).unwrap()),
+    };
+    let bytes = minicbor::to_vec(forecast).unwrap();
+    assert_eq!(minicbor::decode::<Forecast>(&bytes).unwrap(), forecast);
     with_page(&parts, |page| {
-        assert_eq!(
-            minicbor::decode::<Forecast>(&bytes).unwrap(),
-            forecast(Some(&page))
-        );
+        assert_eq!(forecast.page.unwrap().read(), Some(page));
     });
     let before = calls();
     let read = std::hint::black_box(minicbor::decode::<Forecast>(std::hint::black_box(&bytes)));

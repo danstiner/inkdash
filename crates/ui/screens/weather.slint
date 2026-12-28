@@ -57,15 +57,19 @@ export global WeatherPageText {
 
 component Flag inherits Rectangle {
     in property <string> text;
+    // As wide as it may be.
+    in property <length> room;
     // One without words is not drawn.
-    width: root.text == "" ? 0 : Grid.wide(words.preferred-width + 2 * Placement.flag-inset);
+    width: root.text == "" ? 0 : min(root.room, Grid.wide(words.preferred-width + 2 * Placement.flag-inset));
     height: Placement.flag-height;
     background: Palette.ink;
     words := BodyEmphasized {
         x: Placement.flag-inset;
         y: 0;
+        width: max(0px, root.width - 2 * Placement.flag-inset);
         color: Palette.paper;
         text: root.text;
+        elide: true;
     }
 }
 
@@ -122,11 +126,13 @@ component Day inherits Rectangle {
         name: root.day.night;
     }
     first := Flag {
+        room: root.width - 2 * Space.s;
         x: Space.s;
         y: Placement.flag-y;
         text: root.day.flag-1;
     }
     Flag {
+        room: root.width - self.x - Space.s;
         x: first.x + first.width + Space.xs;
         y: Placement.flag-y;
         text: root.day.flag-2;
@@ -136,14 +142,15 @@ component Day inherits Rectangle {
         width: parent.width;
         alignment: center;
         spacing: root.day.total == "" ? 0 : Space.m;
-        Body {
+        chance := Body {
             color: root.day.likely ? Palette.ink : Palette.muted;
             text: root.day.chance;
         }
         BodySecondary {
             // Slint makes an empty text as wide as a space.
-            width: self.text == "" ? 0 : self.preferred-width;
+            width: self.text == "" ? 0 : min(self.preferred-width, root.width - chance.preferred-width - Space.m - 2 * Space.s);
             text: root.day.total;
+            elide: true;
         }
     }
 }
@@ -183,13 +190,17 @@ export component WeatherPage inherits Rectangle {
         BodySecondary {
             x: 0;
             y: 0;
+            width: Placement.reading-width - Space.m;
             color: Palette.muted;
             text: reading.label;
+            elide: true;
         }
         Title {
             x: 0;
             y: Placement.reading-value-y;
+            width: Placement.reading-width - Space.m;
             text: reading.value;
+            elide: true;
         }
     }
     // Slint draws nothing here: its colour reads the plots, so a change redraws the box.
@@ -207,7 +218,7 @@ export component WeatherPage inherits Rectangle {
         day: day;
         today: c == 0;
     }
-    PlotName {
+    temperature := PlotName {
         y: Placement.temperature-y;
         name: Strings.temperature;
     }
@@ -222,10 +233,12 @@ export component WeatherPage inherits Rectangle {
         text: WeatherPageText.caption;
     }
     for mark in WeatherPageText.marks: Body {
-        x: mark.rule ? 0 : Placement.number-x(mark.x, self.preferred-width);
-        width: mark.rule ? Placement.labels-right : self.preferred-width;
-        horizontal-alignment: mark.rule ? right : left;
-        y: mark.y;
+        x: mark.rule ? 0 : Placement.number-x(mark.x);
+        // A number that would reach under the plot's name is lower.
+        y: !mark.rule && self.x < temperature.x + temperature.preferred-width + Space.s ? max(mark.y, Placement.number-under-name) : mark.y;
+        width: mark.rule ? Placement.labels-right : Placement.number-width;
+        horizontal-alignment: mark.rule ? right : center;
+        elide: mark.rule;
         style: mark.strong ? Type.body : Type.body-secondary;
         color: mark.strong ? Palette.ink : mark.rule ? Palette.muted : Palette.secondary;
         text: mark.text;

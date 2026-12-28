@@ -80,7 +80,7 @@ fn paint_line(plots: &Plots, y: u16, x: u16, line: &mut [Grey]) {
         if rule.freezing {
             (x.max(LEFT)..)
                 .zip(across)
-                .filter(|(x, _)| (x - LEFT) / DASH_PX % 2 == 0)
+                .filter(|(x, _)| ((x - LEFT) / DASH_PX).is_multiple_of(2))
                 .for_each(|(_, g)| *g = Grey(0));
         } else {
             across.iter_mut().for_each(|g| g.0 = g.0.min(RULE_GREY));

@@ -13,7 +13,7 @@ pub const SLOTS: usize = 9;
 /// What each slot draws, and the kinds a slot was given that it cannot draw.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Layout {
-    /// The widget each slot draws; `None` is the stand-in.
+    /// The widget each slot draws; `None` draws nothing.
     pub widgets: [WidgetKind; SLOTS],
     /// The kind the state put in each slot that cannot draw it, which leaves the slot empty.
     pub refused: [Option<WidgetKind>; SLOTS],

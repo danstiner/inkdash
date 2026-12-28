@@ -32,9 +32,6 @@ const LIKELY: u8 = 30;
 /// From a dot's middle up to its number's box when it is over it, and down when it is under.
 const OVER: u16 = 60;
 const UNDER: u16 = 6;
-/// The highest a number's box may be where the plot's name is over it, up to `NAME_END`.
-const UNDER_NAME: u16 = 716;
-const NAME_END: u16 = 290;
 /// From a number's box down to over its digits and to under them, clear of a line there.
 const DIGITS_TOP: u16 = 9;
 const DIGITS_END: u16 = 46;
@@ -135,11 +132,7 @@ impl Shown {
             Mark::Number(&Dot { x, degrees, high }) => {
                 let _ = write!(text, "{}", page.degrees(degrees));
                 let y = page.plots.y(degrees);
-                let y = match high {
-                    true if x < NAME_END => (y - OVER).max(UNDER_NAME),
-                    true => y - OVER,
-                    false => y + UNDER,
-                };
+                let y = if high { y - OVER } else { y + UNDER };
                 // The freezing line is black and would cross the digits.
                 let line = page.plots.freezing.map(|f| page.plots.y(f));
                 let crossed = line.filter(|line| (y + DIGITS_TOP..y + DIGITS_END).contains(line));

@@ -32,7 +32,7 @@ use tokio_tungstenite::tungstenite::{Bytes, Message};
 
 use crate::devicelog::DeviceLogs;
 use crate::requests::{self, Handler};
-use crate::timers::TimerList;
+use crate::timers::{self, TimerList};
 use crate::update::{Offering, Reply, Session};
 
 const PATH: &str = "/live";
@@ -166,8 +166,10 @@ pub struct Server<A, C> {
     logs: DeviceLogs,
     refresh: Vec<Arc<Notify>>,
     requests: Handler,
-    /// The add-on's own timers: requests change them, and every state carries them.
+    /// The timers: requests change them, and every state carries them.
     timers: watch::Sender<TimerList>,
+    /// Home Assistant's timer list, when the timers are its.
+    timer_list: Option<timers::Remote>,
 }
 
 impl<A, C> Server<A, C>
@@ -188,7 +190,15 @@ where
             refresh: Vec::new(),
             requests: Box::new(|_| Box::pin(async { (None, RequestResult::Unknown) })),
             timers: watch::Sender::default(),
+            timer_list: None,
         }
+    }
+
+    /// The timers are `list`'s, Home Assistant's, and no longer the add-on's own. Returns the
+    /// timers too, for `timers::follow` to keep.
+    pub fn timer_list(&mut self, list: timers::Remote) -> watch::Sender<TimerList> {
+        self.timer_list = Some(list);
+        self.timers.clone()
     }
 
     /// Offers images to devices that report in.
@@ -395,6 +405,7 @@ where
                                     responding = Box::pin(requests::respond(
                                         &self.requests,
                                         &self.timers,
+                                        self.timer_list.as_ref(),
                                         (self.context)().now.seconds(),
                                         &hello.device,
                                         request,

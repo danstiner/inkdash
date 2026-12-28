@@ -227,11 +227,12 @@ fn largest_weather_page() {
         readings: readings.as_slice().into(),
         alerts: alerts.as_slice().into(),
     };
+    let page = minicbor::to_vec(page).unwrap();
     let forecast = Forecast {
         date: Date(i32::MIN),
         days: [Day::EMPTY; DAYS_MAX],
         current: None,
-        page: Some((&page).into()),
+        page: Some(minicbor::decode(&page).unwrap()),
     };
     let n = minicbor::to_vec(protocol::Widget::Weather(forecast))
         .unwrap()

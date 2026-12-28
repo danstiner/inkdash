@@ -50,6 +50,7 @@ export global Size {
     out property <length> timer-unit-gap: 12px;   // from a countdown's number to its unit
     out property <length> timer-unit-rise: 102px; // the unit's baseline over the number's: its tallest letters just under the digits' tops
     out property <length> timer-line: 88px;       // between the two lines of a countdown in hours and minutes
+    out property <length> timer-mark-rise: 32px;  // a mark's middle over the number's baseline: its ink ends 15 px above
     out property <length> condition: 48px; // a weather icon's width in the gallery: a 24 x 28 view box at 2 px a unit, Size.icon tall
     out property <length> mark: 32px;     // the icon before a status word
     out property <length> status: 24px;   // an icon in the status tray
@@ -292,15 +293,18 @@ export global WeatherPagePlacement {
     out property <length> plots-height: 552px;
     // The rules' labels end here.
     out property <length> labels-right: 96px;
-    // The left of a dot's number `width` wide: centred on the dot, but inside its column by enough
-    // to be clear of a line that goes on past midnight.
-    pure public function number-x(dot: length, width: length) -> length {
+    // A dot's number is centred in a box this wide, a minus and two digits' or three digits'.
+    out property <length> number-width: 64px;
+    // The box's left: centred on the dot, but inside its column by enough to be clear of a line
+    // that goes on past midnight.
+    pure public function number-x(dot: length) -> length {
         return clamp(
-            Size.nearest(dot - width / 2),
-            self.day-x(floor((dot - self.day-x(0)) / self.day-width)) + Space.m,
-            self.day-x(floor((dot - self.day-x(0)) / self.day-width) + 1) - Space.m - width
+            dot - self.number-width / 2,
+            self.day-x(floor((dot - self.day-x(0)) / self.day-width)) + Space.xs,
+            self.day-x(floor((dot - self.day-x(0)) / self.day-width) + 1) - Space.xs - self.number-width
         );
     }
+    out property <length> number-under-name: 716px;
     // A snowflake, and how far its top is over its bar's.
     out property <length> snow: 28px;
     out property <length> snow-rise: 34px;

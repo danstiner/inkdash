@@ -3,7 +3,7 @@ use render::{E1003, Rect, Surface, Zones};
 use slint::ComponentHandle;
 use ui::View;
 
-use crate::{MARGIN, SPAN, STEP, cell, ink_inside, page, show, sized, taps_of, whole};
+use crate::{MARGIN, SPAN, STEP, cell, page, show, taps_of};
 
 /// The nine slots of the overview layout, from the app's own `Grid`: two on top, three in the middle,
 /// four at the bottom.
@@ -22,17 +22,6 @@ pub fn slots(app: &ui::App) -> Vec<Rect> {
     let middle = [0, 4, 8].map(|c| at(c, 4, g.get_middle_y(), g.get_middle_height()));
     let bottom = [0, 3, 6, 9].map(|c| at(c, 3, g.get_bottom_y(), g.get_bottom_height()));
     top.into_iter().chain(middle).chain(bottom).collect()
-}
-
-pub fn the_slots_sit_on_the_grid() -> Result<(), String> {
-    let (surface, app) = show(View::Dashboard);
-    let p = page(&surface);
-    // Top 1 and Top 2 hold widgets that have no outline, and draw nothing with no state.
-    for s in slots(&app).into_iter().skip(2) {
-        // A stand-in's outline is its slot, no more and no less.
-        eq(ink_inside(&p, s)?, whole(s))?;
-    }
-    Ok(())
 }
 
 /// The slots in pixels: 1184 x 152 and 560 x 152 at y 32, three of 560 x 836 at y 248, four of
@@ -88,7 +77,7 @@ pub fn the_blocks_fill_the_screen() -> Result<(), String> {
     )
 }
 
-/// `test-columns` is a test-only layout (one wide stand-in); `ui::layouts()` does not list it.
+/// `test-columns` is a test-only layout (one wide outline); `ui::layouts()` does not list it.
 pub fn a_layout_is_picked_by_name() -> Result<(), String> {
     eq(ui::layouts(), &["overview"][..])?;
     let (surface, app) = show(View::Dashboard);
@@ -116,32 +105,6 @@ pub fn a_slots_reach_reaches_the_edge_control() -> Result<(), String> {
     eq(taps.borrow().clone(), vec!["edge".to_string()])
 }
 
-/// View::SizedWidgets is one stand-in with a 200-character name, in box 0.
-pub fn a_widget_fills_any_slot() -> Result<(), String> {
-    for size in [
-        (272, 168),
-        (404, 224),
-        (SPAN, 152),
-        (1184, 152),
-        (SPAN, 836),
-    ] {
-        let (surface, _app) = sized(View::SizedWidgets, size);
-        let (p, b) = (page(&surface), cell(size, 0));
-        // The outline is the box, with nothing outside it.
-        eq(ink_inside(&p, b)?, whole(b))?;
-        // The name elides inside the outline.
-        eq(
-            p.crop(Rect::new(b.right() - 11, b.y + 2, 9, b.h - 4)).ink(),
-            None,
-        )?;
-        p.crop(Rect::new(b.x + 2, b.y + 2, b.w - 13, 56))
-            .ink()
-            .map(|_| ())
-            .ok_or("no name")?;
-    }
-    Ok(())
-}
-
 /// The overview's slots name their widgets by `App.widgets`, slot n by `widgets[n]`, in the
 /// order of `protocol::overview`: top left to right, then middle, then bottom.
 pub fn the_slots_take_their_widgets_in_protocol_order() -> Result<(), String> {
@@ -162,11 +125,6 @@ pub fn the_slots_take_their_widgets_in_protocol_order() -> Result<(), String> {
             .map(String::from)
             .collect()
     };
-    let names = [
-        "Top 1", "Top 2", "Middle 1", "Middle 2", "Middle 3", "Bottom 1", "Bottom 2", "Bottom 3",
-        "Bottom 4",
-    ];
-    eq(field("name: "), names.map(|n| format!("\"{n}\"")).to_vec())?;
     let indexes = (0..9)
         .map(|n| format!("root.widgets[{n}]"))
         .collect::<Vec<_>>();

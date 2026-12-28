@@ -41,6 +41,9 @@ pub struct Recipe {
     pub yield_quantity: Option<f64>,
     /// What the yield is of, such as `loaves`.
     pub yield_text: Option<String>,
+    pub prep_time_seconds: Option<u64>,
+    /// The time spent cooking.
+    pub perform_time_seconds: Option<u64>,
     pub total_time_seconds: Option<u64>,
     pub ingredients: Vec<Ingredient>,
     pub steps: Vec<Step>,
@@ -109,6 +112,8 @@ impl Mealie {
             servings: positive(&recipe["recipe_servings"]),
             yield_quantity: positive(&recipe["recipe_yield_quantity"]),
             yield_text: optional(recipe, "recipe_yield"),
+            prep_time_seconds: recipe["prep_time_seconds"].as_u64(),
+            perform_time_seconds: recipe["perform_time_seconds"].as_u64(),
             total_time_seconds: recipe["total_time_seconds"].as_u64(),
             ingredients: ingredients.iter().map(ingredient).collect(),
             steps: steps.iter().map(step).collect::<Result<_, _>>()?,

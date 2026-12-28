@@ -1,9 +1,11 @@
 //! The requests of a Home Assistant home, against a fake one that answers as the Mealie
-//! integration does, with invented recipes, and takes a to-do change.
+//! integration does, with invented recipes, and takes a to-do change and a timer list's
+//! actions.
 
 mod fake_ha;
 mod fixtures;
 
+use addon::ha::call::Client;
 use addon::ha::{Fatal, Home, run};
 use addon::requests::{self, Handler, TodoWrites};
 use addon::todo;
@@ -20,6 +22,12 @@ fn handler(fake: &Fake) -> (JoinHandle<Fatal>, Handler) {
 }
 
 fn handler_with(fake: &Fake, todo: Option<TodoWrites>) -> (JoinHandle<Fatal>, Handler) {
+    let (task, client) = client(fake);
+    (task, requests::home_assistant(client, todo))
+}
+
+/// A client whose Home Assistant is `fake`, with one loaded Mealie entry.
+fn client(fake: &Fake) -> (JoinHandle<Fatal>, Client) {
     let entries = json!([{"entry_id": "e1", "domain": "mealie", "state": "loaded"}]);
     fake.set_reply("config_entries/get", Reply::Result(entries));
     let (client, calls) = addon::ha::call::channel();
@@ -41,7 +49,7 @@ fn handler_with(fake: &Fake, todo: Option<TodoWrites>) -> (JoinHandle<Fatal>, Ha
         )
         .await
     });
-    (task, requests::home_assistant(client, todo))
+    (task, client)
 }
 
 fn reply(fake: &Fake, service: &str, response: Value) {
@@ -132,7 +140,7 @@ async fn a_recipe_is_read_by_its_id_and_shaped_for_the_page() {
     let recipe = json!({
         "recipe_id": id(9), "name": "Mushroom risotto",
         "recipe_servings": 4.0, "recipe_yield_quantity": 0.0, "recipe_yield": null,
-        "total_time_seconds": 4800,
+        "prep_time_seconds": 1200, "perform_time_seconds": 3600, "total_time_seconds": 4800,
         "ingredients": [
             {"title": "Base", "quantity": 1.5, "unit": {"name": "cup"}, "food": {"name": "rice"},
              "note": "rinsed", "display": "1 1/2 cup rice, rinsed"},
@@ -165,7 +173,8 @@ async fn a_recipe_is_read_by_its_id_and_shaped_for_the_page() {
     };
     assert_eq!(recipe.id, asked);
     assert_eq!(recipe.name, "Mushroom risotto");
-    assert_eq!(recipe.meta, "4 servings \u{b7} 1 h 20 min");
+    let meta = "4 servings \u{b7} Prep 20 min \u{b7} Cook 1 h \u{b7} Total 1 h 20 min";
+    assert_eq!(recipe.meta, meta);
     let rows: Vec<_> = recipe.ingredients.iter().collect();
     let shown: Vec<(bool, &str, &str)> = rows
         .iter()
@@ -261,4 +270,70 @@ async fn a_to_do_request_updates_the_item_and_is_done_once_the_state_follows() {
     assert!(waited.await.is_err(), "done before the state followed");
     state_tx.send(Some([0u8][..].into())).unwrap();
     assert_eq!(request.await.unwrap().1, RequestResult::Done);
+}
+
+#[tokio::test]
+async fn a_timer_request_does_its_action_on_the_timer_list_before_the_timers_change() {
+    use protocol::{TimerState, UtcSeconds};
+    let fake = Fake::start(vec![Serve]).await;
+    let entity = "timer_list.invented";
+    reply(
+        &fake,
+        "timer_list.create_timer",
+        json!({entity: {"timer_id": "t1"}}),
+    );
+    let (_task, client) = client(&fake);
+    let list = addon::timers::Remote {
+        client,
+        entity: entity.into(),
+        reread: Default::default(),
+    };
+    let timers = watch::Sender::default();
+    let now = UtcSeconds(1000);
+    let within = std::time::Duration::from_secs(5);
+    let ask = |kind| addon::timers::apply_on(&timers, &list, kind, now, within);
+    // The data of the last call of `service`.
+    let sent = |service: &str| {
+        let seen = fake.seen.lock().unwrap();
+        let call = seen.iter().rev().find(|m| m["service"] == service);
+        call.map(|m| m["service_data"].clone())
+    };
+    let state = || timers.borrow().shown(now).first().map(|t| t.state);
+
+    let start = RequestKind::StartTimer {
+        key: 7,
+        step: 2,
+        seconds: 600,
+    };
+    assert_eq!(ask(start).await, Some(RequestResult::Done));
+    let created = json!({"entity_id": entity, "duration": {"seconds": 600}, "name": "Step 2"});
+    assert_eq!(sent("create_timer"), Some(created));
+    let named = json!({"entity_id": entity, "timer_id": "t1"});
+    assert_eq!(
+        ask(RequestKind::Pause { id: 1 }).await,
+        Some(RequestResult::Done)
+    );
+    assert_eq!(sent("pause_timer"), Some(named.clone()));
+    assert_eq!(state(), Some(TimerState::Paused { left_s: 600 }));
+
+    // A refusal leaves the timer as it was.
+    fake.set_reply("timer_list.unpause_timer", Reply::Refuse("invented"));
+    assert_eq!(
+        ask(RequestKind::Resume { id: 1 }).await,
+        Some(RequestResult::Home)
+    );
+    assert_eq!(state(), Some(TimerState::Paused { left_s: 600 }));
+
+    // A timer that has not finished is cancelled, and a request that changes nothing asks
+    // nothing of Home Assistant.
+    assert_eq!(
+        ask(RequestKind::Dismiss { id: 1 }).await,
+        Some(RequestResult::Done)
+    );
+    assert_eq!((sent("cancel_timer"), state()), (Some(named), None));
+    assert_eq!(
+        ask(RequestKind::Dismiss { id: 1 }).await,
+        Some(RequestResult::Done)
+    );
+    assert_eq!(sent("remove_timer"), None);
 }

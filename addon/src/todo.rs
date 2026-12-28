@@ -53,15 +53,18 @@ struct Owned {
     due: Option<(protocol::Date, String)>,
 }
 
-/// `items` for the device, on the home's date at `now`: the open ones that are overdue first,
-/// the longest overdue at the top, then the other open ones, then the done ones. Each group
-/// keeps Home Assistant's order. The items past [`TODOS_MAX`] are counted.
+/// `items` for the device, on the home's date at `now`, without any due after that date: the
+/// open ones that are overdue first, the longest overdue at the top, then the other open ones,
+/// then the done ones. Each group keeps Home Assistant's order. The items past [`TODOS_MAX`]
+/// are counted.
 pub fn shape(items: &[Item], zone: &TimeZone, now: Timestamp) -> Shaped {
     let today = zone.to_datetime(now).date();
     let mut dated: Vec<(&Item, Option<Date>)> = items
         .iter()
         .map(|item| (item, item.due.as_deref().and_then(|due| date(due, zone))))
         .collect();
+    // A list such as Todoist's holds every task, however far off.
+    dated.retain(|(_, due)| due.is_none_or(|due| due <= today));
     // The sort is stable.
     dated.sort_by_key(|(item, due)| {
         let overdue = due.filter(|due| !item.done && *due < today);
@@ -127,11 +130,12 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_list_is_shaped_overdue_first_and_done_last_and_capped() {
+    fn a_list_is_shaped_without_later_items_overdue_first_done_last_and_capped() {
         let zone = TimeZone::get("America/New_York").unwrap();
         let now: Timestamp = "2026-12-30T17:00:00Z".parse().unwrap();
         let answer = json!([
-            {"summary": "Later", "uid": "1", "status": "needs_action", "due": "2027-01-04"},
+            {"summary": "Tomorrow", "uid": "1", "status": "needs_action", "due": "2026-12-31"},
+            {"summary": "Today", "uid": "6", "status": "needs_action", "due": "2026-12-30"},
             {"summary": "Done", "uid": "2", "status": "completed", "due": "2026-12-01"},
             {"summary": "Yesterday", "uid": "3", "status": "needs_action", "due": "2026-12-29"},
             {"summary": "Plain", "uid": "4", "status": "needs_action"},
@@ -151,7 +155,7 @@ mod tests {
             [
                 ("Days ago", false, Some("27 Dec")),
                 ("Yesterday", false, Some("29 Dec")),
-                ("Later", false, Some("4 Jan")),
+                ("Today", false, Some("30 Dec")),
                 ("Plain", false, None),
                 ("Done", true, Some("1 Dec")),
             ]
