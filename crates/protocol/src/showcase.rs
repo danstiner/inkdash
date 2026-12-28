@@ -1,5 +1,6 @@
 //! A picture with a few words under it, as the widget of a slot carries it.
 
+use minicbor::bytes::ByteSlice;
 use minicbor::{Decode, Encode};
 
 use crate::list::record;
@@ -35,4 +36,42 @@ record!(
     "showcase is short",
     [picture, width, height, title, caption, note],
     [title: SHOWCASE_TITLE_MAX, caption: SHOWCASE_CAPTION_MAX, note: SHOWCASE_CAPTION_MAX]
+);
+
+/// The most bytes of a picture's message, which a device keeps whole. A picture that fills a
+/// middle slot of the screen, 504 x 756, is 186 KiB before it is compressed.
+pub const PICTURE_MESSAGE_MAX: usize = 192 * 1024;
+/// The most bytes of [`Picture::pixels`]: the message less its head.
+pub const PICTURE_PIXELS_MAX: usize = PICTURE_MESSAGE_MAX - 32;
+
+/// A picture, ready to draw: `[id, width, height, pixels]`, sent only in answer to a request.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Picture<'a> {
+    pub id: PictureId,
+    /// In pixels: a width that is a multiple of 2, and neither 0.
+    pub width: u16,
+    pub height: u16,
+    /// The rows from the top, zlib-compressed. Each pixel is a 4-bit level, 0 black to 15
+    /// white, the first of a pair in its byte's high half. At most [`PICTURE_PIXELS_MAX`].
+    pub pixels: &'a ByteSlice,
+}
+
+impl Picture<'_> {
+    fn sized(&self) -> Result<(), &'static str> {
+        if self.width == 0 || !self.width.is_multiple_of(2) || self.height == 0 {
+            return Err("picture has no size, or an odd width");
+        }
+        if self.pixels.len() > PICTURE_PIXELS_MAX {
+            return Err("picture too large");
+        }
+        Ok(())
+    }
+}
+
+record!(
+    Picture,
+    "picture is short",
+    [id, width, height, pixels],
+    [],
+    sized
 );
