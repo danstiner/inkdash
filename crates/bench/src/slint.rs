@@ -203,6 +203,7 @@ pub fn draws_of_pages(
 /// the work behind each.
 pub fn slint(runs: u32, report: &mut dyn FnMut(Sample), count: &mut dyn FnMut(String)) {
     let views = ui::gallery::views();
+    rows(runs, report, count);
     change(runs, report, count);
     recipe(runs, report, count);
     minute(runs, report, count);
@@ -470,4 +471,165 @@ fn looks(
     let made = pipe.looks(&controls).iter().flatten().count();
     count(counted(&format!("looks/{page}"), start, pipe.work(), made));
     hide(pipe.next());
+}
+
+/// Spike: rows of a list, as texts of mixed length: about half wrap in three grid columns.
+const ROW_TEXTS: [&str; 12] = [
+    "Olive oil",
+    "Unsalted butter, cold and cubed",
+    "Call the plumber about the kitchen tap",
+    "Carrots",
+    "Red wine, a full-bodied one such as a Rioja",
+    "Renew the car insurance before Friday",
+    "Plain flour, sifted",
+    "Short ribs, trimmed",
+    "Pick up the dry cleaning and the parcel from the post office",
+    "Garlic",
+    "Book the dentist",
+    "Water the ferns, the fig and the lemon tree",
+];
+
+/// One ASCII character's advance in Body Regular, measured through the app once and kept.
+struct Advances {
+    ascii: [f32; 128],
+    space: f32,
+}
+
+impl Advances {
+    fn new(app: &App) -> Advances {
+        let mut ascii = [0.0; 128];
+        for (c, advance) in ascii.iter_mut().enumerate().skip(33).take(94) {
+            *advance = app.body_secondary_width(&(c as u8 as char).to_string());
+        }
+        // A space alone may measure as nothing.
+        let space = app.body_secondary_width("a a") - 2.0 * ascii[b'a' as usize];
+        Advances { ascii, space }
+    }
+
+    /// The lines `text` wraps to in `width`, breaking at spaces; None for a text with a
+    /// character that is not kept.
+    fn lines(&self, text: &str, width: f32) -> Option<u32> {
+        let (mut lines, mut line) = (1, 0.0);
+        for word in text.split(' ') {
+            let mut wide = 0.0;
+            for c in word.chars() {
+                wide += *self.ascii.get(c as usize).filter(|a| **a > 0.0)?;
+            }
+            if line > 0.0 && line + self.space + wide > width {
+                lines += 1;
+                line = wide;
+            } else {
+                line += if line > 0.0 { self.space } else { 0.0 } + wide;
+            }
+        }
+        Some(lines)
+    }
+}
+
+/// `f` over `rows` rows: the first pass, then the best of `runs` more.
+fn passes(
+    name: &'static str,
+    rows: u64,
+    runs: u32,
+    report: &mut dyn FnMut(Sample),
+    mut f: impl FnMut(),
+) {
+    let start = Instant::now();
+    black_box(&mut f)();
+    let first = start.elapsed().as_micros() as u64;
+    let mut again = crate::measure(name, "row", rows, runs, f);
+    report(Sample {
+        name: format!("{name}/first+").into(),
+        best_us: first,
+        median_us: first,
+        runs: 1,
+        units: rows,
+        unit: "row",
+    });
+    again.name = format!("{name}/again+").into();
+    report(again);
+}
+
+/// Spike: what measuring a list's rows costs, each way, and what drawing them costs.
+fn rows(runs: u32, report: &mut dyn FnMut(Sample), count: &mut dyn FnMut(String)) {
+    let app = show(View::RecipePage);
+    let width = app.global::<ui::RecipePlacement>().get_ingredients_width();
+    ui::gallery::sample_recipe(|recipe| {
+        let mut page = Page::new(&app);
+        let all = (recipe.ingredients.len() + recipe.steps.len()) as u64;
+        passes("rows/open", all, runs, report, || {
+            page.open(&app, recipe, None)
+        });
+        let rows = recipe.ingredients.len() as u64;
+        passes("rows/ingredient-lines", rows, runs, report, || {
+            for row in recipe.ingredients.iter() {
+                black_box(app.ingredient_lines(row.quantity, row.text));
+            }
+        });
+        passes(
+            "rows/step-lines",
+            recipe.steps.len() as u64,
+            runs,
+            report,
+            || {
+                for step in recipe.steps.iter() {
+                    black_box(app.step_lines(step.text));
+                }
+            },
+        );
+    });
+    let texts = ROW_TEXTS.len() as u64;
+    passes("rows/todo-lines", texts, runs, report, || {
+        for text in ROW_TEXTS {
+            black_box(app.todo_lines(text, ""));
+        }
+    });
+    passes("rows/width-probe", texts, runs, report, || {
+        for text in ROW_TEXTS {
+            black_box(app.body_secondary_width(text));
+        }
+    });
+    let start = Instant::now();
+    let advances = Advances::new(&app);
+    let table = start.elapsed().as_micros();
+    passes("rows/own-lines", texts, runs, report, || {
+        for text in ROW_TEXTS {
+            black_box(advances.lines(text, width));
+        }
+    });
+    // How often the kept advances agree with Slint's own wrapping.
+    let same = ROW_TEXTS.iter().filter(|text| {
+        let slint = app.ingredient_lines("", text);
+        advances.lines(text, width) == Some(slint)
+    });
+    count(format!(
+        "bench [rows/own-lines+ counts]: table of 94 advances in {table} us, {} of {texts} texts wrap as Slint wraps them",
+        same.count()
+    ));
+    hide(&app);
+
+    let zones = Zones::default();
+    let (surface, app) = Surface::new(E1003, || {
+        let app = ui::app();
+        app.set_view(View::RowSpike);
+        let rows: Vec<slint::SharedString> = ROW_TEXTS.iter().map(|t| (*t).into()).collect();
+        app.set_spike_rows(slint::ModelRc::new(slint::VecModel::from(rows)));
+        app.show().expect("the window shows");
+        app
+    });
+    let modes = [
+        (0, "rows-draw/wrap-marked+"),
+        (3, "rows-draw/wrap-plain+"),
+        (1, "rows-draw/one-line-elided+"),
+        (2, "rows-draw/one-line-clipped+"),
+    ];
+    for (mode, name) in modes {
+        app.set_spike_mode(mode);
+        let mut sample = crate::measure(name, "row", texts, runs, || {
+            black_box(surface.render(&zones));
+        });
+        sample.name = name.into();
+        report(sample);
+    }
+    hide(&app);
 }

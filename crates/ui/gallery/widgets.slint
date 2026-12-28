@@ -2,6 +2,8 @@
 import { Grid, Reach, Size, Space } from "../design/tokens.slint";
 import { IconButton } from "../design/controls.slint";
 import { Widget, WidgetKind } from "../widgets/widget.slint";
+import { BodyRegular } from "../design/type.slint";
+import { CrossOffText } from "../design/text.slint";
 
 // The widget `widget` in a box of w x h at the margins; its stand-in has a 200-character name.
 export component SizedWidgets inherits Rectangle {
@@ -44,5 +46,21 @@ export component ReachWidget inherits Rectangle {
         height: Grid.middle-height;
         reach: { left: Space.m, top: Space.m, right: Space.m, bottom: Space.m };
         tapped(n) => { root.tapped(n); }
+    }
+}
+
+// Spike: a column of rows, each two lines high, drawn four ways.
+export component RowSpike inherits Rectangle {
+    in property <int> mode;
+    in property <[string]> rows;
+    for text[i] in root.rows: Rectangle {
+        x: Grid.margin;
+        y: Grid.margin + i * 104px;
+        width: Grid.span(3);
+        height: 104px;
+        if root.mode == 0: CrossOffText { x: 0; y: 0; width: parent.width; height: parent.height; words: text; vertical-alignment: top; }
+        if root.mode == 1: BodyRegular { x: 0; y: 0; width: parent.width; elide: true; text: text; }
+        if root.mode == 2: BodyRegular { x: 0; y: 0; width: parent.width; text: text; }
+        if root.mode == 3: BodyRegular { x: 0; y: 0; width: parent.width; height: parent.height; wrap: word-wrap; text: text; }
     }
 }
