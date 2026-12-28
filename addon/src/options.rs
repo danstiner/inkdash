@@ -1,7 +1,8 @@
 use std::path::Path;
 
+use crate::ha::states::EntityId;
 use crate::offer::Updates;
-use crate::widgets::Widgets;
+use crate::widgets::{Widgets, entity_id};
 
 /// The shortest `device_token` the add-on accepts.
 pub const MIN_TOKEN_LEN: usize = 32;
@@ -17,6 +18,8 @@ pub struct Options {
     pub log_level: log::LevelFilter,
     /// What the add-on hands the device.
     pub updates: Updates,
+    /// The sensor of the alerts the weather page shows.
+    pub weather_alerts_entity: Option<EntityId>,
     /// What fills the screen's slots.
     pub widgets: Widgets,
 }
@@ -26,6 +29,7 @@ impl Options {
         "device_token",
         "log_level",
         "updates",
+        "weather_alerts_entity",
         "weather_entity",
         "widgets",
     ];
@@ -60,10 +64,18 @@ impl Options {
             );
         }
         let widgets = Widgets::read(json.get("widgets"))?;
+        let alerts = json.get("weather_alerts_entity");
+        let alerts = alerts.filter(|value| is_set(Some(value))).map(|value| {
+            entity_id(value, "sensor.", || {
+                "the option weather_alerts_entity must be a sensor, such as sensor.nws_alerts"
+                    .into()
+            })
+        });
         Ok(Self {
             device_token: protocol::Secret::new(token),
             log_level: log_level(&json)?,
             updates: updates(&json)?,
+            weather_alerts_entity: alerts.transpose()?,
             widgets,
         })
     }
@@ -117,6 +129,7 @@ impl std::fmt::Debug for Options {
             .field("device_token", &self.device_token)
             .field("log_level", &self.log_level)
             .field("updates", &self.updates)
+            .field("weather_alerts", &self.weather_alerts_entity.is_some())
             .field("widgets", &self.widgets)
             .finish()
     }
@@ -260,6 +273,24 @@ mod tests {
         for entity in [r#""""#, "null"] {
             assert!(with(entity, EXAMPLE).is_ok(), "{entity}");
         }
+    }
+
+    #[test]
+    fn the_alerts_entity_is_a_sensor_or_not_set() {
+        let with = |entity: &str| {
+            Options::parse(&format!(
+                r#"{{"device_token":"{TOKEN}","weather_alerts_entity":{entity}}}"#
+            ))
+        };
+        let read = |entity| with(entity).unwrap().weather_alerts_entity;
+        assert_eq!(
+            read(r#""sensor.example""#).as_deref(),
+            Some("sensor.example")
+        );
+        assert_eq!(read(r#""""#), None);
+        let message = with(r#""weather.hidden_house""#).err().unwrap();
+        assert!(message.contains("weather_alerts_entity"), "{message}");
+        assert!(!message.contains("hidden_house"), "{message}");
     }
 
     #[test]

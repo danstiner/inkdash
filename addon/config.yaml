@@ -13,12 +13,14 @@ options:
   device_token: ""
   log_level: info
   updates: packs
+  weather_alerts_entity: ""
   widgets:
     - widget: clock
 schema:
   device_token: password
   log_level: list(debug|info|warning|error)
   updates: list(off|packs|all)
+  weather_alerts_entity: str?
   weather_entity: str?
   widgets:
     - widget: list(clock|weather|calendar|actions|timers|todo)?

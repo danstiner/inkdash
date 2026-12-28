@@ -6,9 +6,10 @@ use jiff::{Timestamp, ToSpan};
 use protocol::UtcSeconds;
 use protocol::weather::Condition;
 use protocol::weather::page::{
-    FLAGS_MAX, HOURS_MAX, NO_CONDITION, PAGE_DAYS, Packed, Page, PageDay, Scale, Step,
+    Alert, FLAGS_MAX, HOURS_MAX, NO_CONDITION, PAGE_DAYS, Packed, Page, PageDay, Scale, Step,
 };
 
+use super::alerts::AlertBuilt;
 use super::{Paired, pair};
 use crate::ha::forecast::Period;
 use crate::ha::hourly::Hour;
@@ -30,6 +31,7 @@ pub struct Inputs<'a> {
     pub now: Timestamp,
     /// Where water freezes in Home Assistant's unit.
     pub freezing: i16,
+    pub alerts: &'a [AlertBuilt],
 }
 
 const HOUR_MS: i64 = 3_600_000;
@@ -83,6 +85,16 @@ pub fn build(inputs: &Inputs<'_>) -> Option<Built> {
         .collect();
     let days: [Paired<'_>; PAGE_DAYS] = pair(inputs.periods, today, inputs.zone);
     let first = UtcSeconds(first.div_euclid(1000));
+    let alerts: Vec<Alert<'_>> = inputs
+        .alerts
+        .iter()
+        .map(|alert| Alert {
+            name: &alert.name,
+            starts: alert.starts,
+            ends: alert.ends,
+            text: &alert.text,
+        })
+        .collect();
     let page = Page {
         first_hour: first,
         degrees: degrees.as_slice().into(),
@@ -97,7 +109,7 @@ pub fn build(inputs: &Inputs<'_>) -> Option<Built> {
         },
         freezing: inputs.freezing,
         readings: [].as_slice().into(),
-        alerts: [].as_slice().into(),
+        alerts: alerts.as_slice().into(),
     };
     minicbor::to_vec(page).ok().map(Built)
 }
@@ -177,6 +189,7 @@ mod tests {
             zone: &zone(),
             now: at(now),
             freezing: 32,
+            alerts: &[],
         });
         with(built.as_ref().and_then(Built::page).and_then(|p| p.read()))
     }

@@ -66,6 +66,8 @@ With a `weather` widget, the add-on reads that entity's forecast and temperature
 
 The temperature is dated by the later of the entity's last update and its last report, which Home Assistant moves each time the weather integration reports, even when nothing changed. The add-on reads it every 30 minutes. A temperature that stays the same is sent again before the screen would stop showing it.
 
+Tapping the widget opens a page with the next days by the hour. With the option `weather_alerts_entity` it also shows the alerts of the National Weather Service: set it to the alerts sensor of the [NWS Alerts](https://github.com/finity69x2/nws_alerts) integration. The page shows up to three alerts that are not over, the most severe first, each with the what, when and impacts parts of its text. A new alert is read when the page is opened; it does not reach the screen by itself.
+
 The temperature is left out at the first hourly check after the last report the add-on read is over two hours old, which can be up to about three hours after the integration last reported. From then the screen shows no temperature.
 
 ### Calendars

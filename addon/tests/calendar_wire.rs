@@ -183,6 +183,7 @@ async fn run(
         url: fake.url.clone(),
         token: Secret::new("invented-supervisor"),
         widgets,
+        weather_alerts: None,
     };
     tokio::spawn(app::run(Parts {
         listener,

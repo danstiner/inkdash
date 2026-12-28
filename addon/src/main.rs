@@ -200,6 +200,7 @@ fn run() -> Result<(), String> {
                 url: args.ha_url.clone(),
                 token,
                 widgets: options.widgets,
+                weather_alerts: options.weather_alerts_entity,
             },
             (None, fixed) => Source::Fixed {
                 home: fixed.unwrap_or_default(),

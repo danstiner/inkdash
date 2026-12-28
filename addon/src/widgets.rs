@@ -372,7 +372,7 @@ fn setting<'a>(entry: &'a Map<String, Value>, key: &str) -> Option<&'a Value> {
 
 /// `value` as an entity ID of the `domain`: the domain, a dot and a name of lower-case letters,
 /// digits and underscores.
-fn entity_id(
+pub(crate) fn entity_id(
     value: &Value,
     domain: &str,
     refused: impl Fn() -> String,

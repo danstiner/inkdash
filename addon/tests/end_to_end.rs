@@ -96,6 +96,7 @@ async fn start_at(zone: &str, at: &str, weather_entity: Option<&str>) -> Rig {
                 weather: weather_entity.map(Into::into),
                 ..Widgets::default()
             },
+            weather_alerts: weather_entity.map(|_| "sensor.example_alerts".into()),
         },
         fake,
         at,
@@ -341,6 +342,27 @@ async fn the_page_comes_with_the_first_forecast_and_again_when_asked_for_and_cha
 }
 
 #[tokio::test]
+async fn a_new_alert_is_sent_when_a_device_asks() {
+    let rig = start_with_weather().await;
+    rig.next_page(REAL_WAIT).await.unwrap().expect("no page");
+    let subscribed = rig.fake.seen.lock().unwrap().iter().any(|m| {
+        m["type"] == "subscribe_entities"
+            && m["entity_ids"]
+                .as_array()
+                .unwrap()
+                .contains(&"sensor.example_alerts".into())
+    });
+    assert!(subscribed);
+    rig.fake.push_entities("alerts-added");
+    assert_eq!(rig.next_page(QUIET).await, None);
+    rig.refresh.store(true, Ordering::Relaxed);
+    let next = rig.next_page(REAL_WAIT).await.unwrap().expect("no page");
+    let page = minicbor::decode::<protocol::weather::page::Page>(&next).unwrap();
+    let names: Vec<_> = page.alerts.iter().map(|a| (a.name, a.text)).collect();
+    assert_eq!(names, [("Invented Watch", "Something may happen.")]);
+}
+
+#[tokio::test]
 async fn a_lost_forecast_and_its_return_send_nothing() {
     let rig = start_with_weather().await;
     rig.first_forecast().await;
@@ -450,6 +472,7 @@ async fn start_after_a_restart(before_value: Option<&str>) -> Rig {
                 weather: Some("weather.example".into()),
                 ..Widgets::default()
             },
+            weather_alerts: None,
         },
         fake,
         "2026-12-12T17:40:00Z",
