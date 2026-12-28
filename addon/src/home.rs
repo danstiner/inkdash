@@ -1,23 +1,21 @@
 //! Home Assistant's time zone, shaped into the state the device is sent.
 
-use std::sync::Arc;
 use std::time::Duration;
 
 use jiff::tz::TimeZone;
 use jiff::{SignedDuration, Timestamp};
 use protocol::weather::{CURRENT_SHOWN_FOR_S, Forecast};
 use protocol::{SlotId, ToDevice};
-use tokio::sync::Notify;
 use tokio::sync::watch::{self, error::RecvError};
 use tokio::time::{Instant, sleep_until};
 
 use crate::calendar::{self, Problems, Shaped};
-use crate::ha::Home;
 use crate::ha::calendar::{self as ha_calendar, Answer, Answers};
 use crate::ha::forecast::Period;
 use crate::ha::hourly::Hour;
 use crate::ha::session::ANSWER_WITHIN;
 use crate::ha::states::{EntityId, States};
+use crate::ha::{Home, notified};
 use crate::server::Encoded;
 use crate::shape::{self, ClockLabels};
 use crate::todo;
@@ -305,7 +303,7 @@ pub async fn run(
                 Some(&mut w.periods),
                 Some(&mut w.hours),
                 Some(&mut w.states),
-                Some(&*w.refresh),
+                Some(&mut w.refresh),
             ),
             None => (None, None, None, None),
         };
@@ -411,8 +409,8 @@ pub struct WeatherSource {
     pub periods: watch::Receiver<Option<Vec<Period>>>,
     /// The hours of its hourly forecast, for the weather page.
     pub hours: watch::Receiver<Option<Vec<Hour>>>,
-    /// Notified when a device asks for a refresh.
-    pub refresh: Arc<Notify>,
+    /// Changes when a device asks for a refresh.
+    pub refresh: watch::Receiver<()>,
     /// What else the page shows. The states of its entities are in `states` too.
     pub page: PageSources,
     pub states: watch::Receiver<States>,
@@ -508,7 +506,7 @@ fn page_to_send(
             freezing,
             alerts: &sensor.map_or_else(Vec::new, |sensor| alerts::alerts(sensor, now)),
             readings: &readings,
-            flags: &flags::flags(&source.page.flags, &states),
+            flags: &flags::flags(&source.page.flags, &states, zone.to_datetime(now).date()),
             amounts: &[],
         }),
         _ => sent,
@@ -763,14 +761,6 @@ async fn changed<T>(receiver: Option<&mut watch::Receiver<T>>) -> Result<(), Rec
     }
 }
 
-/// Waits for a notice, and forever when there is nothing to give one.
-async fn notified(notify: Option<&Notify>) {
-    match notify {
-        Some(notify) => notify.notified().await,
-        None => std::future::pending().await,
-    }
-}
-
 /// How long to wait after `now` before shaping again.
 pub fn wait(zone: &TimeZone, now: Timestamp) -> Duration {
     let until = shape::next_change(zone, now).duration_since(now);
@@ -822,8 +812,8 @@ mod tests {
     use super::*;
     use protocol::weather::{Day, Reading};
     use protocol::{Date, UtcSeconds, overview};
-    use std::sync::Mutex;
     use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::{Arc, Mutex};
     use tokio::time::sleep;
 
     const HOUR: Duration = Duration::from_secs(3600);
@@ -1058,7 +1048,7 @@ mod tests {
         states: watch::Sender<States>,
         /// States that come the next time the task reads its clock.
         states_at_clock: Arc<Mutex<Option<States>>>,
-        refresh: Arc<Notify>,
+        refresh: watch::Sender<()>,
         state: watch::Receiver<Encoded>,
         home: watch::Sender<Home>,
         task: tokio::task::JoinHandle<()>,
@@ -1080,12 +1070,12 @@ mod tests {
         let (hours_tx, hours_rx) = watch::channel(Some(Vec::new()));
         let (states_tx, states_rx) = watch::channel(states);
         let (begun, start) = (Instant::now(), at(START));
-        let refresh = Arc::<Notify>::default();
+        let (refresh, refresh_rx) = watch::channel(());
         let weather = WeatherSource {
             entity: ENTITY.into(),
             periods: periods_rx,
             hours: hours_rx,
-            refresh: refresh.clone(),
+            refresh: refresh_rx,
             page: PageSources::default(),
             states: states_rx,
         };
@@ -1129,7 +1119,7 @@ mod tests {
         let mut rig = rig(Some(periods()), states(7.4, -4 * 3600)).await;
         assert!(rig.forecast().unwrap().current.is_none());
         *rig.states_at_clock.lock().unwrap() = Some(states(7.4, 0));
-        rig.refresh.notify_one();
+        rig.refresh.send_replace(());
         sleep(Duration::from_secs(1)).await;
         assert_eq!(rig.forecast().unwrap().current.unwrap().degrees, 7);
     }
@@ -1168,7 +1158,7 @@ mod tests {
                 entity: ENTITY.into(),
                 periods: periods_rx,
                 hours: no_hours(),
-                refresh: Arc::default(),
+                refresh: watch::channel(()).1,
                 page: PageSources::default(),
                 states: states_rx,
             };
@@ -1791,7 +1781,7 @@ mod tests {
             entity: ENTITY.into(),
             periods: periods_rx,
             hours: no_hours(),
-            refresh: Arc::default(),
+            refresh: watch::channel(()).1,
             page: PageSources::default(),
             states: states_rx,
         };

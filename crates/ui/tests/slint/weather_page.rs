@@ -19,16 +19,14 @@ use crate::clock::seen;
 use crate::dashboard::slots;
 use crate::{Kept, centre, page, say, show};
 
-/// The page's surface, with its painter.
+/// The page's surface, which can draw only what changed.
 fn surface() -> (Surface, ui::App) {
-    let (surface, app) = Surface::tracking(E1003, || {
+    Surface::tracking(E1003, || {
         let app = ui::app();
         app.set_view(View::WeatherPage);
         app.show().unwrap();
         app
-    });
-    surface.set_painter(Some(ui::weather_plots::painter(&app)));
-    (surface, app)
+    })
 }
 
 pub fn weather_page_golden() -> Result<(), String> {
@@ -130,18 +128,30 @@ pub fn the_weather_page_follows_taps_the_state_and_the_hour() -> Result<(), Stri
     })
 }
 
+/// Whether nothing is painted over the pop-up that `open` has and `closed` has not. Takes the
+/// painter away.
+fn pop_up_is_clear(surface: &Surface, closed: &Image, open: &Image) -> Result<(), String> {
+    let area = open.changed_from(closed).ok_or("no pop-up")?;
+    surface.set_painter(None);
+    let unpainted = page(surface);
+    // The box, and the shadow it throws down and to the right.
+    for by in [0, 16] {
+        let part = Rect::new(area.x + by, area.y + by, area.w - 16, area.h - 16);
+        eq(open.crop(part).changed_from(&unpainted.crop(part)), None)?;
+    }
+    Ok(())
+}
+
 /// The pop-up is over the plots.
 pub fn nothing_is_painted_over_the_update_pop_up() -> Result<(), String> {
     let (surface, app) = surface();
     ui::gallery::show(&app, View::WeatherPage);
+    let closed = page(&surface);
     ui::update_notice::show(&app, None);
-    let painted = page(&surface);
-    surface.set_painter(None);
-    eq(painted.changed_from(&page(&surface)), None)
+    pop_up_is_clear(&surface, &closed, &page(&surface))
 }
 
-/// Slint does not know that the plots are painted over its pop-up: the painter leaves the box and
-/// its shadow alone, and paints what was under them when it closes.
+/// The alerts' pop-up is over the plots, and what was under it is painted when it closes.
 pub fn the_alerts_pop_up_covers_the_plots_and_gives_them_back() -> Result<(), String> {
     let zones = Zones::default();
     let (surface, app) = surface();
@@ -153,20 +163,10 @@ pub fn the_alerts_pop_up_covers_the_plots_and_gives_them_back() -> Result<(), St
     let open = page(&surface);
     golden!(open, "weather-page-alert")?;
 
-    let area = open.changed_from(&closed).ok_or("no pop-up")?;
-    surface.set_painter(None);
-    let unpainted = page(&surface);
-    // The box, and the shadow it throws down and to the right.
-    for by in [0, 16] {
-        let part = Rect::new(area.x + by, area.y + by, area.w - 16, area.h - 16);
-        eq(open.crop(part).changed_from(&unpainted.crop(part)), None)?;
-    }
-
-    surface.set_painter(Some(ui::weather_plots::painter(&app)));
-    page(&surface);
     // The lowest control.
     let close = centre(ui::controls(&app).last().ok_or("no control")?.drawn);
     surface.tap(close.0, close.1);
+    let area = open.changed_from(&closed).ok_or("no pop-up")?;
     let drawn = surface.render_changed(&zones);
     let whole = surface.render(&zones);
     eq(Image::of(&whole).changed_from(&closed), None)?;
@@ -174,7 +174,9 @@ pub fn the_alerts_pop_up_covers_the_plots_and_gives_them_back() -> Result<(), St
     for (part, levels) in &drawn {
         eq(*levels == whole.area(*part), true)?;
     }
-    Ok(())
+
+    surface.tap(bar.0, bar.1);
+    pop_up_is_clear(&surface, &closed, &open)
 }
 
 pub fn a_pop_up_whose_alert_went_stays_closed() -> Result<(), String> {

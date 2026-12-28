@@ -66,7 +66,7 @@ With a `weather` widget, the add-on reads that entity's forecast and temperature
 
 The temperature is dated by the later of the entity's last update and its last report, which Home Assistant moves each time the weather integration reports, even when nothing changed. The add-on reads it every 30 minutes. A temperature that stays the same is sent again before the screen would stop showing it.
 
-Tapping the widget opens a page with the next days by the hour. With the option `weather_alerts_entity` it also shows the alerts of the National Weather Service: set it to the alerts sensor of the [NWS Alerts](https://github.com/finity69x2/nws_alerts) integration. The page shows up to three alerts that are not over, the most severe first, each with the what, when and impacts parts of its text. A new alert is read when the page is opened; it does not reach the screen by itself. Update the device's firmware before setting this option: an older one drops a state that the alerts make too long, and its screen stops following the house.
+Tapping the widget opens a page with the next days by the hour. With the option `weather_alerts_entity` it also shows the alerts of the National Weather Service: set it to the alerts sensor of the [NWS Alerts](https://github.com/finity69x2/nws_alerts) integration. The page shows up to three alerts that are not over, the most severe first, each with the what, when and impacts parts of its text. A new alert is read when the page is opened; it does not reach the screen by itself.
 
 The page's top has room for up to six readings, which the option `weather_readings` lists. Each takes an `entity`, a `label` of at most 16 bytes and, if wanted, an `attribute` to show in place of the entity's state and a `unit` to put after a number:
 
@@ -89,36 +89,38 @@ weather_readings:
 
 A number is rounded to a whole one, which suits temperatures, humidity and wind but not rain in inches; a template sensor whose state is text, such as "0.04 in", is shown as it is. Without a `unit`, a state has its entity's own and an attribute has none. A time is shown as hours and minutes, and an entity without a value as a dash. A value has 12 bytes. One made of two, such as "9 mph SW", needs a template sensor in Home Assistant (`sensor.wind` above). Readings are read when the page is opened, and go with each state that is sent anyway.
 
-A day on the page can carry a flag, such as "AQI 112", when a figure for that day is high. The option `weather_flags` lists them: a `label` of at most 7 bytes, a `threshold`, and as `days` one entity for each day, today first, up to five. A day has the flag when its entity's state, rounded, is at or over the threshold. A day has room for two flags, the first two in the list's order.
+A day on the page can carry a flag, such as "AQI 112", when a figure for that day is high. The option `weather_flags` lists them: a `label` of at most 7 bytes, a `threshold`, an `entity` and the `attribute` of it that lists the figures. The entity's attribute `time` lists their days or hours, in the home's time. A day has the flag when its highest figure, rounded, is at or over the threshold. A day has room for two flags, the first two in the option's order.
 
 ```yaml
 weather_flags:
   - label: UV
     threshold: 8
-    days: [sensor.uv_day_1, sensor.uv_day_2, sensor.uv_day_3, sensor.uv_day_4, sensor.uv_day_5]
+    entity: sensor.uv_forecast
+    attribute: uv_index_max
   - label: AQI
     threshold: 101
-    days: [sensor.aqi_day_1, sensor.aqi_day_2, sensor.aqi_day_3, sensor.aqi_day_4, sensor.aqi_day_5]
+    entity: sensor.aqi_forecast
+    attribute: us_aqi
 ```
 
-UV 8 is where the index is called very high, and 101 where the United States' air quality index is first called unhealthy, for sensitive groups. Home Assistant can read such figures from Open-Meteo, which is free for a home and asks for no key. This goes in its `configuration.yaml`, with the home's latitude and longitude, and one sensor for each day:
+UV 8 is where the index is called very high, and 101 where the United States' air quality index is first called unhealthy, for sensitive groups. Home Assistant can read such figures from Open-Meteo, which is free for a home and asks for no key. This goes in its `configuration.yaml`, with the home's latitude and longitude:
 
 ```yaml
 rest:
   - resource: https://api.open-meteo.com/v1/forecast?latitude=0&longitude=0&daily=uv_index_max&timezone=auto&forecast_days=5
     scan_interval: 3600
     sensor:
-      - name: UV day 1
+      - name: UV forecast
         value_template: "{{ value_json.daily.uv_index_max[0] }}"
-      - name: UV day 2
-        value_template: "{{ value_json.daily.uv_index_max[1] }}"
+        json_attributes_path: "$.daily"
+        json_attributes: [time, uv_index_max]
   - resource: https://air-quality-api.open-meteo.com/v1/air-quality?latitude=0&longitude=0&hourly=us_aqi&timezone=auto&forecast_days=5
     scan_interval: 3600
     sensor:
-      - name: AQI day 1
-        value_template: "{{ value_json.hourly.us_aqi[0:24] | select('number') | max }}"
-      - name: AQI day 2
-        value_template: "{{ value_json.hourly.us_aqi[24:48] | select('number') | max }}"
+      - name: AQI forecast
+        value_template: "{{ value_json.hourly.us_aqi[0] }}"
+        json_attributes_path: "$.hourly"
+        json_attributes: [time, us_aqi]
 ```
 
 The temperature is left out at the first hourly check after the last report the add-on read is over two hours old, which can be up to about three hours after the integration last reported. From then the screen shows no temperature.

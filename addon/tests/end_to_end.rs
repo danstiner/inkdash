@@ -108,9 +108,10 @@ async fn start_at(zone: &str, at: &str, weather_entity: Option<&str>) -> Rig {
                     unit: Some("%".into()),
                 }],
                 flags: vec![FlagOption {
-                    label: "Alerts".into(),
-                    threshold: 1,
-                    days: vec!["sensor.example_alerts".into()],
+                    label: "UV".into(),
+                    threshold: 8,
+                    entity: "sensor.example_uv".into(),
+                    attribute: "uv".into(),
                 }],
             },
         },
@@ -378,8 +379,7 @@ async fn a_new_alert_and_flag_are_sent_when_a_device_asks() {
     let page = minicbor::decode::<protocol::weather::page::Page>(&next).unwrap();
     let names: Vec<_> = page.alerts.iter().map(|a| (a.name, a.text)).collect();
     assert_eq!(names, [("Invented Watch", "Something may happen.")]);
-    // The sensor's state is how many there are, which is a flag's figure here.
-    assert_eq!(page.days[0].flags, ["Alerts 1", ""]);
+    assert_eq!(page.days[0].flags, ["UV 9", ""]);
 }
 
 #[tokio::test]

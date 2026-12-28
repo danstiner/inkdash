@@ -61,8 +61,8 @@ export global WeatherPageText {
     in property <[WeatherPageMark]> marks;
     in property <[WeatherPageSnow]> snow;
     in property <string> caption;
-    // Empty: `ui::weather_plots` paints them, and says here that they changed.
-    in property <[int]> plots;
+    // Changes with the plots, for Slint to draw their place again.
+    in property <bool> repaint;
     in property <[WeatherPageAlert]> alerts;
     // The first alert's hours over the temperature plot; no width when none is drawn.
     in property <length> bracket-x;
@@ -71,8 +71,6 @@ export global WeatherPageText {
     // gone has no pop-up.
     in-out property <int> open: -1;
     out property <bool> opened: self.open >= 0 && self.open < self.alerts.length;
-    // The pop-up's lines, 0 while it is closed: `ui::weather_plots` paints around its box.
-    out property <int> popup-lines: self.opened ? self.alerts[self.open].lines : 0;
 }
 
 component Flag inherits Rectangle {
@@ -111,12 +109,11 @@ component SidePart inherits Rectangle {
     background: Palette.track;
 }
 
-// The line between two day columns, broken between the days' words and the plots.
+// The line between two day columns beside the days' words. Beside the plots it is painted.
 component Side inherits Rectangle {
     width: Size.rule;
     SidePart { part: Placement.sides[0]; }
     SidePart { part: Placement.sides[1]; }
-    SidePart { part: Placement.sides[2]; }
 }
 
 component Day inherits Rectangle {
@@ -244,9 +241,9 @@ component Bracket inherits Rectangle {
 component AlertPopup inherits Popup {
     property <WeatherPageAlert> alert: WeatherPageText.alerts[WeatherPageText.open];
     x: Placement.popup-x;
-    y: Placement.popup-y(WeatherPageText.popup-lines);
+    y: Placement.popup-y(root.alert.lines);
     width: Size.notice;
-    height: Placement.popup-height(WeatherPageText.popup-lines);
+    height: Placement.popup-height(root.alert.lines);
     Title {
         x: Placement.popup-inset;
         y: Space.xl;
@@ -263,7 +260,7 @@ component AlertPopup inherits Popup {
         x: Placement.popup-inset;
         y: Placement.popup-text-y;
         width: Placement.popup-text-width;
-        height: Placement.popup-text-height(WeatherPageText.popup-lines);
+        height: Placement.popup-text-height(root.alert.lines);
         text: root.alert.text;
         elide: true;
     }
@@ -341,13 +338,14 @@ export component WeatherPage inherits Rectangle {
             elide: true;
         }
     }
-    // Slint draws nothing here: its colour reads the plots, so a change redraws the box.
+    // The plots' place, in one of two whites of its own (`ui::weather_plots::PLACE`): the painter
+    // replaces only these, so what is drawn after this stays over the plots.
     Rectangle {
         x: Placement.plots-x;
         y: Placement.plots-y;
         width: Placement.plots-width;
         height: Placement.plots-height;
-        background: WeatherPageText.plots.length == 0 ? transparent : Palette.paper;
+        background: WeatherPageText.repaint ? #fefefe : #fdfdfd;
     }
     // The last column's right side.
     Side { x: Placement.day-x(WeatherPageText.days.length) - Size.rule / 2; }
