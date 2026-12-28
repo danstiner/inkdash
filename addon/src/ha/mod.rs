@@ -37,8 +37,6 @@ pub const DEFAULT_URL: &str = "ws://supervisor/core/websocket";
 pub struct Home {
     pub connected: bool,
     pub time_zone: Option<String>,
-    /// Where water freezes in the home's unit of temperature: 32 or 0.
-    pub freezing: i16,
 }
 
 /// A weather entity whose twice-daily forecast periods are kept in `out`: those of the latest
@@ -363,15 +361,9 @@ fn publish(
                 log::info!("signed in to Home Assistant");
                 home.send_modify(|h| h.connected = true);
             }
-            Event::Config {
-                time_zone,
-                freezing,
-            } => {
+            Event::TimeZone(zone) => {
                 read_config = true;
-                home.send_modify(|h| {
-                    h.time_zone = Some(time_zone);
-                    h.freezing = freezing;
-                });
+                home.send_modify(|h| h.time_zone = Some(zone));
             }
             Event::Reported(at) => {
                 if let Some(weather) = weather {

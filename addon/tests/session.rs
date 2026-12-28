@@ -62,13 +62,7 @@ fn sign_in_sends_the_token_then_reads_the_config_with_rising_ids() {
         ]
     );
     let config = feed(&mut s, "config_result", 1, t0).unwrap();
-    assert_eq!(
-        config.events,
-        [Event::Config {
-            time_zone: "Europe/Berlin".into(),
-            freezing: 0,
-        }]
-    );
+    assert_eq!(config.events, [Event::TimeZone("Europe/Berlin".into())]);
 }
 
 #[test]

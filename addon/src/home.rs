@@ -21,7 +21,7 @@ use crate::ha::states::{EntityId, States};
 use crate::server::Encoded;
 use crate::shape::{self, ClockLabels};
 use crate::todo;
-use crate::weather::{page, reading, without_stale_reading};
+use crate::weather::{freezing, page, reading, without_stale_reading};
 use crate::widgets::{CalendarWidget, FixedWidget};
 
 /// Shapes a state when the time zone is first known, when it changes and when the home's
@@ -32,8 +32,8 @@ use crate::widgets::{CalendarWidget, FixedWidget};
 /// The first state waits for the weather to arrive, for at most `ANSWER_WITHIN`, and then for the
 /// first read of the entity's report time to end, for at most `REPORT_WAIT`: Home Assistant
 /// usually sends the entity before the read's value, and a reading dated by its last update alone
-/// may be stale. The hourly forecast is waited for as long as that read is. Every state waits for every calendar to answer or be refused for its window. A
-/// calendar with no answer counts as failed `ANSWER_WITHIN` after its window was asked, but only
+/// may be stale. The hourly forecast is waited for as long as that read is. Every state waits for
+/// every calendar to answer or be refused for its window. A calendar with no answer counts as failed `ANSWER_WITHIN` after its window was asked, but only
 /// while Home Assistant is connected: with Home Assistant away, or before it has answered, no
 /// state is built from answers the add-on does not have, and the device keeps the state it has.
 ///
@@ -43,7 +43,8 @@ use crate::widgets::{CalendarWidget, FixedWidget};
 /// sent is sent as a whole state, at most every `PUSH_EVERY`.
 ///
 /// The weather page goes with every state that has the weather. It is a reason to send one only
-/// when a device asks for a refresh and the page now differs from the one last sent.
+/// when the last had none, or when a device asks for a refresh and the page now differs from the
+/// one last sent.
 ///
 /// A to-do list that changes after the first state is sent at once, with the weather and
 /// calendars last sent. The first state does not wait for the list.
@@ -81,8 +82,8 @@ pub async fn run(
     let mut check_weather = false;
     // A state changed while the device has none of the temperature: sent when it brings one.
     let mut recheck_weather = false;
-    // A device asked for a refresh.
-    let mut page_asked = false;
+    // The page is compared with the one last sent: a device asked for a refresh, or has no page.
+    let mut check_page = false;
     // Whether a whole state is waiting for the calendars now.
     let mut waiting_for_calendars = false;
     let mut check_todo = false;
@@ -182,8 +183,7 @@ pub async fn run(
                     None => Vec::new(),
                 };
                 log_calendar_days(&zone, at, &shaped_calendars, &mut last_days);
-                let freezing = home.borrow().freezing;
-                sent_page = page_to_send(&zone, at, freezing, weather.as_ref(), sent_page);
+                sent_page = page_to_send(&zone, at, weather.as_ref(), sent_page);
                 state.send_replace(shaped(
                     &zone,
                     at,
@@ -209,15 +209,15 @@ pub async fn run(
         }
         // While a whole state is due, it carries the weather and the calendars: nothing else is
         // sent, and what was wanted is dropped.
-        if (check_weather || recheck_weather || page_asked || check_calendars)
+        if (check_weather || recheck_weather || check_page || check_calendars)
             && (rebuilding || day_ends.is_some_and(|ends| now() >= ends))
         {
             if std::mem::take(&mut check_weather) {
                 check_weather_at = Some(Instant::now() + WEATHER_CHECK_EVERY);
             }
-            (check_calendars, recheck_weather, page_asked, push_at) = (false, false, false, None);
+            (check_calendars, recheck_weather, check_page, push_at) = (false, false, false, None);
         }
-        if check_weather || recheck_weather || page_asked {
+        if check_weather || recheck_weather || check_page {
             let (zone, at) = (zone.borrow().clone(), now());
             let answered = calendars
                 .as_ref()
@@ -229,9 +229,8 @@ pub async fn run(
                     check_weather_at = Some(Instant::now() + WEATHER_CHECK_EVERY);
                 }
                 recheck_weather = false;
-                let asked = std::mem::take(&mut page_asked);
-                let freezing = home.borrow().freezing;
-                let page = page_to_send(&zone, at, freezing, weather.as_ref(), sent_page.clone());
+                let compare = std::mem::take(&mut check_page);
+                let page = page_to_send(&zone, at, weather.as_ref(), sent_page.clone());
                 let latest = weather
                     .as_mut()
                     .and_then(|w| weather_to_send(&zone, at, w, sent_weather));
@@ -239,7 +238,10 @@ pub async fn run(
                     .as_ref()
                     .filter(|_| checked)
                     .and_then(|latest| reason_to_send(sent_weather.as_ref(), latest, at))
-                    .or((asked && page != sent_page).then_some("a device asked for the page"));
+                    .or((compare && page != sent_page).then_some(match sent_page {
+                        None => "the device had no page",
+                        Some(_) => "a device asked for the page",
+                    }));
                 if let Some(latest) = latest
                     && let Some(reason) = reason
                 {
@@ -279,8 +281,7 @@ pub async fn run(
                 let ready = sent_at.map_or_else(Instant::now, |sent| sent + PUSH_EVERY);
                 if Instant::now() >= ready {
                     log_calendar_days(&zone, at, &changed, &mut last_days);
-                    let freezing = home.borrow().freezing;
-                    sent_page = page_to_send(&zone, at, freezing, weather.as_ref(), sent_page);
+                    sent_page = page_to_send(&zone, at, weather.as_ref(), sent_page);
                     state.send_replace(shaped(
                         &zone,
                         at,
@@ -307,6 +308,7 @@ pub async fn run(
             None => (None, None, None, None),
         };
         let answers = calendars.as_mut().map(|c| &mut c.answers);
+        let no_page = due.is_some() && sent_page.is_none();
         let list = todo.as_mut().map(|t| &mut t.items);
         // The first state's wait ends at the report deadline, or the weather's after it.
         let weather_wait = report_deadline
@@ -319,18 +321,24 @@ pub async fn run(
             () = sleep_until(due.unwrap_or_else(Instant::now)), if due.is_some() && !rebuilding => {
                 (reshape, rebuilding) = (true, true);
             },
-            // Only the first state follows the weather as it arrives. After it, a change wakes
-            // the task to no effect, and a dropped sender still ends it.
-            changed = changed(periods) =>
-                if changed.is_err() { return } else { reshape |= waiting_for_weather },
-            changed = changed(hours) =>
-                if changed.is_err() { return } else { reshape |= waiting_for_weather },
+            // Only the first state, and the first page, follow the weather as it arrives. After
+            // them, a change wakes the task to no effect, and a dropped sender still ends it.
+            changed = changed(periods) => if changed.is_err() {
+                return;
+            } else {
+                (reshape, check_page) = (reshape | waiting_for_weather, check_page | no_page);
+            },
+            changed = changed(hours) => if changed.is_err() {
+                return;
+            } else {
+                (reshape, check_page) = (reshape | waiting_for_weather, check_page | no_page);
+            },
             // Before the first state there is nothing to bring up to date.
-            () = notified(refresh) => page_asked = due.is_some(),
+            () = notified(refresh) => check_page = due.is_some(),
             changed = changed(states) => if changed.is_err() {
                 return;
             } else {
-                reshape |= waiting_for_weather;
+                (reshape, check_page) = (reshape | waiting_for_weather, check_page | no_page);
                 // A report time can make a reading current that was left out as stale.
                 recheck_weather |= due.is_some()
                     && sent_weather.is_some_and(|sent| sent.current.is_none());
@@ -469,18 +477,19 @@ fn weather_to_send(
     Some(without_stale_reading(Forecast { current, ..days }, now))
 }
 
-/// The page a state sent at `now` carries. While Home Assistant has no forecast the page last
+/// The page a state sent at `now` carries. While Home Assistant has no forecast, or no unit for it, the page last
 /// sent stays: the device drops its hours as they pass.
 fn page_to_send(
     zone: &TimeZone,
     now: Timestamp,
-    freezing: i16,
     source: Option<&WeatherSource>,
     sent: Option<page::Built>,
 ) -> Option<page::Built> {
     let source = source?;
-    match (&*source.hours.borrow(), &*source.periods.borrow()) {
-        (Some(hours), Some(periods)) => page::build(&page::Inputs {
+    let states = source.states.borrow();
+    let freezing = states.get(&source.entity).and_then(freezing);
+    match (&*source.hours.borrow(), &*source.periods.borrow(), freezing) {
+        (Some(hours), Some(periods), Some(freezing)) => page::build(&page::Inputs {
             hours,
             periods,
             zone,
@@ -766,7 +775,6 @@ pub fn read(text: &str) -> Result<Home, String> {
     Ok(Home {
         connected: true,
         time_zone: Some(zone.into()),
-        ..Home::default()
     })
 }
 
@@ -851,7 +859,6 @@ mod tests {
         let known = |name: &str| Home {
             connected: true,
             time_zone: Some(name.into()),
-            ..Home::default()
         };
         let (home_tx, home_rx) = watch::channel(known("America/New_York"));
         let (zone_tx, zone_rx) = watch::channel(TimeZone::UTC);
@@ -951,7 +958,6 @@ mod tests {
         Home {
             connected: true,
             time_zone: Some("America/New_York".into()),
-            ..Home::default()
         }
     }
 
@@ -996,7 +1002,7 @@ mod tests {
         let mut states = States::default();
         states.apply(&serde_json::json!({"a": {ENTITY: {
             "s": "cloudy",
-            "a": {"temperature": degrees},
+            "a": {"temperature": degrees, "temperature_unit": "°F"},
             "lc": updated,
             "lu": updated,
         }}}));
@@ -1032,6 +1038,7 @@ mod tests {
 
     struct Rig {
         periods: watch::Sender<Option<Vec<Period>>>,
+        hours: watch::Sender<Option<Vec<Hour>>>,
         states: watch::Sender<States>,
         state: watch::Receiver<Encoded>,
         home: watch::Sender<Home>,
@@ -1050,12 +1057,14 @@ mod tests {
         let (zone_tx, _) = watch::channel(TimeZone::UTC);
         let (state_tx, state_rx) = watch::channel(None);
         let (periods_tx, periods_rx) = watch::channel(periods);
+        // Come, and with no hours, so nothing waits for them.
+        let (hours_tx, hours_rx) = watch::channel(Some(Vec::new()));
         let (states_tx, states_rx) = watch::channel(states);
         let (begun, start) = (Instant::now(), at(START));
         let weather = WeatherSource {
             entity: ENTITY.into(),
             periods: periods_rx,
-            hours: no_hours(),
+            hours: hours_rx,
             refresh: Arc::default(),
             states: states_rx,
         };
@@ -1065,6 +1074,7 @@ mod tests {
         sleep(Duration::from_secs(1)).await;
         Rig {
             periods: periods_tx,
+            hours: hours_tx,
             states: states_tx,
             state: state_rx,
             home: home_tx,
@@ -1084,6 +1094,28 @@ mod tests {
             self.state.mark_unchanged();
             changed
         }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_page_that_comes_late_is_sent_and_freezes_in_its_entitys_unit() {
+        let mut rig = rig(Some(periods()), states(7.4, 0)).await;
+        assert!(rig.changed());
+        rig.hours.send_replace(Some(vec![Hour {
+            start: protocol::UtcMillis(at(START).as_millisecond()),
+            temperature: Some(45),
+            chance: Some(20),
+            condition: None,
+        }]));
+        sleep(Duration::from_secs(1)).await;
+        let state = rig.state.borrow().clone().unwrap();
+        let Ok(protocol::Read::Message(ToDevice::State(state))) = protocol::decode(&state) else {
+            panic!("not a state");
+        };
+        let page = state.slots.iter().find_map(|slot| match slot.widget {
+            protocol::Widget::Weather(forecast) => forecast.page?.read(),
+            _ => None,
+        });
+        assert_eq!(page.map(|page| page.freezing), Some(32));
     }
 
     #[tokio::test(start_paused = true)]
@@ -1152,7 +1184,6 @@ mod tests {
         rig.home.send_replace(Home {
             connected: true,
             time_zone: Some("America/Chicago".into()),
-            ..Home::default()
         });
         sleep(Duration::from_secs(1)).await;
         assert!(rig.changed());
@@ -1398,7 +1429,6 @@ mod tests {
         rig.home.send_replace(Home {
             connected: true,
             time_zone: Some("America/Chicago".into()),
-            ..Home::default()
         });
         sleep(Duration::from_secs(1)).await;
         assert!(rig.changed());
@@ -1457,7 +1487,6 @@ mod tests {
         Home {
             connected: true,
             time_zone: Some("Europe/Berlin".into()),
-            ..Home::default()
         }
     }
 

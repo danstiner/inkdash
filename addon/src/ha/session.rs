@@ -64,11 +64,7 @@ pub enum Event {
         id: u64,
         outcome: Result<Value, String>,
     },
-    /// What the config says of the home: its zone, and where water freezes in its unit.
-    Config {
-        time_zone: String,
-        freezing: i16,
-    },
+    TimeZone(String),
     /// The `event` of a `subscribe_entities` message.
     Entities(Value),
     /// A read of the time the weather entity's integration last reported is over: the time a
@@ -895,11 +891,7 @@ impl<'a> Session<'a> {
             let Some(zone) = message["result"]["time_zone"].as_str() else {
                 return broken("the config has no time_zone");
             };
-            let fahrenheit = message["result"]["unit_system"]["temperature"] == "°F";
-            step.events.push(Event::Config {
-                time_zone: zone.into(),
-                freezing: if fahrenheit { 32 } else { 0 },
-            });
+            step.events.push(Event::TimeZone(zone.into()));
             self.follow_zone(zone, now, step);
         }
         Ok(())

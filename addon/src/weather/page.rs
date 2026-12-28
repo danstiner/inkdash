@@ -69,13 +69,16 @@ pub fn build(inputs: &Inputs<'_>) -> Option<Built> {
         .iter()
         .map(|h| h.condition.map_or(NO_CONDITION, |c| c as u8))
         .collect();
+    // Steps have no gaps, so they end where a chance is not known.
     let steps: Vec<Step> = hours
         .iter()
-        .map(|h| Step {
-            hours: 1,
-            height: (u32::from(h.chance.unwrap_or(0)) * CERTAIN_HEIGHT / 100) as u8,
-            level: CHANCE_LEVEL,
-            snow: matches!(h.condition, Some(Condition::Snowy | Condition::SnowyRainy)),
+        .map_while(|h| {
+            Some(Step {
+                hours: 1,
+                height: (u32::from(h.chance?) * CERTAIN_HEIGHT / 100) as u8,
+                level: CHANCE_LEVEL,
+                snow: matches!(h.condition, Some(Condition::Snowy | Condition::SnowyRainy)),
+            })
         })
         .collect();
     let days: [Paired<'_>; PAGE_DAYS] = pair(inputs.periods, today, inputs.zone);
@@ -262,6 +265,7 @@ mod tests {
         some[1].chance = Some(50);
         some[2].chance = Some(100);
         some[2].condition = Some(Snowy);
+        // Not known, which is no dry hour: the bars end before it.
         some[3].chance = None;
         built(&some, &[], NOW, |page| {
             let page = page.unwrap();
@@ -272,12 +276,7 @@ mod tests {
                 .collect();
             assert_eq!(
                 steps,
-                [
-                    (1, 0, 6, false),
-                    (1, 102, 6, false),
-                    (1, 204, 6, true),
-                    (1, 0, 6, false)
-                ]
+                [(1, 0, 6, false), (1, 102, 6, false), (1, 204, 6, true)]
             );
         });
     }
