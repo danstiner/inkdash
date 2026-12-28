@@ -1,0 +1,245 @@
+// The weather page: the weather now with its readings, five day columns with their icons and
+// flags, and the texts of the temperature and precipitation plots, whose lines and bars are not
+// Slint's. `ui::weather_screen::Shown` sets `WeatherPageText`, and `WeatherPagePlacement` says where
+// each fixed part is.
+import { Grid, Palette, Size, Space, Type, WeatherPagePlacement as Placement } from "../design/tokens.slint";
+import { Icon } from "../design/icons.slint";
+import { Page } from "../design/navigation.slint";
+import { Body, BodyEmphasized, BodyRegular, BodySecondary, Display, Label, Title } from "../design/type.slint";
+import { Strings } from "../widgets/strings.slint";
+
+export struct WeatherPageReading {
+    label: string,
+    value: string,
+}
+
+// A day column. An icon is a condition's name; what there is none of is empty.
+export struct WeatherPageDay {
+    name: string,
+    day: string,
+    night: string,
+    flag-1: string,
+    flag-2: string,
+    chance: string,
+    // The chance is worth reading: it is ink, not grey.
+    likely: bool,
+    total: string,
+}
+
+// A dot's number: centred on `x`, its box's top at `y`.
+export struct WeatherPageNumber {
+    text: string,
+    x: length,
+    y: length,
+    high: bool,
+}
+
+// A rule's label, for a rule centred on `y`.
+export struct WeatherPageRule {
+    text: string,
+    y: length,
+    freezing: bool,
+}
+
+// A snowflake over the bar whose top's middle is here.
+export struct WeatherPageSnow {
+    x: length,
+    y: length,
+}
+
+export global WeatherPageText {
+    in property <string> now-icon;
+    in property <string> now;
+    in property <[WeatherPageReading]> readings;
+    in property <[WeatherPageDay]> days;
+    in property <[WeatherPageNumber]> numbers;
+    in property <[WeatherPageRule]> rules;
+    in property <[WeatherPageSnow]> snow;
+    in property <string> caption;
+}
+
+component Flag inherits Rectangle {
+    in property <string> text;
+    width: Grid.wide(words.preferred-width + 2 * Placement.flag-inset);
+    height: Placement.flag-height;
+    background: Palette.ink;
+    words := BodyEmphasized {
+        x: Placement.flag-inset;
+        y: 0;
+        color: Palette.paper;
+        text: root.text;
+    }
+}
+
+component DayIcon inherits Rectangle {
+    in property <string> name;
+    width: Placement.day-icon;
+    height: Placement.day-icon-tall;
+    if root.name != "": Icon {
+        name: root.name;
+        size: Placement.day-icon;
+        tall: Placement.day-icon-tall;
+    }
+}
+
+component Day inherits Rectangle {
+    in property <WeatherPageDay> day;
+    in property <bool> today;
+    width: Placement.day-width;
+    if root.today: Rectangle {
+        y: Placement.today-y;
+        height: Placement.today-height;
+        background: Palette.ink;
+    }
+    if root.today: BodyEmphasized {
+        x: Space.s;
+        y: Placement.date-y;
+        text: root.day.name;
+    }
+    if !root.today: BodyRegular {
+        x: Space.s;
+        y: Placement.date-y;
+        text: root.day.name;
+    }
+    DayIcon {
+        x: Placement.day-icon-x;
+        y: Placement.day-icon-y;
+        name: root.day.day;
+    }
+    DayIcon {
+        x: Placement.night-icon-x;
+        y: Placement.day-icon-y;
+        name: root.day.night;
+    }
+    HorizontalLayout {
+        x: Space.s;
+        y: Placement.flag-y;
+        alignment: start;
+        spacing: Space.xs;
+        if root.day.flag-1 != "": Flag { text: root.day.flag-1; }
+        if root.day.flag-2 != "": Flag { text: root.day.flag-2; }
+    }
+    HorizontalLayout {
+        y: Placement.chance-y;
+        width: parent.width;
+        alignment: center;
+        spacing: Space.m;
+        Body {
+            color: root.day.likely ? Palette.ink : Palette.muted;
+            text: root.day.chance;
+        }
+        if root.day.total != "": BodySecondary { text: root.day.total; }
+    }
+}
+
+component PlotName inherits Label {
+    in property <string> name;
+    x: Grid.margin;
+    text: Type.label.caps ? root.name.to-uppercase() : root.name;
+}
+
+export component WeatherPage inherits Rectangle {
+    callback closed();
+    Page {
+        width: root.width;
+        height: root.height;
+        title: Strings.weather;
+        closed => { root.closed(); }
+    }
+    if WeatherPageText.now-icon != "": Icon {
+        x: Grid.margin;
+        y: Placement.now-icon-y;
+        name: WeatherPageText.now-icon;
+        size: Placement.now-icon;
+        tall: Placement.now-icon-tall;
+        stroke: Placement.now-icon-line;
+    }
+    Display {
+        x: Placement.now-x;
+        y: Placement.now-y;
+        text: WeatherPageText.now;
+    }
+    for reading[i] in WeatherPageText.readings: Rectangle {
+        x: Placement.readings-x + mod(i, 3) * Placement.reading-width;
+        y: Placement.readings-y + floor(i / 3) * Placement.reading-height;
+        width: Placement.reading-width;
+        height: Placement.reading-height;
+        BodySecondary {
+            x: 0;
+            y: 0;
+            color: Palette.muted;
+            text: reading.label;
+        }
+        Title {
+            x: 0;
+            y: Placement.reading-value-y;
+            text: reading.value;
+        }
+    }
+    // The columns' sides, broken between the days' words and the plots.
+    for i in 6: Rectangle {
+        x: Placement.day-x(i) - Size.rule / 2;
+        width: Size.rule;
+        for part in Placement.sides: Rectangle {
+            y: part.y;
+            height: part.height;
+            background: Palette.track;
+        }
+    }
+    for day[c] in WeatherPageText.days: Day {
+        x: Placement.day-x(c);
+        day: day;
+        today: c == 0;
+    }
+    PlotName {
+        y: Placement.temperature-y;
+        name: Strings.temperature;
+    }
+    PlotName {
+        y: Placement.precipitation-y;
+        name: Strings.precipitation;
+    }
+    BodySecondary {
+        x: Placement.day-x(1) + Space.s;
+        y: Placement.caption-y;
+        color: Palette.muted;
+        text: WeatherPageText.caption;
+    }
+    for rule in WeatherPageText.rules: Rectangle {
+        x: 0;
+        y: rule.y - Placement.label-rise;
+        width: Placement.labels-right;
+        if rule.freezing: Body {
+            y: 0;
+            width: parent.width;
+            horizontal-alignment: right;
+            text: rule.text;
+        }
+        if !rule.freezing: BodySecondary {
+            y: 0;
+            width: parent.width;
+            horizontal-alignment: right;
+            color: Palette.muted;
+            text: rule.text;
+        }
+    }
+    for number in WeatherPageText.numbers: Rectangle {
+        y: number.y;
+        if number.high: Body {
+            x: Placement.number-x(number.x, self.preferred-width);
+            y: 0;
+            text: number.text;
+        }
+        if !number.high: BodySecondary {
+            x: Placement.number-x(number.x, self.preferred-width);
+            y: 0;
+            text: number.text;
+        }
+    }
+    for flake in WeatherPageText.snow: Icon {
+        x: flake.x - self.width / 2;
+        y: flake.y - Placement.snow-rise;
+        name: "snowflake";
+        size: Placement.snow;
+    }
+}

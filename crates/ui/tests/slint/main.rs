@@ -26,6 +26,7 @@ mod tokens;
 mod touch;
 mod update_notice;
 mod weather;
+mod weather_page;
 
 use std::cell::RefCell;
 use std::path::Path;
@@ -1111,6 +1112,10 @@ fn main() {
             Case::new(
                 "three_rows_fill_the_slot_and_a_fourth_brings_the_pager",
                 timers::three_rows_fill_the_slot_and_a_fourth_brings_the_pager,
+            ),
+            Case::new(
+                "weather_page_text_golden",
+                weather_page::weather_page_text_golden,
             ),
             Case::new(
                 "texts_wrap_in_each_columns_width_and_a_heading_in_the_one_it_is_given",

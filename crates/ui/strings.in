@@ -71,4 +71,8 @@
     // the line under it.
     ("pack_updating", "Updating"),
     ("pack_updating_back_soon", "Back in a moment"),
+    // The weather page's title and the names of its two plots.
+    ("weather", "Weather"),
+    ("temperature", "Temperature"),
+    ("precipitation", "Precipitation"),
 ]

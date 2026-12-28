@@ -400,6 +400,73 @@ fn the_calendar_page_keeps_its_texts_and_looks_again_without_allocating() {
 }
 
 #[test]
+fn the_weather_page_keeps_its_texts_without_allocating() {
+    use protocol::weather::page::{self, HOURS_MAX, PAGE_DAYS, PageDay, Scale, Step};
+
+    let date = Date(20_811);
+    let at = |hour: i64| UtcSeconds(i64::from(date.0) * 86_400 + hour * 3600);
+    let tz = TimeZone {
+        offset_s: 0,
+        next: None,
+    };
+    let degrees: Vec<i16> = (0..HOURS_MAX as i16).map(|i| i % 24 - 30).collect();
+    // Snow every other hour, and as wide a day's texts as the wire allows.
+    let steps: Vec<Step> = (0..HOURS_MAX)
+        .map(|i| Step {
+            hours: 1,
+            height: 200,
+            level: 6,
+            snow: i % 2 == 0,
+        })
+        .collect();
+    let day = PageDay {
+        day: Some(Condition::Rainy),
+        night: Some(Condition::Snowy),
+        chance: Some(100),
+        total: "12.5 inches snow",
+        flags: ["AQI 112 high"; 2],
+    };
+    let reading = page::Reading {
+        label: "Relative humidit",
+        value: "100 per cent",
+    };
+    let readings = [reading; 6];
+    let page = page::Page {
+        first_hour: at(0),
+        degrees: degrees[..].into(),
+        conditions: &[0; HOURS_MAX],
+        days: [day; PAGE_DAYS],
+        first_step: at(0),
+        steps: steps[..].into(),
+        scale: Scale {
+            caption: "Millimetres of rain an h",
+            low: "0.040 mm",
+            high: "0.080 mm",
+        },
+        freezing: 0,
+        readings: readings[..].into(),
+        alerts: [][..].into(),
+    };
+    let forecast = Forecast {
+        date,
+        days: [Day::EMPTY; 4],
+        current: Some(Reading {
+            degrees: -12,
+            observed: at(9),
+        }),
+        page: Some((&page).into()),
+    };
+    let mut shown = ui::weather_screen::Shown::new();
+    // The first look, the same again, then an hour on.
+    for (now, changes) in [(at(9), true), (at(9) + 60, false), (at(10), true)] {
+        let before = calls();
+        let view = ui::weather_page::view(&forecast, None, &tz, now).unwrap();
+        assert_eq!(shown.update(&view), changes);
+        assert_eq!(calls(), before);
+    }
+}
+
+#[test]
 fn opening_a_recipe_and_reading_its_pages_allocates_nothing() {
     use protocol::cooking::{Ingredient, Recipe, RecipeId, Step};
     use protocol::{List, Read, ToDevice, decode, encode};

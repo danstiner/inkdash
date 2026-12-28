@@ -221,6 +221,73 @@ export global CalendarPagePlacement {
     out property <length> now-block-x: self.hours-x + self.hours-width + (self.strip-width - self.now-block-width) / 2;
 }
 
+// A stretch of a column.
+export struct Stretch {
+    y: length,
+    height: length,
+}
+
+// Where the weather page puts what does not move, in px from the screen's top left. The plots'
+// own places are `ui::weather_page`'s, which shares the columns' with this.
+export global WeatherPagePlacement {
+    // The weather now: its icon at the left margin, its temperature, and the readings in rows of
+    // three, each a label over a value.
+    out property <length> now-icon: 192px;
+    out property <length> now-icon-tall: 224px;
+    out property <length> now-icon-line: 8px;
+    out property <length> now-icon-y: 200px;
+    out property <length> now-x: 264px;
+    out property <length> now-y: 224px;
+    out property <length> readings-x: 720px;
+    out property <length> readings-y: 208px;
+    out property <length> reading-width: 360px;
+    out property <length> reading-height: 120px;
+    out property <length> reading-value-y: 44px;
+    // The day columns, a day of the plots' hours wide, from `day-x(0)` to `day-x(5)`.
+    out property <length> day-width: 336px;
+    pure public function day-x(column: int) -> length {
+        return 112px + column * self.day-width;
+    }
+    // Where their sides are drawn: beside the days' words, and beside each plot.
+    out property <[Stretch]> sides: [
+        { y: 536px, height: 116px },
+        { y: 740px, height: 320px },
+        { y: 1172px, height: 176px },
+    ];
+    // The bar over today's column.
+    out property <length> today-y: 520px;
+    out property <length> today-height: 8px;
+    out property <length> date-y: 544px;
+    // The day's icon and the night's, 6:7 as every weather icon, from the column's left.
+    out property <length> day-icon: 56px;
+    out property <length> day-icon-tall: 65px;
+    out property <length> day-icon-y: 536px;
+    out property <length> day-icon-x: 188px;
+    out property <length> night-icon-x: 264px;
+    out property <length> flag-y: 600px;
+    out property <length> flag-height: 48px;
+    out property <length> flag-inset: 12px;
+    out property <length> temperature-y: 692px;
+    out property <length> precipitation-y: 1124px;
+    out property <length> caption-y: 1120px;
+    out property <length> chance-y: 1300px;
+    // The rules' labels end here, and their boxes start this far over the rule.
+    out property <length> labels-right: 96px;
+    out property <length> label-rise: 24px;
+    // The left of a dot's number `width` wide: centred on the dot, but inside its column by enough
+    // to be clear of a line that goes on past midnight.
+    pure public function number-x(dot: length, width: length) -> length {
+        return clamp(
+            Size.nearest(dot - width / 2),
+            self.day-x(floor((dot - self.day-x(0)) / self.day-width)) + Space.m,
+            self.day-x(floor((dot - self.day-x(0)) / self.day-width) + 1) - Space.m - width
+        );
+    }
+    // A snowflake, and how far its top is over its bar's.
+    out property <length> snow: 28px;
+    out property <length> snow-rise: 34px;
+}
+
 // Where the weather widget puts its parts in its slot, in px from the slot's left. The slot is
 // four grid columns wide, 560 px. The columns are fixed: each is as wide as the widest text
 // tests/slint/weather.rs checks, and a wider text overlaps its neighbour or runs past the slot.
