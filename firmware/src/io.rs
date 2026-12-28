@@ -19,7 +19,7 @@ use esp_idf_svc::hal::task::block_on;
 use esp_idf_svc::sys::{self, EspError};
 use esp_idf_svc::timer::{EspAsyncTimer, EspTaskTimerService};
 use gt911::Gt911;
-use link::{NOTE_EVERY, Note, RESTART_NOTICE_LIMIT, RestartNotice, Streak};
+use link::{NOTE_EVERY, Note, Streak};
 use render::{Mailbox, Queue};
 use sht4x::schedule::{Schedule, Step};
 
@@ -62,9 +62,9 @@ struct Shared {
     offline: AtomicBool,
     /// Whether an update is being fetched or installed, which the tray says with an icon.
     updating: AtomicBool,
-    /// The link thread's ask for the update pop-up before it restarts the device, and the UI
-    /// loop's answer.
-    restart_notice: RestartNotice,
+    /// Whether the link thread is about to restart the device for an update: the UI loop shows
+    /// the update pop-up.
+    restarting: AtomicBool,
     stats: Stats,
 }
 
@@ -144,18 +144,16 @@ impl Handle {
         }
     }
 
+    /// Says that a restart for an update comes next, and wakes the UI loop.
+    pub fn set_restarting(&self) {
+        self.shared.restarting.store(true, Ordering::Release);
+        self.shared.reports.wake();
+    }
+
     /// Ends the mark with no wake and says whether it was on. The caller posts after it, so the
     /// UI takes both at once.
     pub fn clear_offline(&self) -> bool {
         self.shared.offline.swap(false, Ordering::AcqRel)
-    }
-
-    /// Asks the UI loop to show the update pop-up and waits until it is on the panel, at most
-    /// `RESTART_NOTICE_LIMIT`. Says whether it was shown: the caller restarts either way.
-    pub fn say_restart(&self) -> bool {
-        self.shared.restart_notice.ask();
-        self.shared.reports.wake();
-        self.shared.restart_notice.wait(RESTART_NOTICE_LIMIT)
     }
 }
 
@@ -179,7 +177,7 @@ pub fn pair() -> (Io, Worker) {
         response_data: Mailbox::new(Vec::with_capacity(RESPONSE_DATA_BYTES)),
         offline: AtomicBool::new(false),
         updating: AtomicBool::new(false),
-        restart_notice: RestartNotice::new(),
+        restarting: AtomicBool::new(false),
         stats: Stats::default(),
     });
     (
@@ -223,15 +221,9 @@ impl Io {
         self.shared.updating.load(Ordering::Acquire)
     }
 
-    /// Whether the link thread waits for the update pop-up before it restarts the device. True
-    /// from the ask on.
-    pub fn restart_asked(&self) -> bool {
-        self.shared.restart_notice.asked()
-    }
-
-    /// The update pop-up is on the panel: the link thread restarts the device.
-    pub fn restart_shown(&self) {
-        self.shared.restart_notice.shown();
+    /// Whether the link thread is about to restart the device for an update.
+    pub fn restarting(&self) -> bool {
+        self.shared.restarting.load(Ordering::Acquire)
     }
 
     /// Waits up to `timeout` for a report or the link's wake, which ends the wait with `None`.

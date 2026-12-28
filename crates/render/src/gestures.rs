@@ -99,11 +99,6 @@ impl Gestures {
         None
     }
 
-    /// Forgets the touch that is down, if any: nothing comes of its lift. Says whether one was.
-    pub fn forget(&mut self) -> bool {
-        self.touch.take().is_some()
-    }
-
     fn lift(&self, t: &Touch) -> Event {
         if t.two {
             return Event::TwoFingers;

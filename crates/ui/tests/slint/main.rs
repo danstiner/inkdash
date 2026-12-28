@@ -990,14 +990,6 @@ fn main() {
                 runner::the_update_pop_up_is_one_gc16_over_its_box,
             ),
             Case::new(
-                "a_finger_on_a_control_does_not_hold_the_update_pop_up_back",
-                runner::a_finger_on_a_control_does_not_hold_the_update_pop_up_back,
-            ),
-            Case::new(
-                "the_update_pop_up_is_antialiased_over_a_control_pressed_before",
-                runner::the_update_pop_up_is_antialiased_over_a_control_pressed_before,
-            ),
-            Case::new(
                 "a_swipe_turns_the_page_and_taps_nothing",
                 runner::a_swipe_turns_the_page_and_taps_nothing,
             ),

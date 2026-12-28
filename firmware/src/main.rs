@@ -432,10 +432,15 @@ fn serve(board: &mut board::Board, io: &io::Io, declared: u16) -> anyhow::Result
     let mut dropped = 0;
     let mut failures = 0u32;
     let mut failing = Streak::new(NOTE_EVERY);
+    let mut announced = false;
 
     loop {
-        if io.restart_asked() {
-            say_updating(&mut runner, io);
+        // The link thread restarts the device for an update a few seconds after it asks. The
+        // pop-up goes over what is showing and the loop carries on: touches still work until
+        // the restart.
+        if io.restarting() && !std::mem::replace(&mut announced, true) {
+            log::info!("update pop-up: asked for");
+            runner.change(|app| ui::update_notice::show(app, fonts::strings()));
         }
         live.poll(&mut runner, io);
         let step = match runner.step() {
@@ -515,35 +520,6 @@ fn serve(board: &mut board::Board, io: &io::Io, declared: u16) -> anyhow::Result
             continue;
         }
         listen(&mut runner, if idle { live.wait() } else { BRIEFLY });
-    }
-}
-
-/// The link thread restarts the device for an update once this has answered. Shows the pop-up
-/// over what is showing and stays here: no page draws again, no touch reaches the runner, and
-/// the events its steps give are dropped.
-fn say_updating(runner: &mut Runner<ui::App, Device>, io: &io::Io) -> ! {
-    let t = Instant::now();
-    runner.controller().refresh_temperature();
-    ui::update_notice::show_on(runner, fonts::strings());
-    let (mut told, mut failed) = (false, false);
-    loop {
-        // A panel that fails never settles, and the link thread's wait runs out.
-        if let Err(e) = runner.step()
-            && !std::mem::replace(&mut failed, true)
-        {
-            log::error!("update pop-up: panel step: {e:?}");
-        }
-        if !told && runner.settled() {
-            told = true;
-            // Logged first: the link thread restarts on the answer.
-            log::info!(
-                "update pop-up: on the panel after {} ms",
-                t.elapsed().as_millis()
-            );
-            io.restart_shown();
-        }
-        // The report is dropped: nothing takes a touch from here.
-        let _ = runner.controller().listen(BRIEFLY);
     }
 }
 

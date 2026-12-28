@@ -214,16 +214,6 @@ impl<T, C: Controller> Runner<T, C> {
         self.note(event, now);
     }
 
-    /// Ends the touch that is down, if any, with no tap: a pressed control is released, as when
-    /// the touch strays. For a caller that stops handing reports over while a finger may rest
-    /// on a control, whose press would otherwise never end.
-    pub fn end_touch(&mut self) {
-        if self.gestures.forget() {
-            let now = self.controller.now();
-            self.note(Some(Event::Up), now);
-        }
-    }
-
     fn note(&mut self, event: Option<Event>, at: Duration) {
         let Some(event) = event else {
             return;

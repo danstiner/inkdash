@@ -517,20 +517,19 @@ impl link::Updates for Updates {
     }
 }
 
-/// Has the UI say that the device restarts for an update: the panel keeps its image through a
-/// restart, and would look alive. Returns once the pop-up is on the panel, or when
-/// `RESTART_NOTICE_LIMIT` runs out, so the restart always comes.
+/// How long the UI loop has to draw the update pop-up before the restart: a page's draw may
+/// be under way when it is asked for.
+const RESTART_NOTICE: Duration = Duration::from_secs(5);
+
+/// Has the UI loop say that the device restarts for an update, and gives it `RESTART_NOTICE`
+/// to: the panel keeps its image through a restart, and would look alive.
 fn announce(handle: &Handle) {
-    // The bench's loops draw their own pages and would not answer.
+    // The bench's loops draw their own pages.
     if cfg!(feature = "bench") {
         return;
     }
-    if !handle.say_restart() {
-        log::warn!(
-            "update pop-up: not on the panel within {}; restarting",
-            show(link::RESTART_NOTICE_LIMIT)
-        );
-    }
+    handle.set_restarting();
+    std::thread::sleep(RESTART_NOTICE);
 }
 
 /// The tray shows the icon from the start of a download. After an image is written the icon
