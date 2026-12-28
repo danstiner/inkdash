@@ -4,6 +4,8 @@
 //! The page measures each item once when the recipe opens and hands the heights to
 //! [`Pages::open`]. A [`Pages`] is made once at start, and nothing allocates.
 
+use std::fmt::Write;
+
 use protocol::List;
 use protocol::cooking::{DURATIONS_MAX, INGREDIENTS_MAX, Ingredient, Recipe, STEPS_MAX, Step};
 
@@ -72,7 +74,7 @@ impl Pages {
                 y,
                 height,
                 heading: i.heading,
-                quantity: i.quantity,
+                ingredient: i,
                 text: i.text,
                 // A heading is never crossed off, whatever its bit.
                 ticked: !i.heading && ticks.contains(index),
@@ -118,7 +120,7 @@ impl Default for Pages {
 }
 
 /// One ingredient row to draw.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct IngredientRow<'a> {
     /// The ingredient in the recipe, which is its tick's bit.
     pub index: usize,
@@ -126,10 +128,63 @@ pub struct IngredientRow<'a> {
     pub y: u32,
     pub height: u32,
     pub heading: bool,
-    /// As the add-on shaped it, fractions included.
-    pub quantity: &'a str,
+    /// Its amount and unit, for [`write_quantity`].
+    pub ingredient: Ingredient<'a>,
     pub text: &'a str,
     pub ticked: bool,
+}
+
+/// Writes a count as a cook writes it: `2 ½`, `1 1/3`, `1.25`. Only the quarters and the half
+/// have a glyph in the device's fonts, set a narrow no-break space (U+202F) off a whole number;
+/// thirds and eighths are written out. A fraction is matched to a thousandth, as Mealie stores
+/// a third.
+pub fn write_count(n: f32, out: &mut String) {
+    const FRACTIONS: [(f32, &str); 9] = [
+        (1.0 / 8.0, " 1/8"),
+        (1.0 / 4.0, "\u{202f}\u{bc}"),
+        (1.0 / 3.0, " 1/3"),
+        (3.0 / 8.0, " 3/8"),
+        (1.0 / 2.0, "\u{202f}\u{bd}"),
+        (5.0 / 8.0, " 5/8"),
+        (2.0 / 3.0, " 2/3"),
+        (3.0 / 4.0, "\u{202f}\u{be}"),
+        (7.0 / 8.0, " 7/8"),
+    ];
+    let (whole, part) = (n.floor(), n - n.floor());
+    if !(1e-3..1.0 - 1e-3).contains(&part) {
+        let _ = write!(out, "{}", n.round());
+        return;
+    }
+    if let Some((_, written)) = FRACTIONS.iter().find(|(f, _)| (part - f).abs() < 1e-3) {
+        if whole > 0.0 {
+            let _ = write!(out, "{whole}{written}");
+        } else {
+            out.push_str(written.trim_start());
+        }
+        return;
+    }
+    // The shortest text that reads back, unless that is float noise.
+    let start = out.len();
+    let _ = write!(out, "{n}");
+    if out.len() - start > 5 {
+        out.truncate(start);
+        let _ = write!(out, "{n:.2}");
+        let kept = out.trim_end_matches('0').trim_end_matches('.').len();
+        out.truncate(kept);
+    }
+}
+
+/// Writes an ingredient's quantity: its amount, then its unit, the plural after more than one.
+pub fn write_quantity(i: &Ingredient<'_>, out: &mut String) {
+    if i.amount > 0.0 {
+        write_count(i.amount, out);
+    }
+    let many = i.amount > 1.0 && !i.unit_plural.is_empty();
+    let unit = if many { i.unit_plural } else { i.unit };
+    if !(out.is_empty() || unit.is_empty()) {
+        out.push(' ');
+    }
+    out.push_str(unit);
 }
 
 /// One step to draw.
@@ -261,17 +316,21 @@ mod tests {
             id: RecipeId([7; 16]),
             etag: 1,
             name: "Stew",
-            meta: "Serves 4",
+            yields: 4.0,
+            yield_text: "",
+            times: "",
             ingredients: List::from(ingredients),
             steps: List::from(steps),
             more: 0,
         }
     }
 
-    fn ingredient(heading: bool, quantity: &'static str) -> Ingredient<'static> {
+    fn ingredient(heading: bool, unit: &'static str) -> Ingredient<'static> {
         Ingredient {
             heading,
-            quantity,
+            amount: 0.0,
+            unit,
+            unit_plural: "",
             text: "flour",
         }
     }
@@ -354,5 +413,45 @@ mod tests {
             .collect();
         assert_eq!(rows, [false, true, false]);
         assert_eq!(ticks.toggled(1).toggled(0), Ticks::NONE);
+    }
+
+    #[test]
+    fn a_quantity_is_written_as_a_cook_would_with_its_unit_plural_over_one() {
+        let counts = [
+            (2.0, "2"),
+            (0.5, "\u{bd}"),
+            (2.5, "2\u{202f}\u{bd}"),
+            (1.25, "1\u{202f}\u{bc}"),
+            (0.333, "1/3"),
+            (1.3333333, "1 1/3"),
+            (0.125, "1/8"),
+            (0.2, "0.2"),
+            (2.675, "2.675"),
+            // A third of a cup, three times over.
+            (0.333 * 3.0, "1"),
+            (0.41666, "0.42"),
+        ];
+        for (n, written) in counts {
+            let mut out = String::new();
+            write_count(n, &mut out);
+            assert_eq!(out, written, "{n}");
+        }
+        let quantity = |amount, unit, unit_plural| {
+            let mut out = String::new();
+            let i = Ingredient {
+                heading: false,
+                amount,
+                unit,
+                unit_plural,
+                text: "",
+            };
+            write_quantity(&i, &mut out);
+            out
+        };
+        assert_eq!(quantity(1.0, "cup", "cups"), "1 cup");
+        assert_eq!(quantity(1.5, "cup", "cups"), "1\u{202f}\u{bd} cups");
+        assert_eq!(quantity(2.0, "tsp", ""), "2 tsp");
+        assert_eq!(quantity(3.0, "", ""), "3");
+        assert_eq!(quantity(0.0, "pinch", ""), "pinch");
     }
 }
