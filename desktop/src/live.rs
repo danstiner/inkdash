@@ -287,8 +287,12 @@ impl Window {
             &mut self.calendars,
         );
         let app = &self.app;
+        // Nothing takes a request here: a tap on an item does nothing.
+        self.todos.asked();
         self.todos
-            .update(&seen, &|title, due| app.todo_lines(title, due));
+            .update(&seen, &|title, due| app.todo_lines(title, due), &mut |_| {
+                false
+            });
         self.todos.apply(app);
         let layout = ui::slots::Layout::of(seen.state);
         self.timers.update(&seen, &layout, None);

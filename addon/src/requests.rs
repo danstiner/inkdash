@@ -50,7 +50,8 @@ pub async fn respond(
         RequestKind::StartTimer { .. }
         | RequestKind::Pause { .. }
         | RequestKind::Resume { .. }
-        | RequestKind::Dismiss { .. } => RequestResult::Unconfirmed,
+        | RequestKind::Dismiss { .. }
+        | RequestKind::SetTodo { .. } => RequestResult::Unconfirmed,
     };
     let (frame, result) = match timers::apply(timers, kind, now) {
         Some(result) => (None, result),

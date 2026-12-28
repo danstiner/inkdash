@@ -20,6 +20,8 @@
 //! did not come.
 //!
 //! A tap on the to-do list's pager turns its page: the list is drawn again, and nothing is sent.
+//! A tap on one of its items requests the item done, or open again, and its row waits, shown
+//! pressed, until the request ends. The item changes with the state the add-on sends.
 
 use std::time::{Duration, Instant};
 
@@ -170,6 +172,8 @@ impl Live {
         let offline = io.offline();
         let updating = io.updating();
         let battery = io.mark();
+        // Before any return: a tap this poll does not serve is not kept for a later one.
+        let mut turned = self.todos.asked();
         let state = self.held.state();
         let seen = Seen {
             state: state.as_ref(),
@@ -217,6 +221,7 @@ impl Live {
         };
         if let Some(ended) = net::take_ended() {
             log::info!("request {:?} ended: {:?}", ended.kind, ended.result);
+            turned |= self.todos.ended(ended.kind);
             self.navigation
                 .ended(ended.kind, |into| io.take_response_data(into));
         }
@@ -261,7 +266,6 @@ impl Live {
         let timed = self.stated
             && dashboard::needs_draw(self.due, self.looked, now.map(UtcMillis::seconds));
         let cooked = cook != self.cook;
-        let turned = self.todos.asked();
         if !posted && !timed && !marked && !cooked && !turned && !restoring {
             return;
         }
@@ -281,9 +285,11 @@ impl Live {
         let calendar = self
             .calendars
             .update(&seen, &layout, &|text| runner.next().body_width(text));
-        let todo = self
-            .todos
-            .update(&seen, &|title, due| runner.next().todo_lines(title, due));
+        let todo = self.todos.update(
+            &seen,
+            &|title, due| runner.next().todo_lines(title, due),
+            &mut net::request,
+        );
         let timers = self.timers.update(&seen, &layout, fonts::strings());
         if text == self.drawn
             && !marked
