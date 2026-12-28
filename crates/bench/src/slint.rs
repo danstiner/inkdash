@@ -606,6 +606,65 @@ fn rows(runs: u32, report: &mut dyn FnMut(Sample), count: &mut dyn FnMut(String)
         "bench [rows/own-lines+ counts]: table of 94 advances in {table} us, {} of {texts} texts wrap as Slint wraps them",
         same.count()
     ));
+    // The same over many made-up rows, in three widths.
+    const WORDS: [&str; 24] = [
+        "olive",
+        "oil",
+        "unsalted",
+        "butter,",
+        "cold",
+        "and",
+        "cubed",
+        "a",
+        "full-bodied",
+        "Rioja",
+        "(optional)",
+        "2",
+        "tbsp",
+        "finely",
+        "chopped",
+        "flat-leaf",
+        "parsley",
+        "WiFi",
+        "Tuesday's",
+        "appointment",
+        "to",
+        "the",
+        "post",
+        "office",
+    ];
+    let (mut seed, mut made, mut agree, mut over, mut under) = (7u32, 0, 0, 0, 0);
+    for width in [width, width * 0.75, width * 1.3] {
+        for _ in 0..400 {
+            let mut next = || {
+                seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+                (seed >> 16) as usize
+            };
+            let words = 1 + next() % 12;
+            let text: Vec<&str> = (0..words).map(|_| WORDS[next() % WORDS.len()]).collect();
+            let text = text.join(" ");
+            app.set_lines_probe_width(width);
+            let slint = app.ingredient_lines("", &text);
+            // `ingredient_lines` sets the column's width: measure in this one.
+            let slint = {
+                app.set_lines_probe_width(width);
+                let types = app.global::<ui::Type>();
+                let pitch = types.get_natural_line() * types.get_body_regular().size;
+                let _ = slint;
+                (app.get_ingredient_probe_height() / pitch).round() as u32
+            };
+            let own = advances.lines(&text, width).unwrap_or(0);
+            made += 1;
+            match own.cmp(&slint) {
+                std::cmp::Ordering::Equal => agree += 1,
+                std::cmp::Ordering::Greater => over += 1,
+                std::cmp::Ordering::Less => under += 1,
+            }
+        }
+    }
+    count(format!(
+        "bench [rows/own-lines+ corpus]: {agree} of {made} agree, {over} a line over, {under} a line under"
+    ));
     hide(&app);
 
     let zones = Zones::default();
