@@ -148,6 +148,20 @@ export global CalendarPlacement {
     }
 }
 
+// Where the to-do widget puts its parts in a middle slot. Its label and its rows share the
+// calendar's inset from the slot's sides.
+export global TodoPlacement {
+    out property <length> inset: CalendarPlacement.inset;
+    out property <length> words-width: Grid.span(4) - 2 * self.inset;
+    // The words' first line is this far down the row, which puts its baseline on that of a
+    // calendar's row beside it.
+    out property <length> words-y: 4px;
+    out property <length> due-gap: Space.s;
+    // The room for rows under the label: a list that fits whole, and one over its pager.
+    out property <length> room: Grid.middle-height - Size.row;
+    out property <length> room-paged: self.room - Size.control;
+}
+
 // Where a page's header and children are, whatever its width.
 export global PageFrame {
     // Close's box reaches this far past the margin, so that its icon ends on it.

@@ -34,6 +34,7 @@ fn start_wanting(fake: &Fake, wanted: Vec<EntityId>) -> (JoinHandle<Fatal>, watc
             wanted,
             None,
             None,
+            None,
             addon::ha::call::channel().1,
         )
         .await
@@ -216,6 +217,7 @@ fn start_forecast_wanting(
             wanted,
             Some(weather),
             None,
+            None,
             addon::ha::call::channel().1,
         )
         .await
@@ -379,6 +381,7 @@ fn client(fake: &Fake) -> (JoinHandle<Fatal>, Client) {
             home,
             states,
             Vec::new(),
+            None,
             None,
             None,
             calls,

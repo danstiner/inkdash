@@ -64,6 +64,19 @@ impl Client {
         }
     }
 
+    /// Calls a service that returns nothing: Home Assistant refuses to be asked for the
+    /// response of one.
+    pub async fn perform(
+        &self,
+        domain: &str,
+        service: &str,
+        data: Value,
+        within: Duration,
+    ) -> Result<(), CallError> {
+        let extra = json!({ "domain": domain, "service": service, "service_data": data });
+        self.request("call_service", extra, within).await.map(drop)
+    }
+
     /// The id of the first loaded config entry of an integration, `None` when it has none: an
     /// entry that failed to set up, or was disabled, is not one to use.
     pub async fn config_entry(

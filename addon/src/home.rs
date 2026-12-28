@@ -20,6 +20,7 @@ use crate::ha::session::ANSWER_WITHIN;
 use crate::ha::states::{EntityId, States};
 use crate::server::Encoded;
 use crate::shape::{self, ClockLabels};
+use crate::todo;
 use crate::weather::{page, reading, without_stale_reading};
 use crate::widgets::{CalendarWidget, FixedWidget};
 
@@ -44,6 +45,9 @@ use crate::widgets::{CalendarWidget, FixedWidget};
 /// The weather page goes with every state that has the weather. It is a reason to send one only
 /// when a device asks for a refresh and the page now differs from the one last sent.
 ///
+/// A to-do list that changes after the first state is sent at once, with the weather and
+/// calendars last sent. The first state does not wait for the list.
+///
 /// From the day's end, or a change of zone, until the state it calls for is sent, nothing else
 /// is sent: that state carries the weather and the calendars.
 ///
@@ -61,6 +65,7 @@ pub async fn run(
         mut weather,
         mut calendars,
         fixed,
+        mut todo,
     } = widgets;
     let mut seen: Option<String> = None;
     let mut due: Option<Instant> = None;
@@ -80,6 +85,7 @@ pub async fn run(
     let mut page_asked = false;
     // Whether a whole state is waiting for the calendars now.
     let mut waiting_for_calendars = false;
+    let mut check_todo = false;
     // A whole state is due, after the day's end or a change of zone, and not sent yet.
     let mut rebuilding = false;
     // The instant the day ends, as of the last state sent.
@@ -133,6 +139,22 @@ pub async fn run(
             }
             None => false,
         };
+        // A whole state that is due carries the list.
+        if std::mem::take(&mut check_todo) && due.is_some() && !rebuilding {
+            let (zone, at) = (zone.borrow().clone(), now());
+            state.send_replace(shaped(
+                &zone,
+                at,
+                clock,
+                with_page(sent_weather, sent_page.as_ref()),
+                &sent_calendars,
+                &fixed,
+                todo.as_ref(),
+            ));
+            // `sent_at` stands: a tapped row waits on this state, and it must not put off a
+            // calendar's push.
+            log::info!("to-do list sent");
+        }
         if reshape {
             let (zone, at) = (zone.borrow().clone(), now());
             let latest = weather
@@ -166,10 +188,10 @@ pub async fn run(
                     &zone,
                     at,
                     clock,
-                    latest,
-                    sent_page.as_ref(),
+                    with_page(latest, sent_page.as_ref()),
                     &shaped_calendars,
                     &fixed,
+                    todo.as_ref(),
                 ));
                 (sent_weather, sent_calendars, sent_at) =
                     (latest, shaped_calendars, Some(Instant::now()));
@@ -230,10 +252,10 @@ pub async fn run(
                         &zone,
                         at,
                         clock,
-                        Some(latest),
-                        page.as_ref(),
+                        with_page(Some(latest), page.as_ref()),
                         &sent_calendars,
                         &fixed,
+                        todo.as_ref(),
                     ));
                     (sent_weather, sent_page) = (Some(latest), page);
                     // The refresh that asked for the page also asks for the calendars: their
@@ -263,10 +285,10 @@ pub async fn run(
                         &zone,
                         at,
                         clock,
-                        sent_weather,
-                        sent_page.as_ref(),
+                        with_page(sent_weather, sent_page.as_ref()),
                         &changed,
                         &fixed,
+                        todo.as_ref(),
                     ));
                     log::info!("{}", pushed(&sent_calendars, &changed));
                     (sent_calendars, sent_at) = (changed, Some(Instant::now()));
@@ -285,6 +307,7 @@ pub async fn run(
             None => (None, None, None, None),
         };
         let answers = calendars.as_mut().map(|c| &mut c.answers);
+        let list = todo.as_mut().map(|t| &mut t.items);
         // The first state's wait ends at the report deadline, or the weather's after it.
         let weather_wait = report_deadline
             .filter(|at| *at > Instant::now())
@@ -326,6 +349,11 @@ pub async fn run(
                 if give_up_at.is_some() && !forgiven => {
                 (check_calendars, reshape) = (true, reshape | waiting_for_calendars);
             },
+            changed = changed(list) => if changed.is_err() {
+                return;
+            } else {
+                check_todo = true;
+            },
             () = sleep_until(wait_until), if waiting_for_weather => reshape = true,
             () = sleep_until(check_weather_at.unwrap_or_else(Instant::now)),
                 if check_weather_at.is_some() => {
@@ -343,6 +371,14 @@ pub struct Sources {
     pub calendars: Option<CalendarSource>,
     /// The widgets with no source: the option says all there is to them.
     pub fixed: Vec<FixedWidget>,
+    pub todo: Option<TodoSource>,
+}
+
+/// The to-do widget's slot and its list's items as Home Assistant last sent them: none until the
+/// first read.
+pub struct TodoSource {
+    pub slot: SlotId,
+    pub items: watch::Receiver<Option<Vec<todo::Item>>>,
 }
 
 impl Sources {
@@ -353,6 +389,7 @@ impl Sources {
             weather: None,
             calendars: None,
             fixed: Vec::new(),
+            todo: None,
         }
     }
 }
@@ -598,16 +635,28 @@ fn same(a: &Placed, b: &Placed) -> bool {
     }
 }
 
-/// The state for `now`: the clock if the widgets have one, the weather and each calendar widget in
-/// its slot. A widget with no calendar is left out.
+/// `weather` with the page that goes with it.
+fn with_page<'a>(
+    weather: Option<Forecast<'a>>,
+    page: Option<&'a page::Built>,
+) -> Option<Forecast<'a>> {
+    weather.map(|forecast| Forecast {
+        page: page.and_then(page::Built::page),
+        ..forecast
+    })
+}
+
+/// The state for `now`: the clock if the widgets have one, the weather, each calendar widget in
+/// its slot and the to-do list in its own. A widget with no calendar is left out, and so is a
+/// list not read yet.
 fn shaped(
     zone: &TimeZone,
     now: Timestamp,
     clock: bool,
-    weather: Option<Forecast<'static>>,
-    page: Option<&page::Built>,
+    weather: Option<Forecast<'_>>,
     calendars: &[Placed],
     fixed: &[FixedWidget],
+    todo: Option<&TodoSource>,
 ) -> Encoded {
     let labels = ClockLabels::at(zone, now);
     let events: Vec<_> = calendars
@@ -621,15 +670,20 @@ fn shaped(
             Some((*slot, shaped.as_ref()?.calendar(events.as_ref()?)))
         })
         .collect();
+    let list = todo.and_then(|t| {
+        let list = todo::shape(t.items.borrow().as_ref()?, zone, now);
+        Some((t.slot, list))
+    });
+    let todos = list.as_ref().map(|(_, list)| list.todos());
     let state = shape::state(
         shape::context(zone, now),
         clock.then(|| labels.clock()),
-        weather.map(|forecast| Forecast {
-            page: page.and_then(page::Built::page),
-            ..forecast
-        }),
+        weather,
         widgets,
         fixed,
+        list.as_ref()
+            .zip(todos.as_deref())
+            .map(|((slot, list), todos)| (*slot, list.list(todos))),
     );
     Some(protocol::encode(&ToDevice::State(state)).into())
 }
@@ -1066,9 +1120,9 @@ mod tests {
                 &periods(),
                 entity.get(ENTITY),
             )),
+            &[],
+            &[],
             None,
-            &[],
-            &[],
         );
         assert!(first.is_some());
         assert_eq!(first, second);
@@ -1162,6 +1216,54 @@ mod tests {
         assert_eq!(rig.forecast().unwrap().current.unwrap().degrees, 7);
         sleep(Duration::from_secs(60)).await;
         assert!(!rig.changed());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_to_do_list_that_changes_is_sent_at_once_in_its_slot() {
+        let (_home, home_rx) = watch::channel(new_york());
+        let (zone_tx, _) = watch::channel(TimeZone::UTC);
+        let (state_tx, state) = watch::channel(None);
+        let (items, items_rx) = watch::channel(None);
+        let sources = Sources {
+            todo: Some(TodoSource {
+                slot: overview::MIDDLE_2,
+                items: items_rx,
+            }),
+            ..Sources::clock_only()
+        };
+        let (begun, start) = (Instant::now(), at(START));
+        let task = tokio::spawn(run(home_rx, zone_tx, state_tx, sources, move || {
+            start + begun.elapsed()
+        }));
+        let item = |title: &str| todo::Item {
+            uid: title.into(),
+            title: title.into(),
+            done: false,
+            due: None,
+        };
+        let titles = || -> Option<Vec<String>> {
+            let state = state.borrow();
+            let Ok(protocol::Read::Message(ToDevice::State(state))) =
+                protocol::decode::<ToDevice>(state.as_ref()?)
+            else {
+                panic!("not a state");
+            };
+            state.slots.iter().find_map(|slot| match slot.widget {
+                protocol::Widget::Todo(list) => {
+                    assert_eq!(slot.id, overview::MIDDLE_2);
+                    Some(list.items.iter().map(|t| t.title.to_string()).collect())
+                }
+                _ => None,
+            })
+        };
+        // The first state does not wait for the list.
+        sleep(Duration::from_secs(1)).await;
+        assert!(state.borrow().is_some());
+        assert_eq!(titles(), None);
+        items.send_replace(Some(vec![item("Bins")]));
+        sleep(Duration::from_secs(1)).await;
+        assert_eq!(titles(), Some(vec!["Bins".to_string()]));
+        task.abort();
     }
 
     #[tokio::test(start_paused = true)]
@@ -1428,7 +1530,7 @@ mod tests {
                 widgets,
                 answers: answers_rx,
             }),
-            fixed: Vec::new(),
+            ..Sources::clock_only()
         };
         let task = tokio::spawn(run(home_rx, zone_tx, state_tx, widgets, move || {
             start + begun.elapsed()

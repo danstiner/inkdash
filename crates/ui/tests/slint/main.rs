@@ -22,6 +22,7 @@ mod recipe;
 mod runner;
 mod text;
 mod timers;
+mod todo;
 mod tokens;
 mod touch;
 mod update_notice;
@@ -507,6 +508,14 @@ fn main() {
             Case::new(
                 "a_bottom_slot_draws_the_buttons_the_state_lists",
                 dashboard::a_bottom_slot_draws_the_buttons_the_state_lists,
+            ),
+            Case::new(
+                "the_list_wraps_dates_what_is_overdue_and_pages_what_does_not_fit",
+                todo::the_list_wraps_dates_what_is_overdue_and_pages_what_does_not_fit,
+            ),
+            Case::new(
+                "a_tap_requests_the_item_and_its_row_waits_for_the_request_to_end",
+                todo::a_tap_requests_the_item_and_its_row_waits_for_the_request_to_end,
             ),
             Case::new(
                 "the_slots_take_their_widgets_in_protocol_order",
@@ -1106,6 +1115,7 @@ fn main() {
             Case::new("a_swipe_turns_the_list_under_its_start_and_goes_up_from_the_header", cookbook::a_swipe_turns_the_list_under_its_start_and_goes_up_from_the_header),
             Case::new("the_cook_button_waits_for_the_cookbook_and_its_page_follows_its_taps", cookbook::the_cook_button_waits_for_the_cookbook_and_its_page_follows_its_taps),
             Case::new("a_page_opens_from_the_cache_and_the_pages_name_the_frames_they_hold", cookbook::a_page_opens_from_the_cache_and_the_pages_name_the_frames_they_hold),
+            Case::new("a_chip_requests_its_timer_and_waits_pressed_until_the_request_ends", cookbook::a_chip_requests_its_timer_and_waits_pressed_until_the_request_ends),
             Case::new("a_pressed_row_is_crossed_off_and_back_in_du_and_a_second_look_sends_nothing", recipe::a_pressed_row_is_crossed_off_and_back_in_du_and_a_second_look_sends_nothing),
             Case::new("a_page_turn_is_gc16_over_its_own_column", recipe::a_page_turn_is_gc16_over_its_own_column),
             Case::new(

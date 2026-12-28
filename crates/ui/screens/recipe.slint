@@ -1,12 +1,13 @@
 // The recipe page in the cooking frame: the title and its meta line, the ingredients, each
-// crossed off by a tap, and the method with its duration chips, each column with its own pager.
+// crossed off by a tap, and the method, whose duration chips each request a timer. Each column
+// has its own pager.
 // `ui::recipe_page::Page` sets `Recipe` from `ui::recipe`'s breaks, which decide what each page
 // holds and where every item sits; the page only places what it is given.
 import { CookingPlacement, Grid, Palette, RecipePlacement, Reach, Size, Space, Type } from "../design/tokens.slint";
 import { Hit } from "../design/controls.slint";
 import { Pager } from "../design/navigation.slint";
-import { SectionLabel } from "../design/text.slint";
-import { BodyEmphasized, BodyMarked, BodySecondary, BodySerif, BodySerifEmphasized, Label } from "../design/type.slint";
+import { CrossOffText, SectionLabel } from "../design/text.slint";
+import { BodyEmphasized, BodySecondary, BodySerif, BodySerifEmphasized, Label } from "../design/type.slint";
 import { CookingFrame } from "cooking.slint";
 
 // An item is empty (nothing drawn, no tap), a heading, or a row or step.
@@ -33,9 +34,9 @@ export struct StepItem {
     text: string,
 }
 
-// A duration chip, where it sits in the method column.
+// A duration chip, where it sits in the method column. `on` while its timer is requested.
 export struct ChipItem {
-    shown: bool,
+    on: bool,
     x: length,
     y: length,
     width: length,
@@ -50,6 +51,8 @@ export global Recipe {
     // Each a fixed model, the unused items empty.
     in property <[IngredientItem]> ingredients;
     in property <[StepItem]> steps;
+    // The method page's chips and no more: a chip is a control, and an unused one's would cost
+    // its memory all the same.
     in property <[ChipItem]> chips;
     // Each pager's page and pages, from 1; it shows over one page.
     in property <int> ingredients-page: 1;
@@ -57,21 +60,12 @@ export global Recipe {
     in property <int> steps-page: 1;
     in property <int> steps-pages: 1;
     callback ticked(int);
+    // A tap on the chip at this place in `chips`.
+    callback chip-tapped(int);
     callback ingredients-previous();
     callback ingredients-next();
     callback steps-previous();
     callback steps-next();
-}
-
-// An ingredient's words: its quantity in bold, then its text, wrapping as one line of text
-// does, and crossed out when it is ticked. `Probes` measures a row with the same.
-export component IngredientText inherits BodyMarked {
-    in property <string> quantity;
-    in property <string> words;
-    in property <bool> struck;
-    property <styled-text> plain: root.quantity == "" ? @markdown("\{root.words}") : @markdown("**\{root.quantity}** \{root.words}");
-    width: RecipePlacement.ingredients-width;
-    text: root.struck ? @markdown("~~\{root.plain}~~") : root.plain;
 }
 
 // An ingredient row. The row is the control: a press inks it whole, which leaves it black and
@@ -89,11 +83,12 @@ component IngredientRow inherits Rectangle {
         height: parent.height - Space.xs;
         text: Type.label.caps ? root.item.text.to-uppercase() : root.item.text;
     }
-    if root.item.kind == ItemKind.item: IngredientText {
+    if root.item.kind == ItemKind.item: CrossOffText {
         x: RecipePlacement.ingredient-inset;
         y: RecipePlacement.ingredient-y;
+        width: RecipePlacement.ingredients-width;
         height: parent.height - self.y;
-        quantity: root.item.quantity;
+        lead: root.item.quantity;
         words: root.item.text;
         struck: root.item.ticked;
         default-color: root.down ? Palette.paper : Palette.ink;
@@ -104,6 +99,31 @@ component IngredientRow inherits Rectangle {
         box-width: root.width;
         box-height: root.height;
         enabled: root.visible && root.item.kind == ItemKind.item;
+        clicked => { root.tapped(); }
+    }
+}
+
+// A duration chip. A tap requests its timer, and it shows pressed until the request ends.
+component Chip inherits Rectangle {
+    in property <ChipItem> item;
+    callback tapped();
+    property <bool> down: touch.pressed || root.item.on;
+    border-width: Size.stroke;
+    border-color: Palette.ink;
+    background: root.down ? Palette.ink : Palette.paper;
+    BodyEmphasized {
+        elide: true;
+        y: 0;
+        width: parent.width;
+        text: root.item.text;
+        horizontal-alignment: center;
+        color: root.down ? Palette.paper : Palette.ink;
+    }
+    touch := Hit {
+        reach: { left: 0, top: 0, right: 0, bottom: 0 };
+        box-width: root.width;
+        box-height: root.height;
+        enabled: root.visible && !root.item.on;
         clicked => { root.tapped(); }
     }
 }
@@ -181,21 +201,13 @@ export component RecipePage inherits Rectangle {
             height: step.height;
             item: step;
         }
-        // Chips only show for now: a tap on one starts nothing.
-        for chip in Recipe.chips: Rectangle {
+        for chip[i] in Recipe.chips: Chip {
             x: RecipePlacement.method-x + RecipePlacement.step-x + chip.x;
             y: RecipePlacement.items-y + chip.y;
             width: chip.width;
             height: Size.row;
-            border-width: chip.shown ? Size.stroke : 0;
-            border-color: Palette.ink;
-            BodyEmphasized {
-                elide: true;
-                y: 0;
-                width: parent.width;
-                text: chip.text;
-                horizontal-alignment: center;
-            }
+            item: chip;
+            tapped => { Recipe.chip-tapped(i); }
         }
         Pager {
             x: Grid.centred(RecipePlacement.ingredients-width, root.pager-width);

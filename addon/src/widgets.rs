@@ -21,6 +21,15 @@ pub struct Widgets {
     pub calendars: Vec<CalendarWidget>,
     /// The widgets the option says all there is to, in the order of their slots.
     pub fixed: Vec<FixedWidget>,
+    /// The to-do list: the screen shows one.
+    pub todo: Option<TodoWidget>,
+}
+
+/// The to-do widget: the slot it fills and the to-do list entity it shows.
+#[derive(Clone, PartialEq, Eq)]
+pub struct TodoWidget {
+    pub slot: SlotId,
+    pub entity: EntityId,
 }
 
 /// A widget with no source to follow: the slot it fills and what it is.
@@ -54,6 +63,7 @@ impl Default for Widgets {
             weather: None,
             calendars: Vec::new(),
             fixed: Vec::new(),
+            todo: None,
         }
     }
 }
@@ -79,6 +89,7 @@ impl Widgets {
             weather: None,
             calendars: Vec::new(),
             fixed: Vec::new(),
+            todo: None,
         };
         for (position, (entry, slot)) in entries.iter().zip(&SLOTS).enumerate() {
             match Widget::read(position, slot, entry)? {
@@ -93,6 +104,17 @@ impl Widgets {
                     slot: slot.id,
                     kind,
                 }),
+                Some(Widget::Todo(entity)) => {
+                    let widget = TodoWidget {
+                        slot: slot.id,
+                        entity,
+                    };
+                    if widgets.todo.replace(widget).is_some() {
+                        return Err(refused(
+                            "has more than one to-do list: the screen shows one",
+                        ));
+                    }
+                }
             }
         }
         Ok(widgets)
@@ -119,12 +141,13 @@ impl std::fmt::Debug for Widgets {
             .field("calendar_widgets", &self.calendars.len())
             .field("calendars", &self.calendar_entities().len())
             .field("fixed_widgets", &self.fixed.len())
+            .field("todo_set", &self.todo.is_some())
             .finish()
     }
 }
 
 /// The widgets the option names, as `config.yaml`'s schema lists them.
-pub const WIDGET_NAMES: [&str; 5] = ["clock", "weather", "calendar", "actions", "timers"];
+pub const WIDGET_NAMES: [&str; 6] = ["clock", "weather", "calendar", "actions", "timers", "todo"];
 
 /// The buttons an actions widget names, as `config.yaml`'s schema lists them.
 pub const BUTTON_NAMES: [&str; 1] = ["cook"];
@@ -137,7 +160,7 @@ pub const SLOT_COUNT: usize = SLOTS.len();
 enum Takes {
     Clock,
     Weather,
-    /// A calendar or the timers.
+    /// A calendar, the timers or the to-do list.
     Middle,
     /// A calendar or the actions widget.
     Bottom,
@@ -181,6 +204,7 @@ enum Widget {
     Weather(EntityId),
     Calendar(Vec<EntityId>),
     Fixed(Fixed),
+    Todo(EntityId),
 }
 
 impl Widget {
@@ -283,10 +307,19 @@ impl Widget {
                 }
                 Ok(Some(Widget::Fixed(Fixed::Timers)))
             }
+            ("todo", Takes::Middle) => {
+                if calendars.is_some() {
+                    return Err(at("the to-do list takes an entity and no calendars"));
+                }
+                let entity = entity.ok_or_else(|| at(NEEDS_LIST))?;
+                Ok(Some(Widget::Todo(entity_id(entity, "todo.", || {
+                    at(NEEDS_LIST)
+                })?)))
+            }
             (name, _) if WIDGET_NAMES.contains(&name) => Err(at(match slot.takes {
                 Takes::Clock => "takes only the clock",
                 Takes::Weather => "takes only the weather",
-                Takes::Middle => "takes only a calendar or the timers",
+                Takes::Middle => "takes only a calendar, the timers or the to-do list",
                 Takes::Bottom => "takes only a calendar or the actions widget",
             })),
             _ => Err(at(NEEDS_WIDGET)),
@@ -296,13 +329,14 @@ impl Widget {
 
 const SETTINGS: [&str; 4] = ["widget", "entity", "calendars", "buttons"];
 
-const NEEDS_WIDGET: &str = "must name a widget: clock, weather, calendar, actions or timers";
+const NEEDS_WIDGET: &str = "must name a widget: clock, weather, calendar, actions, timers or todo";
 const NEEDS_BUTTONS: &str = "needs buttons, a list of button names such as cook";
 
 const NEEDS_ENTITY: &str =
     "needs entity, a weather entity's ID such as weather.home; it takes a twice-daily forecast";
 const NEEDS_CALENDARS: &str =
     "needs calendars, a list of calendar entity IDs such as calendar.family";
+const NEEDS_LIST: &str = "needs entity, a to-do list entity's ID such as todo.shopping_list";
 
 /// A setting that is set: not absent, null, an empty string or an empty list.
 fn setting<'a>(entry: &'a Map<String, Value>, key: &str) -> Option<&'a Value> {
@@ -477,6 +511,24 @@ mod tests {
             ),
         ] {
             let message = read(at(6, entry)).err().unwrap();
+            assert!(message.contains(why), "{message}");
+            assert!(!message.contains("hidden"), "{message}");
+        }
+    }
+
+    #[test]
+    fn the_to_do_list_is_read_in_a_middle_slot_and_only_once() {
+        let list = json!({"widget": "todo", "entity": "todo.hidden_house"});
+        let todo = read(at(3, list.clone())).unwrap().todo.unwrap();
+        assert_eq!(todo.slot, overview::MIDDLE_2);
+        assert_eq!(todo.entity, "todo.hidden_house");
+        let other = json!({"widget": "todo", "entity": "calendar.hidden_house"});
+        for (widgets, why) in [
+            (at(6, list.clone()), "only a calendar or the actions widget"),
+            (json!([{}, {}, list, list]), "more than one to-do list"),
+            (at(2, other), "needs entity"),
+        ] {
+            let message = read(widgets).err().unwrap();
             assert!(message.contains(why), "{message}");
             assert!(!message.contains("hidden"), "{message}");
         }
