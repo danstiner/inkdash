@@ -48,16 +48,22 @@ fn the_schema_lists_what_options_reads() {
         .collect();
     assert_eq!(keys(&text, "options", 2), current);
     assert_eq!(
-        &block(&text, "schema")[..3],
+        &block(&text, "schema")[..4],
         [
             "device_token: password",
+            "hardcover_token: password?",
             "log_level: list(debug|info|warning|error)",
             "updates: list(off|packs|all)",
         ]
     );
     assert_eq!(
-        &block(&text, "options")[..3],
-        [r#"device_token: """#, "log_level: info", "updates: packs"]
+        &block(&text, "options")[..4],
+        [
+            r#"device_token: """#,
+            r#"hardcover_token: """#,
+            "log_level: info",
+            "updates: packs"
+        ]
     );
     assert!(block(&text, "schema").contains(&"weather_entity: str?".to_string()));
     assert!(
