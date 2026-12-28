@@ -84,7 +84,7 @@ If the home's clocks change twice within the four days, the days from the second
 
 With a `todo` widget, the add-on subscribes to the list: Home Assistant sends it whole, done items included, at once and each time it changes, and the add-on sends the screen a state when it differs. The first state after a start waits for the list, for at most 30 seconds.
 
-Open items that are overdue come first, the longest overdue at the top, then the other open items and then the done ones, each in the list's own order. The screen is sent 32 items and the count of the rest. An overdue item shows its due date. A done item stays on the screen for as long as Home Assistant lists it: some lists drop a done item at once, and a local list keeps it until its completed items are cleared.
+An item due after today is left out; one with no due date is kept. Open items that are overdue come first, the longest overdue at the top, then the other open items and then the done ones, each in the list's own order. The screen is sent 32 items and the count of the rest. An overdue item shows its due date. A done item stays on the screen for as long as Home Assistant lists it: some lists drop a done item at once, and a local list keeps it until its completed items are cleared.
 
 While Home Assistant is away, or refuses the subscription because the list is not loaded yet, the screen keeps the list it has. The add-on subscribes again on each connection, 30 seconds after a refusal (then 60, up to 10 minutes), and when the list's entity is back after being unavailable.
 
