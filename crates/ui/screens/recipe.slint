@@ -317,7 +317,7 @@ export component RecipePage inherits Rectangle {
         elide: true;
         x: Recipe.servings == "" ? frame.title-x : more.x + more.width + Space.l;
         y: root.meta-y;
-        width: CookingPlacement.main-width + Grid.margin - self.x;
+        width: max(0, CookingPlacement.main-width + Grid.margin - self.x);
         text: Recipe.meta;
     }
 }

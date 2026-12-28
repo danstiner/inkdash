@@ -292,6 +292,9 @@ pub fn the_cook_button_waits_for_the_cookbook_and_its_page_follows_its_taps() ->
     eq(controls.iter().enumerate().any(meets), false)?;
     served(false);
     eq(served(false), is(changed, "1 serving", "\u{bd} cup", false))?;
+    // Only the mark for more is left to press.
+    let marks = ui::controls(&app).into_iter().filter(|c| c.drawn.w == 44);
+    eq(marks.count(), 1)?;
     eq(
         served(false),
         is(Draw::Same, "1 serving", "\u{bd} cup", false),

@@ -143,28 +143,35 @@ pub struct IngredientRow<'a> {
     pub ticked: bool,
 }
 
+const FRACTIONS: [(f32, &str); 9] = [
+    (1.0 / 8.0, " 1/8"),
+    (1.0 / 4.0, "\u{202f}\u{bc}"),
+    (1.0 / 3.0, " 1/3"),
+    (3.0 / 8.0, " 3/8"),
+    (1.0 / 2.0, "\u{202f}\u{bd}"),
+    (5.0 / 8.0, " 5/8"),
+    (2.0 / 3.0, " 2/3"),
+    (3.0 / 4.0, "\u{202f}\u{be}"),
+    (7.0 / 8.0, " 7/8"),
+];
+
+/// The fraction `part` is, to a thousandth, and how it is written.
+fn fraction(part: f32) -> Option<(f32, &'static str)> {
+    let near = |(f, _): &&(f32, &str)| (part - f).abs() < 1e-3;
+    FRACTIONS.iter().find(near).copied()
+}
+
 /// Writes a count as a cook writes it: `2 ½`, `1 1/3`, `1.25`. Only the quarters and the half
 /// have a glyph in the device's fonts, set a narrow no-break space (U+202F) off a whole number;
 /// thirds and eighths are written out. A fraction is matched to a thousandth, as Mealie stores
 /// a third.
 pub fn write_count(n: f32, out: &mut String) {
-    const FRACTIONS: [(f32, &str); 9] = [
-        (1.0 / 8.0, " 1/8"),
-        (1.0 / 4.0, "\u{202f}\u{bc}"),
-        (1.0 / 3.0, " 1/3"),
-        (3.0 / 8.0, " 3/8"),
-        (1.0 / 2.0, "\u{202f}\u{bd}"),
-        (5.0 / 8.0, " 5/8"),
-        (2.0 / 3.0, " 2/3"),
-        (3.0 / 4.0, "\u{202f}\u{be}"),
-        (7.0 / 8.0, " 7/8"),
-    ];
     let (whole, part) = (n.floor(), n - n.floor());
     if !(1e-3..1.0 - 1e-3).contains(&part) {
         let _ = write!(out, "{}", n.round());
         return;
     }
-    if let Some((_, written)) = FRACTIONS.iter().find(|(f, _)| (part - f).abs() < 1e-3) {
+    if let Some((_, written)) = fraction(part) {
         if whole > 0.0 {
             let _ = write!(out, "{whole}{written}");
         } else {
@@ -186,7 +193,11 @@ pub fn write_count(n: f32, out: &mut String) {
 /// Writes an ingredient's quantity: its amount `scale` times over, then its unit, the plural
 /// after more than one.
 pub fn write_quantity(i: &Ingredient<'_>, scale: f32, out: &mut String) {
-    let amount = i.amount * scale;
+    // Mealie's 0.333 is a third: taken as one before it is scaled, or four times over it is
+    // 1.332 and no fraction.
+    let whole = i.amount.floor();
+    let part = fraction(i.amount - whole).map_or(i.amount - whole, |(exact, _)| exact);
+    let amount = (whole + part) * scale;
     if amount > 0.0 {
         write_count(amount, out);
     }
@@ -466,7 +477,8 @@ mod tests {
         assert_eq!(quantity(3.0, "", ""), "3");
         assert_eq!(quantity(0.0, "pinch", ""), "pinch");
         // For six where the recipe serves four, and for one.
-        assert_eq!(scaled(1.0, 1.5, "cup", "cups"), "1\u{202f}\u{bd} cups");
-        assert_eq!(scaled(4.0, 0.25, "cup", "cups"), "1 cup");
+        assert_eq!(scaled(0.333, 4.0, "cup", "cups"), "1 1/3 cups");
+        // Three quarters for four where the recipe serves three: one, not over one.
+        assert_eq!(scaled(0.75, 4.0 / 3.0, "cup", "cups"), "1 cup");
     }
 }

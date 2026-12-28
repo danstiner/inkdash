@@ -96,12 +96,17 @@ impl Page {
         (self.ticks, self.on, self.starting, self.more)
     }
 
-    /// A tap on a servings mark: one more, or one fewer while that leaves one.
+    /// A tap on a servings mark: one more, or one fewer while that leaves one, or what the
+    /// recipe makes when that is less.
     pub fn serve(&mut self, recipe: &Recipe<'_>, more: bool) {
         let asked = self.more.saturating_add(if more { 1 } else { -1 });
-        if recipe.yields > 0.0 && recipe.yields + f32::from(asked) >= 1.0 {
+        if scales(recipe) && self.may_make(recipe, asked) {
             self.more = asked;
         }
+    }
+
+    fn may_make(&self, recipe: &Recipe<'_>, more: i16) -> bool {
+        more >= 0 || recipe.yields + f32::from(more) >= 1.0
     }
 
     /// What the amounts are multiplied by.
@@ -184,10 +189,10 @@ impl Page {
         let say = app.global::<Say>();
         say.set_title(recipe.name.into());
         let (mut servings, mut written) = (String::new(), String::new());
-        let made = recipe.yields * scale;
-        write_line(recipe, made, pack, &mut servings, &mut written);
+        let (made, marks) = (recipe.yields + f32::from(self.more), scales(recipe));
+        write_line(recipe, made, marks, pack, &mut servings, &mut written);
         say.set_servings(servings.as_str().into());
-        say.set_can_fewer(made >= 2.0);
+        say.set_can_fewer(marks && self.may_make(recipe, self.more - 1));
         say.set_meta(written.as_str().into());
         say.set_ingredients_label(text(pack, Key::PackCookIngredients).into());
         say.set_method_label(text(pack, Key::PackCookMethod).into());
@@ -271,17 +276,25 @@ fn fit<T: Clone + PartialEq + 'static>(model: &VecModel<T>, items: impl Iterator
     }
 }
 
-/// Writes the line under the title for `made` of what the recipe makes. `servings` is
-/// `4 servings`, or the count before the recipe's own text, and stays empty when the recipe
-/// does not say how many; `rest` is then its text, and the times.
+/// Whether the marks can scale `recipe`: it says how many it makes, and an ingredient has an
+/// amount. Mealie's unparsed lines have none: their amounts are in their text.
+fn scales(recipe: &Recipe<'_>) -> bool {
+    recipe.yields > 0.0 && recipe.ingredients.iter().any(|i| i.amount > 0.0)
+}
+
+/// Writes the line under the title for `made` of what the recipe makes: `4 servings`, or the
+/// count before the recipe's own text, or that text alone when it does not say how many; then
+/// the times. With `marks` what it makes is `servings`, apart from the `rest`.
 fn write_line(
     recipe: &Recipe<'_>,
     made: f32,
+    marks: bool,
     pack: Option<Strings<'_>>,
     servings: &mut String,
     rest: &mut String,
 ) {
     let of = recipe.yield_text;
+    let servings = if marks { servings } else { &mut *rest };
     if made > 0.0 {
         let one = (made - 1.0).abs() < 1e-3;
         let key = if one {
@@ -383,7 +396,7 @@ mod tests {
 
     #[test]
     fn the_line_under_the_title_is_what_the_recipe_makes_then_its_times() {
-        let line = |yields, yield_text, times, made| {
+        let line = |yields, yield_text, times, made, marks| {
             let recipe = Recipe {
                 id: RecipeId([1; 16]),
                 etag: 1,
@@ -396,21 +409,18 @@ mod tests {
                 more: 0,
             };
             let (mut servings, mut rest) = (String::new(), String::new());
-            write_line(&recipe, made, None, &mut servings, &mut rest);
+            write_line(&recipe, made, marks, None, &mut servings, &mut rest);
             (servings, rest)
         };
         let is = |servings: &str, rest: &str| (servings.to_string(), rest.to_string());
-        assert_eq!(line(4.0, "", "1 h", 4.0), is("4 servings", "1 h"));
-        assert_eq!(line(4.0, "", "", 1.0), is("1 serving", ""));
-        assert_eq!(
-            line(1.0, "loaves", "", 1.5),
-            is("1\u{202f}\u{bd} loaves", "")
-        );
-        // A yield with no count is shown as it came, and has no marks.
-        assert_eq!(
-            line(0.0, "a big pot", "1 h", 0.0),
-            is("", "a big pot \u{b7} 1 h")
-        );
-        assert_eq!(line(0.0, "", "1 h", 0.0), is("", "1 h"));
+        assert_eq!(line(4.0, "", "1 h", 4.0, true), is("4 servings", "1 h"));
+        assert_eq!(line(4.0, "", "", 1.0, true), is("1 serving", ""));
+        let loaves = is("1\u{202f}\u{bd} loaves", "");
+        assert_eq!(line(1.0, "loaves", "", 1.5, true), loaves);
+        // With no marks the line is one text: a recipe with no amounts, or no count.
+        let whole = is("", "4 servings \u{b7} 1 h");
+        assert_eq!(line(4.0, "", "1 h", 4.0, false), whole);
+        let pot = is("", "a big pot \u{b7} 1 h");
+        assert_eq!(line(0.0, "a big pot", "1 h", 0.0, false), pot);
     }
 }
