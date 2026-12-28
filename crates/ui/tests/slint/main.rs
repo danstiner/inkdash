@@ -1134,6 +1134,10 @@ fn main() {
                 weather_page::the_alerts_pop_up_covers_the_plots_and_gives_them_back,
             ),
             Case::new(
+                "a_pop_up_whose_alert_went_stays_closed",
+                weather_page::a_pop_up_whose_alert_went_stays_closed,
+            ),
+            Case::new(
                 "the_day_columns_are_the_plots",
                 weather_page::the_day_columns_are_the_plots,
             ),
