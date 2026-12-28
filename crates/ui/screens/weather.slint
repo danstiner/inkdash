@@ -64,7 +64,7 @@ component Flag inherits Rectangle {
     words := BodyEmphasized {
         x: Placement.flag-inset;
         y: 0;
-        width: max(0px, root.width - 2 * Placement.flag-inset);
+        width: max(root.width - 2 * Placement.flag-inset, 0);
         color: Palette.paper;
         text: root.text;
         elide: true;
