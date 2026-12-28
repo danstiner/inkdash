@@ -64,11 +64,7 @@ pub enum Event {
         id: u64,
         outcome: Result<Value, String>,
     },
-    /// What the config says of the home: its zone, and where water freezes in its unit.
-    Config {
-        time_zone: String,
-        freezing: i16,
-    },
+    TimeZone(String),
     /// The `event` of a `subscribe_entities` message.
     Entities(Value),
     /// A read of the time the weather entity's integration last reported is over: the time a
@@ -82,6 +78,11 @@ pub enum Event {
     /// As `Forecast` and `ForecastRefused`, for the hourly forecast.
     Hours(Value),
     HoursRefused(String),
+    /// The `items` of a to-do list event: the whole list.
+    Todo(Value),
+    /// Home Assistant refused the to-do list subscription, with its error code. The connection
+    /// stays up and the subscription is tried again later: the list may not be loaded yet.
+    TodoRefused(String),
     /// An event of a calendar subscription: the `events` of the event, `None` when it has none.
     Calendar {
         entity: String,
@@ -117,6 +118,7 @@ enum Kind {
     Template,
     /// The forecast subscription at this index.
     Forecast(usize),
+    Todo,
     /// The subscription of the calendar at this index.
     Calendar(usize),
     Unsubscribe,
@@ -146,6 +148,13 @@ pub struct Session<'a> {
     forecasts: Vec<(Span, Lane<'a>)>,
     /// The first wait before a refused forecast subscription is tried again.
     forecast_retry_first: Duration,
+    /// The to-do list entity to subscribe to, and the command's id.
+    todo: Option<&'a str>,
+    todo_id: Option<u64>,
+    /// When a refused to-do subscription is sent again.
+    todo_retry_at: Option<Instant>,
+    /// The entity is gone, or was refused: its next state is a reason to subscribe again.
+    todo_gone: bool,
     /// When the weather entity's last report is read next, and how often.
     reported_at: Option<Instant>,
     reported_every: Duration,
@@ -277,6 +286,10 @@ impl<'a> Session<'a> {
             reporter: None,
             forecasts: Vec::new(),
             forecast_retry_first: FORECAST_RETRY_FIRST,
+            todo: None,
+            todo_id: None,
+            todo_retry_at: None,
+            todo_gone: false,
             reported_at: None,
             reported_every: REPORTED_POLL_EVERY,
             reported_id: None,
@@ -313,6 +326,13 @@ impl<'a> Session<'a> {
         for (_, lane) in &mut self.forecasts {
             lane.retry = first;
         }
+        self
+    }
+
+    /// Also subscribes to the items of a to-do list entity, which must be one of the entities
+    /// whose states are followed: its state says when to subscribe again.
+    pub fn with_todo(mut self, entity: &'a str) -> Self {
+        self.todo = Some(entity);
         self
     }
 
@@ -360,6 +380,7 @@ impl<'a> Session<'a> {
         [
             late,
             Some(self.ping_at),
+            self.todo_retry_at,
             self.reported_at,
             self.calendars.moves_at,
         ]
@@ -410,6 +431,9 @@ impl<'a> Session<'a> {
                 ));
             }
             self.subscribe_forecast(i, now, &mut step);
+        }
+        if self.todo_retry_at.is_some_and(|at| now >= at) {
+            self.subscribe_todo(now, &mut step);
         }
         if self.reported_at.is_some_and(|at| now >= at) {
             self.read_reported(now, &mut step);
@@ -485,6 +509,41 @@ impl<'a> Session<'a> {
             forecast,
             now,
         ));
+    }
+
+    /// Sends the to-do list subscription, ending the one that is open. Home Assistant answers
+    /// with the whole list, and sends it again whenever it changes.
+    fn subscribe_todo(&mut self, now: Instant, step: &mut Step) {
+        let Some(entity) = self.todo else { return };
+        if let Some(id) = self.todo_id {
+            let unsubscribe = json!({ "subscription": id });
+            step.send
+                .push(self.command(Kind::Unsubscribe, "unsubscribe_events", unsubscribe, now));
+        }
+        self.todo_id = Some(self.next_id);
+        (self.todo_retry_at, self.todo_gone) = (None, false);
+        let subscribe = json!({ "entity_id": entity });
+        step.send
+            .push(self.command(Kind::Todo, "todo/item/subscribe", subscribe, now));
+    }
+
+    /// Subscribes to the to-do list again when its entity is back after being gone or
+    /// unavailable: Home Assistant sends nothing when an integration is reloaded, and the
+    /// subscription just stops.
+    fn follow_todo_entity(&mut self, event: &Value, now: Instant, step: &mut Step) {
+        let Some(entity) = self.todo else { return };
+        let removed = event["r"]
+            .as_array()
+            .is_some_and(|r| r.contains(&json!(entity)));
+        let state = event["a"][entity]["s"]
+            .as_str()
+            .or_else(|| event["c"][entity]["+"]["s"].as_str());
+        match state {
+            _ if removed => self.todo_gone = true,
+            Some("unavailable") => self.todo_gone = true,
+            Some(_) if self.todo_gone => self.subscribe_todo(now, step),
+            _ => {}
+        }
     }
 
     /// Moves the windows at the next local midnight, and sends the subscriptions that are due:
@@ -685,6 +744,7 @@ impl<'a> Session<'a> {
                 for i in 0..self.forecasts.len() {
                     self.subscribe_forecast(i, now, &mut step);
                 }
+                self.subscribe_todo(now, &mut step);
             }
             (Stage::AwaitOk, "auth_invalid") => return Err(Fail::Refused),
             (Stage::SignedIn, "result") => self.result(&mut message, now, &mut step)?,
@@ -698,7 +758,15 @@ impl<'a> Session<'a> {
             }
             (Stage::SignedIn, "event") => {
                 if self.entities.is_some() && message["id"].as_u64() == self.entities {
+                    self.follow_todo_entity(&message["event"], now, &mut step);
                     step.events.push(Event::Entities(message["event"].clone()));
+                } else if self.todo_id.is_some() && message["id"].as_u64() == self.todo_id {
+                    match message["event"].get("items") {
+                        Some(items) if items.is_array() => {
+                            step.events.push(Event::Todo(items.clone()));
+                        }
+                        _ => return broken("a to-do list event had no list of items"),
+                    }
                 } else if self.reported_id.is_some() && message["id"].as_u64() == self.reported_id {
                     self.reported_value(&message["event"], now, &mut step);
                 } else if let Some((span, lane)) = self
@@ -747,9 +815,12 @@ impl<'a> Session<'a> {
             step.events.push(Event::Answered { id, outcome });
             return Ok(());
         }
-        if let Kind::Calendar(i) = kind
-            && self.calendars.lanes[i].id != message["id"].as_u64()
-        {
+        let ended = match kind {
+            Kind::Calendar(i) => self.calendars.lanes[i].id != Some(id),
+            Kind::Todo => self.todo_id != Some(id),
+            _ => false,
+        };
+        if ended {
             // The answer to a subscription that has been ended since.
             return Ok(());
         }
@@ -774,6 +845,12 @@ impl<'a> Session<'a> {
                     lane.retry_at = Some(now + lane.retry);
                     lane.retry = (lane.retry * 2).min(FORECAST_RETRY_LAST);
                     step.events.push(span.refused(code.into()));
+                    return Ok(());
+                }
+                Kind::Todo => {
+                    (self.todo_id, self.todo_gone) = (None, true);
+                    self.todo_retry_at = Some(now + FORECAST_RETRY_FIRST);
+                    step.events.push(Event::TodoRefused(code.into()));
                     return Ok(());
                 }
                 // The last report read stays until a newer one arrives or the connection drops;
@@ -814,11 +891,7 @@ impl<'a> Session<'a> {
             let Some(zone) = message["result"]["time_zone"].as_str() else {
                 return broken("the config has no time_zone");
             };
-            let fahrenheit = message["result"]["unit_system"]["temperature"] == "°F";
-            step.events.push(Event::Config {
-                time_zone: zone.into(),
-                freezing: if fahrenheit { 32 } else { 0 },
-            });
+            step.events.push(Event::TimeZone(zone.into()));
             self.follow_zone(zone, now, step);
         }
         Ok(())

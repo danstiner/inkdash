@@ -76,7 +76,6 @@ async fn a_calendar_two_widgets_show_is_one_problem() {
     let (_home, home) = watch::channel(Home {
         connected: true,
         time_zone: Some("Europe/Berlin".into()),
-        ..Home::default()
     });
     let (zone, _) = watch::channel(jiff::tz::TimeZone::UTC);
     let (state, _) = watch::channel(None);
@@ -85,10 +84,8 @@ async fn a_calendar_two_widgets_show_is_one_problem() {
         "2026-12-17T10:30:00Z".parse::<Timestamp>().unwrap(),
     );
     let widgets = Sources {
-        clock: true,
-        weather: None,
         calendars: Some(CalendarSource { widgets, answers }),
-        fixed: Vec::new(),
+        ..Sources::clock_only()
     };
     let task = tokio::spawn(run(home, zone, state, widgets, move || {
         start + begun.elapsed()

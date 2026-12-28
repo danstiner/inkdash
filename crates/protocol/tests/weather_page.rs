@@ -257,6 +257,17 @@ fn a_page_round_trips_and_reading_it_allocates_nothing() {
     assert_eq!(allocations, 0, "a page read must not touch the heap");
 }
 
+/// A field that is not there must not be read from the bytes that follow.
+#[test]
+fn a_missing_field_is_refused() {
+    let mut page = raw(&parts());
+    assert_eq!(page[0], 0x8a, "an array of ten");
+    page[0] = 0x89;
+    assert!(minicbor::decode::<Page>(&page).is_err());
+    assert!(minicbor::decode::<Step>(&[0x83, 1, 0, 6]).is_ok());
+    assert!(minicbor::decode::<Step>(&[0x82, 1, 0, 6]).is_err());
+}
+
 /// A page over a bound is not sent, and one that arrives is not read.
 #[test]
 fn bounds_are_refused() {

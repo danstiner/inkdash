@@ -6,13 +6,17 @@ use std::time::Duration;
 
 use protocol::cooking::{Cookbook, Entry, RecipeId};
 use protocol::{ETag, Request, RequestKind, RequestResult, Response, ToDevice, UtcSeconds, encode};
+use serde_json::json;
 use tokio::sync::watch;
 use tokio::time::{Instant, timeout_at};
 
 use crate::cooking;
 use crate::ha::call::{CallError, Client};
 use crate::ha::mealie::Mealie;
+use crate::ha::states::EntityId;
+use crate::server::Encoded;
 use crate::timers::{self, TimerList};
+use crate::todo;
 
 /// Handles a request of any kind; one it has nothing for is `Unknown`. It gives a read's
 /// encoded cookbook or recipe, to write before the response, and the result. The frame is
@@ -50,7 +54,8 @@ pub async fn respond(
         RequestKind::StartTimer { .. }
         | RequestKind::Pause { .. }
         | RequestKind::Resume { .. }
-        | RequestKind::Dismiss { .. } => RequestResult::Unconfirmed,
+        | RequestKind::Dismiss { .. }
+        | RequestKind::SetTodo { .. } => RequestResult::Unconfirmed,
     };
     let (frame, result) = match timers::apply(timers, kind, now) {
         Some(result) => (None, result),
@@ -105,13 +110,27 @@ pub fn sample() -> Handler {
     })
 }
 
-/// A Home Assistant home's handler: its cookbook and recipes are the Mealie integration's.
-pub fn home_assistant(client: Client) -> Handler {
+/// The to-do list a device's taps change: its entity, its items as Home Assistant last sent
+/// them, and the state made from them.
+#[derive(Clone)]
+pub struct TodoWrites {
+    pub entity: EntityId,
+    pub items: watch::Receiver<Option<Vec<todo::Item>>>,
+    pub state: watch::Receiver<Encoded>,
+}
+
+/// A Home Assistant home's handler: its cookbook and recipes are the Mealie integration's, and
+/// a to-do item is set on `todo`, the list the to-do widget shows.
+pub fn home_assistant(client: Client, todo: Option<TodoWrites>) -> Handler {
     Box::new(move |kind| {
         let client = client.clone();
+        let todo = todo.clone();
         Box::pin(async move {
-            let held = match kind {
-                RequestKind::Cookbook { etag } | RequestKind::Recipe { etag, .. } => etag,
+            let held = match (kind, todo) {
+                (RequestKind::Cookbook { etag } | RequestKind::Recipe { etag, .. }, _) => etag,
+                (RequestKind::SetTodo { id, done }, Some(todo)) => {
+                    return (None, set_todo(&client, todo, id, done).await);
+                }
                 _ => return (None, RequestResult::Unknown),
             };
             let read = async {
@@ -129,6 +148,43 @@ pub fn home_assistant(client: Client) -> Handler {
             answer(read.await, held)
         })
     })
+}
+
+/// Sets the item `id` names done, or open again, with Home Assistant's `todo.update_item`.
+async fn set_todo(client: &Client, todo: TodoWrites, id: u32, done: bool) -> RequestResult {
+    let TodoWrites {
+        entity,
+        items,
+        mut state,
+    } = todo;
+    let uid = {
+        let listed = items.borrow();
+        match listed.iter().flatten().find(|i| todo::id(&i.uid) == id) {
+            None => return RequestResult::Changed,
+            Some(item) if item.done == done => return RequestResult::Done,
+            Some(item) => item.uid.clone(),
+        }
+    };
+    state.borrow_and_update();
+    let status = if done { "completed" } else { "needs_action" };
+    let data = json!({ "entity_id": entity, "item": uid, "status": status });
+    match client
+        .perform("todo", "update_item", data, RESPOND_WITHIN)
+        .await
+    {
+        // `Done` says the change is on the device, so it waits for the state made from the
+        // list Home Assistant sends after the change. The server writes a new state before a
+        // response.
+        Ok(()) => match state.changed().await {
+            Ok(()) => RequestResult::Done,
+            Err(_) => RequestResult::Unconfirmed,
+        },
+        Err(CallError::Refused(code)) => {
+            log::warn!("requests: Home Assistant refused a to-do change: {code}");
+            RequestResult::Home
+        }
+        Err(_) => RequestResult::Unconfirmed,
+    }
 }
 
 /// A read's frame and result, for a device that holds `held`: no frame when its copy is

@@ -469,6 +469,7 @@ mod client {
                 Vec::new(),
                 None,
                 Some(calendars),
+                None,
                 addon::ha::call::channel().1,
             )
             .await
