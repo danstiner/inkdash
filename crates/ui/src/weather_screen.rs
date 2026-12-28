@@ -3,6 +3,7 @@
 //! `WeatherPagePlacement` of design/tokens.slint; what follows the data has its px from the view.
 
 use std::fmt::Write as _;
+use std::rc::Rc;
 
 use protocol::weather::Condition;
 use protocol::weather::page::READINGS_MAX;
@@ -11,6 +12,7 @@ use slint::{ComponentHandle, ModelRc};
 use crate::calendar_screen::Rows;
 use crate::weather::write_digits;
 use crate::weather_page::{BAR_RULES, DAYS, Dot, PageView, Rule};
+use crate::weather_plots::Held;
 use crate::weather_widget::{Icon, Text};
 use crate::{
     App, WeatherPageDay, WeatherPageMark, WeatherPageReading, WeatherPageSnow, WeatherPageText,
@@ -33,6 +35,9 @@ const UNDER: u16 = 6;
 /// The highest a number's box may be where the plot's name is over it, up to `NAME_END`.
 const UNDER_NAME: u16 = 716;
 const NAME_END: u16 = 290;
+/// From a number's box down to over its digits and to under them, clear of a line there.
+const DIGITS_TOP: u16 = 9;
+const DIGITS_END: u16 = 46;
 /// From a rule up to its label's box.
 const RISE: u16 = 24;
 
@@ -45,6 +50,8 @@ pub struct Shown {
     days: Rows<DayLook, WeatherPageDay>,
     marks: Rows<MarkLook, WeatherPageMark>,
     snow: Rows<(u16, u16), WeatherPageSnow>,
+    /// What the painter draws.
+    plots: Rc<Held>,
     /// Where a text is written before it is compared with the one kept.
     scratch: String,
     /// What was kept has not reached the app yet.
@@ -81,6 +88,7 @@ impl Shown {
             days: Rows::new(DAYS),
             marks: Rows::new(2 * DAYS + RULES_MAX + BAR_RULES.len()),
             snow: Rows::new(SNOW_MAX),
+            plots: Rc::default(),
             scratch: String::with_capacity(64),
             dirty: false,
             installed: false,
@@ -127,12 +135,20 @@ impl Shown {
             Mark::Number(&Dot { x, degrees, high }) => {
                 let _ = write!(text, "{}", page.degrees(degrees));
                 let y = page.plots.y(degrees);
+                let y = match high {
+                    true if x < NAME_END => (y - OVER).max(UNDER_NAME),
+                    true => y - OVER,
+                    false => y + UNDER,
+                };
+                // The freezing line is black and would cross the digits.
+                let line = page.plots.freezing.map(|f| page.plots.y(f));
+                let crossed = line.filter(|line| (y + DIGITS_TOP..y + DIGITS_END).contains(line));
                 MarkLook {
                     x,
-                    y: match high {
-                        true if x < NAME_END => (y - OVER).max(UNDER_NAME),
-                        true => y - OVER,
-                        false => y + UNDER,
+                    y: match crossed {
+                        Some(line) if high => line - DIGITS_END,
+                        Some(line) => line - DIGITS_TOP,
+                        None => y,
                     },
                     strong: high,
                     rule: false,
@@ -159,6 +175,11 @@ impl Shown {
         });
         let snow = page.plots.snowfalls().take(SNOW_MAX);
         changed |= self.snow.keep(snow, scratch, |_, place| place);
+        if self.plots.plots.borrow().as_ref() != Some(&page.plots) {
+            self.plots.plots.replace(Some(page.plots.clone()));
+            self.plots.notify.reset();
+            changed = true;
+        }
         self.dirty |= changed;
         changed
     }
@@ -172,6 +193,7 @@ impl Shown {
             text.set_days(ModelRc::from(self.days.model.clone()));
             text.set_marks(ModelRc::from(self.marks.model.clone()));
             text.set_snow(ModelRc::from(self.snow.model.clone()));
+            text.set_plots(ModelRc::from(self.plots.clone()));
             self.installed = true;
         }
         if !self.dirty {

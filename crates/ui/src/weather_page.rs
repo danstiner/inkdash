@@ -60,6 +60,7 @@ pub struct DayView<'a> {
 }
 
 /// What is drawn in the two plots, in the screen's px.
+#[derive(Clone, PartialEq)]
 pub struct Plots {
     /// The first `hours` are drawn: each hour's x and degrees.
     pub degrees: [(u16, i16); HOURS_MAX],
@@ -76,7 +77,7 @@ pub struct Plots {
 }
 
 /// A column's highest or lowest hour.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 pub struct Dot {
     pub x: u16,
     pub degrees: i16,
@@ -84,7 +85,7 @@ pub struct Dot {
 }
 
 /// A bar, standing on [`BASE_Y`].
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy, Default, PartialEq)]
 pub struct StepPx {
     pub x: u16,
     pub width: u16,
@@ -280,7 +281,7 @@ impl Plots {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use protocol::weather::page::{PageDay, Scale, Step};
     use protocol::weather::{DAYS_MAX, Day, page::Page};
     use protocol::{Date, TimeZoneChange};
@@ -337,6 +338,14 @@ mod tests {
             page: Some((&page).into()),
         };
         with(view(&forecast, None, zone, now))
+    }
+
+    /// The plots of `degrees` and `steps`, both from the start of today.
+    pub(crate) fn plots(degrees: &[i16], steps: &[Step]) -> Plots {
+        let start = at(TODAY, 0, 0);
+        viewed(start, degrees, steps, &UTC, start, |page| {
+            page.unwrap().plots
+        })
     }
 
     #[test]

@@ -1,6 +1,6 @@
 // The weather page: the weather now with its readings, five day columns with their icons and
-// flags, and the texts of the temperature and precipitation plots, whose lines and bars are not
-// Slint's. An `if` or a `for` adds about 5 KB to the image, so what a day lacks is drawn empty.
+// flags, and the texts of the temperature and precipitation plots, whose lines and bars are
+// painted by `ui::weather_plots`. An `if` or a `for` adds about 5 KB to the image, so what a day lacks is drawn empty.
 // `ui::weather_screen::Shown` sets `WeatherPageText`, and `WeatherPagePlacement` says where
 // each fixed part is.
 import { Grid, Palette, Size, Space, Stretch, Type, WeatherPagePlacement as Placement } from "../design/tokens.slint";
@@ -51,6 +51,8 @@ export global WeatherPageText {
     in property <[WeatherPageMark]> marks;
     in property <[WeatherPageSnow]> snow;
     in property <string> caption;
+    // Empty: `ui::weather_plots` paints them, and says here that they changed.
+    in property <[int]> plots;
 }
 
 component Flag inherits Rectangle {
@@ -189,6 +191,14 @@ export component WeatherPage inherits Rectangle {
             y: Placement.reading-value-y;
             text: reading.value;
         }
+    }
+    // Slint draws nothing here: its colour reads the plots, so a change redraws the box.
+    Rectangle {
+        x: Placement.plots-x;
+        y: Placement.plots-y;
+        width: Placement.plots-width;
+        height: Placement.plots-height;
+        background: WeatherPageText.plots.length == 0 ? transparent : Palette.paper;
     }
     // The last column's right side.
     Side { x: Placement.day-x(WeatherPageText.days.length) - Size.rule / 2; }

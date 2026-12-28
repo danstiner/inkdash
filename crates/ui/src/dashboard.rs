@@ -141,7 +141,7 @@ pub(crate) mod sample_event {
 }
 
 /// The sample's zone.
-pub(crate) const SAMPLE_ZONE: TimeZone = TimeZone {
+pub const SAMPLE_ZONE: TimeZone = TimeZone {
     offset_s: 0,
     next: None,
 };

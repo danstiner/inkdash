@@ -324,7 +324,7 @@ pub fn sample_weather_page<R>(with: impl FnOnce(&Forecast<'_>, UtcSeconds) -> R)
     with(&forecast, FIRST + 41 * 60)
 }
 
-/// The weather page's sample. Its plots are empty: nothing draws them yet.
+/// The weather page's sample. Its plots are drawn where the surface has their painter.
 fn show_weather_page(app: &App) {
     app.set_view(View::WeatherPage);
     sample_weather_page(|forecast, now| {

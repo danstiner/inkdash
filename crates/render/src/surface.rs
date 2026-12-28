@@ -86,8 +86,8 @@ impl Counts {
 }
 
 /// Darkens a blended line before it is reduced to levels: called as `paint(y, x, greys)`, where
-/// `greys` are the line's pixels from column `x`. It may only lower a grey, so that its order
-/// against Slint's own ink does not matter.
+/// `greys` are the line's pixels from column `x`. It paints over Slint's ink, so it lightens a grey
+/// only where Slint draws nothing.
 pub type Painter = Box<dyn FnMut(u16, u16, &mut [Grey])>;
 
 /// The window of one Slint component, drawn into a panel's levels.

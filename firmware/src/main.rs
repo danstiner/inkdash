@@ -414,6 +414,7 @@ fn serve(board: &mut board::Board, io: &io::Io, declared: u16) -> anyhow::Result
     };
     let before = 0;
     let mut runner = Runner::new(E1003, ui::INK_BLEED, make, ui::controls, ui::cuts, dev)?;
+    runner.set_painter(ui::weather_plots::painter(runner.next()));
     log::debug!(
         "page start -> {}: render {} ms",
         page.name(),
