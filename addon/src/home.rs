@@ -159,7 +159,7 @@ pub async fn run(
         if reshape {
             let (zone, at) = (zone.borrow().clone(), now());
             let latest = weather
-                .as_mut()
+                .as_ref()
                 .and_then(|w| weather_to_send(&zone, at, w, sent_weather));
             // The first state waits for the weather, so that a restart does not draw the panel
             // without it. The wait is as long as Home Assistant has to answer any request.
@@ -232,7 +232,7 @@ pub async fn run(
                 let compare = std::mem::take(&mut check_page);
                 let page = page_to_send(&zone, at, weather.as_ref(), sent_page.clone());
                 let latest = weather
-                    .as_mut()
+                    .as_ref()
                     .and_then(|w| weather_to_send(&zone, at, w, sent_weather));
                 let reason = latest
                     .as_ref()
@@ -459,11 +459,13 @@ fn reason_to_send(
 fn weather_to_send(
     zone: &TimeZone,
     now: Timestamp,
-    source: &mut WeatherSource,
+    source: &WeatherSource,
     sent: Option<Forecast<'static>>,
 ) -> Option<Forecast<'static>> {
-    let periods = source.periods.borrow_and_update();
-    let states = source.states.borrow_and_update();
+    // Neither is marked as seen: a check for the page alone drops the weather, which must still
+    // wake the task.
+    let periods = source.periods.borrow();
+    let states = source.states.borrow();
     let days = match (periods.as_deref(), sent) {
         (Some(periods), _) => shape::forecast(zone, now, periods, None),
         (None, Some(sent)) => sent,
@@ -477,8 +479,8 @@ fn weather_to_send(
     Some(without_stale_reading(Forecast { current, ..days }, now))
 }
 
-/// The page a state sent at `now` carries. While Home Assistant has no forecast, or no unit for it, the page last
-/// sent stays: the device drops its hours as they pass.
+/// The page a state sent at `now` carries. While Home Assistant has no forecast, or no unit for
+/// it, the page last sent stays: the device drops its hours as they pass.
 fn page_to_send(
     zone: &TimeZone,
     now: Timestamp,
@@ -807,6 +809,7 @@ mod tests {
     use super::*;
     use protocol::weather::{Day, Reading};
     use protocol::{Date, UtcSeconds, overview};
+    use std::sync::Mutex;
     use std::sync::atomic::{AtomicUsize, Ordering};
     use tokio::time::sleep;
 
@@ -1040,6 +1043,9 @@ mod tests {
         periods: watch::Sender<Option<Vec<Period>>>,
         hours: watch::Sender<Option<Vec<Hour>>>,
         states: watch::Sender<States>,
+        /// States that come the next time the task reads its clock.
+        states_at_clock: Arc<Mutex<Option<States>>>,
+        refresh: Arc<Notify>,
         state: watch::Receiver<Encoded>,
         home: watch::Sender<Home>,
         task: tokio::task::JoinHandle<()>,
@@ -1061,14 +1067,20 @@ mod tests {
         let (hours_tx, hours_rx) = watch::channel(Some(Vec::new()));
         let (states_tx, states_rx) = watch::channel(states);
         let (begun, start) = (Instant::now(), at(START));
+        let refresh = Arc::<Notify>::default();
         let weather = WeatherSource {
             entity: ENTITY.into(),
             periods: periods_rx,
             hours: hours_rx,
-            refresh: Arc::default(),
+            refresh: refresh.clone(),
             states: states_rx,
         };
+        let states_at_clock = Arc::<Mutex<Option<States>>>::default();
+        let (coming, to) = (states_at_clock.clone(), states_tx.clone());
         let task = tokio::spawn(run(home_rx, zone_tx, state_tx, with(weather), move || {
+            if let Some(states) = coming.lock().unwrap().take() {
+                to.send_replace(states);
+            }
             start + begun.elapsed()
         }));
         sleep(Duration::from_secs(1)).await;
@@ -1076,6 +1088,8 @@ mod tests {
             periods: periods_tx,
             hours: hours_tx,
             states: states_tx,
+            states_at_clock,
+            refresh,
             state: state_rx,
             home: home_tx,
             task,
@@ -1094,6 +1108,16 @@ mod tests {
             self.state.mark_unchanged();
             changed
         }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_reading_that_comes_while_the_page_is_checked_is_sent() {
+        let mut rig = rig(Some(periods()), states(7.4, -4 * 3600)).await;
+        assert!(rig.forecast().unwrap().current.is_none());
+        *rig.states_at_clock.lock().unwrap() = Some(states(7.4, 0));
+        rig.refresh.notify_one();
+        sleep(Duration::from_secs(1)).await;
+        assert_eq!(rig.forecast().unwrap().current.unwrap().degrees, 7);
     }
 
     #[tokio::test(start_paused = true)]

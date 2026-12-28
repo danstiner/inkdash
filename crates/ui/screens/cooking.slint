@@ -1,5 +1,5 @@
 // The frame the cooking pages share: the main area for the page's children, and the side
-// column with the time and, at its foot, the failure row.
+// column with the time, the house's timers and, at its foot, the failure row.
 import { CookingPlacement as Placement, Grid, PageFrame, Palette, Size, Space, Type } from "../design/tokens.slint";
 import { IconButton } from "../design/controls.slint";
 import { PageClose } from "../design/navigation.slint";
@@ -8,6 +8,7 @@ import { Headline, Title } from "../design/type.slint";
 import { ClockText } from "../widgets/clock.slint";
 import { Cooking } from "../widgets/actions.slint";
 import { OfflineMark } from "../widgets/status.slint";
+import { Timers } from "../widgets/timers.slint";
 
 export component CookingFrame inherits Rectangle {
     in property <string> title;
@@ -61,6 +62,14 @@ export component CookingFrame inherits Rectangle {
     PageClose {
         page-width: root.width;
         tapped => { root.closed(); }
+    }
+    // Where the dashboard's third middle slot is, so a timers widget there stays in place
+    // between the two.
+    Timers {
+        x: Placement.side-x;
+        y: Grid.middle-y;
+        width: Placement.side-width;
+        height: Grid.middle-height;
     }
     if Cooking.failure != "": OfflineMark {
         x: Placement.side-x;

@@ -3,7 +3,7 @@ import { Grid, Reach, Size, Space } from "../design/tokens.slint";
 import { IconButton } from "../design/controls.slint";
 import { Widget, WidgetKind } from "../widgets/widget.slint";
 
-// The widget `widget` in a box of w x h at the margins; its stand-in has a 200-character name.
+// The widget `widget` in a box of w x h at the margins.
 export component SizedWidgets inherits Rectangle {
     in property <length> w;
     in property <length> h;
@@ -15,7 +15,6 @@ export component SizedWidgets inherits Rectangle {
         height: root.h;
         Widget {
             widget: root.widget;
-            name: "Water the ferns, pay the plumber, post the parcel, pick up the bread, call Ines about lunch on Thursday, and then take the old lamp to the repair cafe before it closes at five o'clock, and more, or so";
         }
     }
 }
