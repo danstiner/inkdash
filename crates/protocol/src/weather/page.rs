@@ -2,12 +2,14 @@
 //! precipitation steps and their scale, the readings and the alerts. Numbers and short texts,
 //! shaped by the add-on; the device places and draws them.
 
+use minicbor::bytes::ByteSlice;
 use minicbor::decode::{self, Decoder};
 use minicbor::encode::{self, Encoder, Write};
 use minicbor::{Decode, Encode};
 
 use super::Condition;
-use crate::state::{has_item, skip_rest};
+use crate::list::Fields;
+use crate::state::has_item;
 use crate::time::UtcSeconds;
 
 /// The most hours a page holds: five days.
@@ -145,21 +147,21 @@ impl<C> Encode<C> for Page<'_> {
 
 impl<'b, C> Decode<'b, C> for Page<'b> {
     fn decode(d: &mut Decoder<'b>, _: &mut C) -> Result<Self, decode::Error> {
-        let at = d.position();
-        let len = d.array()?;
+        let mut f = Fields::open(d, "page is short")?;
+        let at = f.start;
         let page = Page {
-            first_hour: d.decode()?,
-            degrees: d.decode()?,
-            conditions: d.bytes()?,
-            days: d.decode()?,
-            first_step: d.decode()?,
-            steps: d.decode()?,
-            scale: d.decode()?,
-            freezing: d.i16()?,
-            readings: d.decode()?,
-            alerts: d.decode()?,
+            first_hour: f.read(d)?,
+            degrees: f.read(d)?,
+            conditions: f.read::<&ByteSlice>(d)?,
+            days: f.read(d)?,
+            first_step: f.read(d)?,
+            steps: f.read(d)?,
+            scale: f.read(d)?,
+            freezing: f.read(d)?,
+            readings: f.read(d)?,
+            alerts: f.read(d)?,
         };
-        skip_rest(d, len, FIELDS)?;
+        f.close(d)?;
         page.check()
             .map_err(|fault| decode::Error::message(fault).at(at))?;
         Ok(page)
@@ -297,10 +299,10 @@ impl<C> Encode<C> for Step {
 
 impl<'b, C> Decode<'b, C> for Step {
     fn decode(d: &mut Decoder<'b>, _: &mut C) -> Result<Self, decode::Error> {
-        let at = d.position();
-        let len = d.array()?;
-        let (hours, height, last) = (d.u8()?, d.u8()?, d.u8()?);
-        skip_rest(d, len, 3)?;
+        let mut f = Fields::open(d, "step is short")?;
+        let at = f.start;
+        let (hours, height, last): (u8, u8, u8) = (f.read(d)?, f.read(d)?, f.read(d)?);
+        f.close(d)?;
         let step = Step {
             hours,
             height,

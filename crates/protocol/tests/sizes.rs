@@ -173,7 +173,7 @@ fn full_forecast() {
 }
 
 /// The largest weather page: every list full, every text at its bound, every number as wide as
-/// it goes. A state may fragment; the device holds a state of 16 KiB (its `STATE_BYTES`).
+/// it goes. It shares the device's `STATE_BYTES`, 16 KiB, with the other widgets.
 #[test]
 fn largest_weather_page() {
     use protocol::weather::page::{
@@ -237,5 +237,4 @@ fn largest_weather_page() {
         .unwrap()
         .len();
     assert_eq!(n, 3733);
-    assert!(n < 16 * 1024);
 }
