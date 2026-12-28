@@ -124,6 +124,7 @@ impl Live {
         let calendars = Calendars::new(runner.next(), fonts::strings());
         let todos = Todos::new(runner.next(), fonts::strings());
         let navigation = Navigation::new(runner.next(), RESPONSE_DATA_BYTES);
+        let timers = ui::timers_widget::Shown::new(runner.next());
         Live {
             held: Update::new(),
             stated: false,
@@ -132,7 +133,7 @@ impl Live {
             weather,
             calendars,
             todos,
-            timers: Default::default(),
+            timers,
             drawn: ClockText::default(),
             layout: Layout::FRESH,
             offline: false,
@@ -173,7 +174,7 @@ impl Live {
         let updating = io.updating();
         let battery = io.mark();
         // Before any return: a tap this poll does not serve is not kept for a later one.
-        let mut turned = self.todos.asked();
+        let mut turned = self.todos.asked() | self.timers.asked();
         let state = self.held.state();
         let seen = Seen {
             state: state.as_ref(),
@@ -221,7 +222,7 @@ impl Live {
         };
         if let Some(ended) = net::take_ended() {
             log::info!("request {:?} ended: {:?}", ended.kind, ended.result);
-            turned |= self.todos.ended(ended.kind);
+            turned |= self.todos.ended(ended.kind) | self.timers.ended(ended.kind);
             self.navigation
                 .ended(ended.kind, |into| io.take_response_data(into));
         }
@@ -234,19 +235,33 @@ impl Live {
             &mut Copies(&mut self.store),
         );
         let cook = self.navigation.cooking();
+        // A cooking page has the timers in its side column, whatever the layout.
+        let rows = cook.shown.is_some()
+            && self
+                .timers
+                .update(&seen, true, fonts::strings(), &mut net::request);
         match draw {
             Draw::Dashboard => {}
             Draw::Closed => {
                 log::debug!("page: closed");
                 restoring = true;
             }
+            Draw::Same if rows => {
+                let (timers, t) = (&mut self.timers, Instant::now());
+                runner.change(|app| timers.apply(app));
+                log::debug!("page: timers render {} ms", t.elapsed().as_millis());
+                return;
+            }
             Draw::Same => return,
             Draw::Opened | Draw::Changed => {
-                let navigation = &mut self.navigation;
+                let (navigation, timers) = (&mut self.navigation, &mut self.timers);
                 let t = Instant::now();
                 runner.controller().refresh_temperature();
                 let clock = dashboard::clock_text(&seen, &mut self.widest);
-                let show = |app: &ui::App| navigation.show(app, fonts::strings(), &clock);
+                let show = |app: &ui::App| {
+                    navigation.show(app, fonts::strings(), &clock);
+                    timers.apply(app);
+                };
                 if draw == Draw::Opened {
                     // Once per open: the calendar page shows what is held now, and a changed
                     // state redraws it. A cooking page shows none of the state.
@@ -290,7 +305,12 @@ impl Live {
             &|title, due| runner.next().todo_lines(title, due),
             &mut net::request,
         );
-        let timers = self.timers.update(&seen, &layout, fonts::strings());
+        let timers = self.timers.update(
+            &seen,
+            layout.has_timers(),
+            fonts::strings(),
+            &mut net::request,
+        );
         if text == self.drawn
             && !marked
             && !cooked
@@ -410,7 +430,8 @@ impl Live {
     /// itself, by the clock as it is now, and while the empty-battery screen shows, until a
     /// wake. A change that is due waits no time, and with none due the wait ends only with a
     /// wake. It is never longer than `IDLE`. While a page is open, the earlier of its next
-    /// change and its idle close. A request that has not ended ends the wait when it times out.
+    /// change and its idle close, and on a cooking page the timers' next change too. A request
+    /// that has not ended ends the wait when it times out.
     pub fn wait(&self) -> Duration {
         // The screen's refresh is waited for, so that the controller goes off once it is done.
         if self.hold.settling() {
@@ -425,6 +446,15 @@ impl Live {
             (None, Some(due), Some(now)) => dashboard::wait_until(due, now),
             _ => IDLE,
         };
+        let state = self.held.state();
+        let timers = self.navigation.cooking().shown.and(state.as_ref()).zip(now);
+        let timers = timers.and_then(|(state, now)| {
+            let due = ui::timers::changes_at(state.timers, now.seconds(), true);
+            // An instant at or before `now` has already happened.
+            let due = due.filter(|due| *due > now.seconds());
+            due.map(|due| dashboard::wait_until(due, now))
+        });
+        let wait = timers.map_or(wait, |timers| timers.min(wait));
         let request = net::request_expires_at().map(|ends| ends.saturating_duration_since(at));
         request.map_or(wait, |request| request.min(wait)).min(IDLE)
     }

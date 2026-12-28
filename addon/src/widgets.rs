@@ -23,6 +23,9 @@ pub struct Widgets {
     pub fixed: Vec<FixedWidget>,
     /// The to-do list: the screen shows one.
     pub todo: Option<TodoWidget>,
+    /// Home Assistant's timer list that the timers are, when a timers widget names one.
+    /// Without it they are the add-on's own.
+    pub timer_list: Option<EntityId>,
 }
 
 /// The to-do widget: the slot it fills and the to-do list entity it shows.
@@ -64,6 +67,7 @@ impl Default for Widgets {
             calendars: Vec::new(),
             fixed: Vec::new(),
             todo: None,
+            timer_list: None,
         }
     }
 }
@@ -90,6 +94,7 @@ impl Widgets {
             calendars: Vec::new(),
             fixed: Vec::new(),
             todo: None,
+            timer_list: None,
         };
         for (position, (entry, slot)) in entries.iter().zip(&SLOTS).enumerate() {
             match Widget::read(position, slot, entry)? {
@@ -104,6 +109,19 @@ impl Widgets {
                     slot: slot.id,
                     kind,
                 }),
+                Some(Widget::Timers(list)) => {
+                    widgets.fixed.push(FixedWidget {
+                        slot: slot.id,
+                        kind: Fixed::Timers,
+                    });
+                    if let Some(list) = list
+                        && widgets.timer_list.replace(list).is_some()
+                    {
+                        return Err(refused(
+                            "has more than one timer list: the screen shows one",
+                        ));
+                    }
+                }
                 Some(Widget::Todo(entity)) => {
                     let widget = TodoWidget {
                         slot: slot.id,
@@ -204,6 +222,7 @@ enum Widget {
     Weather(EntityId),
     Calendar(Vec<EntityId>),
     Fixed(Fixed),
+    Timers(Option<EntityId>),
     Todo(EntityId),
 }
 
@@ -302,10 +321,11 @@ impl Widget {
                 Ok(Some(Widget::Fixed(Fixed::Actions(actions))))
             }
             ("timers", Takes::Middle) => {
-                if entity.is_some() || calendars.is_some() {
-                    return Err(at("the timers take no settings"));
+                if calendars.is_some() {
+                    return Err(at("the timers take an entity and no calendars"));
                 }
-                Ok(Some(Widget::Fixed(Fixed::Timers)))
+                let list = entity.map(|e| entity_id(e, "timer_list.", || at(NEEDS_TIMER_LIST)));
+                Ok(Some(Widget::Timers(list.transpose()?)))
             }
             ("todo", Takes::Middle) => {
                 if calendars.is_some() {
@@ -336,6 +356,8 @@ const NEEDS_ENTITY: &str =
     "needs entity, a weather entity's ID such as weather.home; it takes a twice-daily forecast";
 const NEEDS_CALENDARS: &str =
     "needs calendars, a list of calendar entity IDs such as calendar.family";
+const NEEDS_TIMER_LIST: &str =
+    "takes as entity a timer list entity's ID such as timer_list.kitchen_timers";
 const NEEDS_LIST: &str = "needs entity, a to-do list entity's ID such as todo.shopping_list";
 
 /// A setting that is set: not absent, null, an empty string or an empty list.
@@ -465,7 +487,7 @@ mod tests {
     }
 
     #[test]
-    fn the_timers_are_read_in_a_middle_slot_with_no_settings() {
+    fn the_timers_are_read_in_a_middle_slot_with_or_without_a_timer_list() {
         let timers = json!({"widget": "timers"});
         assert_eq!(
             read(at(4, timers.clone())).unwrap().fixed,
@@ -479,8 +501,12 @@ mod tests {
             bottom.contains("only a calendar or the actions"),
             "{bottom}"
         );
-        let set = json!({"widget": "timers", "entity": "weather.hidden_house"});
-        assert!(read(at(4, set)).err().unwrap().contains("no settings"));
+        let other = json!({"widget": "timers", "entity": "weather.hidden_house"});
+        assert!(read(at(4, other)).err().unwrap().contains("timer list"));
+        let list = json!({"widget": "timers", "entity": "timer_list.invented"});
+        let read = read(at(4, list)).unwrap();
+        assert_eq!(read.timer_list.as_deref(), Some("timer_list.invented"));
+        assert_eq!(read.fixed.len(), 1);
     }
 
     #[test]

@@ -7,9 +7,8 @@ use ui::dashboard::Seen;
 use crate::looks::pipeline;
 use crate::{Kept, say};
 
-/// The tray's places in the bottom margin, on the E1003: the bolt's, the battery's body with its
-/// nub, the offline mark's and the update icon's.
-const BOLT: Rect = Rect::new(896, 1379, 12, 18);
+/// The tray's places in the bottom margin, on the E1003: the battery's body with its nub, which
+/// the bolt takes while plugged in, the offline mark's and the update icon's.
 const BODY: Rect = Rect::new(916, 1379, 38, 18);
 const OFFLINE: Rect = Rect::new(972, 1376, 24, 24);
 const UPDATE: Rect = Rect::new(1004, 1376, 24, 24);
@@ -182,29 +181,16 @@ pub fn the_mark_is_hidden_when_the_battery_is_unknown() -> Result<(), String> {
     )
 }
 
-/// The bolt is in its own place left of the body, and shows whenever plugged in, with the
-/// segments the mark holds.
-pub fn the_bolt_shows_whenever_plugged_in() -> Result<(), String> {
-    let bolt = |look| margin(look).crop(in_margin(BOLT)).ink();
-    eq(bolt(Look::of(3, false)), None)?;
-    let drawn = bolt(Look::of(3, true)).ok_or("no bolt while plugged in")?;
-    // About 10 x 18, inside its place and clear of the body.
-    eq((drawn.w, drawn.h), (10, 18))?;
-    eq(BOLT.right() < BODY.x, true)?;
-    // The bolt comes with an empty outline, and with any number of segments; an unknown
-    // battery has neither.
-    eq(bolt(Look::of(0, true)).is_some(), true)?;
-    eq(lit_segments(&margin(Look::of(0, true))), vec![false; 4])?;
-    eq(
-        lit_segments(&margin(Look::of(2, true))),
-        vec![true, true, false, false],
-    )?;
-    eq(bolt(Look::of(2, true)), Some(drawn))?;
-    eq(bolt(BARE), None)?;
-    // Charged and plugged in is four segments and the bolt.
-    eq(lit_segments(&margin(Look::of(4, true))), vec![true; 4])?;
-    eq(bolt(Look::of(4, true)), Some(drawn))?;
-    eq(bolt(Look::of(4, false)), None)
+/// While plugged in the bolt stands alone on the middle of the battery's place, whatever the
+/// level: one read while charging is not shown.
+pub fn the_bolt_takes_the_battery_s_place_while_plugged_in() -> Result<(), String> {
+    let mark = |look| margin(look).ink();
+    let bolt = Rect::new(BODY.x + 14, BODY.y - MARGIN.y, 10, 18);
+    for segments in [0, 3, 4] {
+        eq(mark(Look::of(segments, true)), Some(bolt))?;
+    }
+    eq(mark(Look::of(3, false)), Some(in_margin(BODY)))?;
+    eq(mark(BARE), None)
 }
 
 /// A reading that changes nothing visible changes no property, and one that does changes only
@@ -217,7 +203,8 @@ pub fn the_properties_are_not_set_again_when_nothing_visible_changed() -> Result
     eq(ui::dashboard::show_battery(&app, mark(2, false)), true)?;
     eq(ui::dashboard::show_battery(&app, mark(2, true)), true)?;
     eq(ui::dashboard::show_battery(&app, mark(2, true)), false)?;
-    eq(ui::dashboard::show_battery(&app, mark(4, true)), true)?;
+    // A level is not shown while plugged in.
+    eq(ui::dashboard::show_battery(&app, mark(4, true)), false)?;
     eq(ui::dashboard::show_battery(&app, None), true)?;
     eq(ui::dashboard::show_battery(&app, None), false)?;
 
@@ -234,12 +221,12 @@ pub fn the_properties_are_not_set_again_when_nothing_visible_changed() -> Result
     eq(lit[0].1, Waveform::Gc16)
 }
 
-/// Every icon has its place: the body does not move, or change, when the update icon, the
-/// offline mark or the bolt comes or goes, and each of them leaves the others' places alone.
+/// Every icon has its place: the body or its bolt does not move, or change, when the update
+/// icon or the offline mark comes or goes, and each of them leaves the others' places alone.
 pub fn the_battery_does_not_move_when_the_other_marks_come_and_go() -> Result<(), String> {
     for base in [Look::of(3, false), Look::of(3, true)] {
         let mut panel = Panel::new(base);
-        let (body, bolt) = (panel.tray(BODY), panel.tray(BOLT));
+        let body = panel.tray(BODY);
         eq(body.ink().is_some(), true)?;
         for look in [
             base.updating(),
@@ -249,7 +236,6 @@ pub fn the_battery_does_not_move_when_the_other_marks_come_and_go() -> Result<()
         ] {
             panel.to(look);
             eq(&panel.tray(BODY), &body)?;
-            eq(&panel.tray(BOLT), &bolt)?;
         }
     }
     // Each of the other two is only in its own place (no clock).
@@ -265,20 +251,14 @@ pub fn the_battery_does_not_move_when_the_other_marks_come_and_go() -> Result<()
 /// Each change is one update inside its own icon's place, and nothing else is sent.
 pub fn each_change_is_one_update_in_its_own_place() -> Result<(), String> {
     let mut panel = Panel::new(Look::of(3, false));
+    // The whole mark is sent in 4 px columns, 2 px past its nub.
+    let mark = Rect::new(BODY.x, BODY.y, BODY.w + 2, BODY.h);
     for (look, place) in [
-        (Look::of(3, true), BOLT),
+        (Look::of(3, true), mark),
         (Look::of(3, true).updating(), UPDATE),
-        (Look::of(2, true).updating(), BODY),
-        (Look::of(2, false).updating(), BOLT),
+        (Look::of(2, false).updating(), mark),
         (Look::of(2, false), UPDATE),
-        // Done lights the remaining segments, with the bolt as it was.
-        (Look::of(4, false), BODY),
-        (Look::of(4, true), BOLT),
-        // Unplugged at a lower level and plugged in again, then done.
-        (Look::of(4, false), BOLT),
-        (Look::of(2, false), BODY),
-        (Look::of(2, true), BOLT),
-        (Look::of(4, true), BODY),
+        (Look::of(4, false), mark),
     ] {
         let sent = panel.to(look);
         eq(sent.len(), 1)?;

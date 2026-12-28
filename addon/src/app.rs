@@ -14,7 +14,7 @@ use crate::ha::{self, Home};
 use crate::server::{self, Server, Timing};
 use crate::update::Offering;
 use crate::widgets::Widgets;
-use crate::{home, requests, shape};
+use crate::{home, requests, shape, timers};
 
 /// Where the home's time zone comes from.
 pub enum Source {
@@ -66,6 +66,7 @@ where
     let (states_tx, states_rx) = watch::channel(States::default());
     let (answers_tx, answers_rx) = watch::channel(Answers::new());
     let (items_tx, items_rx) = watch::channel(None);
+    let timer_states = states_rx.clone();
     let todo_writes = match &source {
         Source::HomeAssistant { widgets, .. } => {
             widgets.todo.as_ref().map(|todo| requests::TodoWrites {
@@ -116,6 +117,26 @@ where
         server = server.offering(offering);
     }
     let (calls_tx, calls) = ha::call::channel();
+    let timer_list = match &source {
+        Source::HomeAssistant { widgets, .. } => widgets.timer_list.clone(),
+        Source::Fixed { .. } => None,
+    };
+    let list_now = now.clone();
+    let following = timer_list.clone().map(|entity| {
+        let list = timers::Remote {
+            client: calls_tx.clone(),
+            entity,
+            reread: Arc::default(),
+        };
+        let held = server.timer_list(list.clone());
+        timers::follow(list, timer_states, held, list_now)
+    });
+    let following = async {
+        match following {
+            Some(following) => following.await,
+            None => std::future::pending().await,
+        }
+    };
     server = server.requests(match source {
         Source::Fixed { .. } => requests::sample(),
         Source::HomeAssistant { .. } => requests::home_assistant(calls_tx, todo_writes),
@@ -149,7 +170,8 @@ where
                     token,
                     home_tx,
                     states_tx,
-                    Vec::new(),
+                    // Its state says when the list has changed.
+                    timer_list.into_iter().collect(),
                     weather,
                     calendars,
                     widgets.todo.map(|todo| ha::TodoList {
@@ -170,5 +192,6 @@ where
         // The server never ends.
         never = serving => match never {},
         () = shaping => "the shaping ended".into(),
+        () = following => "the timer list's follower ended".into(),
     }
 }
