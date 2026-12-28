@@ -68,7 +68,7 @@
     ("pack_cook_ingredients", "Ingredients"),
     ("pack_cook_method", "Method"),
     // The to-do widget's label, and what a list with no items says.
-    ("todo", "To do"),
+    ("todo", "To-do"),
     ("todo_nothing", "Nothing to do"),
     // The update pop-up, shown just before the device restarts for an update: its heading and
     // the line under it.
