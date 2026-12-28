@@ -274,9 +274,13 @@ pub async fn follow(
         let read = client.call_service("timer_list", "get_timers", data, REREAD);
         match read.await {
             Ok(response) => {
+                log::debug!("timers: {entity} read: {response}");
                 let now = UtcSeconds(now().as_second());
                 let listed = listed(&response[entity.as_str()]["timers"], now);
-                timers.send_if_modified(|list| list.replace(listed));
+                let count = listed.len();
+                if timers.send_if_modified(|list| list.replace(listed)) {
+                    log::info!("timers: {entity} has {count} to show");
+                }
                 said = false;
             }
             Err(e) if !std::mem::replace(&mut said, true) => {
