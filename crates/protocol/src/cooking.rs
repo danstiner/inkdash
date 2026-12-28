@@ -10,7 +10,7 @@ use minicbor::encode::{self, Encoder, Write};
 use minicbor::{Decode, Encode};
 
 use crate::ETag;
-use crate::list::{Fields, List};
+use crate::list::{List, record, within};
 
 /// A recipe's id: the 16 bytes of its UUID. The add-on leaves out, and counts, a recipe whose id
 /// is no UUID.
@@ -132,53 +132,6 @@ impl Category<'_> {
     fn check(&self) -> Result<(), &'static str> {
         within(self.0, CATEGORY_MAX, "category name too long")
     }
-}
-
-fn within(text: &str, max: usize, too_long: &'static str) -> Result<(), &'static str> {
-    if text.len() > max {
-        return Err(too_long);
-    }
-    Ok(())
-}
-
-/// Encodes and decodes a struct as an array of its fields, in this order, each by its own
-/// `Encode` and `Decode`. Each text is at most its bound, and the method `also` holds, checked
-/// both ways.
-macro_rules! record {
-    ($ty:ident, $short:literal, [$($field:ident),+], [$($text:ident: $max:expr),*] $(, $also:ident)?) => {
-        impl $ty<'_> {
-            fn check(&self) -> Result<(), &'static str> {
-                $(within(self.$text, $max, concat!(stringify!($text), " too long"))?;)*
-                $(self.$also()?;)?
-                Ok(())
-            }
-        }
-
-        impl<C> Encode<C> for $ty<'_> {
-            fn encode<W: Write>(
-                &self,
-                e: &mut Encoder<W>,
-                _: &mut C,
-            ) -> Result<(), encode::Error<W::Error>> {
-                self.check().map_err(encode::Error::message)?;
-                e.array([$(stringify!($field)),+].len() as u64)?;
-                $(e.encode(&self.$field)?;)+
-                Ok(())
-            }
-        }
-
-        impl<'b, C> Decode<'b, C> for $ty<'b> {
-            fn decode(d: &mut Decoder<'b>, _: &mut C) -> Result<Self, decode::Error> {
-                let mut f = Fields::open(d, $short)?;
-                let start = f.start;
-                $(let $field = f.read(d)?;)+
-                f.close(d)?;
-                let item = $ty { $($field),+ };
-                item.check().map_err(|why| decode::Error::message(why).at(start))?;
-                Ok(item)
-            }
-        }
-    };
 }
 
 record!(

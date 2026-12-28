@@ -13,6 +13,7 @@ mod locale;
 mod log;
 mod request;
 mod secret;
+mod showcase;
 mod state;
 mod time;
 mod timer;
@@ -29,6 +30,7 @@ pub use locale::{ClockFormat, HourFormat, Locale, Period, Periods, TimeFormat, w
 pub use log::{LOG_MAX, Log, Logged, Record, Records};
 pub use request::{ETag, Request, RequestKind, RequestResult, Response};
 pub use secret::Secret;
+pub use showcase::{PictureId, SHOWCASE_CAPTION_MAX, SHOWCASE_TITLE_MAX, Showcase};
 pub use state::{Clock, Context, DashState, Day, LayoutId, Slot, SlotId, Slots, Widget, overview};
 pub use time::{Date, TimeZone, TimeZoneChange, UtcMillis, UtcSeconds};
 pub use timer::{TIMER_NAME_MAX, TIMERS_MAX, Timer, TimerState, Timers};

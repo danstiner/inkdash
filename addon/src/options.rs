@@ -63,13 +63,19 @@ impl Options {
             );
         }
         let widgets = Widgets::read(json.get("widgets"))?;
+        let hardcover_token = json
+            .get("hardcover_token")
+            .and_then(|v| v.as_str())
+            .filter(|token| !token.is_empty())
+            .map(protocol::Secret::new);
+        if widgets.showcase.is_some() && hardcover_token.is_none() {
+            return Err(
+                "the showcase of the option widgets needs the option hardcover_token".into(),
+            );
+        }
         Ok(Self {
             device_token: protocol::Secret::new(token),
-            hardcover_token: json
-                .get("hardcover_token")
-                .and_then(|v| v.as_str())
-                .filter(|token| !token.is_empty())
-                .map(protocol::Secret::new),
+            hardcover_token,
             log_level: log_level(&json)?,
             updates: updates(&json)?,
             widgets,

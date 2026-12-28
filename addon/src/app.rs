@@ -14,7 +14,7 @@ use crate::ha::{self, Home};
 use crate::server::{self, Server, Timing};
 use crate::update::Offering;
 use crate::widgets::Widgets;
-use crate::{home, requests, shape, timers};
+use crate::{home, requests, shape, showcase, timers};
 
 /// Where the home's time zone comes from.
 pub enum Source {
@@ -39,6 +39,8 @@ pub struct Parts<N> {
     pub timing: Timing,
     /// The images to offer, if any.
     pub offering: Option<Offering>,
+    /// What the showcase's books are asked with; without it a showcase stays empty.
+    pub hardcover_token: Option<Secret>,
 }
 
 /// Runs until a task ends, and says which.
@@ -53,6 +55,7 @@ where
         now,
         timing,
         offering,
+        hardcover_token,
     } = parts;
     let (home_tx, home_rx) = watch::channel(match &source {
         Source::Fixed { home, .. } => home.clone(),
@@ -75,6 +78,21 @@ where
         }
         Source::Fixed { .. } => None,
     };
+    let (pick_tx, pick_rx) = watch::channel(None);
+    let showcase = match &source {
+        Source::HomeAssistant { widgets, .. } | Source::Fixed { widgets, .. } => widgets.showcase,
+    }
+    .map(|slot| home::ShowcaseSource {
+        slot,
+        pick: pick_rx,
+    });
+    let hardcover_token = hardcover_token.filter(|_| showcase.is_some());
+    let picking = async {
+        match hardcover_token {
+            Some(token) => showcase::follow(token, pick_tx).await,
+            None => std::future::pending().await,
+        }
+    };
     let widgets = match &source {
         Source::HomeAssistant { widgets, .. } => home::Sources {
             clock: widgets.clock,
@@ -92,10 +110,12 @@ where
                 slot: todo.slot,
                 items: items_rx,
             }),
+            showcase,
         },
         Source::Fixed { widgets, .. } => home::Sources {
             clock: widgets.clock,
             fixed: widgets.fixed.clone(),
+            showcase,
             ..home::Sources::clock_only()
         },
     };
@@ -187,5 +207,6 @@ where
         never = serving => match never {},
         () = shaping => "the shaping ended".into(),
         () = following => "the timer list's follower ended".into(),
+        () = picking => "the showcase's picking ended".into(),
     }
 }

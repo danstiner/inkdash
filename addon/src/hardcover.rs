@@ -9,7 +9,7 @@ use crate::https::{self, Request};
 
 const URL: &str = "https://api.hardcover.app/v1/graphql";
 /// Status 3 is Read. One top-level field: one request of the day's allowance.
-const QUERY: &str = r#"{"query":"{ me { user_books(where: {status_id: {_eq: 3}, rating: {_is_null: false}}) { rating last_read_date book { title image { url } } } } }"}"#;
+const QUERY: &str = r#"{"query":"{ me { user_books(where: {status_id: {_eq: 3}, rating: {_is_null: false}}) { rating last_read_date book { title image { url width height } } } } }"}"#;
 /// A library of some thousand books is well under this.
 const ANSWER_MAX: u64 = 4 * 1024 * 1024;
 /// Hardcover ends a query at 30 seconds.
@@ -20,6 +20,8 @@ pub struct Book {
     pub title: String,
     /// The cover's address.
     pub cover: String,
+    /// Its width and height in pixels, when Hardcover says them.
+    pub size: Option<(u32, u32)>,
     /// The rating in half stars, 1 to 10.
     pub half_stars: u8,
     /// The year it was last finished, when Hardcover has the date.
@@ -42,26 +44,8 @@ pub fn books(token: &Secret) -> Result<Vec<Book>, String> {
     read(&body)
 }
 
-/// Asks for the books and logs one of them, picked at random; its title only at debug.
-pub fn log_pick(token: &Secret) {
-    match books(token) {
-        Ok(books) if books.is_empty() => log::warn!("hardcover: no rated book with a cover"),
-        Ok(books) => {
-            let book = &books[any(books.len())];
-            log::info!(
-                "hardcover: {} rated books; picked one of {} half stars, read in {:?}",
-                books.len(),
-                book.half_stars,
-                book.year
-            );
-            log::debug!("hardcover: picked {:?}, cover {}", book.title, book.cover);
-        }
-        Err(why) => log::warn!("hardcover: no books: {why}"),
-    }
-}
-
 /// One of `count`, at random: std seeds each hasher anew.
-fn any(count: usize) -> usize {
+pub fn any(count: usize) -> usize {
     use std::hash::{BuildHasher, Hasher};
     let random = std::collections::hash_map::RandomState::new()
         .build_hasher()
@@ -99,9 +83,11 @@ fn book(row: &Value) -> Option<Book> {
         .get("last_read_date")
         .and_then(Value::as_str)
         .and_then(|date| date.get(..4)?.parse().ok());
+    let side = |name| u32::try_from(row.pointer(name)?.as_u64()?).ok();
     Some(Book {
         title: row.pointer("/book/title")?.as_str()?.to_string(),
         cover: row.pointer("/book/image/url")?.as_str()?.to_string(),
+        size: side("/book/image/width").zip(side("/book/image/height")),
         half_stars: (1.0..=10.0)
             .contains(&half_stars)
             .then_some(half_stars as u8)?,
@@ -117,24 +103,32 @@ mod tests {
     fn rated_books_with_a_cover_are_read_and_a_refusal_says_why() {
         let body = br#"{"data":{"me":[{"user_books":[
             {"rating":4.5,"last_read_date":"2026-12-12",
-             "book":{"title":"Dune","image":{"url":"https://example.org/dune.jpg"}}},
+             "book":{"title":"Dune","image":{"url":"https://example.org/dune.jpg",
+                                             "width":330,"height":500}}},
             {"rating":"3.0","last_read_date":null,
              "book":{"title":"Emma","image":{"url":"https://example.org/emma.jpg"}}},
             {"rating":5,"last_read_date":"2020-01-01","book":{"title":"No cover","image":null}},
             {"rating":0,"last_read_date":"2020-01-01",
              "book":{"title":"Unrated","image":{"url":"https://example.org/u.jpg"}}}
         ]}]}}"#;
-        let book = |title: &str, cover: &str, half_stars, year| Book {
+        let book = |title: &str, cover: &str, size, half_stars, year| Book {
             title: title.into(),
             cover: cover.into(),
+            size,
             half_stars,
             year,
         };
         assert_eq!(
             read(body).unwrap(),
             [
-                book("Dune", "https://example.org/dune.jpg", 9, Some(2026)),
-                book("Emma", "https://example.org/emma.jpg", 6, None),
+                book(
+                    "Dune",
+                    "https://example.org/dune.jpg",
+                    Some((330, 500)),
+                    9,
+                    Some(2026)
+                ),
+                book("Emma", "https://example.org/emma.jpg", None, 6, None),
             ]
         );
         let refused = br#"{"error":"invalid_token","error_description":"expired"}"#;
