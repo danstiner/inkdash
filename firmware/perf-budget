@@ -60,6 +60,10 @@ device.page.type.cold_us 1978886
 device.page.type.warm_us 545634
 device.page.type.turn_ms 1893
 
+device.page.weather-page.cold_us 1800500
+device.page.weather-page.warm_us 516350
+device.page.weather-page.turn_ms 2239
+
 device.pure.reduce_us 131712
 device.pure.reduce_cut_us 132850
 device.pure.diff_us 60322
@@ -94,4 +98,4 @@ device.looks.controls_us 694783
 # the product has (the network and the link) does not show here.
 device.internal_ram.lowest_free_bytes 100000
 
-device.psram.lowest_free_bytes 3644706
+device.psram.lowest_free_bytes 2839499

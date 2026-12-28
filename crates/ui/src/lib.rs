@@ -28,7 +28,7 @@ pub mod todo_widget;
 pub mod update_notice;
 pub mod weather;
 pub mod weather_page;
-pub mod weather_plots;
+mod weather_plots;
 pub mod weather_screen;
 pub mod weather_widget;
 
@@ -203,6 +203,7 @@ pub fn app_with(pack: Option<localepack::Strings<'_>>) -> App {
             ModelRc::default();
             slots::SLOTS
         ])));
+    render::paint_with(weather_plots::painter(&app));
     app
 }
 

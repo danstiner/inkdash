@@ -20,7 +20,7 @@ use protocol::{
 };
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::TcpListener;
-use tokio::sync::{Notify, Semaphore, watch};
+use tokio::sync::{Semaphore, watch};
 use tokio::time::{
     Instant, MissedTickBehavior, interval_at, sleep, sleep_until, timeout, timeout_at,
 };
@@ -164,7 +164,7 @@ pub struct Server<A, C> {
     refusals: Refusals,
     offering: Option<Offering>,
     logs: DeviceLogs,
-    refresh: Vec<Arc<Notify>>,
+    refresh: watch::Sender<()>,
     requests: Handler,
     /// The timers: requests change them, and every state carries them.
     timers: watch::Sender<TimerList>,
@@ -187,7 +187,7 @@ where
             refusals: Refusals::default(),
             offering: None,
             logs: DeviceLogs::default(),
-            refresh: Vec::new(),
+            refresh: watch::Sender::default(),
             requests: Box::new(|_| Box::pin(async { (None, RequestResult::Unknown) })),
             timers: watch::Sender::default(),
             timer_list: None,
@@ -207,10 +207,9 @@ where
         self
     }
 
-    /// Notifies `refresh` when a device asks for what it shows to be brought up to date. Each
-    /// waiter gives its own, since a notice wakes only one.
-    pub fn refresh(mut self, refresh: Arc<Notify>) -> Self {
-        self.refresh.push(refresh);
+    /// Changes `refresh` when a device asks for what it shows to be brought up to date.
+    pub fn refresh(mut self, refresh: watch::Sender<()>) -> Self {
+        self.refresh = refresh;
         self
     }
 
@@ -396,7 +395,7 @@ where
                                 }
                                 Ok(Read::Message(FromDevice::Refresh)) => {
                                     log::debug!("server: {} asked for a refresh", hello.device);
-                                    self.refresh.iter().for_each(|r| r.notify_one());
+                                    self.refresh.send_replace(());
                                 }
                                 Ok(Read::Message(FromDevice::Request(request))) => {
                                     // A device makes one request at a time, so another means it

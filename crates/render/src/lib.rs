@@ -20,7 +20,7 @@ pub use queue::Queue;
 pub use runner::{Cleanup, Runner, Step};
 #[doc(hidden)]
 pub use surface::Work;
-pub use surface::{Painter, Surface};
+pub use surface::{Painter, Surface, paint_with};
 pub use touch::{TouchMap, calibration};
 
 /// Pixels in a word of packed levels.

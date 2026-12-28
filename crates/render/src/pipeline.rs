@@ -1,5 +1,5 @@
 use crate::surface::Work;
-use crate::{ControlBox, Frame, Painter, Panel, Rect, Surface, Zones, ends_grey, put};
+use crate::{ControlBox, Frame, Panel, Rect, Surface, Zones, ends_grey, put};
 
 /// The derived order means "stronger": `max` of two waveforms is the one that settles more.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -273,11 +273,6 @@ fn note(pending: &mut Vec<Rect>, area: Rect) {
 }
 
 impl<T> Pipeline<T> {
-    /// `Surface::set_painter`, for the live page.
-    pub fn set_painter(&self, painter: Painter) {
-        self.live.0.set_painter(Some(painter));
-    }
-
     /// `make` creates the component, shown, in its first state. Nothing is drawn yet.
     ///
     /// `bleed` is how far, in px, ink may reach outside an element's box (Slint marks only the

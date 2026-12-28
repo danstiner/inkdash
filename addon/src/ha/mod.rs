@@ -10,14 +10,13 @@ pub mod states;
 
 use std::collections::{HashMap, HashSet};
 use std::convert::Infallible;
-use std::sync::Arc;
 use std::time::Duration;
 
 use futures_util::{SinkExt, StreamExt};
 use jiff::Timestamp;
 use protocol::Secret;
 use serde_json::Value;
-use tokio::sync::{Notify, mpsc, oneshot, watch};
+use tokio::sync::{mpsc, oneshot, watch};
 use tokio::time::error::Elapsed;
 use tokio::time::{Instant, sleep, timeout, timeout_at};
 use tokio_tungstenite::tungstenite::Message;
@@ -60,8 +59,8 @@ pub struct Calendars {
     pub retry_first: Duration,
     /// The wall clock the windows are cut from.
     pub wall: Box<dyn Fn() -> Timestamp + Send + Sync>,
-    /// Notified when a device asks for the calendars now (`Session::refresh_calendars`).
-    pub refresh: Arc<Notify>,
+    /// Changes when a device asks for the calendars now (`Session::refresh_calendars`).
+    pub refresh: watch::Receiver<()>,
 }
 
 /// The to-do list entity to follow, and where its items go: the whole list, each time Home
@@ -100,6 +99,7 @@ pub async fn run(
     mut calls: mpsc::Receiver<Call>,
 ) -> Fatal {
     let mut backoff = Backoff::new();
+    let mut refresh = calendars.as_ref().map(|c| c.refresh.clone());
     let mut said = Said::default();
     let out = Out {
         home: &home,
@@ -111,7 +111,16 @@ pub async fn run(
     };
     loop {
         let mut read_config = false;
-        let Err(ended) = converse(url, &token, &out, &mut said, &mut read_config, &mut calls).await;
+        let Err(ended) = converse(
+            url,
+            &token,
+            &out,
+            &mut said,
+            &mut read_config,
+            refresh.as_mut(),
+            &mut calls,
+        )
+        .await;
         home.send_modify(|h| h.connected = false);
         states.send_modify(|s| s.clear());
         // The forecast's return after a reconnect is news again.
@@ -169,6 +178,7 @@ async fn converse(
     out: &Out<'_>,
     said: &mut Said,
     read_config: &mut bool,
+    mut refresh: Option<&mut watch::Receiver<()>>,
     calls: &mut mpsc::Receiver<Call>,
 ) -> Result<Infallible, Fail> {
     let connect = timeout(
@@ -219,7 +229,7 @@ async fn converse(
     loop {
         let next = tokio::select! {
             next = timeout_at(deadline(&session), rx.next()) => Heard::Socket(next),
-            () = refresh_asked(calendars) => Heard::Refresh,
+            () = notified(refresh.as_deref_mut()) => Heard::Refresh,
             Some(call) = calls.recv(), if session.signed_in() => Heard::Call(call),
         };
         // Read once the wait has ended: a command stamped with the time before the wait would
@@ -274,12 +284,14 @@ enum Heard {
 /// The callers of the requests sent on a connection, by command id.
 type Waiting = HashMap<u64, oneshot::Sender<Result<Value, CallError>>>;
 
-/// Completes when a device asks for the calendars now; never when none are followed.
-async fn refresh_asked(calendars: Option<&Calendars>) {
-    match calendars {
-        Some(calendars) => calendars.refresh.notified().await,
-        None => std::future::pending().await,
+/// Completes when a device asks for a refresh; never without a receiver or once nothing can ask.
+pub(crate) async fn notified(refresh: Option<&mut watch::Receiver<()>>) {
+    if let Some(refresh) = refresh
+        && refresh.changed().await.is_ok()
+    {
+        return;
     }
+    std::future::pending().await
 }
 
 /// Where events go.
