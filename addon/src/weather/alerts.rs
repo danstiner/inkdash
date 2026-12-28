@@ -50,8 +50,8 @@ fn built(alert: &Value) -> Option<AlertBuilt> {
     };
     Some(AlertBuilt {
         name: cut(&display(word("Event")?), ALERT_NAME_MAX),
-        starts: time("Onset")?,
-        // The National Weather Service gives no end to an alert it cannot say one for.
+        // Either end may be null in what the National Weather Service sends.
+        starts: time("Onset").or_else(|| time("Sent"))?,
         ends: time("Ends").or_else(|| time("Expires"))?,
         text: cut_at_sentence(&display(&shown(word("Description").unwrap_or_default()))),
     })
@@ -179,6 +179,18 @@ mod tests {
         let seconds = |at: &str| UtcSeconds(at.parse::<Timestamp>().unwrap().as_second());
         assert_eq!(shaped[0].starts, seconds("2026-12-26T21:00:00Z"));
         assert_eq!(shaped[0].ends, seconds("2026-12-27T05:00:00Z"));
+    }
+
+    #[test]
+    fn an_alert_without_an_onset_starts_when_it_was_sent() {
+        let shaped = shaped(json!([{
+            "Event": "Flood Watch",
+            "Sent": "2026-12-25T12:00:00-05:00",
+            "Onset": null,
+            "Expires": "2026-12-26T16:00:00-05:00",
+        }]));
+        let sent: Timestamp = "2026-12-25T17:00:00Z".parse().unwrap();
+        assert_eq!(shaped[0].starts.0, sent.as_second());
     }
 
     #[test]
