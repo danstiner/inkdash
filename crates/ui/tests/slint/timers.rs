@@ -95,7 +95,6 @@ pub fn a_mark_requests_its_change_and_waits_pressed_until_the_request_ends() -> 
     let timers = [timer(1, "Pasta", 12 * 60), paused, timer(3, "Roast", -65)];
     let state = state(&timers);
     let seen = crate::clock::seen(&state, 0);
-    let layout = ui::slots::Layout::of(seen.state);
     let (surface, app) = show(View::Dashboard);
     let mut kept = Kept::new(&app);
     say(&app, &seen, &mut kept);
@@ -116,7 +115,7 @@ pub fn a_mark_requests_its_change_and_waits_pressed_until_the_request_ends() -> 
             asked.push(kind);
             true
         };
-        kept.timers.update(&seen, &layout, None, &mut request);
+        kept.timers.update(&seen, true, None, &mut request);
         kept.timers.apply(&app);
         asked.clone()
     };
@@ -142,4 +141,18 @@ pub fn a_mark_requests_its_change_and_waits_pressed_until_the_request_ends() -> 
     poll(&mut kept);
     crate::tap_last(&surface, mark(2, 0).ok_or("no dismiss mark")?);
     eq(poll(&mut kept)[2], RequestKind::Dismiss { id: 3 })
+}
+
+pub fn a_cooking_page_has_the_timers_where_the_third_middle_slot_has_them() -> Result<(), String> {
+    let timers = [timer(1, "Pasta", 12 * 60), timer(3, "Roast", -65)];
+    let (surface, app, slot) = drawn(&timers);
+    let seen = |app: &ui::App| {
+        let marks: Vec<Rect> = ui::controls(app).iter().map(|c| c.drawn).collect();
+        let marks: Vec<Rect> = marks.into_iter().filter(|m| slot.holds(*m)).collect();
+        (ink_in(&page(&surface), slot), marks)
+    };
+    let dashboard = seen(&app);
+    eq(dashboard.1.len(), 3)?;
+    app.set_view(View::CookbookPage);
+    eq(seen(&app), dashboard)
 }
