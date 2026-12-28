@@ -4,7 +4,7 @@
 use std::time::Instant;
 
 use golden::{Image, eq, golden};
-use protocol::weather::page::{PAGE_DAYS, Packed, Page, PageDay, Reading, Scale};
+use protocol::weather::page::{Alert, PAGE_DAYS, Packed, Page, PageDay, Reading, Scale};
 use protocol::weather::{DAYS_MAX, Day, Forecast};
 use protocol::{DashState, Date, Slot, UtcSeconds, Widget, overview};
 use render::{E1003, Rect, Surface, Zones};
@@ -195,6 +195,12 @@ pub fn the_longest_texts_stay_in_their_places() -> Result<(), String> {
     };
     let readings = [reading; 6];
     const DEGREES: [i16; 24] = [40; 24];
+    let alerts = [Alert {
+        name: "WIND, WAVES AND WIDESPREAD WATER WARNING AHEAD ",
+        starts: first,
+        ends: first + 14 * 3600,
+        text: "",
+    }; 3];
     let forecast_page = Page {
         first_hour: first,
         degrees: DEGREES[..].into(),
@@ -215,7 +221,7 @@ pub fn the_longest_texts_stay_in_their_places() -> Result<(), String> {
         },
         freezing: 0,
         readings: readings[..].into(),
-        alerts: [][..].into(),
+        alerts: alerts[..].into(),
     };
     let mut bytes = Vec::new();
     let forecast = Forecast {
@@ -228,8 +234,8 @@ pub fn the_longest_texts_stay_in_their_places() -> Result<(), String> {
     shown.update(&ui::weather_page::view(&forecast, None, None, &SAMPLE_ZONE, first).unwrap());
     shown.apply(&app);
     let image = page(&surface);
-    // Left of the rules' labels, right of each reading, and right of each day's flags and total.
-    let mut gaps = vec![Rect::new(0, 1180, 1, 90)];
+    // Left of the rules' labels, before the alert bar's outline, right of each reading, and right of each day's flags and total.
+    let mut gaps = vec![Rect::new(0, 1180, 1, 90), Rect::new(1674, 58, 12, 60)];
     gaps.extend((1..=3).map(|cell| Rect::new(720 + cell * 360 - 12, 208, 10, 232)));
     for column in 1..=PAGE_DAYS as u16 {
         let side = LEFT + column * DAY_PX;
