@@ -317,7 +317,8 @@ impl<'b, C> Decode<'b, C> for Step {
     }
 }
 
-/// The precipitation plot's caption and the labels of its two rules.
+/// The precipitation plot's caption and the labels of its two rules, which are at two fifths and
+/// four fifths of its height: a [`Step::height`] of 102 and of 204.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Encode, Decode)]
 pub struct Scale<'a> {
     #[b(0)]

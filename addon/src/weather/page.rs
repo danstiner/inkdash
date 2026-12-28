@@ -35,6 +35,8 @@ pub struct Inputs<'a> {
 const HOUR_MS: i64 = 3_600_000;
 /// The shade of a bar whose height is a chance: what a chance of half is drawn in.
 const CHANCE_LEVEL: u8 = 6;
+/// A certain hour's bar, which ends on the scale's higher rule.
+const CERTAIN_HEIGHT: u32 = 204;
 
 /// The page at `now`: the hours from the one in progress to the first gap or the end of the
 /// fifth local day, and the five days. None when none of those hours has a temperature. It
@@ -71,7 +73,7 @@ pub fn build(inputs: &Inputs<'_>) -> Option<Built> {
         .iter()
         .map(|h| Step {
             hours: 1,
-            height: (u32::from(h.chance.unwrap_or(0)) * 255 / 100) as u8,
+            height: (u32::from(h.chance.unwrap_or(0)) * CERTAIN_HEIGHT / 100) as u8,
             level: CHANCE_LEVEL,
             snow: matches!(h.condition, Some(Condition::Snowy | Condition::SnowyRainy)),
         })
@@ -254,7 +256,7 @@ mod tests {
     }
 
     #[test]
-    fn chance_bars_are_level_six_and_as_tall_as_the_chance() {
+    fn chance_bars_are_level_six_and_reach_their_scales_rules() {
         let mut some = hours("2026-11-26T11:00", 4);
         some[0].chance = Some(0);
         some[1].chance = Some(50);
@@ -272,8 +274,8 @@ mod tests {
                 steps,
                 [
                     (1, 0, 6, false),
-                    (1, 127, 6, false),
-                    (1, 255, 6, true),
+                    (1, 102, 6, false),
+                    (1, 204, 6, true),
                     (1, 0, 6, false)
                 ]
             );

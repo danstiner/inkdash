@@ -337,7 +337,7 @@ async fn the_page_comes_with_the_first_forecast_and_again_when_asked_for_and_cha
     assert!(
         page.steps
             .iter()
-            .all(|step| step.snow && step.height == 204)
+            .all(|step| step.snow && step.height == 163)
     );
 }
 
