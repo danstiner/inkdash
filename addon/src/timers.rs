@@ -12,7 +12,8 @@ use std::time::Duration;
 use jiff::Timestamp;
 use protocol::cooking::{DURATION_MAX_S, DURATION_MIN_S};
 use protocol::{
-    RequestKind, RequestResult, TIMER_NAME_MAX, TIMERS_MAX, Timer, TimerState, UtcSeconds,
+    RequestKind, RequestResult, ShortName, TIMER_NAME_MAX, TIMERS_MAX, Timer, TimerState,
+    UtcSeconds,
 };
 use serde_json::{Value, json};
 use tokio::sync::{Notify, watch};
@@ -82,9 +83,12 @@ fn kept(timer: &LocalTimer, now: UtcSeconds) -> bool {
     timer.ends(now) + KEPT_S > now.0
 }
 
-/// The name of a timer a recipe's step started.
-fn step_name(step: u8) -> String {
-    format!("Step {step}")
+/// The name of a timer a recipe's step started: the step first, as a cut name loses its end.
+fn step_name(step: u8, recipe: ShortName) -> String {
+    match recipe.as_str() {
+        "" => format!("Step {step}"),
+        recipe => format!("Step {step}, {recipe}"),
+    }
 }
 
 impl TimerList {
@@ -103,7 +107,12 @@ impl TimerList {
         timers.retain(|t| kept(t, now));
         let mut result = Done;
         match request {
-            RequestKind::StartTimer { key, step, seconds } => {
+            RequestKind::StartTimer {
+                key,
+                step,
+                seconds,
+                recipe,
+            } => {
                 let counting = |t: &LocalTimer| t.key == Some(key) && t.ends(now) > now.0;
                 // Before the checks: in a full list too.
                 if timers.iter().any(counting) {
@@ -119,7 +128,7 @@ impl TimerList {
                         id: self.last_id,
                         key: Some(key),
                         listed,
-                        name: step_name(step),
+                        name: cut(&step_name(step, recipe), TIMER_NAME_MAX),
                         state: Running { ends },
                     });
                 }
@@ -205,10 +214,15 @@ pub async fn apply_on(
         done.map(|()| String::new())
     };
     let done = match request {
-        RequestKind::StartTimer { step, seconds, .. } => {
+        RequestKind::StartTimer {
+            step,
+            seconds,
+            recipe,
+            ..
+        } => {
             let duration = json!({ "seconds": seconds });
-            let data =
-                json!({ "entity_id": entity, "duration": duration, "name": step_name(step) });
+            let name = step_name(step, recipe);
+            let data = json!({ "entity_id": entity, "duration": duration, "name": name });
             let created = client.call_service("timer_list", "create_timer", data, within);
             created.await.and_then(|response| {
                 let id = &response[entity.as_str()]["timer_id"];
@@ -389,8 +403,13 @@ mod tests {
     use RequestResult::{Changed, Done, NotAllowed};
 
     fn start(key: u32, seconds: u32) -> RequestKind {
-        let step = key as u8;
-        StartTimer { key, step, seconds }
+        let (step, recipe) = (key as u8, ShortName::cut(""));
+        StartTimer {
+            key,
+            step,
+            seconds,
+            recipe,
+        }
     }
 
     /// The ids and states shown at `now`.
