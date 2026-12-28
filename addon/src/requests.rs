@@ -34,11 +34,12 @@ pub type Handler = Box<
 const RESPOND_WITHIN: Duration = Duration::from_secs(8);
 
 /// What to write for `device`'s `request`, which arrived at `arrived`: the frame, if any, then
-/// the response. A timer request is done on `timers`, the add-on's own, at `now`; `handler`
-/// has the rest.
+/// the response. A timer request is done on `timers` at `now`, and on `timer_list` first when
+/// they are Home Assistant's; `handler` has the rest.
 pub async fn respond(
     handler: &Handler,
     timers: &watch::Sender<TimerList>,
+    timer_list: Option<&timers::Remote>,
     now: UtcSeconds,
     device: &str,
     request: Request,
@@ -57,9 +58,17 @@ pub async fn respond(
         | RequestKind::Dismiss { .. }
         | RequestKind::SetTodo { .. } => RequestResult::Unconfirmed,
     };
-    let (frame, result) = match timers::apply(timers, kind, now) {
+    let deadline = arrived + RESPOND_WITHIN;
+    let timed = match timer_list {
+        Some(list) => {
+            let applied = timers::apply_on(timers, list, kind, now, RESPOND_WITHIN);
+            timeout_at(deadline, applied).await.unwrap_or(Some(late))
+        }
+        None => timers::apply(timers, kind, now),
+    };
+    let (frame, result) = match timed {
         Some(result) => (None, result),
-        None => timeout_at(arrived + RESPOND_WITHIN, handler(kind))
+        None => timeout_at(deadline, handler(kind))
             .await
             .unwrap_or((None, late)),
     };
