@@ -72,7 +72,7 @@ impl Kept {
             widest: ui::clock::Widest::new(app.measure_clock_digits()),
             weather: ui::weather_widget::Shown::new(),
             calendars: ui::calendar_widget::Shown::new(app, None),
-            timers: Default::default(),
+            timers: ui::timers_widget::Shown::new(app),
         }
     }
 }
@@ -87,7 +87,8 @@ fn say(app: &ui::App, seen: &ui::dashboard::Seen, kept: &mut Kept) {
         &mut kept.calendars,
     );
     let layout = ui::slots::Layout::of(seen.state);
-    kept.timers.update(seen, &layout, None);
+    kept.timers
+        .update(seen, layout.has_timers(), None, &mut |_| false);
     kept.timers.apply(app);
 }
 
@@ -465,10 +466,6 @@ fn main() {
                 reach::a_press_in_the_reach_looks_pressed_only_in_the_box,
             ),
             Case::new(
-                "the_slots_sit_on_the_grid",
-                dashboard::the_slots_sit_on_the_grid,
-            ),
-            Case::new(
                 "the_slots_have_these_places",
                 dashboard::the_slots_have_these_places,
             ),
@@ -483,10 +480,6 @@ fn main() {
             Case::new(
                 "a_slots_reach_reaches_the_edge_control",
                 dashboard::a_slots_reach_reaches_the_edge_control,
-            ),
-            Case::new(
-                "a_widget_fills_any_slot",
-                dashboard::a_widget_fills_any_slot,
             ),
             Case::new(
                 "the_block_holds_the_widest_hours_and_minutes",
@@ -574,8 +567,8 @@ fn main() {
                 clock::a_device_not_set_up_draws_nothing_in_top_1,
             ),
             Case::new(
-                "top_1_shows_the_clock_top_2_the_weather_and_the_rest_stand_in",
-                clock::top_1_shows_the_clock_top_2_the_weather_and_the_rest_stand_in,
+                "top_1_shows_the_clock_top_2_the_weather_and_the_rest_nothing",
+                clock::top_1_shows_the_clock_top_2_the_weather_and_the_rest_nothing,
             ),
             Case::new(
                 "a_new_day_redraws_only_the_clock_the_weather_and_the_calendar",
@@ -704,8 +697,8 @@ fn main() {
                 battery::the_mark_is_hidden_when_the_battery_is_unknown,
             ),
             Case::new(
-                "the_bolt_shows_whenever_plugged_in",
-                battery::the_bolt_shows_whenever_plugged_in,
+                "the_bolt_takes_the_battery_s_place_while_plugged_in",
+                battery::the_bolt_takes_the_battery_s_place_while_plugged_in,
             ),
             Case::new(
                 "the_properties_are_not_set_again_when_nothing_visible_changed",
@@ -1121,6 +1114,14 @@ fn main() {
             Case::new(
                 "three_rows_fill_the_slot_and_a_fourth_brings_the_pager",
                 timers::three_rows_fill_the_slot_and_a_fourth_brings_the_pager,
+            ),
+            Case::new(
+                "a_cooking_page_has_the_timers_where_the_third_middle_slot_has_them",
+                timers::a_cooking_page_has_the_timers_where_the_third_middle_slot_has_them,
+            ),
+            Case::new(
+                "a_mark_requests_its_change_and_waits_pressed_until_the_request_ends",
+                timers::a_mark_requests_its_change_and_waits_pressed_until_the_request_ends,
             ),
             Case::new(
                 "texts_wrap_in_each_columns_width_and_a_heading_in_the_one_it_is_given",

@@ -20,7 +20,7 @@ use slint::{ComponentHandle, Image, Rgba8Pixel, SharedPixelBuffer};
 use zeno::{Cap, Fill, Join, Mask, Point, Scratch, Stroke, Verb};
 
 /// Every icon by name, in the order the gallery shows them.
-pub const ICONS: [(&str, &str); 27] = [
+pub const ICONS: [(&str, &str); 29] = [
     lucide::PLUS,
     lucide::MINUS,
     lucide::BULB,
@@ -34,6 +34,9 @@ pub const ICONS: [(&str, &str); 27] = [
         "close",
         "v1 24 24;s2 M4.63 4.63L19.38 19.38M19.38 4.63L4.63 19.38",
     ),
+    // Ours, in the close mark's line and box: a timer's pause and resume.
+    ("pause", "v1 24 24;s2 M8 4.63L8 19.38M16 4.63L16 19.38"),
+    ("play", "v1 24 24;s2 M6.5 4.63L19.38 12L6.5 19.38Z"),
     lucide::CLOUD_OFF,
     lucide::DOWNLOAD,
     lucide::COOKING_POT,

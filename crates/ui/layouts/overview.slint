@@ -39,7 +39,6 @@ export component Overview inherits Rectangle {
     Top {
         column: 0;
         span: 8;
-        name: "Top 1";
         slot: 0;
         widget: root.widgets[0];
         reach: { left: Grid.margin, top: Grid.margin, right: Grid.gutter / 2, bottom: Grid.block-gap / 2 };
@@ -47,56 +46,48 @@ export component Overview inherits Rectangle {
     Top {
         column: 8;
         span: 4;
-        name: "Top 2";
         slot: 1;
         widget: root.widgets[1];
         reach: { left: Grid.gutter / 2, top: Grid.margin, right: Grid.margin, bottom: Grid.block-gap / 2 };
     }
     Middle {
         column: 0;
-        name: "Middle 1";
         slot: 2;
         widget: root.widgets[2];
         reach: { left: Grid.margin, top: Grid.block-gap / 2, right: Grid.gutter / 2, bottom: Grid.block-gap / 2 };
     }
     Middle {
         column: 4;
-        name: "Middle 2";
         slot: 3;
         widget: root.widgets[3];
         reach: { left: Grid.gutter / 2, top: Grid.block-gap / 2, right: Grid.gutter / 2, bottom: Grid.block-gap / 2 };
     }
     Middle {
         column: 8;
-        name: "Middle 3";
         slot: 4;
         widget: root.widgets[4];
         reach: { left: Grid.gutter / 2, top: Grid.block-gap / 2, right: Grid.margin, bottom: Grid.block-gap / 2 };
     }
     Bottom {
         column: 0;
-        name: "Bottom 1";
         slot: 5;
         widget: root.widgets[5];
         reach: { left: Grid.margin, top: Grid.block-gap / 2, right: Grid.gutter / 2, bottom: Grid.margin };
     }
     Bottom {
         column: 3;
-        name: "Bottom 2";
         slot: 6;
         widget: root.widgets[6];
         reach: { left: Grid.gutter / 2, top: Grid.block-gap / 2, right: Grid.gutter / 2, bottom: Grid.margin };
     }
     Bottom {
         column: 6;
-        name: "Bottom 3";
         slot: 7;
         widget: root.widgets[7];
         reach: { left: Grid.gutter / 2, top: Grid.block-gap / 2, right: Grid.gutter / 2, bottom: Grid.margin };
     }
     Bottom {
         column: 9;
-        name: "Bottom 4";
         slot: 8;
         widget: root.widgets[8];
         reach: { left: Grid.gutter / 2, top: Grid.block-gap / 2, right: Grid.margin, bottom: Grid.margin };
@@ -104,7 +95,7 @@ export component Overview inherits Rectangle {
     // The status tray, on the bottom margin's middle, with the battery's body centred across the
     // screen: the gutter between Bottom 2 and Bottom 3. It is always here and normally empty.
     StatusTray {
-        x: Grid.centred(Screen.width, Size.battery-body) - self.body-x;
+        x: Grid.centred(Screen.width, Size.battery-body);
         y: Screen.height - Grid.margin / 2 - self.height / 2;
     }
 }

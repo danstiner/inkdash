@@ -42,7 +42,7 @@ The positions, drawn as the screen's three rows:
 - `clock` takes no settings.
 - `weather` takes an `entity`: a weather entity with a twice-daily forecast, such as `weather.home`.
 - `calendar` takes `calendars`: a list of one or more calendar entities, such as `calendar.family`. Two slots may name the same calendar.
-- `timers` takes no settings. It shows the timers the add-on keeps, three to a page.
+- `timers` shows the timers, three to a page. Without settings they are the add-on's own, which a recipe step starts and a restart of the add-on forgets. With `entity`, a timer list entity of Home Assistant's such as a voice satellite's (`timer_list.kitchen_timers`, Home Assistant 2026.12 or later), they are that list's: its running and paused timers, and those finished in the last 10 minutes. A recipe step then starts its timer on the list, so the satellite announces it, and the screen's pause, resume and dismiss act on the list. The add-on reads the list when its entity changes, after each of its own requests, and every 30 seconds while it has timers. The screen shows one timer list.
 - `actions` takes `buttons`: a list of one or more button names. The only button is `cook`, which opens the cookbook: the recipes of Home Assistant's Mealie integration, the most recently made first. The add-on reads the list when the button is tapped, and a recipe when it is opened. Without that integration set up, the tap reports a failure.
 - `todo` takes an `entity`: one of Home Assistant's to-do lists, such as `todo.shopping_list`. The screen shows one list, so only one entry may be a `todo`.
 
@@ -84,7 +84,7 @@ If the home's clocks change twice within the four days, the days from the second
 
 With a `todo` widget, the add-on subscribes to the list: Home Assistant sends it whole, done items included, at once and each time it changes, and the add-on sends the screen a state when it differs. The first state after a start waits for the list, for at most 30 seconds.
 
-Open items that are overdue come first, the longest overdue at the top, then the other open items and then the done ones, each in the list's own order. The screen is sent 32 items and the count of the rest. An overdue item shows its due date. A done item stays on the screen for as long as Home Assistant lists it: some lists drop a done item at once, and a local list keeps it until its completed items are cleared.
+An item due after today is left out; one with no due date is kept. Open items that are overdue come first, the longest overdue at the top, then the other open items and then the done ones, each in the list's own order. The screen is sent 32 items and the count of the rest. An overdue item shows its due date. A done item stays on the screen for as long as Home Assistant lists it: some lists drop a done item at once, and a local list keeps it until its completed items are cleared.
 
 While Home Assistant is away, or refuses the subscription because the list is not loaded yet, the screen keeps the list it has. The add-on subscribes again on each connection, 30 seconds after a refusal (then 60, up to 10 minutes), and when the list's entity is back after being unavailable.
 

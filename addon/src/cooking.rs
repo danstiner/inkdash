@@ -102,7 +102,8 @@ pub fn recipe(id: RecipeId, recipe: &mealie::Recipe) -> (ETag, Vec<u8>) {
     (etag, frame(etag))
 }
 
-/// The yield, else the servings, then the total time: `4 servings · 1 h 20 min`.
+/// The yield, else the servings, then the times Mealie has: `4 servings · Prep 20 min · Cook
+/// 1 h · Total 1 h 20 min`. A total alone has no word before it.
 fn meta(recipe: &mealie::Recipe) -> String {
     let yields = match (&recipe.yield_text, recipe.yield_quantity, recipe.servings) {
         (Some(text), Some(n), _) => Some(format!("{} {text}", number(n))),
@@ -111,15 +112,22 @@ fn meta(recipe: &mealie::Recipe) -> String {
         (None, _, Some(n)) => Some(format!("{} servings", number(n))),
         (None, _, None) => None,
     };
-    let minutes = recipe.total_time_seconds.unwrap_or(0) / 60;
-    let time = match (minutes / 60, minutes % 60) {
-        (0, 0) => None,
-        (0, m) => Some(format!("{m} min")),
-        (h, 0) => Some(format!("{h} h")),
-        (h, m) => Some(format!("{h} h {m} min")),
+    let time = |seconds: Option<u64>| {
+        let minutes = seconds.unwrap_or(0) / 60;
+        match (minutes / 60, minutes % 60) {
+            (0, 0) => None,
+            (0, m) => Some(format!("{m} min")),
+            (h, 0) => Some(format!("{h} h")),
+            (h, m) => Some(format!("{h} h {m} min")),
+        }
     };
-    let parts: Vec<String> = yields.into_iter().chain(time).collect();
-    parts.join(" \u{b7} ")
+    let prep = time(recipe.prep_time_seconds).map(|t| format!("Prep {t}"));
+    let cook = time(recipe.perform_time_seconds).map(|t| format!("Cook {t}"));
+    let named = prep.is_some() || cook.is_some();
+    let total = time(recipe.total_time_seconds);
+    let total = total.map(|t| if named { format!("Total {t}") } else { t });
+    let parts = yields.into_iter().chain(prep).chain(cook).chain(total);
+    parts.collect::<Vec<_>>().join(" \u{b7} ")
 }
 
 /// The rows as `(heading, quantity, text)`, and how many ingredients the cap left out. A row
