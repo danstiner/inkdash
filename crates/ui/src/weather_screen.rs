@@ -24,8 +24,9 @@ use crate::{
 const RULES_MAX: usize = 12;
 const SNOW_MAX: usize = 16;
 
-/// The most lines of an alert's text its pop-up has room for on the screen.
-const ALERT_LINES_MAX: u32 = 16;
+/// The most lines of an alert's text its pop-up shows: with one more its box, which is centred,
+/// would be over the alert bar.
+const ALERT_LINES_MAX: u32 = 14;
 
 /// Parts the texts of a row that has several, which are kept as one.
 const PART: char = '\n';
@@ -264,6 +265,10 @@ impl Shown {
                 text: text.into(),
             }
         });
+        // Its alert is over: another that takes its place later must not open by itself.
+        if !text.get_opened() {
+            text.set_open(-1);
+        }
         let (left, right) = self.bracket.unwrap_or_default();
         text.set_bracket_x(left.into());
         text.set_bracket_width((right - left).into());
