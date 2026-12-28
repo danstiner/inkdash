@@ -87,7 +87,8 @@ fn say(app: &ui::App, seen: &ui::dashboard::Seen, kept: &mut Kept) {
         &mut kept.calendars,
     );
     let layout = ui::slots::Layout::of(seen.state);
-    kept.timers.update(seen, &layout, None, &mut |_| false);
+    kept.timers
+        .update(seen, layout.has_timers(), None, &mut |_| false);
     kept.timers.apply(app);
 }
 
@@ -1121,6 +1122,10 @@ fn main() {
             Case::new(
                 "three_rows_fill_the_slot_and_a_fourth_brings_the_pager",
                 timers::three_rows_fill_the_slot_and_a_fourth_brings_the_pager,
+            ),
+            Case::new(
+                "a_cooking_page_has_the_timers_where_the_third_middle_slot_has_them",
+                timers::a_cooking_page_has_the_timers_where_the_third_middle_slot_has_them,
             ),
             Case::new(
                 "a_mark_requests_its_change_and_waits_pressed_until_the_request_ends",

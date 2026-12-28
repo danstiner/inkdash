@@ -10,7 +10,6 @@ use protocol::RequestKind;
 use slint::{ComponentHandle, Model, ModelRc, VecModel};
 
 use crate::dashboard::Seen;
-use crate::slots::Layout;
 use crate::timers::{self, Phase};
 use crate::{App, TimerRow, TimerRows};
 
@@ -73,12 +72,13 @@ impl Shown {
     }
 
     /// Serves what a tap asked with `request`, which says whether it could be made, then takes
-    /// what the timers read at `seen.now`, none when `layout` has no timers widget or before a
-    /// state and a clock reading. Says whether that differs from what it held.
+    /// what the timers read at `seen.now`, none when they are not `drawn` (the dashboard has no
+    /// timers widget and no cooking page is open) or before a state and a clock reading. Says
+    /// whether that differs from what it held.
     pub fn update(
         &mut self,
         seen: &Seen,
-        layout: &Layout,
+        drawn: bool,
         pack: Option<Strings<'_>>,
         request: &mut impl FnMut(RequestKind) -> bool,
     ) -> bool {
@@ -94,7 +94,7 @@ impl Shown {
             });
             self.pending = kind.filter(|&kind| request(kind));
         }
-        let at = seen.state.zip(seen.now).filter(|_| layout.has_timers());
+        let at = seen.state.zip(seen.now).filter(|_| drawn);
         let timers = at
             .into_iter()
             .flat_map(|(state, now)| timers::rows(state.timers, now.seconds(), pack));
