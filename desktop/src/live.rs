@@ -243,6 +243,7 @@ struct Window {
     weather: Shown,
     calendars: Calendars,
     todos: ui::todo_widget::Shown,
+    timers: ui::timers_widget::Shown,
 }
 
 impl Window {
@@ -261,6 +262,7 @@ impl Window {
             weather: Shown::new(),
             calendars,
             todos,
+            timers: Default::default(),
         }
     }
 
@@ -288,6 +290,9 @@ impl Window {
         self.todos
             .update(&seen, &|title, due| app.todo_lines(title, due));
         self.todos.apply(app);
+        let layout = ui::slots::Layout::of(seen.state);
+        self.timers.update(&seen, &layout, None);
+        self.timers.apply(&self.app);
         let cut = ui::cuts(&self.app);
         let frame = self.surface.render(&Zones {
             pictures: &[],

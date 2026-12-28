@@ -32,6 +32,7 @@ use tokio_tungstenite::tungstenite::{Bytes, Message};
 
 use crate::devicelog::DeviceLogs;
 use crate::requests::{self, Handler};
+use crate::timers::TimerList;
 use crate::update::{Offering, Reply, Session};
 
 const PATH: &str = "/live";
@@ -114,12 +115,15 @@ fn log_due(logged: &AtomicU64, period: u64) -> bool {
     logged.fetch_max(period, Relaxed) < period
 }
 
-/// `state` with `context` in place of its own. Bytes that are not a state go out as they are,
-/// with a warning: the device then shows the context they were built with.
-fn stamped(state: &[u8], context: Context) -> Vec<u8> {
+/// `state` with `context` in place of its own and with `timers` as they are at its time. Bytes
+/// that are not a state go out as they are, with a warning: the device then shows the context
+/// they were built with.
+fn stamped(state: &[u8], context: Context, timers: &TimerList) -> Vec<u8> {
     match decode::<ToDevice>(state) {
         Ok(Read::Message(ToDevice::State(mut s))) => {
+            let timers = timers.shown(context.now.seconds());
             s.context = context;
+            s.timers = Some(timers.as_slice().into());
             encode(&ToDevice::State(s))
         }
         Ok(_) => {
@@ -162,6 +166,8 @@ pub struct Server<A, C> {
     logs: DeviceLogs,
     refresh: Arc<Notify>,
     requests: Handler,
+    /// The add-on's own timers: requests change them, and every state carries them.
+    timers: watch::Sender<TimerList>,
 }
 
 impl<A, C> Server<A, C>
@@ -181,6 +187,7 @@ where
             logs: DeviceLogs::default(),
             refresh: Arc::default(),
             requests: Box::new(|_| Box::pin(async { (None, RequestResult::Unknown) })),
+            timers: watch::Sender::default(),
         }
     }
 
@@ -315,7 +322,6 @@ where
         let mut beat = interval_at(last_heard + heartbeat_every, heartbeat_every);
         // A late tick must not be followed by a burst to catch up.
         beat.set_missed_tick_behavior(MissedTickBehavior::Delay);
-        let mut pending = state.borrow_and_update().clone();
         let mut session = self
             .offering
             .as_ref()
@@ -323,15 +329,37 @@ where
         // The request in progress: with none, one that never ends.
         let mut responding: Pin<Box<dyn Future<Output = _> + Send + '_>> =
             Box::pin(future::pending());
+        // What ends a request: written after the state, so a timer the request changed is
+        // on the device before its response.
+        let mut ended: Option<(Option<Vec<u8>>, protocol::Response)> = None;
+        let mut timers = self.timers.subscribe();
+        // The timers the device has, or with no state yet to carry them, those it connected to.
+        let mut timers_sent = timers.borrow().version;
         loop {
-            if let Some(bytes) = pending.take()
-                && last_sent.as_deref() != Some(&*bytes)
+            let version = timers.borrow().version;
+            let current = state.borrow_and_update().clone();
+            if let Some(bytes) = current
+                && (timers_sent != version || last_sent.as_deref() != Some(&*bytes))
             {
-                let frame = Message::Binary(stamped(&bytes, (self.context)()).into());
-                if !send(&mut ws, frame, last_heard + quiet_limit).await {
+                let frame = stamped(&bytes, (self.context)(), &timers.borrow()).into();
+                if !send(&mut ws, Message::Binary(frame), last_heard + quiet_limit).await {
                     return;
                 }
-                last_sent = Some(bytes);
+                (last_sent, timers_sent) = (Some(bytes), version);
+            }
+            // With no state to carry changed timers the response waits for one: the device's
+            // own limit ends the request if none comes.
+            if timers_sent == version
+                && let Some((frame, response)) = ended.take()
+            {
+                // A read's frame goes before the response that ends its request.
+                let response = encode(&ToDevice::Response(response));
+                for frame in frame.into_iter().chain([response]) {
+                    let frame = Message::Binary(frame.into());
+                    if !send(&mut ws, frame, last_heard + quiet_limit).await {
+                        return;
+                    }
+                }
             }
             tokio::select! {
                 frame = ws.next() => {
@@ -365,6 +393,8 @@ where
                                     // response: that one is dropped and gets none.
                                     responding = Box::pin(requests::respond(
                                         &self.requests,
+                                        &self.timers,
+                                        (self.context)().now.seconds(),
                                         &hello.device,
                                         request,
                                         last_heard,
@@ -400,24 +430,13 @@ where
                         return;
                     }
                 }
-                (frame, response) = &mut responding => {
+                done = &mut responding => {
                     responding = Box::pin(future::pending());
-                    // A read's frame goes before the response that ends its request.
-                    let response = encode(&ToDevice::Response(response));
-                    for frame in frame.into_iter().chain([response]) {
-                        let frame = Message::Binary(frame.into());
-                        if !send(&mut ws, frame, last_heard + quiet_limit).await {
-                            return;
-                        }
-                    }
+                    ended = Some(done);
                 }
-                changed = state.changed(), if state_open => {
-                    if changed.is_ok() {
-                        pending = state.borrow_and_update().clone();
-                    } else {
-                        state_open = false;
-                    }
-                }
+                // The loop's top sends the state with them.
+                _ = timers.changed() => {}
+                changed = state.changed(), if state_open => state_open = changed.is_ok(),
                 _ = beat.tick() => {
                     let deadline = last_heard + quiet_limit;
                     if !send(&mut ws, heartbeat((self.context)()), deadline).await
@@ -499,7 +518,12 @@ mod tests {
                 next: None,
             },
         };
-        assert_eq!(stamped(&junk, context), junk, "the explicit fallback");
+        let none = TimerList::default();
+        assert_eq!(
+            stamped(&junk, context, &none),
+            junk,
+            "the explicit fallback"
+        );
     }
 
     fn hello() -> Hello {

@@ -41,7 +41,7 @@ pub const STEP_MAX: usize = 300;
 /// The most timers one step offers.
 pub const DURATIONS_MAX: usize = 3;
 /// The shortest timer, in seconds.
-pub const DURATION_MIN_S: u32 = 1;
+pub const DURATION_MIN_S: u32 = 10;
 /// The longest timer, in seconds: a day.
 pub const DURATION_MAX_S: u32 = 24 * 60 * 60;
 
