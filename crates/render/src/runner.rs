@@ -7,8 +7,8 @@ use std::time::Duration;
 use crate::du::{MAX_DU_AREAS, merge_through};
 use crate::pipeline::{BW_BOXES, covers_whole};
 use crate::press::{MAX_SHOWS, MAX_UPDATES};
-use crate::{ControlBox, Controller, Event, Frame, Gestures, Painter, Panel, Pipeline};
-use crate::{PressTiming, Rect, Scheduler, Update, Waveform, Zones};
+use crate::{ControlBox, Controller, Event, Frame, Gestures, Panel, Pipeline, PressTiming, Rect};
+use crate::{Scheduler, Update, Waveform, Zones};
 
 /// Past this many areas, after joining, a cleanup is one GC16 of the whole screen: each is a
 /// flash and a wait. Four are the clock's block and a few pressed controls.
@@ -101,11 +101,6 @@ pub struct Runner<T, C: Controller> {
 }
 
 impl<T, C: Controller> Runner<T, C> {
-    /// `Surface::set_painter`, for the live page, from the next draw on.
-    pub fn set_painter(&self, painter: Painter) {
-        self.pipeline.set_painter(painter);
-    }
-
     /// Draws the first page, in GC16, and prepares its controls: it returns once the panel
     /// shows the page. `make` and `bleed` are `Pipeline::new`'s; `controls` lists the
     /// controls that take a press now, and `cuts` the areas drawn black and white, which every

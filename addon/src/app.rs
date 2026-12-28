@@ -6,7 +6,7 @@ use jiff::Timestamp;
 use jiff::tz::TimeZone;
 use protocol::Secret;
 use tokio::net::TcpListener;
-use tokio::sync::{Notify, watch};
+use tokio::sync::watch;
 
 use crate::ha::calendar::Answers;
 use crate::ha::states::States;
@@ -65,7 +65,7 @@ where
     let (state_tx, state_rx) = watch::channel(None);
     let (periods_tx, periods_rx) = watch::channel(None);
     let (hours_tx, hours_rx) = watch::channel(None);
-    let page_refresh = Arc::new(Notify::new());
+    let (refresh_tx, refresh_rx) = watch::channel(());
     let (states_tx, states_rx) = watch::channel(States::default());
     let (answers_tx, answers_rx) = watch::channel(Answers::new());
     let (items_tx, items_rx) = watch::channel(None);
@@ -91,7 +91,7 @@ where
                 entity,
                 periods: periods_rx,
                 hours: hours_rx,
-                refresh: page_refresh.clone(),
+                refresh: refresh_rx.clone(),
                 page: weather_page.clone(),
                 states: states_rx,
             }),
@@ -111,7 +111,6 @@ where
             ..home::Sources::clock_only()
         },
     };
-    let refresh = Arc::new(Notify::new());
     let context_now = now.clone();
     let mut server = Server::new(
         move |_, given| server::token_matches(&token, given),
@@ -119,8 +118,7 @@ where
         move || shape::context(&zone_rx.borrow(), context_now()),
         timing,
     )
-    .refresh(refresh.clone())
-    .refresh(page_refresh);
+    .refresh(refresh_tx);
     if let Some(offering) = offering {
         server = server.offering(offering);
     }
@@ -172,7 +170,7 @@ where
                     out: answers_tx,
                     retry_first: ha::session::CALENDAR_RETRY_FIRST,
                     wall: Box::new(wall),
-                    refresh,
+                    refresh: refresh_rx,
                 });
                 let ended = ha::run(
                     &url,
