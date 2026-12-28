@@ -308,7 +308,7 @@ async fn a_timer_request_does_its_action_on_the_timer_list_before_the_timers_cha
         recipe: ShortName::cut("Mushroom risotto"),
     };
     assert_eq!(ask(start).await, Some(RequestResult::Done));
-    let name = "Step 2, Mushroom risotto";
+    let name = "Step 2 \u{b7} Mushroom risotto";
     let created = json!({"entity_id": entity, "duration": {"seconds": 600}, "name": name});
     assert_eq!(sent("create_timer"), Some(created));
     let named = json!({"entity_id": entity, "timer_id": "t1"});

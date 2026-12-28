@@ -87,7 +87,7 @@ fn kept(timer: &LocalTimer, now: UtcSeconds) -> bool {
 fn step_name(step: u8, recipe: ShortName) -> String {
     match recipe.as_str() {
         "" => format!("Step {step}"),
-        recipe => format!("Step {step}, {recipe}"),
+        recipe => format!("Step {step} \u{b7} {recipe}"),
     }
 }
 

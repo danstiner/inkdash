@@ -471,7 +471,7 @@ async fn a_timer_request_s_state_goes_before_its_response() {
     // The step, then as much of the recipe's name as a timer's name holds.
     let timer = Timer {
         id: 1,
-        name: "Step 3, Slow-braised short ri\u{2026}",
+        name: "Step 3 \u{b7} Slow-braised short\u{2026}",
         state: TimerState::Running {
             ends: UtcSeconds(600),
         },
