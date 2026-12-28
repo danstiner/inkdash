@@ -432,6 +432,21 @@ pub fn a_touch_during_a_long_load_is_stamped_when_it_happened() -> Result<(), St
     rig.shows(&fresh(|app| app.set_view(View::Controls)))
 }
 
+pub fn looks_wait_for_an_update_queued_behind_a_waveform() -> Result<(), String> {
+    let mut rig = rig(|app| app.set_view(View::Controls))?;
+    let taken = rig.r.looks();
+    rig.redraw(|app| app.set_view(View::Type));
+    while !rig.r.controller().busy() {
+        rig.turn()?;
+    }
+    // That page's GC16 runs, so the next page's update can only wait: so do its looks.
+    rig.redraw(|app| app.set_view(View::Controls));
+    let step = rig.r.step().map_err(|e| format!("{e:?}"))?;
+    eq((step.sent, rig.r.looks()), (false, taken))?;
+    rig.settle()?;
+    eq(rig.r.looks(), 2 * taken)
+}
+
 pub fn a_page_change_prepares_the_new_page_s_controls() -> Result<(), String> {
     let mut rig = rig(|app| app.set_view(View::Type))?;
     eq((ui::controls(rig.r.next()).len(), rig.r.looks()), (0, 0))?;

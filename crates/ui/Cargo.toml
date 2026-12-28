@@ -8,6 +8,7 @@ publish = false
 
 [dependencies]
 battery = { path = "../battery" }
+crc32fast = { version = "1.5.6", default-features = false }
 localepack = { path = "../localepack" }
 log = "0.4.35"
 protocol = { path = "../protocol" }

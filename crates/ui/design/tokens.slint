@@ -46,6 +46,10 @@ export global Size {
     out property <length> icon: 56px;     // an icon's square
     out property <length> header: 128px;  // a page's header: holds Headline's 128 px box, and a control with 8 px over
     out property <length> pager-number: 144px; // the slot for "12 / 12" between a pager's chevrons
+    out property <length> timer-row: 256px;       // a timer's row: three fill a middle slot, over its pager
+    out property <length> timer-unit-gap: 12px;   // from a countdown's number to its unit
+    out property <length> timer-unit-rise: 102px; // the unit's baseline over the number's: its tallest letters just under the digits' tops
+    out property <length> timer-line: 88px;       // between the two lines of a countdown in hours and minutes
     out property <length> condition: 48px; // a weather icon's width in the gallery: a 24 x 28 view box at 2 px a unit, Size.icon tall
     out property <length> mark: 32px;     // the icon before a status word
     out property <length> status: 24px;   // an icon in the status tray
@@ -142,6 +146,20 @@ export global CalendarPlacement {
     pure public function rows(height: length) -> int {
         return floor((height - Size.row - self.group-gap) / Size.row);
     }
+}
+
+// Where the to-do widget puts its parts in a middle slot. Its label and its rows share the
+// calendar's inset from the slot's sides.
+export global TodoPlacement {
+    out property <length> inset: CalendarPlacement.inset;
+    out property <length> words-width: Grid.span(4) - 2 * self.inset;
+    // The words' first line is this far down the row, which puts its baseline on that of a
+    // calendar's row beside it.
+    out property <length> words-y: 4px;
+    out property <length> due-gap: Space.s;
+    // The room for rows under the label: a list that fits whole, and one over its pager.
+    out property <length> room: Grid.middle-height - Size.row;
+    out property <length> room-paged: self.room - Size.control;
 }
 
 // Where a page's header and children are, whatever its width.

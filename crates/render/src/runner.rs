@@ -96,6 +96,8 @@ pub struct Runner<T, C: Controller> {
     cleaning: Vec<Rect>,
     /// How long the first render took.
     first_render: Duration,
+    /// A change was drawn since the controls were last listed and their looks taken.
+    unprepared: bool,
 }
 
 impl<T, C: Controller> Runner<T, C> {
@@ -139,17 +141,11 @@ impl<T, C: Controller> Runner<T, C> {
             looks: 0,
             cleaning: Vec::with_capacity(CLEANUP_ROOM),
             first_render,
+            unprepared: false,
         };
         runner.change(|_| {});
         while !runner.settled() {
-            let (shown, pressed) = (
-                &runner.pipeline.shown().levels,
-                &runner.pipeline.pressed().levels,
-            );
-            if !runner
-                .scheduler
-                .step(&mut runner.controller, shown, pressed)?
-            {
+            if !runner.step()?.sent {
                 runner.controller.wait()?;
             }
         }
@@ -194,6 +190,10 @@ impl<T, C: Controller> Runner<T, C> {
     /// has given out a tap ahead of it is pressed as if it came before that tap; its own tap
     /// still reaches the component after it. Calling `step` after each report avoids that.
     pub fn report(&mut self, fingers: u8, raw: Option<(u16, u16)>, at: Duration) {
+        // A touch presses the controls as they are now, so their looks cannot wait for `step`.
+        if fingers > 0 {
+            self.prepare();
+        }
         let on = raw.and_then(|raw| self.panel.touch.to_screen(&self.panel, raw));
         let event = self.gestures.report(fingers, on, self.listened);
         self.note(event, at);
@@ -284,7 +284,7 @@ impl<T, C: Controller> Runner<T, C> {
         for update in self.pipeline.advance(|_| {}, &zones) {
             self.send(update, clear_ghost);
         }
-        self.prepare();
+        self.unprepared = true;
     }
 
     fn apply_redraw(&mut self, change: impl FnOnce(&T), clear_ghost: bool) {
@@ -312,7 +312,7 @@ impl<T, C: Controller> Runner<T, C> {
                 self.send(update, clear_ghost);
             }
         }
-        self.prepare();
+        self.unprepared = true;
     }
 
     fn send(&mut self, update: Update, clear_ghost: bool) {
@@ -367,7 +367,7 @@ impl<T, C: Controller> Runner<T, C> {
         };
         areas.clear();
         self.cleaning = areas;
-        self.prepare();
+        self.unprepared = true;
         done
     }
 
@@ -385,11 +385,15 @@ impl<T, C: Controller> Runner<T, C> {
         };
         self.scheduler.update(self.pipeline.first(&zones));
         (self.within, self.left) = (None, false);
-        self.prepare();
+        self.unprepared = true;
         Ok(())
     }
 
+    /// Takes the looks a change left to take.
     fn prepare(&mut self) {
+        if !std::mem::take(&mut self.unprepared) {
+            return;
+        }
         self.boxes = (self.controls)(self.pipeline.next());
         let (pipeline, looks) = (&mut self.pipeline, &mut self.looks);
         self.scheduler.set_controls(&self.boxes, |boxes| {
@@ -420,6 +424,11 @@ impl<T, C: Controller> Runner<T, C> {
             self.pipeline.tap(x, y);
             self.change(|_| {});
         }
+        // The looks of a change wait for its updates' commands, so the ink runs while they
+        // are drawn: a page's looks take as long as the page.
+        if !self.scheduler.waiting() {
+            self.prepare();
+        }
         Ok(Step { sent, event })
     }
 
@@ -430,7 +439,7 @@ impl<T, C: Controller> Runner<T, C> {
 
     /// No event waits, and the panel shows the component with every control prepared.
     pub fn settled(&self) -> bool {
-        self.events.items.is_empty() && self.scheduler.settled()
+        self.events.items.is_empty() && !self.unprepared && self.scheduler.settled()
     }
 
     /// The presses that have finished since the last call, oldest first.

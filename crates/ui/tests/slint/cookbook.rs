@@ -472,3 +472,94 @@ pub fn a_swipe_turns_the_list_under_its_start_and_goes_up_from_the_header() -> R
     navigation.swiped(Right, HEADER);
     eq(step(&mut navigation), Draw::Closed)
 }
+
+/// A tap on a chip requests its timer by the step's number and the chip's seconds. The chip
+/// shows pressed and takes no tap until the request ends, and names itself the same at the
+/// next tap.
+pub fn a_chip_requests_its_timer_and_waits_pressed_until_the_request_ends() -> Result<(), String> {
+    use std::time::Instant;
+
+    use protocol::{RequestKind, ToDevice, UtcSeconds, encode};
+    use slint::Model;
+    use ui::navigation::{Draw, Navigation};
+
+    let (surface, app) = show(View::Dashboard);
+    let mut navigation = Navigation::new(&app, 64 * 1024);
+    let at = Instant::now();
+    let asked = RefCell::new(Vec::new());
+    let step = |navigation: &mut Navigation| {
+        let mut source = |kind| {
+            asked.borrow_mut().push(kind);
+            true
+        };
+        let draw = navigation.step(None, Some(UtcSeconds(0)), at, None, false, &mut source);
+        navigation.show(&app, None, &Default::default());
+        draw
+    };
+    let come = |navigation: &mut Navigation, kind, message: &ToDevice<'_>| {
+        let mut came = encode(message);
+        navigation.ended(kind, |into| {
+            std::mem::swap(into, &mut came);
+            true
+        });
+        step(navigation);
+    };
+    app.global::<ui::PageEvents>().invoke_open_cooking();
+    step(&mut navigation);
+    let book = ToDevice::Cookbook(book(1, 0));
+    come(&mut navigation, RequestKind::Cookbook { etag: None }, &book);
+    app.global::<CookbookList>().invoke_picked(0);
+    step(&mut navigation);
+    let id = RecipeId([0; 16]);
+    // Steps 4 and 8 have chips of 300 s and 7200 s; the second step's part continues the first.
+    let mut soup = crate::recipe::recipe(4, 8);
+    let mut parts = soup.steps.iter().collect::<Vec<_>>();
+    parts[1].continues = true;
+    soup.steps = leak(parts).into();
+    let recipe = ToDevice::Recipe(protocol::cooking::Recipe { id, ..soup });
+    come(
+        &mut navigation,
+        RequestKind::Recipe { id, etag: None },
+        &recipe,
+    );
+    asked.borrow_mut().clear();
+
+    // The first row of chips is the fourth part's, and the 7200 s chip the one at its right.
+    let chips = app.global::<ui::Recipe>().get_chips();
+    let boxes = ui::controls(&app).into_iter().map(|c| c.drawn);
+    let mut boxes = boxes.filter(|b| b.h == 56).collect::<Vec<_>>();
+    boxes.sort_by_key(|b| (b.y, b.x));
+    let tap = || {
+        let (x, y) = centre(boxes[1]);
+        surface.press(x, y);
+        surface.release(x, y);
+    };
+    tap();
+    eq(step(&mut navigation), Draw::Changed)?;
+    let [kind] = asked.borrow()[..] else {
+        return Err(format!("asked {:?}", asked.borrow()));
+    };
+    let RequestKind::StartTimer {
+        step: 3,
+        seconds: 7200,
+        ..
+    } = kind
+    else {
+        return Err(format!("asked {kind:?}"));
+    };
+    let on = || chips.iter().map(|chip| chip.on).collect::<Vec<_>>();
+    eq(&on()[..3], &[false, true, false])?;
+
+    tap();
+    eq(
+        (step(&mut navigation), asked.borrow().len()),
+        (Draw::Same, 1),
+    )?;
+
+    navigation.ended(kind, |_| false);
+    eq(step(&mut navigation), Draw::Changed)?;
+    eq(on().contains(&true), false)?;
+    tap();
+    step(&mut navigation);
+    eq(asked.borrow()[1], kind)
+}

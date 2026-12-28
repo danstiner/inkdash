@@ -1,10 +1,11 @@
 //! The recipe page's items: what `screens/recipe.slint` shows of the open recipe, as
-//! [`recipe::Pages`](crate::recipe::Pages) breaks its two columns, with its ticks and the page
-//! each column is on.
+//! [`recipe::Pages`](crate::recipe::Pages) breaks its two columns, with its ticks, the page
+//! each column is on, and the chip whose timer is requested.
 
 use std::rc::Rc;
 
 use localepack::Strings;
+use protocol::RequestKind;
 use protocol::cooking::{DURATIONS_MAX, Ingredient, Recipe, RecipeId, Step};
 use slint::{ComponentHandle, Model, VecModel};
 
@@ -31,6 +32,8 @@ pub struct Page {
     ticks: Ticks,
     /// The page each column is on, from 0: the ingredients', then the steps'.
     on: [usize; 2],
+    /// The key of the chip whose timer request has yet to end. The chip shows pressed.
+    starting: Option<u32>,
     /// The recipe and the copy of it that the ticks and the pages belong to.
     held: Option<(RecipeId, u32)>,
     ingredients: Rc<VecModel<IngredientItem>>,
@@ -48,10 +51,11 @@ impl Page {
             pages: Pages::new(),
             ticks: Ticks::NONE,
             on: [0; 2],
+            starting: None,
             held: None,
             ingredients: blank(INGREDIENT_ITEMS),
             steps: blank(STEP_ITEMS),
-            chips: blank(CHIP_ITEMS),
+            chips: Rc::new(VecModel::from(Vec::with_capacity(CHIP_ITEMS))),
         };
         let say = app.global::<Say>();
         say.set_ingredients(page.ingredients.clone().into());
@@ -75,9 +79,48 @@ impl Page {
         }
     }
 
-    /// The ticks and the page each column is on: what a draw depends on.
-    pub fn place(&self) -> (Ticks, [usize; 2]) {
-        (self.ticks, self.on)
+    /// The ticks, the page each column is on and the chip that waits: what a draw depends on.
+    pub fn place(&self) -> (Ticks, [usize; 2], Option<u32>) {
+        (self.ticks, self.on, self.starting)
+    }
+
+    /// A tap on the chip at `index` of the method page's chips: requests its timer, and the
+    /// chip waits if `request` could make the request.
+    pub fn start(
+        &mut self,
+        recipe: &Recipe<'_>,
+        index: usize,
+        request: impl FnOnce(RequestKind) -> bool,
+    ) {
+        let rows = self.pages.steps_on(recipe, self.on[1]);
+        let mut chips = rows.flat_map(|row| {
+            let seconds = row.durations.iter().enumerate();
+            seconds.map(move |(nth, seconds)| (row.index, nth, seconds))
+        });
+        let Some((step, nth, seconds)) = chips.nth(index) else {
+            return;
+        };
+        let key = chip_key(recipe.id, step, nth);
+        // The step's number as the page shows it: a part that continues has its step's.
+        let numbered = recipe.steps.iter().take(step + 1);
+        let number = numbered.filter(|s| !s.heading && !s.continues).count() as u8;
+        let kind = RequestKind::StartTimer {
+            key,
+            step: number,
+            seconds,
+        };
+        if request(kind) {
+            self.starting = Some(key);
+        }
+    }
+
+    /// The request of `kind` ended: its chip no longer waits.
+    pub fn ended(&mut self, kind: RequestKind) {
+        if let RequestKind::StartTimer { key, .. } = kind
+            && self.starting == Some(key)
+        {
+            self.starting = None;
+        }
     }
 
     /// A tap on the ingredient at `index` of the recipe: flips its tick.
@@ -137,7 +180,14 @@ impl Page {
                 text: row.text.into(),
             }),
         );
-        fill(&self.chips, steps().flat_map(|row| chips(app, &row, pack)));
+        let starting = |row: &StepRow<'_>| {
+            let key = self.starting?;
+            (0..DURATIONS_MAX).find(|&nth| chip_key(recipe.id, row.index, nth) == key)
+        };
+        fit(
+            &self.chips,
+            steps().flat_map(|row| chips(app, &row, pack, starting(&row))),
+        );
         say.set_ingredients_page(self.on[0] as i32 + 1);
         say.set_ingredients_pages(self.pages.ingredients.pages() as i32);
         say.set_steps_page(self.on[1] as i32 + 1);
@@ -156,6 +206,22 @@ fn fill<T: Clone + Default + PartialEq + 'static>(
         if model.row_data(at).as_ref() != Some(&item) {
             model.set_row_data(at, item);
         }
+    }
+}
+
+/// Gives `model` the `items` and no rows after them, in the room it has.
+fn fit<T: Clone + PartialEq + 'static>(model: &VecModel<T>, items: impl Iterator<Item = T>) {
+    let mut rows = 0;
+    for item in items {
+        if rows == model.row_count() {
+            model.push(item);
+        } else if model.row_data(rows).as_ref() != Some(&item) {
+            model.set_row_data(rows, item);
+        }
+        rows += 1;
+    }
+    while model.row_count() > rows {
+        model.remove(rows);
     }
 }
 
@@ -191,24 +257,35 @@ fn chip(app: &App, seconds: u32, pack: Option<Strings<'_>>) -> (String, u32) {
     (words, width)
 }
 
-/// The chips of a step, which end it.
+/// Names a chip to the add-on, the same at every tap, so a chip whose timer counts starts no
+/// second one.
+fn chip_key(id: RecipeId, step: usize, nth: usize) -> u32 {
+    let mut hash = crc32fast::Hasher::new();
+    hash.update(&id.0);
+    hash.update(&[step as u8, nth as u8]);
+    hash.finalize()
+}
+
+/// The chips of a step, which end it. The one at `starting` shows pressed.
 fn chips(
     app: &App,
     row: &StepRow<'_>,
     pack: Option<Strings<'_>>,
+    starting: Option<usize>,
 ) -> impl Iterator<Item = ChipItem> + use<> {
     let mut items: [ChipItem; DURATIONS_MAX] = Default::default();
     let mut widths = [0; DURATIONS_MAX];
     let mut shown = 0;
     for (item, seconds) in items.iter_mut().zip(row.durations.iter()) {
         let (words, width) = chip(app, seconds, pack);
-        (item.text, item.width, item.shown) = (words.into(), width as f32, true);
+        (item.text, item.width) = (words.into(), width as f32);
         widths[shown] = width;
         shown += 1;
     }
     let widths = &widths[..shown];
     let top = row.y + row.height + CHIP_GAP - chip_rows(widths) * (CHIP + CHIP_GAP);
-    for (item, (x, line)) in items.iter_mut().zip(chip_places(widths)) {
+    for (nth, (item, (x, line))) in items.iter_mut().zip(chip_places(widths)).enumerate() {
+        item.on = starting == Some(nth);
         item.x = x as f32;
         item.y = (top + line * (CHIP + CHIP_GAP)) as f32;
     }

@@ -4,10 +4,12 @@ import { Clock } from "clock.slint";
 import { Weather } from "weather.slint";
 import { Calendar } from "calendar.slint";
 import { Actions } from "actions.slint";
+import { Todo } from "todo.slint";
+import { Timers } from "timers.slint";
 import { Placeholder } from "placeholder.slint";
 
 // One variant per widget the device can draw, and `none` for the stand-in.
-export enum WidgetKind { none, clock, weather, calendar, actions }
+export enum WidgetKind { none, clock, weather, calendar, actions, todo, timers }
 
 export component Widget inherits Rectangle {
     // The slot's name, by its position.
@@ -34,6 +36,16 @@ export component Widget inherits Rectangle {
         width: parent.width;
         height: parent.height;
         slot: root.slot;
+    }
+    if root.widget == WidgetKind.todo: Todo {
+        width: parent.width;
+        height: parent.height;
+        reach: root.reach;
+    }
+    if root.widget == WidgetKind.timers: Timers {
+        width: parent.width;
+        height: parent.height;
+        reach: root.reach;
     }
     if root.widget == WidgetKind.none: Placeholder {
         name: root.name;
