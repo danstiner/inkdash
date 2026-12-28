@@ -76,6 +76,8 @@ fn show_clock(app: &App) {
     let clock = app.global::<ClockText>();
     clock.set_hours("9".into());
     clock.set_rest(":41".into());
+    clock.set_weekday("Thursday".into());
+    clock.set_date("1 January".into());
 }
 
 /// Gives `with` the sample recipe: 48 steps, both columns paged, headings and chips.

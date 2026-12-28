@@ -23,9 +23,11 @@ pub fn show(app: &App, pack: Option<Strings<'_>>, view: &View) {
     cooking.set_pending(view.waiting.is_some());
 }
 
-/// Gives the side column its time. Slint redraws only a text that changed.
+/// Gives the side column its time and day. Slint redraws only a text that changed.
 pub fn show_clock(app: &App, text: &ClockText) {
     let clock = app.global::<crate::ClockText>();
     clock.set_hours(text.hours.as_str().into());
     clock.set_rest(format!("{}{}", text.separator, text.minutes).into());
+    clock.set_weekday(text.weekday.as_str().into());
+    clock.set_date(text.date.as_str().into());
 }
