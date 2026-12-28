@@ -88,9 +88,13 @@ where
         pick: pick_rx,
     });
     let hardcover_token = hardcover_token.filter(|_| showcase.is_some());
+    let (pick_zone, pick_now) = (zone_rx.clone(), now.clone());
     let picking = async {
         match hardcover_token {
-            Some(token) => showcase::follow(token, pick_tx).await,
+            Some(token) => {
+                let pick = move || showcase::pick(&token);
+                showcase::follow(pick, pick_zone, pick_now, pick_tx).await
+            }
             None => std::future::pending().await,
         }
     };

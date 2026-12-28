@@ -15,8 +15,8 @@ use std::time::Duration;
 
 use futures_util::{SinkExt, StreamExt};
 use protocol::{
-    ADDON_HEADER, CURRENT, Context, FromDevice, Hello, Read, Report, RequestResult, Secret,
-    ToDevice, decode, encode,
+    ADDON_HEADER, CURRENT, Context, FromDevice, Hello, Read, Report, RequestResult, Secret, Slot,
+    ToDevice, Widget, decode, encode,
 };
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::TcpListener;
@@ -115,13 +115,25 @@ fn log_due(logged: &AtomicU64, period: u64) -> bool {
     logged.fetch_max(period, Relaxed) < period
 }
 
-/// `state` with `context` in place of its own and with `timers` as they are at its time. Bytes
-/// that are not a state go out as they are, with a warning: the device then shows the context
-/// they were built with.
+/// `state` with `context` in place of its own and with `timers` as they are at its time. While
+/// there is a timer, a paused or a late one too, the timers widget takes the showcase's slot,
+/// unless another slot has it. Bytes that are not a state go out as they are, with a warning:
+/// the device then shows the context they were built with.
 fn stamped(state: &[u8], context: Context, timers: &TimerList) -> Vec<u8> {
     match decode::<ToDevice>(state) {
         Ok(Read::Message(ToDevice::State(mut s))) => {
             let timers = timers.shown(context.now.seconds());
+            let placed = s.slots.iter().any(|slot| slot.widget == Widget::Timers);
+            if !timers.is_empty() && !placed {
+                let slots = s.slots.iter().map(|slot| match slot.widget {
+                    Widget::Showcase(_) => Slot {
+                        widget: Widget::Timers,
+                        ..slot
+                    },
+                    _ => slot,
+                });
+                s.slots = slots.collect::<Vec<_>>().into();
+            }
             s.context = context;
             s.timers = Some(timers.as_slice().into());
             encode(&ToDevice::State(s))
@@ -535,6 +547,70 @@ mod tests {
             junk,
             "the explicit fallback"
         );
+    }
+
+    /// The widget in each slot of `state` as a device reads it.
+    fn widgets(state: &[u8]) -> Vec<Widget<'_>> {
+        match decode::<ToDevice>(state) {
+            Ok(Read::Message(ToDevice::State(s))) => s.slots.iter().map(|s| s.widget).collect(),
+            _ => panic!("not a state"),
+        }
+    }
+
+    #[test]
+    fn the_timers_take_the_showcase_s_slot_while_there_is_one() {
+        use protocol::overview::{MIDDLE_2, MIDDLE_3};
+        use protocol::{DashState, LayoutId, PictureId, RequestKind, Showcase, UtcSeconds};
+        let context = Context {
+            now: UtcMillis(0),
+            tz: TimeZone {
+                offset_s: 0,
+                next: None,
+            },
+        };
+        let showcase = Widget::Showcase(Showcase {
+            picture: PictureId(1),
+            width: 504,
+            height: 756,
+            title: "",
+            caption: "",
+            note: "",
+        });
+        let state = |also: Option<Widget<'static>>| {
+            let also = also.map(|widget| Slot {
+                id: MIDDLE_2,
+                widget,
+            });
+            let showcase = Slot {
+                id: MIDDLE_3,
+                widget: showcase,
+            };
+            encode(&ToDevice::State(DashState {
+                context,
+                layout: LayoutId::OVERVIEW,
+                slots: also
+                    .into_iter()
+                    .chain([showcase])
+                    .collect::<Vec<_>>()
+                    .into(),
+                locale: None,
+                timers: None,
+            }))
+        };
+        let timers = watch::Sender::<TimerList>::default();
+        let sent = |also| stamped(&state(also), context, &timers.borrow());
+        assert_eq!(widgets(&sent(None)), [showcase]);
+
+        let start = RequestKind::StartTimer {
+            key: 1,
+            step: 1,
+            seconds: 60,
+        };
+        timers::apply(&timers, start, UtcSeconds(0));
+        assert_eq!(widgets(&sent(None)), [Widget::Timers]);
+        // A home with the timers in a slot of their own keeps its showcase.
+        let both = sent(Some(Widget::Timers));
+        assert_eq!(widgets(&both), [Widget::Timers, showcase]);
     }
 
     fn hello() -> Hello {
