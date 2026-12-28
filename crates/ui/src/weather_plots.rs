@@ -8,7 +8,7 @@ use std::ops::Range;
 use render::{Grey, Painter};
 use slint::{ComponentHandle, Model, ModelNotify, ModelTracker};
 
-use crate::weather_page::{BAR_PX, BAR_RULES, BASE_Y, LEFT, Plots, RIGHT, StepPx};
+use crate::weather_page::{BAR_PX, BAR_RULES, BASE_Y, HOUR_PX, LEFT, Plots, RIGHT, StepPx};
 use crate::{App, Size, Updating, View, WeatherPagePlacement, WeatherPageText};
 
 /// The panel's lightest level but one.
@@ -182,12 +182,15 @@ impl Row<'_> {
         if x1 <= x0 {
             return;
         }
+        // The panel's processor divides and takes roots in software, so most rows are turned away
+        // by a reach no line is over: two hours are at least `HOUR_PX` apart.
+        let reach = LINE_HALF + (y1 - y0).abs() * (LINE_HALF / HOUR_PX as f32);
+        if y + 1.0 <= y0.min(y1) - reach || y >= y0.max(y1) + reach {
+            return;
+        }
         let slope = (y1 - y0) / f32::from(x1 - x0);
         // How far the line reaches up and down where it leans.
         let half = LINE_HALF * (1.0 + slope * slope).sqrt();
-        if y + 1.0 <= y0.min(y1) - half || y >= y0.max(y1) + half {
-            return;
-        }
         let first = x0.max(self.x);
         for (x, grey) in (first..).zip(self.part(x0, x1)) {
             let middle = y0 + slope * (f32::from(x - x0) + 0.5);
@@ -232,7 +235,7 @@ mod tests {
     use render::{E1003, Zones};
 
     use super::*;
-    use crate::weather_page::{HOUR_PX, tests::plots};
+    use crate::weather_page::tests::plots;
 
     /// Falls, then climbs, steeply and not, over two days.
     fn degrees() -> Vec<i16> {

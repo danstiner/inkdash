@@ -336,6 +336,7 @@ impl Navigation {
                 let page = weather_page::view(&slots::weather(state)?, locale, pack, zone, now)?;
                 (page.changes_at, self.weather.update(&page))
             }
+            // Asked for a widget's page only.
             Open::Cooking => return None,
         };
         (self.due, self.looked) = (Some(due), Some(now));
