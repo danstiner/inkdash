@@ -49,9 +49,8 @@ export component CookingFrame inherits Rectangle {
     // time of most formats, so the day beside it does not move, and wider for a format that
     // needs it. The weekday's capitals are on the digits' cap line and the date on their
     // baseline.
-    property <length> time-inset: Space.xs / 2;
-    property <length> time-block: max(Placement.time-block, Grid.wide(time.preferred-width + self.time-inset));
-    property <length> day-x: Placement.side-x + self.time-block + Space.xs;
+    property <length> time-block: max(Placement.time-block, Grid.wide(time.preferred-width));
+    property <length> day-x: Placement.side-x + self.time-block + Space.s;
     property <length> time-baseline: Grid.margin + Type.headline.baseline;
     property <length> weekday-baseline: Size.nearest(self.time-baseline - time.font-metrics.cap-height + weekday.font-metrics.cap-height);
     if ClockText.hours != "": Cut {
@@ -64,7 +63,7 @@ export component CookingFrame inherits Rectangle {
         horizontal-alignment: right;
         x: Placement.side-x;
         y: Grid.margin;
-        width: root.time-block - root.time-inset;
+        width: root.time-block;
         text: ClockText.hours + ClockText.rest;
     }
     weekday := Body {

@@ -335,8 +335,8 @@ export global CookingPlacement {
     out property <length> main-width: Grid.span(8);
     out property <length> side-x: Grid.left(8);
     out property <length> side-width: Grid.span(4);
-    // The time's block: the widest time of an `H:MM` format in Headline is 232 px.
-    out property <length> time-block: 240px;
+    // The time's block: the widest time of an `H:MM` format in Headline, `20:08`, is 236 px.
+    out property <length> time-block: 236px;
     out property <length> main-height: Screen.height - Grid.margin - PageFrame.content-y;
     // The rows a list has room for in the main area: alone, and above its pager.
     out property <int> rows: floor(self.main-height / Size.tap-row);

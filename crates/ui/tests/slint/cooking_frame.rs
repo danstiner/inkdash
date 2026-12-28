@@ -60,16 +60,16 @@ fn minute(from: (&str, &str), to: (&str, &str)) -> (Vec<Update>, Rect) {
 }
 
 pub fn a_minute_is_du_inside_the_time_s_cut() -> Result<(), String> {
-    // A minute, an hour that gains a digit and moves the minutes, and the widest time, whose
-    // block is wider than the others'.
+    // The widest `H:MM` minute, an hour that gains a digit and moves the minutes, and the
+    // widest time, whose block is wider than the others'.
     for (from, to, block) in [
-        (("9", ":41"), ("9", ":42"), true),
+        (("20", ":07"), ("20", ":08"), true),
         (("9", ":59"), ("10", ":00"), true),
         (("08", " h 07"), ("08", " h 08"), false),
     ] {
         let (sent, cut) = minute(from, to);
         eq((cut.x, cut.y, cut.h), (TIME.x, TIME.y, TIME.h))?;
-        eq((cut.w == 240, cut.right() <= TIME.right()), (block, true))?;
+        eq((cut.w == 236, cut.right() <= TIME.right()), (block, true))?;
         let du = sent
             .iter()
             .all(|u| u.waveform == Waveform::Du && cut.holds(u.area));
