@@ -3,7 +3,7 @@
 
 use icu_properties::CodePointSetData;
 use icu_properties::props::{Emoji, EmojiComponent};
-use kurbo::{BezPath, PathEl, Shape};
+use kurbo::{BezPath, PathEl, Point, Shape};
 use read_fonts::tables::glyf::Glyph;
 use read_fonts::types::{FWord, NameId, Tag, UfWord, Version16Dot16};
 use read_fonts::{FontData, FontRead, TableProvider};
@@ -19,7 +19,7 @@ use write_fonts::tables::os2::Os2;
 use write_fonts::tables::post::Post;
 
 use crate::Error;
-use crate::copy::{draw, outline_of, read, scaled};
+use crate::copy::{cap_height, draw, outline_of, read, scaled};
 use crate::plan::fit;
 
 /// The unit square the font is scaled to.
@@ -28,9 +28,48 @@ const UPEM: u16 = 1000;
 /// Characters of the emoji font apart from the ones the text fonts have: © ® ™ are text.
 const TEXT: [char; 3] = ['\u{a9}', '\u{ae}', '\u{2122}'];
 
+/// A rating's stars: black, white, and one with its left half black. No font we carry has them,
+/// so they are drawn here, for a rating to be written as text.
+pub const STARS: [char; 3] = ['\u{2605}', '\u{2606}', '\u{2bea}'];
+/// A star in units of the em's 1000: the radius of its points, its inner corners as a share of
+/// that, the white star's line, and its advance. It is centred on half the cap height.
+const STAR_RADIUS: f64 = 444.0;
+const STAR_INNER: f64 = 0.42;
+const STAR_LINE: f64 = 64.0;
+const STAR_ADVANCE: f64 = 1050.0;
+
+/// The star `kind` of [`STARS`], centred `middle` above the baseline.
+fn star(kind: usize, middle: f64) -> BezPath {
+    let (sin, cos) = 36f64.to_radians().sin_cos();
+    // The ten corners from the top, clockwise, `share` of the way out from the centre.
+    let centre = Point::new(STAR_ADVANCE / 2.0, middle - STAR_RADIUS * (1.0 - cos) / 2.0);
+    let corner = |i: usize, share: f64| {
+        let radius = share * STAR_RADIUS * if i.is_multiple_of(2) { 1.0 } else { STAR_INNER };
+        let (s, c) = (36.0 * i as f64).to_radians().sin_cos();
+        Point::new(centre.x + radius * s, centre.y + radius * c)
+    };
+    let mut path = BezPath::new();
+    let mut ring = |corners: &mut dyn Iterator<Item = Point>| {
+        path.move_to(corners.next().unwrap_or(centre));
+        corners.for_each(|p| path.line_to(p));
+        path.close_path();
+    };
+    ring(&mut (0..10).map(|i| corner(i, 1.0)));
+    // The hole is the star again, smaller by the line's width at every edge, drawn the other
+    // way round: all of it for the white star, its right half for the half star.
+    let edge = STAR_RADIUS * STAR_INNER * sin / (STAR_INNER * sin).hypot(1.0 - STAR_INNER * cos);
+    let hole = 1.0 - STAR_LINE / edge;
+    match kind {
+        1 => ring(&mut (0..10).rev().map(|i| corner(i, hole))),
+        2 => ring(&mut (0..=5).rev().map(|i| corner(i, hole))),
+        _ => {}
+    }
+    scaled(&path, 1.0)
+}
+
 /// The single-code-point emoji that `noto` maps and no font in `text` has: Unicode's Emoji
 /// property without its components (digits, `#`, `*`, regional indicators, skin tones, hair,
-/// tags), in code point order.
+/// tags). With them [`STARS`], which `noto` need not map. In code point order.
 pub fn emoji_set(noto: &[u8], text: &[&[u8]]) -> Result<Vec<char>, Error> {
     let noto = read(FontRef::new(noto))?;
     let text: Vec<FontRef> = text
@@ -43,8 +82,11 @@ pub fn emoji_set(noto: &[u8], text: &[&[u8]]) -> Result<Vec<char>, Error> {
     );
     let (noto, text): (_, Vec<_>) = (noto.charmap(), text.iter().map(|t| t.charmap()).collect());
     Ok(('\u{80}'..='\u{1ffff}')
-        .filter(|&c| emoji.contains(c) && !component.contains(c) && !TEXT.contains(&c))
-        .filter(|&c| noto.map(c).is_some() && !text.iter().any(|t| t.map(c).is_some()))
+        .filter(|&c| {
+            let ours = emoji.contains(c) && !component.contains(c) && !TEXT.contains(&c);
+            STARS.contains(&c) || (ours && noto.map(c).is_some())
+        })
+        .filter(|&c| !text.iter().any(|t| t.map(c).is_some()))
         .collect())
 }
 
@@ -63,6 +105,9 @@ pub fn emoji_font(
     let location = font.axes().location([("wght", wght)]);
     let at = LocationRef::from(&location);
     let scale = f64::from(UPEM) / f64::from(read(font.head())?.units_per_em());
+    let star_middle = cap_height(&zen, LocationRef::default())?
+        * (f64::from(UPEM) / f64::from(read(zen.head())?.units_per_em()))
+        / 2.0;
 
     // Glyph 0 is empty, so a character no font has draws nothing.
     let mut glyf: Vec<u8> = Vec::new();
@@ -72,8 +117,13 @@ pub fn emoji_font(
     let (mut points, mut contours) = (0u16, 0u16);
     let mut map = Vec::new();
     for (k, &c) in chars.iter().enumerate() {
-        let (path, advance) = draw(&font, at, c)?;
-        let path = implied(&scaled(&path, scale));
+        let (path, advance) = match STARS.iter().position(|&s| s == c) {
+            Some(kind) => (star(kind, star_middle), STAR_ADVANCE),
+            None => {
+                let (path, advance) = draw(&font, at, c)?;
+                (implied(&scaled(&path, scale)), f64::from(advance) * scale)
+            }
+        };
         let (outline, lsb) = outline_of(&path, c)?;
         let mut inked = None;
         if let Some(bytes) = outline {
@@ -88,10 +138,7 @@ pub fn emoji_font(
         }
         boxes.push(inked);
         offsets.push(fit(glyf.len() as i64, "glyf")?);
-        metrics.push((
-            fit((f64::from(advance) * scale).round() as i64, "an advance")?,
-            lsb,
-        ));
+        metrics.push((fit(advance.round() as i64, "an advance")?, lsb));
         map.push((c, read_fonts::types::GlyphId::new(k as u32 + 1)));
     }
     let total: u16 = fit(metrics.len() as i64, "the glyph count")?;
