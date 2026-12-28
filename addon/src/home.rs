@@ -19,7 +19,7 @@ use crate::server::Encoded;
 use crate::shape::{self, ClockLabels};
 use crate::todo;
 use crate::weather::{reading, without_stale_reading};
-use crate::widgets::{ActionsWidget, CalendarWidget};
+use crate::widgets::{CalendarWidget, FixedWidget};
 
 /// Shapes a state when the time zone is first known, when it changes and when the home's
 /// day or offset changes, until a sender of `home` or of the weather or calendars is dropped.
@@ -58,7 +58,7 @@ pub async fn run(
         clock,
         mut weather,
         mut calendars,
-        actions,
+        fixed,
         mut todo,
     } = widgets;
     let mut seen: Option<String> = None;
@@ -139,7 +139,7 @@ pub async fn run(
                 clock,
                 sent_weather,
                 &sent_calendars,
-                &actions,
+                &fixed,
                 todo.as_ref(),
             ));
             // `sent_at` stands: a tapped row waits on this state, and it must not put off a
@@ -178,7 +178,7 @@ pub async fn run(
                     clock,
                     latest,
                     &shaped_calendars,
-                    &actions,
+                    &fixed,
                     todo.as_ref(),
                 ));
                 (sent_weather, sent_calendars, sent_at) =
@@ -233,7 +233,7 @@ pub async fn run(
                         clock,
                         Some(latest),
                         &sent_calendars,
-                        &actions,
+                        &fixed,
                         todo.as_ref(),
                     ));
                     (sent_weather, sent_at) = (Some(latest), Some(Instant::now()));
@@ -259,7 +259,7 @@ pub async fn run(
                         clock,
                         sent_weather,
                         &changed,
-                        &actions,
+                        &fixed,
                         todo.as_ref(),
                     ));
                     log::info!("{}", pushed(&sent_calendars, &changed));
@@ -332,8 +332,8 @@ pub struct Sources {
     pub clock: bool,
     pub weather: Option<WeatherSource>,
     pub calendars: Option<CalendarSource>,
-    /// The actions widgets: the option says all there is to them.
-    pub actions: Vec<ActionsWidget>,
+    /// The widgets with no source: the option says all there is to them.
+    pub fixed: Vec<FixedWidget>,
     pub todo: Option<TodoSource>,
 }
 
@@ -351,7 +351,7 @@ impl Sources {
             clock: true,
             weather: None,
             calendars: None,
-            actions: Vec::new(),
+            fixed: Vec::new(),
             todo: None,
         }
     }
@@ -581,7 +581,7 @@ fn shaped(
     clock: bool,
     weather: Option<Forecast>,
     calendars: &[Placed],
-    actions: &[ActionsWidget],
+    fixed: &[FixedWidget],
     todo: Option<&TodoSource>,
 ) -> Encoded {
     let labels = ClockLabels::at(zone, now);
@@ -606,7 +606,7 @@ fn shaped(
         clock.then(|| labels.clock()),
         weather,
         widgets,
-        actions,
+        fixed,
         list.as_ref()
             .zip(todos.as_deref())
             .map(|((slot, list), todos)| (*slot, list.list(todos))),

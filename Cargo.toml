@@ -7,3 +7,6 @@ exclude = ["firmware"]
 edition = "2024"
 license = "GPL-3.0-only"
 rust-version = "1.97"
+
+[profile.dev]
+opt-level = 1

@@ -88,6 +88,8 @@ pub struct Live {
     /// The calendar widgets' lines, the ones on the panel.
     calendars: Calendars,
     todos: Todos,
+    /// The timers widget's rows, the ones on the panel.
+    timers: ui::timers_widget::Shown,
     /// The clock's text, as it is on the panel.
     drawn: ClockText,
     /// What each slot draws, as it is on the panel.
@@ -130,6 +132,7 @@ impl Live {
             weather,
             calendars,
             todos,
+            timers: Default::default(),
             drawn: ClockText::default(),
             layout: Layout::FRESH,
             offline: false,
@@ -287,6 +290,7 @@ impl Live {
             &|title, due| runner.next().todo_lines(title, due),
             &mut net::request,
         );
+        let timers = self.timers.update(&seen, &layout, fonts::strings());
         if text == self.drawn
             && !marked
             && !cooked
@@ -294,6 +298,7 @@ impl Live {
             && !relaid
             && !calendar
             && !todo
+            && !timers
             && !restoring
         {
             if posted {
@@ -339,6 +344,7 @@ impl Live {
         device.refresh_temperature();
         let (widest, shown, calendars) = (&mut self.widest, &mut self.weather, &mut self.calendars);
         let todos = &mut self.todos;
+        let rows = &mut self.timers;
         let t = Instant::now();
         let draw = |app: &ui::App| {
             if restoring {
@@ -346,6 +352,7 @@ impl Live {
             }
             dashboard::show(app, &seen, widest, shown, calendars);
             todos.apply(app);
+            rows.apply(app);
             ui::cooking_frame::show(app, fonts::strings(), &cook);
         };
         if restoring {
@@ -368,6 +375,8 @@ impl Live {
             log::debug!("calendar: render {ms} ms");
         } else if todo {
             log::debug!("to-do list: render {ms} ms");
+        } else if timers {
+            log::debug!("timers: render {ms} ms");
         }
         if marked {
             log::debug!("status marks: render {ms} ms");

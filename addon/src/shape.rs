@@ -16,7 +16,7 @@ use crate::ha::forecast::Period;
 use crate::ha::states::State;
 use crate::text::display;
 use crate::weather;
-use crate::widgets::ActionsWidget;
+use crate::widgets::{Fixed, FixedWidget};
 
 /// The clock's labels for today and tomorrow. It owns the text that [`Clock`] borrows.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -205,7 +205,7 @@ pub fn state<'a>(
     clock: Option<Clock<'a>>,
     weather: Option<Forecast>,
     calendars: Vec<(SlotId, Calendar<'a>)>,
-    actions: &'a [ActionsWidget],
+    fixed: &'a [FixedWidget],
     todo: Option<(SlotId, TodoList<'a>)>,
 ) -> DashState<'a> {
     let mut slots = Vec::new();
@@ -221,9 +221,12 @@ pub fn state<'a>(
         id,
         widget: Widget::Calendar(calendar),
     }));
-    slots.extend(actions.iter().map(|w| Slot {
+    slots.extend(fixed.iter().map(|w| Slot {
         id: w.slot,
-        widget: Widget::Actions(w.buttons.as_slice().into()),
+        widget: match &w.kind {
+            Fixed::Actions(buttons) => Widget::Actions(buttons.as_slice().into()),
+            Fixed::Timers => Widget::Timers,
+        },
     }));
     slots.extend(todo.map(|(id, list)| Slot {
         id,
@@ -324,9 +327,9 @@ mod tests {
             ]
         );
         // An actions widget is in the slot the option gave it, with its buttons.
-        let actions = [ActionsWidget {
+        let actions = [FixedWidget {
             slot: overview::BOTTOM_2,
-            buttons: vec![Action::Cook],
+            kind: Fixed::Actions(vec![Action::Cook]),
         }];
         let s = state(context(&z, now), None, None, Vec::new(), &actions, None);
         assert_eq!(

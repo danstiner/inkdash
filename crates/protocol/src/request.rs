@@ -53,8 +53,9 @@ pub enum RequestKind {
         id: RecipeId,
         etag: Option<ETag>,
     },
-    /// A kitchen timer from a recipe step's chip, which `key` names. The add-on checks `step`
-    /// and `seconds`: it can respond, and a message refused here gets no response.
+    /// A kitchen timer from a recipe step's chip, which `key` names. `step` is the step's
+    /// number as the page shows it, from 1. The add-on checks `step` and `seconds`: it can
+    /// respond, and a message refused here gets no response.
     StartTimer {
         key: u32,
         step: u8,

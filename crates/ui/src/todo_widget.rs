@@ -14,8 +14,9 @@ use protocol::{RequestKind, TODOS_MAX, TimeZone, Todo, TodoList, UtcSeconds};
 use slint::{ComponentHandle, Model, VecModel};
 
 use crate::calendar::More;
+use crate::column::{self, Column};
 use crate::dashboard::{self, Seen};
-use crate::recipe::{self, Column};
+use crate::recipe;
 use crate::strings::{Key, text};
 use crate::{App, Size, TodoPlacement, TodoRow, TodoRowKind, TodoText, slots};
 
@@ -199,12 +200,7 @@ impl Shown {
         if changed {
             let heights = self.items[..len].iter().map(Item::height);
             let rows = heights.chain((more > 0).then_some(self.more_height));
-            let plain = |height| recipe::Item {
-                height,
-                heading: false,
-                continues: false,
-            };
-            self.column.fit(rows.map(plain), 0, self.room);
+            self.column.fit(rows.map(column::Item::plain), 0, self.room);
         }
         // A list that got shorter turns back to its last page.
         let page = match asked {

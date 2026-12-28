@@ -76,7 +76,7 @@ where
                 widgets: widgets.calendars.clone(),
                 answers: answers_rx,
             }),
-            actions: widgets.actions.clone(),
+            fixed: widgets.fixed.clone(),
             todo: widgets.todo.as_ref().map(|todo| home::TodoSource {
                 slot: todo.slot,
                 items: items_rx,
@@ -84,7 +84,7 @@ where
         },
         Source::Fixed { widgets, .. } => home::Sources {
             clock: widgets.clock,
-            actions: widgets.actions.clone(),
+            fixed: widgets.fixed.clone(),
             ..home::Sources::clock_only()
         },
     };
