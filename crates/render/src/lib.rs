@@ -18,9 +18,9 @@ pub use pipeline::{Look, Pipeline, Update, Waveform, diff};
 pub use press::{Control, KEPT as KEPT_TIMINGS, PressTiming, Scheduler};
 pub use queue::Queue;
 pub use runner::{Cleanup, Runner, Step};
+pub use surface::Surface;
 #[doc(hidden)]
 pub use surface::Work;
-pub use surface::{Painter, Surface};
 pub use touch::{TouchMap, calibration};
 
 /// Pixels in a word of packed levels.

@@ -1,4 +1,4 @@
-use std::cell::{Cell, RefCell, RefMut};
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
@@ -85,11 +85,6 @@ impl Counts {
     }
 }
 
-/// Darkens a blended line before it is reduced to levels: called as `paint(y, x, greys)`, where
-/// `greys` are the line's pixels from column `x`. It may only lower a grey, so that its order
-/// against Slint's own ink does not matter.
-pub type Painter = Box<dyn FnMut(u16, u16, &mut [Grey])>;
-
 /// The window of one Slint component, drawn into a panel's levels.
 pub struct Surface {
     window: Rc<MinimalSoftwareWindow>,
@@ -97,7 +92,6 @@ pub struct Surface {
     tracking: bool,
     renders: Cell<usize>,
     counts: Counts,
-    painter: RefCell<Option<Painter>>,
 }
 
 impl Surface {
@@ -138,7 +132,6 @@ impl Surface {
             tracking,
             renders: Cell::new(0),
             counts: Counts::default(),
-            painter: RefCell::new(None),
         };
         if tracking {
             surface.window.request_redraw();
@@ -147,12 +140,6 @@ impl Surface {
             });
         }
         (surface, component)
-    }
-
-    /// Has every draw from now on call `painter`. Slint does not know what it paints: the caller
-    /// marks what changes there.
-    pub fn set_painter(&self, painter: Option<Painter>) {
-        self.painter.replace(painter);
     }
 
     /// Takes the current look as drawn, without drawing it.
@@ -270,7 +257,6 @@ impl Surface {
             before(renderer);
             let lines = AreaLines {
                 counts: &self.counts,
-                painter: self.painter.borrow_mut(),
                 panel: self.panel,
                 zones,
                 areas,
@@ -369,7 +355,6 @@ impl Surface {
         self.window.draw_if_needed(|renderer| {
             let lines = ChangedLines {
                 counts: &self.counts,
-                painter: self.painter.borrow_mut(),
                 panel: self.panel,
                 zones,
                 row: &mut row,
@@ -466,7 +451,6 @@ impl<F: FnMut(usize, usize, &[Grey])> LineBufferProvider for BlendLines<'_, F> {
 
 struct AreaLines<'a, F> {
     counts: &'a Counts,
-    painter: RefMut<'a, Option<Painter>>,
     panel: Panel,
     zones: &'a Zones<'a>,
     areas: &'a [Rect],
@@ -497,12 +481,8 @@ impl<F: FnMut(u16, u16, &[u16])> LineBufferProvider for AreaLines<'_, F> {
         Counts::add(&self.counts.lines, 1);
         {
             let _profile = profile::enter(profile::Part::Blend);
-            let line = &mut self.line[range.clone()];
-            line.fill(Grey(255));
-            render_fn(line);
-            if let Some(paint) = &mut *self.painter {
-                paint(y, range.start as u16, line);
-            }
+            self.line[range.clone()].fill(Grey(255));
+            render_fn(&mut self.line[range.clone()]);
         }
         for run in self.areas.iter().filter_map(runs) {
             Counts::add(&self.counts.pixels, run.len());
@@ -527,7 +507,6 @@ impl<F: FnMut(u16, u16, &[u16])> LineBufferProvider for AreaLines<'_, F> {
 
 struct ChangedLines<'a, F> {
     counts: &'a Counts,
-    painter: RefMut<'a, Option<Painter>>,
     panel: Panel,
     zones: &'a Zones<'a>,
     row: &'a mut F,
@@ -567,9 +546,6 @@ impl<F: FnMut(u16, u16, &[u16])> LineBufferProvider for ChangedLines<'_, F> {
         let line = &mut self.line[..range.len()];
         line.fill(Grey(255));
         render_fn(line);
-        if let Some(paint) = &mut *self.painter {
-            paint(y as u16, range.start as u16, line);
-        }
         let from = part.start - range.start;
         let levels = &mut self.levels[..part.len().div_ceil(4)];
         self.panel.reduce(
