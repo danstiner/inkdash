@@ -11,7 +11,7 @@ use addon::requests::{self, Handler, TodoWrites};
 use addon::todo;
 use fake_ha::{Behaviour::Serve, Fake, Reply};
 use protocol::cooking::{Cookbook, RecipeId};
-use protocol::{Read, RequestKind, RequestResult, Secret, ToDevice, decode};
+use protocol::{Read, RequestKind, RequestResult, Secret, ShortName, ToDevice, decode};
 use serde_json::{Value, json};
 use tokio::sync::watch;
 use tokio::task::JoinHandle;
@@ -305,9 +305,11 @@ async fn a_timer_request_does_its_action_on_the_timer_list_before_the_timers_cha
         key: 7,
         step: 2,
         seconds: 600,
+        recipe: ShortName::cut("Mushroom risotto"),
     };
     assert_eq!(ask(start).await, Some(RequestResult::Done));
-    let created = json!({"entity_id": entity, "duration": {"seconds": 600}, "name": "Step 2"});
+    let name = "Step 2 \u{b7} Mushroom risotto";
+    let created = json!({"entity_id": entity, "duration": {"seconds": 600}, "name": name});
     assert_eq!(sent("create_timer"), Some(created));
     let named = json!({"entity_id": entity, "timer_id": "t1"});
     assert_eq!(

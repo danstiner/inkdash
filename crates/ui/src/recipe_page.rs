@@ -5,8 +5,8 @@
 use std::rc::Rc;
 
 use localepack::Strings;
-use protocol::RequestKind;
 use protocol::cooking::{DURATIONS_MAX, Ingredient, Recipe, RecipeId, Step};
+use protocol::{RequestKind, ShortName};
 use slint::{ComponentHandle, Model, VecModel};
 
 use crate::recipe::{
@@ -142,6 +142,7 @@ impl Page {
             key,
             step: number,
             seconds,
+            recipe: ShortName::cut(recipe.name),
         };
         if request(kind) {
             self.starting = Some(key);

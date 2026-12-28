@@ -585,11 +585,13 @@ pub fn a_chip_requests_its_timer_and_waits_pressed_until_the_request_ends() -> R
     let RequestKind::StartTimer {
         step: 3,
         seconds: 7200,
+        recipe,
         ..
     } = kind
     else {
         return Err(format!("asked {kind:?}"));
     };
+    eq(recipe.as_str(), "Pasta")?;
     let on = || chips.iter().map(|chip| chip.on).collect::<Vec<_>>();
     eq(&on()[..3], &[false, true, false])?;
 
