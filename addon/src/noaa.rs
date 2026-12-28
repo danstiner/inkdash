@@ -27,7 +27,8 @@ impl Amount {
     }
 }
 
-/// Where the block of `station` is in `text`, a part of a file, if the whole block is in it.
+/// Where the block of `station` is in `text`, a part of a file, if the whole block is in it. Only
+/// the next block's first line shows that it is whole, so a file's last block is never found.
 pub fn find(text: &[u8], station: &str) -> Option<Range<usize>> {
     let mut at = 0;
     let mut heads = text.split_inclusive(|b| *b == b'\n').filter_map(|line| {

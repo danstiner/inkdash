@@ -171,8 +171,10 @@ fn amount_bars(amounts: &[Amount], first: i64, end: i64) -> Option<Bars> {
     Some((amounts[from].start, steps.collect(), scale))
 }
 
-/// What falls in `day`, as text: the snow's depth when there is any, or else the rain. A step
-/// that is partly in the day counts for that part. Empty for next to nothing.
+/// What falls in `day` by `amounts`, as text: the snow's depth when there is any, or else the
+/// rain. A step that is partly in the day counts for that part. For today it is what is still to
+/// come: the forecast starts at its run, and nothing keeps the hours before. Empty for next to
+/// nothing.
 fn total(amounts: &[Amount], day: Range<i64>) -> String {
     let sum = |figure: fn(&Amount) -> u16| -> f64 {
         let parts = amounts.iter().map(|amount| {
@@ -182,10 +184,12 @@ fn total(amounts: &[Amount], day: Range<i64>) -> String {
         });
         parts.sum()
     };
-    let (snow, rain) = (sum(|a| a.snow) / 10.0, sum(|a| a.liquid) / 100.0);
+    // In whole tenths of an inch.
+    let snow = sum(|a| a.snow).round() / 10.0;
+    let rain = sum(|a| a.liquid) / 100.0;
     if snow >= 1.0 {
         format!("{snow:.0} in snow")
-    } else if snow >= 0.05 {
+    } else if snow > 0.0 {
         format!("{snow:.1} in snow")
     } else if rain >= 0.05 {
         format!("{rain:.1} in")
@@ -442,13 +446,14 @@ mod tests {
             // Half of it falls on the 27th.
             amount("2026-11-26T18:00", 12, 120, 0, 50),
             amount("2026-11-27T06:00", 12, 10, 0, 50),
-            amount("2026-11-28T00:00", 12, 40, 23, 50),
-            amount("2026-11-29T00:00", 12, 8, 6, 50),
+            amount("2026-11-28T00:00", 12, 40, 3, 50),
+            // 0.975 inches of it on the 29th.
+            amount("2026-11-28T21:00", 12, 8, 13, 50),
             amount("2026-11-30T00:00", 12, 4, 0, 50),
         ];
         with_amounts(&amounts, |page| {
             let totals = page.days.map(|day| day.total.to_owned());
-            assert_eq!(totals, ["0.6 in", "0.7 in", "2 in snow", "0.6 in snow", ""]);
+            assert_eq!(totals, ["0.6 in", "0.7 in", "0.6 in snow", "1 in snow", ""]);
         });
     }
 }
