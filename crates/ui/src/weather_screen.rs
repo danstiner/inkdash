@@ -10,11 +10,11 @@ use slint::{ComponentHandle, ModelRc};
 
 use crate::calendar_screen::Rows;
 use crate::weather::write_digits;
-use crate::weather_page::{BAR_RULES, DAYS, PageView};
+use crate::weather_page::{BAR_RULES, DAYS, Dot, PageView, Rule};
 use crate::weather_widget::{Icon, Text};
 use crate::{
-    App, WeatherPageDay, WeatherPageNumber, WeatherPageReading, WeatherPageRule, WeatherPageSnow,
-    WeatherPageText, icons,
+    App, WeatherPageDay, WeatherPageMark, WeatherPageReading, WeatherPageSnow, WeatherPageText,
+    icons,
 };
 
 /// The most labels and snowflakes shown; more would be on top of each other.
@@ -33,6 +33,8 @@ const UNDER: u16 = 6;
 /// The highest a number's box may be where the plot's name is over it, up to `NAME_END`.
 const UNDER_NAME: u16 = 716;
 const NAME_END: u16 = 290;
+/// From a rule up to its label's box.
+const RISE: u16 = 24;
 
 /// What the weather page shows now, for one app.
 pub struct Shown {
@@ -41,8 +43,7 @@ pub struct Shown {
     caption: Text,
     readings: Rows<(), WeatherPageReading>,
     days: Rows<DayLook, WeatherPageDay>,
-    numbers: Rows<(u16, u16, bool), WeatherPageNumber>,
-    rules: Rows<(u16, bool), WeatherPageRule>,
+    marks: Rows<MarkLook, WeatherPageMark>,
     snow: Rows<(u16, u16), WeatherPageSnow>,
     /// Where a text is written before it is compared with the one kept.
     scratch: String,
@@ -60,6 +61,15 @@ struct DayLook {
     likely: bool,
 }
 
+/// Where a number or a label is, and how it looks.
+#[derive(Default, PartialEq)]
+struct MarkLook {
+    x: u16,
+    y: u16,
+    strong: bool,
+    rule: bool,
+}
+
 impl Shown {
     /// The page's texts, made at their cap.
     pub fn new() -> Self {
@@ -69,8 +79,7 @@ impl Shown {
             caption: Text::new(),
             readings: Rows::new(READINGS_MAX),
             days: Rows::new(DAYS),
-            numbers: Rows::new(2 * DAYS),
-            rules: Rows::new(RULES_MAX + BAR_RULES.len()),
+            marks: Rows::new(2 * DAYS + RULES_MAX + BAR_RULES.len()),
             snow: Rows::new(SNOW_MAX),
             scratch: String::with_capacity(64),
             dirty: false,
@@ -109,34 +118,45 @@ impl Shown {
                 likely: day.chance.is_some_and(|c| c >= LIKELY),
             }
         });
-        let dots = page.plots.dots.iter().flatten();
-        changed |= self.numbers.keep(dots, scratch, |text, dot| {
-            let _ = write!(text, "{}", page.degrees(dot.degrees));
-            let y = page.plots.y(dot.degrees);
-            let top = match dot.high {
-                true if dot.x < NAME_END => (y - OVER).max(UNDER_NAME),
-                true => y - OVER,
-                false => y + UNDER,
-            };
-            (dot.x, top, dot.high)
-        });
-        let degrees = page.plots.rules().take(RULES_MAX);
-        let degrees = degrees.map(|r| (r.y, Label::Degrees(r.degrees), r.freezing));
-        let bars = [page.scale.high, page.scale.low].map(Label::Bar);
-        let bars = BAR_RULES.into_iter().zip(bars).map(|(y, l)| (y, l, false));
-        changed |= self.rules.keep(
-            degrees.chain(bars),
-            scratch,
-            |text, (y, label, freezing)| {
-                match label {
-                    Label::Degrees(value) => {
-                        let _ = write!(text, "{}", page.degrees(value));
-                    }
-                    Label::Bar(label) => text.push_str(label),
+        let dots = page.plots.dots.iter().flatten().map(Mark::Number);
+        let degrees = page.plots.rules().take(RULES_MAX).map(Mark::Degrees);
+        let bars = [page.scale.high, page.scale.low];
+        let bars = BAR_RULES.into_iter().zip(bars).map(Mark::Bar);
+        let marks = dots.chain(degrees).chain(bars);
+        changed |= self.marks.keep(marks, scratch, |text, mark| match mark {
+            Mark::Number(&Dot { x, degrees, high }) => {
+                let _ = write!(text, "{}", page.degrees(degrees));
+                let y = page.plots.y(degrees);
+                MarkLook {
+                    x,
+                    y: match high {
+                        true if x < NAME_END => (y - OVER).max(UNDER_NAME),
+                        true => y - OVER,
+                        false => y + UNDER,
+                    },
+                    strong: high,
+                    rule: false,
                 }
-                (y, freezing)
-            },
-        );
+            }
+            Mark::Degrees(rule) => {
+                let _ = write!(text, "{}", page.degrees(rule.degrees));
+                MarkLook {
+                    x: 0,
+                    y: rule.y - RISE,
+                    strong: rule.freezing,
+                    rule: true,
+                }
+            }
+            Mark::Bar((y, label)) => {
+                text.push_str(label);
+                MarkLook {
+                    x: 0,
+                    y: y - RISE,
+                    strong: false,
+                    rule: true,
+                }
+            }
+        });
         let snow = page.plots.snowfalls().take(SNOW_MAX);
         changed |= self.snow.keep(snow, scratch, |_, place| place);
         self.dirty |= changed;
@@ -150,8 +170,7 @@ impl Shown {
         if !self.installed {
             text.set_readings(ModelRc::from(self.readings.model.clone()));
             text.set_days(ModelRc::from(self.days.model.clone()));
-            text.set_numbers(ModelRc::from(self.numbers.model.clone()));
-            text.set_rules(ModelRc::from(self.rules.model.clone()));
+            text.set_marks(ModelRc::from(self.marks.model.clone()));
             text.set_snow(ModelRc::from(self.snow.model.clone()));
             self.installed = true;
         }
@@ -184,16 +203,12 @@ impl Shown {
                 likely: look.likely,
             }
         });
-        self.numbers.apply(|text, &(x, y, high)| WeatherPageNumber {
+        self.marks.apply(|text, look| WeatherPageMark {
             text: text.into(),
-            x: x.into(),
-            y: y.into(),
-            high,
-        });
-        self.rules.apply(|text, &(y, freezing)| WeatherPageRule {
-            text: text.into(),
-            y: y.into(),
-            freezing,
+            x: look.x.into(),
+            y: look.y.into(),
+            strong: look.strong,
+            rule: look.rule,
         });
         self.snow.apply(|_, &(x, y)| WeatherPageSnow {
             x: x.into(),
@@ -209,8 +224,9 @@ impl Default for Shown {
     }
 }
 
-/// What a rule's label says.
-enum Label<'a> {
-    Degrees(i16),
-    Bar(&'a str),
+/// What has a number or a label in the plots.
+enum Mark<'a> {
+    Number(&'a Dot),
+    Degrees(Rule),
+    Bar((u16, &'a str)),
 }
