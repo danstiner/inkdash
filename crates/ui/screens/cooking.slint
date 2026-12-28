@@ -28,7 +28,9 @@ export component CookingFrame inherits Rectangle {
         width: Size.control;
         height: Size.control;
         icon: "chevron-left";
-        reach: { left: self.x, top: self.y, right: Space.s / 2, bottom: PageFrame.below };
+        // A compact page may have a control under its title, from the title's left: Up's tap
+        // box ends with its own box there.
+        reach: { left: self.x, top: self.y, right: root.compact ? 0 : Space.s / 2, bottom: PageFrame.below };
         tapped => { root.went-up(); }
     }
     if !root.compact: Headline {

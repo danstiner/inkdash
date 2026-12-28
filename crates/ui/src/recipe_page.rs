@@ -19,6 +19,9 @@ use crate::{App, ChipItem, IngredientItem, ItemKind, Recipe as Say, StepItem};
 
 const CHIP_ITEMS: usize = STEP_ITEMS * DURATIONS_MAX;
 
+/// See [`Page::place`].
+pub type Place = (Ticks, [usize; 2], Option<u32>, i16);
+
 /// A column of the page.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Column {
@@ -34,6 +37,10 @@ pub struct Page {
     on: [usize; 2],
     /// The key of the chip whose timer request has yet to end. The chip shows pressed.
     starting: Option<u32>,
+    /// How many more than the recipe makes the marks ask for, or fewer, and what the
+    /// ingredients were measured at.
+    more: i16,
+    measured: i16,
     /// The recipe and the copy of it that the ticks and the pages belong to.
     held: Option<(RecipeId, u32)>,
     ingredients: Rc<VecModel<IngredientItem>>,
@@ -52,6 +59,8 @@ impl Page {
             ticks: Ticks::NONE,
             on: [0; 2],
             starting: None,
+            more: 0,
+            measured: 0,
             held: None,
             ingredients: blank(INGREDIENT_ITEMS),
             steps: blank(STEP_ITEMS),
@@ -64,24 +73,44 @@ impl Page {
         page
     }
 
-    /// Measures `recipe` through the app's probes and breaks it into pages. The ticks and the
-    /// columns' pages stay for the copy that was open last; another starts with none, from
-    /// its first pages.
+    /// Measures `recipe` through the app's probes and breaks it into pages. The ticks, the
+    /// columns' pages and the servings stay for the copy that was open last; another starts
+    /// with none, from its first pages, as the recipe makes it.
     pub fn open(&mut self, app: &App, recipe: &Recipe<'_>, pack: Option<Strings<'_>>) {
-        self.pages.open(
-            recipe,
-            |i| ingredient_height(app, i),
-            |s| step_height(app, s, pack),
-        );
         let held = Some((recipe.id, recipe.etag));
         if self.held != held {
-            (self.held, self.ticks, self.on) = (held, Ticks::NONE, [0; 2]);
+            (self.held, self.ticks, self.on, self.more) = (held, Ticks::NONE, [0; 2], 0);
+        }
+        let scale = self.scale(recipe);
+        self.pages.open(
+            recipe,
+            |i| ingredient_height(app, i, scale),
+            |s| step_height(app, s, pack),
+        );
+        self.measured = self.more;
+    }
+
+    /// The ticks, the page each column is on, the chip that waits and the servings: what a
+    /// draw depends on.
+    pub fn place(&self) -> Place {
+        (self.ticks, self.on, self.starting, self.more)
+    }
+
+    /// A tap on a servings mark: one more, or one fewer while that leaves one.
+    pub fn serve(&mut self, recipe: &Recipe<'_>, more: bool) {
+        let asked = self.more.saturating_add(if more { 1 } else { -1 });
+        if recipe.yields > 0.0 && recipe.yields + f32::from(asked) >= 1.0 {
+            self.more = asked;
         }
     }
 
-    /// The ticks, the page each column is on and the chip that waits: what a draw depends on.
-    pub fn place(&self) -> (Ticks, [usize; 2], Option<u32>) {
-        (self.ticks, self.on, self.starting)
+    /// What the amounts are multiplied by.
+    fn scale(&self, recipe: &Recipe<'_>) -> f32 {
+        if recipe.yields > 0.0 {
+            (recipe.yields + f32::from(self.more)) / recipe.yields
+        } else {
+            1.0
+        }
     }
 
     /// A tap on the chip at `index` of the method page's chips: requests its timer, and the
@@ -142,12 +171,23 @@ impl Page {
     }
 
     /// Gives `app` the pages the columns are on, of the `recipe` that was opened. An item is
-    /// set only where it differs, so a tick redraws one row and a turn one column.
-    pub fn show(&self, app: &App, recipe: &Recipe<'_>, pack: Option<Strings<'_>>) {
+    /// set only where it differs, so a tick redraws one row and a turn one column. Servings
+    /// the marks changed since the ingredients were measured have them measured again, alone.
+    pub fn show(&mut self, app: &App, recipe: &Recipe<'_>, pack: Option<Strings<'_>>) {
+        let scale = self.scale(recipe);
+        if self.measured != self.more {
+            self.measured = self.more;
+            let height = |i: &Ingredient<'_>| ingredient_height(app, i, scale);
+            self.pages.fit_ingredients(recipe, height);
+            self.on[0] = self.on[0].min(self.pages.ingredients.pages() - 1);
+        }
         let say = app.global::<Say>();
         say.set_title(recipe.name.into());
-        let mut written = String::new();
-        write_meta(recipe, pack, &mut written);
+        let (mut servings, mut written) = (String::new(), String::new());
+        let made = recipe.yields * scale;
+        write_line(recipe, made, pack, &mut servings, &mut written);
+        say.set_servings(servings.as_str().into());
+        say.set_can_fewer(made >= 2.0);
         say.set_meta(written.as_str().into());
         say.set_ingredients_label(text(pack, Key::PackCookIngredients).into());
         say.set_method_label(text(pack, Key::PackCookMethod).into());
@@ -163,7 +203,7 @@ impl Page {
             &self.ingredients,
             ingredients.map(|row| {
                 written.clear();
-                recipe::write_quantity(&row.ingredient, &mut written);
+                recipe::write_quantity(&row.ingredient, scale, &mut written);
                 IngredientItem {
                     kind: kind(row.heading),
                     row: row.index as i32,
@@ -231,37 +271,49 @@ fn fit<T: Clone + PartialEq + 'static>(model: &VecModel<T>, items: impl Iterator
     }
 }
 
-/// Writes the line under the title: what the recipe makes, then its times.
-fn write_meta(recipe: &Recipe<'_>, pack: Option<Strings<'_>>, out: &mut String) {
-    if recipe.yields > 0.0 {
-        let one = (recipe.yields - 1.0).abs() < 1e-3;
-        let (before, after) = match (recipe.yield_text, one) {
-            ("", true) => text(pack, Key::PackCookServing).split_once("{}"),
-            ("", false) => text(pack, Key::PackCookServings).split_once("{}"),
-            (made, _) => Some(("", made)),
+/// Writes the line under the title for `made` of what the recipe makes. `servings` is
+/// `4 servings`, or the count before the recipe's own text, and stays empty when the recipe
+/// does not say how many; `rest` is then its text, and the times.
+fn write_line(
+    recipe: &Recipe<'_>,
+    made: f32,
+    pack: Option<Strings<'_>>,
+    servings: &mut String,
+    rest: &mut String,
+) {
+    let of = recipe.yield_text;
+    if made > 0.0 {
+        let one = (made - 1.0).abs() < 1e-3;
+        let key = if one {
+            Key::PackCookServing
+        } else {
+            Key::PackCookServings
+        };
+        let (before, after) = match of {
+            "" => text(pack, key).split_once("{}").unwrap_or_default(),
+            of => ("", of),
+        };
+        servings.push_str(before);
+        recipe::write_count(made, servings);
+        if !of.is_empty() {
+            servings.push(' ');
         }
-        .unwrap_or_default();
-        out.push_str(before);
-        recipe::write_count(recipe.yields, out);
-        if !recipe.yield_text.is_empty() {
-            out.push(' ');
-        }
-        out.push_str(after);
+        servings.push_str(after);
     } else {
-        out.push_str(recipe.yield_text);
+        rest.push_str(of);
     }
-    if !(out.is_empty() || recipe.times.is_empty()) {
-        out.push_str(" \u{b7} ");
+    if !(rest.is_empty() || recipe.times.is_empty()) {
+        rest.push_str(" \u{b7} ");
     }
-    out.push_str(recipe.times);
+    rest.push_str(recipe.times);
 }
 
-fn ingredient_height(app: &App, i: &Ingredient<'_>) -> u32 {
+fn ingredient_height(app: &App, i: &Ingredient<'_>, scale: f32) -> u32 {
     let lines = if i.heading {
         app.ingredient_heading_lines(i.text)
     } else {
         let mut quantity = String::new();
-        recipe::write_quantity(i, &mut quantity);
+        recipe::write_quantity(i, scale, &mut quantity);
         app.ingredient_lines(&quantity, i.text)
     };
     recipe::ingredient_height(i.heading, lines)
@@ -331,7 +383,7 @@ mod tests {
 
     #[test]
     fn the_line_under_the_title_is_what_the_recipe_makes_then_its_times() {
-        let line = |yields, yield_text, times| {
+        let line = |yields, yield_text, times, made| {
             let recipe = Recipe {
                 id: RecipeId([1; 16]),
                 etag: 1,
@@ -343,15 +395,22 @@ mod tests {
                 steps: [].as_slice().into(),
                 more: 0,
             };
-            let mut out = String::new();
-            write_meta(&recipe, None, &mut out);
-            out
+            let (mut servings, mut rest) = (String::new(), String::new());
+            write_line(&recipe, made, None, &mut servings, &mut rest);
+            (servings, rest)
         };
-        assert_eq!(line(4.0, "", "1 h"), "4 servings \u{b7} 1 h");
-        assert_eq!(line(1.0, "", ""), "1 serving");
-        assert_eq!(line(1.5, "loaves", ""), "1\u{202f}\u{bd} loaves");
-        // A yield with no count is shown as it came.
-        assert_eq!(line(0.0, "a big pot", "1 h"), "a big pot \u{b7} 1 h");
-        assert_eq!(line(0.0, "", "1 h"), "1 h");
+        let is = |servings: &str, rest: &str| (servings.to_string(), rest.to_string());
+        assert_eq!(line(4.0, "", "1 h", 4.0), is("4 servings", "1 h"));
+        assert_eq!(line(4.0, "", "", 1.0), is("1 serving", ""));
+        assert_eq!(
+            line(1.0, "loaves", "", 1.5),
+            is("1\u{202f}\u{bd} loaves", "")
+        );
+        // A yield with no count is shown as it came, and has no marks.
+        assert_eq!(
+            line(0.0, "a big pot", "1 h", 0.0),
+            is("", "a big pot \u{b7} 1 h")
+        );
+        assert_eq!(line(0.0, "", "1 h", 0.0), is("", "1 h"));
     }
 }

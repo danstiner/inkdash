@@ -31,18 +31,10 @@ impl Pages {
     pub fn open(
         &mut self,
         recipe: &Recipe<'_>,
-        mut ingredient_height: impl FnMut(&Ingredient<'_>) -> u32,
+        ingredient_height: impl FnMut(&Ingredient<'_>) -> u32,
         mut step_height: impl FnMut(&Step<'_>) -> u32,
     ) {
-        self.ingredients.fit(
-            recipe.ingredients.iter().map(|i| Item {
-                height: ingredient_height(&i),
-                heading: i.heading,
-                continues: false,
-            }),
-            0,
-            ROOM,
-        );
+        self.fit_ingredients(recipe, ingredient_height);
         self.steps.fit(
             recipe.steps.iter().map(|s| Item {
                 height: step_height(&s),
@@ -50,6 +42,23 @@ impl Pages {
                 continues: s.continues,
             }),
             STEP_GAP,
+            ROOM,
+        );
+    }
+
+    /// Breaks the ingredients alone: their amounts were scaled, so their rows may wrap anew.
+    pub fn fit_ingredients(
+        &mut self,
+        recipe: &Recipe<'_>,
+        mut height: impl FnMut(&Ingredient<'_>) -> u32,
+    ) {
+        self.ingredients.fit(
+            recipe.ingredients.iter().map(|i| Item {
+                height: height(&i),
+                heading: i.heading,
+                continues: false,
+            }),
+            0,
             ROOM,
         );
     }
@@ -174,12 +183,14 @@ pub fn write_count(n: f32, out: &mut String) {
     }
 }
 
-/// Writes an ingredient's quantity: its amount, then its unit, the plural after more than one.
-pub fn write_quantity(i: &Ingredient<'_>, out: &mut String) {
-    if i.amount > 0.0 {
-        write_count(i.amount, out);
+/// Writes an ingredient's quantity: its amount `scale` times over, then its unit, the plural
+/// after more than one.
+pub fn write_quantity(i: &Ingredient<'_>, scale: f32, out: &mut String) {
+    let amount = i.amount * scale;
+    if amount > 0.0 {
+        write_count(amount, out);
     }
-    let many = i.amount > 1.0 && !i.unit_plural.is_empty();
+    let many = amount > 1.0 + 1e-3 && !i.unit_plural.is_empty();
     let unit = if many { i.unit_plural } else { i.unit };
     if !(out.is_empty() || unit.is_empty()) {
         out.push(' ');
@@ -436,7 +447,7 @@ mod tests {
             write_count(n, &mut out);
             assert_eq!(out, written, "{n}");
         }
-        let quantity = |amount, unit, unit_plural| {
+        let scaled = |amount, scale, unit, unit_plural| {
             let mut out = String::new();
             let i = Ingredient {
                 heading: false,
@@ -445,13 +456,17 @@ mod tests {
                 unit_plural,
                 text: "",
             };
-            write_quantity(&i, &mut out);
+            write_quantity(&i, scale, &mut out);
             out
         };
+        let quantity = |amount, unit, unit_plural| scaled(amount, 1.0, unit, unit_plural);
         assert_eq!(quantity(1.0, "cup", "cups"), "1 cup");
         assert_eq!(quantity(1.5, "cup", "cups"), "1\u{202f}\u{bd} cups");
         assert_eq!(quantity(2.0, "tsp", ""), "2 tsp");
         assert_eq!(quantity(3.0, "", ""), "3");
         assert_eq!(quantity(0.0, "pinch", ""), "pinch");
+        // For six where the recipe serves four, and for one.
+        assert_eq!(scaled(1.0, 1.5, "cup", "cups"), "1\u{202f}\u{bd} cups");
+        assert_eq!(scaled(4.0, 0.25, "cup", "cups"), "1 cup");
     }
 }

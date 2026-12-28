@@ -3,11 +3,12 @@
 // has its own pager.
 // `ui::recipe_page::Page` sets `Recipe` from `ui::recipe`'s breaks, which decide what each page
 // holds and where every item sits; the page only places what it is given.
-import { CookingPlacement, Grid, Palette, RecipePlacement, Reach, Size, Space, Type } from "../design/tokens.slint";
+import { CookingPlacement, Grid, PageFrame, Palette, RecipePlacement, Reach, Size, Space, Type } from "../design/tokens.slint";
 import { Hit } from "../design/controls.slint";
+import { Icon } from "../design/icons.slint";
 import { Pager } from "../design/navigation.slint";
 import { CrossOffText, SectionLabel } from "../design/text.slint";
-import { BodyEmphasized, BodySecondary, BodySerif, BodySerifEmphasized, Label } from "../design/type.slint";
+import { Body, BodyEmphasized, BodySecondary, BodySerif, BodySerifEmphasized, Label } from "../design/type.slint";
 import { CookingFrame } from "cooking.slint";
 
 // An item is empty (nothing drawn, no tap), a heading, or a row or step.
@@ -45,6 +46,11 @@ export struct ChipItem {
 
 export global Recipe {
     in property <string> title;
+    // What the recipe makes, `4 servings`: between the marks that scale it. Empty when the
+    // recipe does not say how many, and then there are no marks.
+    in property <string> servings;
+    in property <bool> can-fewer;
+    // The rest of the line under the title.
     in property <string> meta;
     in property <string> ingredients-label;
     in property <string> method-label;
@@ -66,6 +72,35 @@ export global Recipe {
     callback ingredients-next();
     callback steps-previous();
     callback steps-next();
+    callback fewer();
+    callback more();
+}
+
+// A mark beside the servings, a Body-size icon: it has no box until pressed. One that cannot
+// be used draws nothing.
+component ServingsMark inherits Rectangle {
+    in property <string> icon;
+    in property <bool> enabled: true;
+    in property <Reach> reach;
+    callback tapped();
+    property <length> pad: Space.xs / 2;
+    width: Type.body.size + 2 * self.pad;
+    height: self.width;
+    background: touch.pressed ? Palette.ink : transparent;
+    if root.enabled: Icon {
+        x: root.pad;
+        y: root.pad;
+        size: Type.body.size;
+        name: root.icon;
+        ink: touch.pressed ? Palette.paper : Palette.ink;
+    }
+    touch := Hit {
+        reach: root.reach;
+        box-width: root.width;
+        box-height: root.height;
+        enabled: root.visible && root.enabled;
+        clicked => { root.tapped(); }
+    }
 }
 
 // An ingredient row. The row is the control: a press inks it whole, which leaves it black and
@@ -232,10 +267,56 @@ export component RecipePage inherits Rectangle {
             next => { Recipe.steps-next(); }
         }
     }
+    property <length> meta-y: Grid.margin + Type.title.box-height - Space.xs;
+    // The servings between their marks, then the rest. A mark's box starts at the title's left,
+    // on the line's middle, and its tap box is a control's: it stops short of Up's, ends where
+    // the lists start, and goes no further into the servings than half way.
+    property <length> mark-y: self.meta-y + (Type.body.box-height - fewer.height) / 2;
+    property <length> mark-reach: (Size.control - fewer.height) / 2;
+    property <length> mark-below: PageFrame.content-y - self.mark-y - fewer.height;
+    property <length> mark-above: Size.control - fewer.height - self.mark-below;
+    // A long yield is cut short of the main area's end, with the plus mark still on it.
+    property <length> servings-width: min(Grid.wide(servings.preferred-width), Grid.margin + CookingPlacement.main-width - servings.x - more.width);
+    // Left of the title is Up's: only the least a tap box has.
+    property <length> fewer-left: (Size.touch - fewer.width) / 2;
+    fewer := ServingsMark {
+        x: frame.title-x;
+        y: root.mark-y;
+        visible: Recipe.servings != "";
+        enabled: Recipe.can-fewer;
+        icon: "minus";
+        reach: {
+            left: root.fewer-left,
+            top: root.mark-above,
+            right: min(2 * root.mark-reach - root.fewer-left, root.servings-width / 2),
+            bottom: root.mark-below,
+        };
+        tapped => { Recipe.fewer(); }
+    }
+    servings := Body {
+        elide: true;
+        x: fewer.x + fewer.width;
+        y: root.meta-y;
+        width: root.servings-width;
+        text: Recipe.servings;
+    }
+    more := ServingsMark {
+        x: servings.x + root.servings-width;
+        y: root.mark-y;
+        visible: Recipe.servings != "";
+        icon: "plus";
+        reach: {
+            left: min(root.mark-reach, root.servings-width / 2),
+            top: root.mark-above,
+            right: root.mark-reach,
+            bottom: root.mark-below,
+        };
+        tapped => { Recipe.more(); }
+    }
     BodySecondary {
         elide: true;
-        x: frame.title-x;
-        y: Grid.margin + Type.title.box-height - Space.xs;
+        x: Recipe.servings == "" ? frame.title-x : more.x + more.width + Space.l;
+        y: root.meta-y;
         width: CookingPlacement.main-width + Grid.margin - self.x;
         text: Recipe.meta;
     }
