@@ -1,7 +1,7 @@
 use std::path::Path;
 
-use crate::ha::states::EntityId;
 use crate::offer::Updates;
+use crate::weather::{PageSources, readings};
 use crate::widgets::{Widgets, entity_id};
 
 /// The shortest `device_token` the add-on accepts.
@@ -18,8 +18,8 @@ pub struct Options {
     pub log_level: log::LevelFilter,
     /// What the add-on hands the device.
     pub updates: Updates,
-    /// The sensor of the alerts the weather page shows.
-    pub weather_alerts_entity: Option<EntityId>,
+    /// What the weather page shows besides the forecast.
+    pub weather_page: PageSources,
     /// What fills the screen's slots.
     pub widgets: Widgets,
 }
@@ -31,6 +31,7 @@ impl Options {
         "updates",
         "weather_alerts_entity",
         "weather_entity",
+        "weather_readings",
         "widgets",
     ];
 
@@ -75,7 +76,10 @@ impl Options {
             device_token: protocol::Secret::new(token),
             log_level: log_level(&json)?,
             updates: updates(&json)?,
-            weather_alerts_entity: alerts.transpose()?,
+            weather_page: PageSources {
+                alerts: alerts.transpose()?,
+                readings: readings::read_options(json.get("weather_readings"))?,
+            },
             widgets,
         })
     }
@@ -129,7 +133,8 @@ impl std::fmt::Debug for Options {
             .field("device_token", &self.device_token)
             .field("log_level", &self.log_level)
             .field("updates", &self.updates)
-            .field("weather_alerts", &self.weather_alerts_entity.is_some())
+            .field("weather_alerts", &self.weather_page.alerts.is_some())
+            .field("weather_readings", &self.weather_page.readings.len())
             .field("widgets", &self.widgets)
             .finish()
     }
@@ -282,7 +287,7 @@ mod tests {
                 r#"{{"device_token":"{TOKEN}","weather_alerts_entity":{entity}}}"#
             ))
         };
-        let read = |entity| with(entity).unwrap().weather_alerts_entity;
+        let read = |entity| with(entity).unwrap().weather_page.alerts;
         assert_eq!(
             read(r#""sensor.example""#).as_deref(),
             Some("sensor.example")

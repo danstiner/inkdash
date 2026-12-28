@@ -15,6 +15,8 @@ use std::time::Duration;
 use addon::app::{self, Parts, Source};
 use addon::ha::Home;
 use addon::server::Timing;
+use addon::weather::PageSources;
+use addon::weather::readings::ReadingOption;
 use addon::widgets::Widgets;
 use fake_ha::{Behaviour::Serve, Fake};
 use jiff::Timestamp;
@@ -96,7 +98,15 @@ async fn start_at(zone: &str, at: &str, weather_entity: Option<&str>) -> Rig {
                 weather: weather_entity.map(Into::into),
                 ..Widgets::default()
             },
-            weather_alerts: weather_entity.map(|_| "sensor.example_alerts".into()),
+            weather_page: PageSources {
+                alerts: Some("sensor.example_alerts".into()),
+                readings: vec![ReadingOption {
+                    entity: "weather.example".into(),
+                    attribute: Some("humidity".into()),
+                    label: "Humidity".into(),
+                    unit: Some("%".into()),
+                }],
+            },
         },
         fake,
         at,
@@ -326,6 +336,8 @@ async fn the_page_comes_with_the_first_forecast_and_again_when_asked_for_and_cha
         page.degrees.iter().collect::<Vec<_>>(),
         [4, 5, 6, 3, 4, 5, 6]
     );
+    let readings: Vec<_> = page.readings.iter().map(|r| (r.label, r.value)).collect();
+    assert_eq!(readings, [("Humidity", "61%")]);
     rig.refresh.store(true, Ordering::Relaxed);
     assert_eq!(rig.next_page(QUIET * 3).await, None);
     // A changed forecast waits until a device asks.
@@ -472,7 +484,7 @@ async fn start_after_a_restart(before_value: Option<&str>) -> Rig {
                 weather: Some("weather.example".into()),
                 ..Widgets::default()
             },
-            weather_alerts: None,
+            weather_page: PageSources::default(),
         },
         fake,
         "2026-12-12T17:40:00Z",

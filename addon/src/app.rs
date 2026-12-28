@@ -9,10 +9,11 @@ use tokio::net::TcpListener;
 use tokio::sync::{Notify, watch};
 
 use crate::ha::calendar::Answers;
-use crate::ha::states::{EntityId, States};
+use crate::ha::states::States;
 use crate::ha::{self, Home};
 use crate::server::{self, Server, Timing};
 use crate::update::Offering;
+use crate::weather::PageSources;
 use crate::widgets::Widgets;
 use crate::{home, requests, shape, timers};
 
@@ -23,8 +24,8 @@ pub enum Source {
         token: Secret,
         /// What fills the screen's slots.
         widgets: Widgets,
-        /// The sensor of the alerts the weather page shows.
-        weather_alerts: Option<EntityId>,
+        /// What the weather page shows besides the forecast.
+        weather_page: PageSources,
     },
     /// No Home Assistant: the home stays as given, and the screen shows the clock if `widgets`
     /// has one. It has no weather, calendars or to-do list to show, and its cookbook is a sample.
@@ -82,7 +83,7 @@ where
     let widgets = match &source {
         Source::HomeAssistant {
             widgets,
-            weather_alerts,
+            weather_page,
             ..
         } => home::Sources {
             clock: widgets.clock,
@@ -91,7 +92,7 @@ where
                 periods: periods_rx,
                 hours: hours_rx,
                 refresh: page_refresh.clone(),
-                alerts: weather_alerts.clone(),
+                page: weather_page.clone(),
                 states: states_rx,
             }),
             calendars: (!widgets.calendars.is_empty()).then(|| home::CalendarSource {
@@ -157,7 +158,7 @@ where
                 url,
                 token,
                 widgets,
-                weather_alerts,
+                weather_page,
             } => {
                 let weather = widgets.weather.clone().map(|entity| ha::Weather {
                     entity,
@@ -179,7 +180,11 @@ where
                     home_tx,
                     states_tx,
                     // The timer list's state says when the list has changed.
-                    timer_list.into_iter().chain(weather_alerts).collect(),
+                    // Without a weather widget nothing opens its page, so nothing needs its entities.
+                    timer_list
+                        .into_iter()
+                        .chain(weather.iter().flat_map(|_| weather_page.entities()))
+                        .collect(),
                     weather,
                     calendars,
                     widgets.todo.map(|todo| ha::TodoList {

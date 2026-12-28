@@ -21,7 +21,9 @@ use crate::ha::states::{EntityId, States};
 use crate::server::Encoded;
 use crate::shape::{self, ClockLabels};
 use crate::todo;
-use crate::weather::{alerts, freezing, page, reading, without_stale_reading};
+use crate::weather::{
+    PageSources, alerts, freezing, page, reading, readings, without_stale_reading,
+};
 use crate::widgets::{CalendarWidget, FixedWidget};
 
 /// Shapes a state when the time zone is first known, when it changes and when the home's
@@ -411,8 +413,8 @@ pub struct WeatherSource {
     pub hours: watch::Receiver<Option<Vec<Hour>>>,
     /// Notified when a device asks for a refresh.
     pub refresh: Arc<Notify>,
-    /// The sensor of the weather alerts, whose state is in `states` too.
-    pub alerts: Option<EntityId>,
+    /// What else the page shows. The states of its entities are in `states` too.
+    pub page: PageSources,
     pub states: watch::Receiver<States>,
 }
 
@@ -492,7 +494,11 @@ fn page_to_send(
     let source = source?;
     let states = source.states.borrow();
     let freezing = states.get(&source.entity).and_then(freezing);
-    let sensor = source.alerts.as_ref().and_then(|id| states.get(id));
+    let sensor = source.page.alerts.as_ref().and_then(|id| states.get(id));
+    let readings = source.page.readings.iter();
+    let readings: Vec<_> = readings
+        .map(|r| (r.label.as_str(), readings::value(r, &states, zone)))
+        .collect();
     match (&*source.hours.borrow(), &*source.periods.borrow(), freezing) {
         (Some(hours), Some(periods), Some(freezing)) => page::build(&page::Inputs {
             hours,
@@ -501,6 +507,7 @@ fn page_to_send(
             now,
             freezing,
             alerts: &sensor.map_or_else(Vec::new, |sensor| alerts::alerts(sensor, now)),
+            readings: &readings,
         }),
         _ => sent,
     }
@@ -1077,7 +1084,7 @@ mod tests {
             periods: periods_rx,
             hours: hours_rx,
             refresh: refresh.clone(),
-            alerts: None,
+            page: PageSources::default(),
             states: states_rx,
         };
         let states_at_clock = Arc::<Mutex<Option<States>>>::default();
@@ -1160,7 +1167,7 @@ mod tests {
                 periods: periods_rx,
                 hours: no_hours(),
                 refresh: Arc::default(),
-                alerts: None,
+                page: PageSources::default(),
                 states: states_rx,
             };
             let task = tokio::spawn(run(home_rx, zone_tx, state_tx, with(weather), || at(START)));
@@ -1783,7 +1790,7 @@ mod tests {
             periods: periods_rx,
             hours: no_hours(),
             refresh: Arc::default(),
-            alerts: None,
+            page: PageSources::default(),
             states: states_rx,
         };
         let window = "2025-12-08T00:00:00-05:00";

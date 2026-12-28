@@ -2,6 +2,9 @@
 
 pub mod alerts;
 pub mod page;
+pub mod readings;
+
+use std::collections::BTreeSet;
 
 use jiff::Timestamp;
 use jiff::civil::Date;
@@ -10,7 +13,24 @@ use protocol::UtcSeconds;
 use protocol::weather::{self, DAYS_MAX, Day, Reading};
 
 use crate::ha::forecast::{Period, degrees};
-use crate::ha::states::State;
+use crate::ha::states::{EntityId, State};
+use readings::ReadingOption;
+
+/// What the weather page shows besides the weather entity's forecast, as the options set it.
+#[derive(Clone, Default)]
+pub struct PageSources {
+    /// The sensor of the weather alerts.
+    pub alerts: Option<EntityId>,
+    pub readings: Vec<ReadingOption>,
+}
+
+impl PageSources {
+    /// The entities it needs the states of, each once.
+    pub fn entities(&self) -> BTreeSet<EntityId> {
+        let readings = self.readings.iter().map(|reading| &reading.entity);
+        self.alerts.iter().chain(readings).cloned().collect()
+    }
+}
 
 /// The forecast from `today`: the periods paired into local days, with the entity's reading if
 /// there is one. It reads no clock and keeps nothing, so the same inputs give the same forecast.

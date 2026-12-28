@@ -68,6 +68,27 @@ The temperature is dated by the later of the entity's last update and its last r
 
 Tapping the widget opens a page with the next days by the hour. With the option `weather_alerts_entity` it also shows the alerts of the National Weather Service: set it to the alerts sensor of the [NWS Alerts](https://github.com/finity69x2/nws_alerts) integration. The page shows up to three alerts that are not over, the most severe first, each with the what, when and impacts parts of its text. A new alert is read when the page is opened; it does not reach the screen by itself.
 
+The page's top has room for up to six readings, which the option `weather_readings` lists. Each takes an `entity`, a `label` of at most 16 bytes and, if wanted, an `attribute` to show in place of the entity's state and a `unit` to put after a number:
+
+```yaml
+weather_readings:
+  - entity: weather.home
+    attribute: humidity
+    label: Humidity
+    unit: "%"
+  - entity: weather.home
+    attribute: dew_point
+    label: Dew point
+    unit: "°"
+  - entity: sensor.wind
+    label: Wind
+  - entity: sun.sun
+    attribute: next_setting
+    label: Sunset
+```
+
+A number is rounded to a whole one. Without a `unit`, a state has its entity's own and an attribute has none. A time is shown as hours and minutes, and an entity without a value as a dash. A value has 12 bytes. One made of two, such as "9 mph SW", needs a template sensor in Home Assistant (`sensor.wind` above). Readings are read when the page is opened, and go with each state that is sent anyway.
+
 The temperature is left out at the first hourly check after the last report the add-on read is over two hours old, which can be up to about three hours after the integration last reported. From then the screen shows no temperature.
 
 ### Calendars

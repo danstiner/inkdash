@@ -6,7 +6,8 @@ use jiff::{Timestamp, ToSpan};
 use protocol::UtcSeconds;
 use protocol::weather::Condition;
 use protocol::weather::page::{
-    Alert, FLAGS_MAX, HOURS_MAX, NO_CONDITION, PAGE_DAYS, Packed, Page, PageDay, Scale, Step,
+    Alert, FLAGS_MAX, HOURS_MAX, NO_CONDITION, PAGE_DAYS, Packed, Page, PageDay, Reading, Scale,
+    Step,
 };
 
 use super::alerts::AlertBuilt;
@@ -32,6 +33,8 @@ pub struct Inputs<'a> {
     /// Where water freezes in Home Assistant's unit.
     pub freezing: i16,
     pub alerts: &'a [AlertBuilt],
+    /// Each reading's label and value.
+    pub readings: &'a [(&'a str, String)],
 }
 
 const HOUR_MS: i64 = 3_600_000;
@@ -95,6 +98,11 @@ pub fn build(inputs: &Inputs<'_>) -> Option<Built> {
             text: &alert.text,
         })
         .collect();
+    let readings: Vec<Reading<'_>> = inputs
+        .readings
+        .iter()
+        .map(|(label, value)| Reading { label, value })
+        .collect();
     let page = Page {
         first_hour: first,
         degrees: degrees.as_slice().into(),
@@ -108,7 +116,7 @@ pub fn build(inputs: &Inputs<'_>) -> Option<Built> {
             high: "100%",
         },
         freezing: inputs.freezing,
-        readings: [].as_slice().into(),
+        readings: readings.as_slice().into(),
         alerts: alerts.as_slice().into(),
     };
     minicbor::to_vec(page).ok().map(Built)
@@ -190,6 +198,7 @@ mod tests {
             now: at(now),
             freezing: 32,
             alerts: &[],
+            readings: &[],
         });
         with(built.as_ref().and_then(Built::page).and_then(|p| p.read()))
     }
