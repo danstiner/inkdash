@@ -324,3 +324,34 @@ fn chips(
     }
     items.into_iter().take(shown)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_line_under_the_title_is_what_the_recipe_makes_then_its_times() {
+        let line = |yields, yield_text, times| {
+            let recipe = Recipe {
+                id: RecipeId([1; 16]),
+                etag: 1,
+                name: "",
+                yields,
+                yield_text,
+                times,
+                ingredients: [].as_slice().into(),
+                steps: [].as_slice().into(),
+                more: 0,
+            };
+            let mut out = String::new();
+            write_meta(&recipe, None, &mut out);
+            out
+        };
+        assert_eq!(line(4.0, "", "1 h"), "4 servings \u{b7} 1 h");
+        assert_eq!(line(1.0, "", ""), "1 serving");
+        assert_eq!(line(1.5, "loaves", ""), "1\u{202f}\u{bd} loaves");
+        // A yield with no count is shown as it came.
+        assert_eq!(line(0.0, "a big pot", "1 h"), "a big pot \u{b7} 1 h");
+        assert_eq!(line(0.0, "", "1 h"), "1 h");
+    }
+}

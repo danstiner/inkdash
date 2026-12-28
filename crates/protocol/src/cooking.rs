@@ -29,11 +29,11 @@ pub const NAME_MAX: usize = 48;
 /// The longest name of the recipe itself, and its times, in bytes.
 pub const TITLE_MAX: usize = 64;
 /// The longest text of what a recipe yields, in bytes.
-pub const YIELD_MAX: usize = 24;
+pub const YIELD_MAX: usize = 32;
 /// The most ingredient rows, headings included.
 pub const INGREDIENTS_MAX: usize = 64;
 /// The longest unit, in bytes.
-pub const UNIT_MAX: usize = 12;
+pub const UNIT_MAX: usize = 16;
 /// The longest ingredient text, in bytes.
 pub const INGREDIENT_MAX: usize = 160;
 /// The most steps, headings and continued parts included.
@@ -141,27 +141,6 @@ impl Step<'_> {
     }
 }
 
-/// An amount is a count: zero or more, and finite.
-fn counts(amount: f32) -> Result<(), &'static str> {
-    if amount.is_finite() && amount >= 0.0 {
-        Ok(())
-    } else {
-        Err("amount is not a count")
-    }
-}
-
-impl Recipe<'_> {
-    fn yield_counts(&self) -> Result<(), &'static str> {
-        counts(self.yields)
-    }
-}
-
-impl Ingredient<'_> {
-    fn amount_counts(&self) -> Result<(), &'static str> {
-        counts(self.amount)
-    }
-}
-
 impl Category<'_> {
     fn check(&self) -> Result<(), &'static str> {
         within(self.0, CATEGORY_MAX, "category name too long")
@@ -226,15 +205,13 @@ record!(
     Recipe,
     "recipe is short",
     [id, etag, name, yields, yield_text, times, ingredients, steps, more],
-    [name: TITLE_MAX, yield_text: YIELD_MAX, times: TITLE_MAX],
-    yield_counts
+    [name: TITLE_MAX, yield_text: YIELD_MAX, times: TITLE_MAX]
 );
 record!(
     Ingredient,
     "ingredient is short",
     [heading, amount, unit, unit_plural, text],
-    [unit: UNIT_MAX, unit_plural: UNIT_MAX, text: INGREDIENT_MAX],
-    amount_counts
+    [unit: UNIT_MAX, unit_plural: UNIT_MAX, text: INGREDIENT_MAX]
 );
 record!(
     Step,

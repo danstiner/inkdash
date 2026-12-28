@@ -146,6 +146,7 @@ struct Rc {
     times: usize,
     ingredients: usize,
     unit: usize,
+    unit_plural: usize,
     ingredient: usize,
     steps: usize,
     step: usize,
@@ -160,6 +161,7 @@ impl Default for Rc {
             times: 16,
             ingredients: 3,
             unit: 5,
+            unit_plural: 6,
             ingredient: 30,
             steps: 3,
             step: 120,
@@ -176,6 +178,7 @@ impl Rc {
             times: TITLE_MAX,
             ingredients: INGREDIENTS_MAX,
             unit: UNIT_MAX,
+            unit_plural: UNIT_MAX,
             ingredient: INGREDIENT_MAX,
             steps: STEPS_MAX,
             step: STEP_MAX,
@@ -197,7 +200,7 @@ impl Rc {
             s.open(&mut e, 5);
             e.bool(false).unwrap().f32(1.5).unwrap();
             e.str(&"u".repeat(self.unit)).unwrap();
-            e.str(&"u".repeat(self.unit)).unwrap();
+            e.str(&"p".repeat(self.unit_plural)).unwrap();
             e.str(&"i".repeat(self.ingredient)).unwrap();
             s.close(&mut e);
         }
@@ -225,6 +228,7 @@ impl Rc {
         let yield_text = "y".repeat(self.yield_text);
         let times = "é".repeat(self.times / 2);
         let unit = "u".repeat(self.unit);
+        let unit_plural = "p".repeat(self.unit_plural);
         let ingredient = "i".repeat(self.ingredient);
         let step = "s".repeat(self.step);
         let ingredients: Vec<_> = (0..self.ingredients)
@@ -232,7 +236,7 @@ impl Rc {
                 heading: false,
                 amount: 1.5,
                 unit: &unit,
-                unit_plural: &unit,
+                unit_plural: &unit_plural,
                 text: &ingredient,
             })
             .collect();
@@ -364,7 +368,7 @@ fn the_largest_cookbook_is_this_many_bytes_and_reads_back() {
 #[test]
 fn the_largest_recipe_is_this_many_bytes_and_reads_back() {
     let bytes = Rc::largest().with(|r| write(&ToDevice::Recipe(*r)).unwrap());
-    assert_eq!(bytes.len(), 28_133);
+    assert_eq!(bytes.len(), 28_653);
     assert!(bytes.len() <= 28 * 1024);
     assert_eq!(bytes, Rc::largest().raw(Style::default()));
     let ToDevice::Recipe(r) = read(&bytes).unwrap() else {
@@ -420,12 +424,13 @@ fn a_cookbook_id_that_is_not_16_bytes_is_refused() {
 #[test]
 fn every_recipe_bound_holds_at_the_bound_and_is_refused_one_past_it_both_ways() {
     type Set = fn(&mut Rc, usize);
-    let bounds: [(&str, Set, usize); 8] = [
+    let bounds: [(&str, Set, usize); 9] = [
         ("name", |r, n| r.name = n, TITLE_MAX),
         ("yield text", |r, n| r.yield_text = n, YIELD_MAX),
         ("times", |r, n| r.times = n, TITLE_MAX),
         ("ingredients", |r, n| r.ingredients = n, INGREDIENTS_MAX),
         ("unit", |r, n| r.unit = n, UNIT_MAX),
+        ("unit plural", |r, n| r.unit_plural = n, UNIT_MAX),
         ("ingredient text", |r, n| r.ingredient = n, INGREDIENT_MAX),
         ("steps", |r, n| r.steps = n, STEPS_MAX),
         ("step text", |r, n| r.step = n, STEP_MAX),
