@@ -564,3 +564,52 @@ fn a_request_is_answered_under_its_id_however_late_and_a_refusal_gives_the_code(
         [Event::Answered { id, outcome }]
     );
 }
+
+#[test]
+fn the_to_do_list_is_subscribed_again_after_a_refusal_and_when_its_entity_is_back() {
+    use serde_json::json;
+    const LIST: &str = "todo.example";
+    const SUBSCRIBE: &str = "todo/item/subscribe";
+    let (token, t0) = (Secret::new(TOKEN), Instant::now());
+    let wanted = [LIST.to_string()];
+    let mut s = Session::new(&token, &wanted, t0).with_todo(LIST);
+    feed(&mut s, "auth_required", 0, t0).unwrap();
+    let ok = feed(&mut s, "auth_ok", 0, t0).unwrap();
+    assert_eq!(sent(&ok).last(), Some(&(4, SUBSCRIBE.to_string())));
+    feed(&mut s, "config_result", 1, t0).unwrap();
+    feed(&mut s, "subscribe_result", 2, t0).unwrap();
+    feed(&mut s, "subscribe_result", 3, t0).unwrap();
+    let hear = |s: &mut Session, message: serde_json::Value, at| {
+        s.on_text(&message.to_string(), at).unwrap()
+    };
+
+    // Refused while the integration is not loaded: asked again in 30 s.
+    let error = json!({"code": "invalid_entity_id", "message": "invented"});
+    let refusal = json!({"id": 4, "type": "result", "success": false, "error": error});
+    let refused = hear(&mut s, refusal, t0);
+    assert_eq!(
+        refused.events,
+        [Event::TodoRefused("invalid_entity_id".into())]
+    );
+    let at = t0 + secs(30);
+    let again = sent(&s.tick(at).unwrap());
+    let (id, _) = again.iter().find(|(_, kind)| kind == SUBSCRIBE).unwrap();
+    feed(&mut s, "subscribe_result", *id, at).unwrap();
+    let items = json!([{"summary": "Invented", "uid": "u1", "status": "needs_action"}]);
+    let event = json!({"id": id, "type": "event", "event": {"items": items}});
+    assert_eq!(hear(&mut s, event, at).events, [Event::Todo(items)]);
+
+    // A reload ends the subscription without a word: the entity's return makes it again, and
+    // a change of its count alone does not.
+    let state = |state: &str| {
+        let change = json!({LIST: {"+": {"s": state}}});
+        json!({"id": 3, "type": "event", "event": {"c": change}})
+    };
+    assert_eq!(sent(&hear(&mut s, state("unavailable"), at)), []);
+    let back: Vec<String> = sent(&hear(&mut s, state("2"), at))
+        .into_iter()
+        .map(|(_, kind)| kind)
+        .collect();
+    assert_eq!(back, ["unsubscribe_events", SUBSCRIBE]);
+    assert_eq!(sent(&hear(&mut s, state("3"), at)), []);
+}

@@ -23,7 +23,18 @@ fn handler(fake: &Fake) -> (JoinHandle<Fatal>, Handler) {
     let url = fake.url.clone();
     let task = tokio::spawn(async move {
         let token = Secret::new("invented-token-0123456789abcdef0123456789");
-        run(&url, token, home, states, Vec::new(), None, None, calls).await
+        run(
+            &url,
+            token,
+            home,
+            states,
+            Vec::new(),
+            None,
+            None,
+            None,
+            calls,
+        )
+        .await
     });
     (task, requests::home_assistant(client))
 }

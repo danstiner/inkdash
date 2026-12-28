@@ -38,16 +38,17 @@ The positions, drawn as the screen's three rows:
  6 calendar   7 calendar   8 calendar   9 calendar
 ```
 
-- Position 1 takes the clock, position 2 the weather and positions 3 to 9 a calendar. Positions 3 to 5 also take the timers, and positions 6 to 9 the actions widget. The top row has two slots, the middle row three and the bottom row four. Slots past the end of the list are empty, and a list of more than nine entries stops the add-on at start.
+- Position 1 takes the clock, position 2 the weather and positions 3 to 9 a calendar. Positions 3 to 5 also take the timers and the to-do list, and positions 6 to 9 the actions widget. The top row has two slots, the middle row three and the bottom row four. Slots past the end of the list are empty, and a list of more than nine entries stops the add-on at start.
 - `clock` takes no settings.
 - `weather` takes an `entity`: a weather entity with a twice-daily forecast, such as `weather.home`.
 - `calendar` takes `calendars`: a list of one or more calendar entities, such as `calendar.family`. Two slots may name the same calendar.
 - `timers` takes no settings. It shows the timers the add-on keeps, three to a page.
 - `actions` takes `buttons`: a list of one or more button names. The only button is `cook`, which opens the cookbook: the recipes of Home Assistant's Mealie integration, the most recently made first. The add-on reads the list when the button is tapped, and a recipe when it is opened. Without that integration set up, the tap reports a failure.
+- `todo` takes an `entity`: one of Home Assistant's to-do lists, such as `todo.shopping_list`. The screen shows one list, so only one entry may be a `todo`.
 
 Your list replaces the default whole, so a list without a `clock` in its first entry has no clock. Leave the option alone for the clock alone.
 
-A widget at a position that cannot draw it, a calendar with no calendars, an actions widget with no buttons, an entity ID of the wrong kind and an unknown widget, button or setting stop the add-on at start. The message names the option, the position and its slot, never the value.
+A widget at a position that cannot draw it, a calendar with no calendars, an actions widget with no buttons, a second to-do list, an entity ID of the wrong kind and an unknown widget, button or setting stop the add-on at start. The message names the option, the position and its slot, never the value.
 
 The `widgets` option replaces `weather_entity`. The add-on won't start while `weather_entity` is set, even with a weather widget: move the entity into `widgets`, as the entry at position 2 with `widget: weather` and `entity`, and clear `weather_entity`.
 
@@ -78,6 +79,14 @@ Every state waits until every calendar has answered or been refused for the days
 While Home Assistant is connected, a calendar that has not answered 30 seconds after its days were asked counts as failed, so the others still reach the screen. While Home Assistant is away, or before it has answered, the add-on sends no new state and the screen keeps the one it has.
 
 If the home's clocks change twice within the four days, the days from the second change are not sent, and the add-on logs it.
+
+### To-do list
+
+With a `todo` widget, the add-on subscribes to the list: Home Assistant sends it whole, done items included, at once and each time it changes, and the add-on sends the screen a state when it differs. The first state after a start waits for the list, for at most 30 seconds.
+
+Open items that are overdue come first, the longest overdue at the top, then the other open items and then the done ones, each in the list's own order. The screen is sent 32 items and the count of the rest. An overdue item shows its due date. A done item stays on the screen for as long as Home Assistant lists it: some lists drop a done item at once, and a local list keeps it until its completed items are cleared.
+
+While Home Assistant is away, or refuses the subscription because the list is not loaded yet, the screen keeps the list it has. The add-on subscribes again on each connection, 30 seconds after a refusal (then 60, up to 10 minutes), and when the list's entity is back after being unavailable.
 
 ### Development
 

@@ -25,7 +25,7 @@ pub enum Source {
         widgets: Widgets,
     },
     /// No Home Assistant: the home stays as given, and the screen shows the clock if `widgets`
-    /// has one. It has no weather or calendars to show, and its cookbook is a sample.
+    /// has one. It has no weather, calendars or to-do list to show, and its cookbook is a sample.
     Fixed { home: Home, widgets: Widgets },
 }
 
@@ -63,6 +63,7 @@ where
     let (periods_tx, periods_rx) = watch::channel(None);
     let (states_tx, states_rx) = watch::channel(States::default());
     let (answers_tx, answers_rx) = watch::channel(Answers::new());
+    let (items_tx, items_rx) = watch::channel(None);
     let widgets = match &source {
         Source::HomeAssistant { widgets, .. } => home::Sources {
             clock: widgets.clock,
@@ -76,6 +77,10 @@ where
                 answers: answers_rx,
             }),
             fixed: widgets.fixed.clone(),
+            todo: widgets.todo.as_ref().map(|todo| home::TodoSource {
+                slot: todo.slot,
+                items: items_rx,
+            }),
         },
         Source::Fixed { widgets, .. } => home::Sources {
             clock: widgets.clock,
@@ -131,6 +136,10 @@ where
                     Vec::new(),
                     weather,
                     calendars,
+                    widgets.todo.map(|todo| ha::TodoList {
+                        entity: todo.entity,
+                        out: items_tx,
+                    }),
                     calls,
                 )
                 .await;
