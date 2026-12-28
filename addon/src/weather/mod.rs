@@ -89,6 +89,13 @@ pub fn reading(entity: &State) -> Option<Reading> {
     })
 }
 
+/// Where water freezes in the entity's unit of temperature, which its forecasts are in too; the
+/// home's may differ. None when it gives no unit, as while it is unavailable.
+pub fn freezing(entity: &State) -> Option<i16> {
+    let unit = entity.attributes.get("temperature_unit")?.as_str()?;
+    Some(if unit == "°F" { 32 } else { 0 })
+}
+
 /// `forecast` without its reading when that is stale at `now`. A stale reading counts as no
 /// reading, so the device shows no temperature and never an old value as if it were current.
 /// The stamp is whatever number Home Assistant gave, so the difference saturates.

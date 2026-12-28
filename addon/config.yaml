@@ -21,7 +21,7 @@ schema:
   updates: list(off|packs|all)
   weather_entity: str?
   widgets:
-    - widget: list(clock|weather|calendar|actions|timers)?
+    - widget: list(clock|weather|calendar|actions|timers|todo)?
       entity: str?
       calendars:
         - str?

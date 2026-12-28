@@ -144,9 +144,12 @@ fn run() -> Result<(), String> {
         options.widgets
     );
     let widgets = &options.widgets;
-    if args.home.is_some() && (widgets.weather.is_some() || !widgets.calendars.is_empty()) {
+    let needs_home =
+        widgets.weather.is_some() || !widgets.calendars.is_empty() || widgets.todo.is_some();
+    if args.home.is_some() && needs_home {
         log::warn!(
-            "the weather and calendars of the option widgets need Home Assistant; they are left out"
+            "the weather, calendars and to-do list of the option widgets need Home Assistant; \
+             they are left out"
         );
     }
     if writable(&args.data) {

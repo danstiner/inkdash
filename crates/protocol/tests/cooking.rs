@@ -436,18 +436,18 @@ fn every_recipe_bound_holds_at_the_bound_and_is_refused_one_past_it_both_ways() 
 }
 
 #[test]
-fn a_step_takes_three_timers_of_a_second_to_a_day_and_refuses_the_rest_both_ways() {
+fn a_step_takes_three_timers_of_ten_seconds_to_a_day_and_refuses_the_rest_both_ways() {
     let timers = |durations: &[u32]| Rc {
         durations: durations.to_vec(),
         ..Rc::default()
     };
-    for ok in [&[][..], &[1], &[60, 120, DURATION_MAX_S]] {
+    for ok in [&[][..], &[DURATION_MIN_S], &[60, 120, DURATION_MAX_S]] {
         let recipe = timers(ok);
         assert!(read(&recipe.raw(Style::default())).is_ok(), "{ok:?}");
         assert!(recipe.with(|r| write(&ToDevice::Recipe(*r))).is_ok());
     }
     for bad in [
-        &[0][..],
+        &[DURATION_MIN_S - 1][..],
         &[600, 0],
         &[60, 60, 60, 60],
         &[DURATION_MAX_S + 1],

@@ -35,6 +35,8 @@ pub struct Inputs<'a> {
 const HOUR_MS: i64 = 3_600_000;
 /// The shade of a bar whose height is a chance: what a chance of half is drawn in.
 const CHANCE_LEVEL: u8 = 6;
+/// A certain hour's bar, which ends on the scale's higher rule.
+const CERTAIN_HEIGHT: u32 = 204;
 
 /// The page at `now`: the hours from the one in progress to the first gap or the end of the
 /// fifth local day, and the five days. None when none of those hours has a temperature. It
@@ -67,13 +69,16 @@ pub fn build(inputs: &Inputs<'_>) -> Option<Built> {
         .iter()
         .map(|h| h.condition.map_or(NO_CONDITION, |c| c as u8))
         .collect();
+    // Steps have no gaps, so they end where a chance is not known.
     let steps: Vec<Step> = hours
         .iter()
-        .map(|h| Step {
-            hours: 1,
-            height: (u32::from(h.chance.unwrap_or(0)) * 255 / 100) as u8,
-            level: CHANCE_LEVEL,
-            snow: matches!(h.condition, Some(Condition::Snowy | Condition::SnowyRainy)),
+        .map_while(|h| {
+            Some(Step {
+                hours: 1,
+                height: (u32::from(h.chance?) * CERTAIN_HEIGHT / 100) as u8,
+                level: CHANCE_LEVEL,
+                snow: matches!(h.condition, Some(Condition::Snowy | Condition::SnowyRainy)),
+            })
         })
         .collect();
     let days: [Paired<'_>; PAGE_DAYS] = pair(inputs.periods, today, inputs.zone);
@@ -254,12 +259,13 @@ mod tests {
     }
 
     #[test]
-    fn chance_bars_are_level_six_and_as_tall_as_the_chance() {
+    fn chance_bars_are_level_six_and_reach_their_scales_rules() {
         let mut some = hours("2026-11-26T11:00", 4);
         some[0].chance = Some(0);
         some[1].chance = Some(50);
         some[2].chance = Some(100);
         some[2].condition = Some(Snowy);
+        // Not known, which is no dry hour: the bars end before it.
         some[3].chance = None;
         built(&some, &[], NOW, |page| {
             let page = page.unwrap();
@@ -270,12 +276,7 @@ mod tests {
                 .collect();
             assert_eq!(
                 steps,
-                [
-                    (1, 0, 6, false),
-                    (1, 127, 6, false),
-                    (1, 255, 6, true),
-                    (1, 0, 6, false)
-                ]
+                [(1, 0, 6, false), (1, 102, 6, false), (1, 204, 6, true)]
             );
         });
     }

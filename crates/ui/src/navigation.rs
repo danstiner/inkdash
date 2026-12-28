@@ -35,6 +35,8 @@ enum Ask {
     Pick(usize),
     /// The open recipe's ingredient at this index.
     Tick(usize),
+    /// The chip at this place on the open recipe's method page: its timer.
+    Start(usize),
     /// A pager of the recipe page, forward or not.
     TurnColumn(Column, bool),
     /// Up: from a recipe to the cookbook page, and from any other page to the dashboard.
@@ -121,6 +123,7 @@ impl Navigation {
         list.on_next(ask(Ask::Turn(true)));
         let recipe = app.global::<Recipe>();
         recipe.on_ticked(index(Ask::Tick));
+        recipe.on_chip_tapped(index(Ask::Start));
         recipe.on_ingredients_previous(ask(Ask::TurnColumn(Column::Ingredients, false)));
         recipe.on_ingredients_next(ask(Ask::TurnColumn(Column::Ingredients, true)));
         recipe.on_steps_previous(ask(Ask::TurnColumn(Column::Steps, false)));
@@ -191,8 +194,9 @@ impl Navigation {
     }
 
     /// The request of `kind` ended: the page that waited for it opens at the next step, or has
-    /// failed, and an open page shows a fresh copy that came. `take` swaps the frame that came
-    /// for the request, if one came, with the buffer it is given.
+    /// failed, an open page shows a fresh copy that came, and a chip that waited for its timer
+    /// lets go. `take` swaps the frame that came for the request, if one came, with the buffer
+    /// it is given.
     pub fn ended(&mut self, kind: RequestKind, take: impl FnOnce(&mut Vec<u8>) -> bool) {
         self.cooking.ended(kind, take);
     }
@@ -244,6 +248,7 @@ impl Navigation {
                 Ask::Turn(forward) => self.cooking.turn(forward, pack),
                 Ask::Pick(row) => self.cooking.pick(row, pack, source),
                 Ask::Tick(index) => self.cooking.ticked(index),
+                Ask::Start(index) => self.cooking.start(index, source),
                 Ask::TurnColumn(column, forward) => self.cooking.turn_column(column, forward),
                 Ask::Calendar(_) | Ask::Cook | Ask::Up | Ask::Close => {}
             },

@@ -14,7 +14,7 @@ use crate::clock::{self, Widest};
 use crate::slots::{self, Layout};
 use crate::weather::{self, View};
 use crate::weather_widget::Shown;
-use crate::{ActionKind, App, WidgetKind};
+use crate::{ActionKind, App, WidgetKind, todo_widget};
 
 const MINUTE_S: i64 = 60;
 
@@ -476,23 +476,23 @@ pub fn wait_until(due: UtcSeconds, now: UtcMillis) -> Duration {
 }
 
 /// When the dashboard next changes by itself after `seen.now`: the earliest of what the widgets
-/// of `layout` say of themselves. The clock changes at the next minute; each calendar slot and
-/// the weather at their own times (`Calendars::changes_at`, `weather::changes_at`), and the
-/// timers when a countdown reads differently. None before a state and a clock reading, and when
-/// nothing on the layout changes with time alone. It is always after `seen.now`: an instant a
-/// widget names at or before `seen.now` has already happened and is skipped.
+/// of `layout` say of themselves. The clock changes at the next minute; each calendar slot, the
+/// weather and the to-do list at their own times (their `changes_at`), and the timers when a
+/// countdown reads differently. None before a state and a clock reading, and when nothing on
+/// the layout changes with time alone. It is always after `seen.now`: an instant a widget names
+/// at or before `seen.now` has already happened and is skipped.
 pub fn next_change(seen: &Seen, layout: &Layout, calendars: &Calendars) -> Option<UtcSeconds> {
     let (state, now) = state_now(seen)?;
     let clock = layout.has_clock().then(|| now.next_minute());
     let weather = slots::weather(state)
         .filter(|_| layout.has_weather())
         .and_then(|forecast| weather::changes_at(&forecast, &state.context.tz, now));
+    let todo =
+        slots::todo(state).and_then(|list| todo_widget::changes_at(&list, &state.context.tz, now));
     let timers = state.timers.filter(|_| layout.has_timers());
     let timers = crate::timers::changes_at(timers, now, true);
-    earliest_after(
-        now,
-        [clock, weather, calendars.changes_at(seen, layout), timers],
-    )
+    let calendars = calendars.changes_at(seen, layout);
+    earliest_after(now, [clock, weather, calendars, todo, timers])
 }
 
 /// The earliest of the instants after `now`; those at or before it have already happened.
