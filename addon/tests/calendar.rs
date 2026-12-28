@@ -457,7 +457,7 @@ mod client {
             out,
             retry_first: Duration::from_secs(1),
             wall: Box::new(move || start + SignedDuration::try_from(began.elapsed()).unwrap()),
-            refresh: Default::default(),
+            refresh: watch::channel(()).1,
         };
         let url = fake.url.clone();
         let task = tokio::spawn(async move {
