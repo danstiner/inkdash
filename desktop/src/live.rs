@@ -297,7 +297,8 @@ impl Window {
         self.todos.apply(app);
         let layout = ui::slots::Layout::of(seen.state);
         self.timers.asked();
-        self.timers.update(&seen, &layout, None, &mut |_| false);
+        self.timers
+            .update(&seen, layout.has_timers(), None, &mut |_| false);
         self.timers.apply(&self.app);
         let cut = ui::cuts(&self.app);
         let frame = self.surface.render(&Zones {
