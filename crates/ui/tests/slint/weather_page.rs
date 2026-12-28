@@ -11,9 +11,9 @@ use render::{E1003, Rect, Surface, Zones};
 use slint::ComponentHandle;
 use ui::dashboard::SAMPLE_ZONE;
 use ui::navigation::{Draw, Navigation};
-use ui::weather_page::{DAY_PX, LEFT};
+use ui::weather_page::{DAY_PX, LEFT, PageView};
 use ui::weather_screen::Shown;
-use ui::{View, WeatherPagePlacement};
+use ui::{View, WeatherPagePlacement, WeatherPageText};
 
 use crate::clock::seen;
 use crate::dashboard::slots;
@@ -175,6 +175,29 @@ pub fn the_alerts_pop_up_covers_the_plots_and_gives_them_back() -> Result<(), St
         eq(*levels == whole.area(*part), true)?;
     }
     Ok(())
+}
+
+pub fn a_pop_up_whose_alert_went_stays_closed() -> Result<(), String> {
+    let (_surface, app) = show(View::WeatherPage);
+    let text = app.global::<WeatherPageText>();
+    let mut shown = Shown::new();
+    ui::gallery::sample_weather_page(|forecast, now| {
+        let mut view = ui::weather_page::view(forecast, None, None, &SAMPLE_ZONE, now).unwrap();
+        let mut show = |view: &PageView<'_>| {
+            shown.update(view);
+            shown.apply(&app);
+        };
+        show(&view);
+        let last = view.alerts.iter().flatten().count() - 1;
+        text.set_open(last as i32);
+        eq(text.get_opened(), true)?;
+        let alert = view.alerts[last].take();
+        show(&view);
+        eq(text.get_opened(), false)?;
+        view.alerts[last] = alert;
+        show(&view);
+        eq(text.get_opened(), false)
+    })
 }
 
 /// The plots' px are in `ui::weather_page` and the columns' in the tokens.
