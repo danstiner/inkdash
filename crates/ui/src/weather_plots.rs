@@ -7,8 +7,8 @@ use std::cell::RefCell;
 use render::{Grey, Painter};
 use slint::{ComponentHandle, Model, ModelNotify, ModelTracker};
 
-use crate::weather_page::{BAR_RULES, BASE_Y, LEFT, Plots, RIGHT, StepPx};
-use crate::{App, Updating, View, WeatherPageText};
+use crate::weather_page::{BAR_PX, BAR_RULES, BASE_Y, LEFT, Plots, RIGHT, StepPx};
+use crate::{App, Updating, View, WeatherPagePlacement, WeatherPageText};
 
 /// The panel's lightest level but one.
 const RULE_GREY: u8 = 13 * 17;
@@ -53,8 +53,14 @@ impl Model for Held {
 /// Paints the plots `app` holds while it shows the weather page. Whoever makes a surface that can
 /// show the page sets it once.
 pub fn painter(app: &App) -> Painter {
+    let placement = app.global::<WeatherPagePlacement>();
+    let top = placement.get_plots_y() as u16;
+    let rows = top..top + placement.get_plots_height() as u16;
     let app = app.as_weak();
     Box::new(move |y, x, line| {
+        if !rows.contains(&y) {
+            return;
+        }
         let Some(app) = app.upgrade() else { return };
         // The update pop-up is over the plots, and only its box is drawn from then on.
         if app.get_view() != View::WeatherPage || app.global::<Updating>().get_shown() {
@@ -75,6 +81,21 @@ pub fn painter(app: &App) -> Painter {
 fn paint_line(plots: &Plots, y: u16, x: u16, line: &mut [Grey]) {
     let mut row = Row { x, line };
     let on = |middle: u16| y + 1 == middle || y == middle;
+    if y >= BASE_Y - BAR_PX {
+        if BAR_RULES.into_iter().any(on) {
+            let across = row.part(LEFT, RIGHT);
+            across.iter_mut().for_each(|g| g.0 = g.0.min(RULE_GREY));
+        }
+        for bar in &plots.steps[..plots.step_count] {
+            if (BASE_Y - bar.height..BASE_Y).contains(&y) {
+                row.bar(bar, y);
+            }
+        }
+        if on(BASE_Y + 1) {
+            row.part(LEFT, RIGHT).fill(Grey(0));
+        }
+        return;
+    }
     for rule in plots.rules().filter(|rule| on(rule.y)) {
         let across = row.part(LEFT, RIGHT);
         if rule.freezing {
@@ -85,18 +106,6 @@ fn paint_line(plots: &Plots, y: u16, x: u16, line: &mut [Grey]) {
         } else {
             across.iter_mut().for_each(|g| g.0 = g.0.min(RULE_GREY));
         }
-    }
-    if BAR_RULES.into_iter().any(on) {
-        let across = row.part(LEFT, RIGHT);
-        across.iter_mut().for_each(|g| g.0 = g.0.min(RULE_GREY));
-    }
-    for bar in &plots.steps[..plots.step_count] {
-        if (BASE_Y - bar.height..BASE_Y).contains(&y) {
-            row.bar(bar, y);
-        }
-    }
-    if on(BASE_Y + 1) {
-        row.part(LEFT, RIGHT).fill(Grey(0));
     }
     for hours in plots.degrees[..plots.hours].windows(2) {
         let ends = [hours[0], hours[1]].map(|(x, degrees)| (x, f32::from(plots.y(degrees))));

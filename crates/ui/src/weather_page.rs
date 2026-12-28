@@ -23,7 +23,7 @@ const SCALE_TOP: u16 = 764;
 const SCALE_PX: u16 = 240;
 /// Where the bars stand, and how tall a full one is.
 pub const BASE_Y: u16 = 1292;
-const BAR_PX: u16 = 120;
+pub const BAR_PX: u16 = 120;
 /// The bars' rules, the higher first: at four fifths and two fifths of a full bar.
 pub const BAR_RULES: [u16; 2] = [BASE_Y - 96, BASE_Y - 48];
 /// How far apart two rules must be for both to have a label.
