@@ -19,16 +19,14 @@ use crate::clock::seen;
 use crate::dashboard::slots;
 use crate::{Kept, centre, page, say, show};
 
-/// The page's surface, with its painter.
+/// The page's surface, which can draw only what changed.
 fn surface() -> (Surface, ui::App) {
-    let (surface, app) = Surface::tracking(E1003, || {
+    Surface::tracking(E1003, || {
         let app = ui::app();
         app.set_view(View::WeatherPage);
         app.show().unwrap();
         app
-    });
-    surface.set_painter(Some(ui::weather_plots::painter(&app)));
-    (surface, app)
+    })
 }
 
 pub fn weather_page_golden() -> Result<(), String> {
@@ -131,14 +129,27 @@ pub fn the_weather_page_follows_taps_the_state_and_the_hour() -> Result<(), Stri
     })
 }
 
+/// Whether nothing is painted over the pop-up that `open` has and `closed` has not. Takes the
+/// painter away.
+fn pop_up_is_clear(surface: &Surface, closed: &Image, open: &Image) -> Result<(), String> {
+    let area = open.changed_from(closed).ok_or("no pop-up")?;
+    surface.set_painter(None);
+    let unpainted = page(surface);
+    // The box, and the shadow it throws down and to the right.
+    for by in [0, 16] {
+        let part = Rect::new(area.x + by, area.y + by, area.w - 16, area.h - 16);
+        eq(open.crop(part).changed_from(&unpainted.crop(part)), None)?;
+    }
+    Ok(())
+}
+
 /// The pop-up is over the plots.
 pub fn nothing_is_painted_over_the_update_pop_up() -> Result<(), String> {
     let (surface, app) = surface();
     ui::gallery::show(&app, View::WeatherPage);
+    let closed = page(&surface);
     ui::update_notice::show(&app, None);
-    let painted = page(&surface);
-    surface.set_painter(None);
-    eq(painted.changed_from(&page(&surface)), None)
+    pop_up_is_clear(&surface, &closed, &page(&surface))
 }
 
 /// The plots' px are in `ui::weather_page` and the columns' in the tokens.

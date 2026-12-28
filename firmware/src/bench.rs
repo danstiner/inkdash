@@ -198,7 +198,6 @@ fn first_page() -> (Pipeline<ui::App>, Sample) {
         app.show().expect("the window shows");
         app
     });
-    pipe.set_painter(ui::weather_plots::painter(pipe.next()));
     (pipe, sample.expect("the first page was made"))
 }
 
@@ -941,7 +940,6 @@ fn runner_phases(board: &mut Board, io: &Io, declared: u16) -> anyhow::Result<()
         app
     };
     let mut runner = Runner::new(E1003, ui::INK_BLEED, make, ui::controls, ui::cuts, dev)?;
-    runner.set_painter(ui::weather_plots::painter(runner.next()));
     let mut sample = sample.expect("the first page was made");
     runner.controller().settle();
     alloc::mark("first draw");

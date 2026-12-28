@@ -3,7 +3,6 @@
 //! `WeatherPagePlacement` of design/tokens.slint; what follows the data has its px from the view.
 
 use std::fmt::Write as _;
-use std::rc::Rc;
 
 use protocol::weather::Condition;
 use protocol::weather::page::READINGS_MAX;
@@ -12,11 +11,10 @@ use slint::{ComponentHandle, ModelRc};
 use crate::calendar_screen::Rows;
 use crate::weather::write_digits;
 use crate::weather_page::{BAR_RULES, DAYS, Dot, PageView, Rule};
-use crate::weather_plots::Held;
 use crate::weather_widget::{Icon, Text};
 use crate::{
     App, WeatherPageDay, WeatherPageMark, WeatherPageReading, WeatherPageSnow, WeatherPageText,
-    icons,
+    icons, weather_plots,
 };
 
 /// The most labels and snowflakes shown; more would be on top of each other.
@@ -47,8 +45,8 @@ pub struct Shown {
     days: Rows<DayLook, WeatherPageDay>,
     marks: Rows<MarkLook, WeatherPageMark>,
     snow: Rows<(u16, u16), WeatherPageSnow>,
-    /// What the painter draws.
-    plots: Rc<Held>,
+    /// The painter has other plots, which has not reached the app yet.
+    repaint: bool,
     /// Where a text is written before it is compared with the one kept.
     scratch: String,
     /// What was kept has not reached the app yet.
@@ -85,7 +83,7 @@ impl Shown {
             days: Rows::new(DAYS),
             marks: Rows::new(2 * DAYS + RULES_MAX + BAR_RULES.len()),
             snow: Rows::new(SNOW_MAX),
-            plots: Rc::default(),
+            repaint: false,
             scratch: String::with_capacity(64),
             dirty: false,
             installed: false,
@@ -168,10 +166,8 @@ impl Shown {
         });
         let snow = page.plots.snowfalls().take(SNOW_MAX);
         changed |= self.snow.keep(snow, scratch, |_, place| place);
-        if self.plots.plots.borrow().as_ref() != Some(&page.plots) {
-            self.plots.plots.replace(Some(page.plots.clone()));
-            self.plots.notify.reset();
-            changed = true;
+        if weather_plots::hold(&page.plots) {
+            (self.repaint, changed) = (true, true);
         }
         self.dirty |= changed;
         changed
@@ -186,11 +182,13 @@ impl Shown {
             text.set_days(ModelRc::from(self.days.model.clone()));
             text.set_marks(ModelRc::from(self.marks.model.clone()));
             text.set_snow(ModelRc::from(self.snow.model.clone()));
-            text.set_plots(ModelRc::from(self.plots.clone()));
             self.installed = true;
         }
         if !self.dirty {
             return;
+        }
+        if std::mem::take(&mut self.repaint) {
+            text.set_repaint(!text.get_repaint());
         }
         // Slint compares: a text set to what it is redraws nothing.
         text.set_now_icon(self.now_icon.name().into());
