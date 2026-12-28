@@ -506,7 +506,7 @@ fn page_to_send(
             freezing,
             alerts: &sensor.map_or_else(Vec::new, |sensor| alerts::alerts(sensor, now)),
             readings: &readings,
-            flags: &flags::flags(&source.page.flags, &states),
+            flags: &flags::flags(&source.page.flags, &states, zone.to_datetime(now).date()),
         }),
         _ => sent,
     }

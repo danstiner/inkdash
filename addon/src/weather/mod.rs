@@ -34,7 +34,7 @@ impl PageSources {
     /// The entities it needs the states of, each once.
     pub fn entities(&self) -> BTreeSet<EntityId> {
         let readings = self.readings.iter().map(|reading| &reading.entity);
-        let figures = self.flags.iter().flat_map(|flag| &flag.days);
+        let figures = self.flags.iter().map(|flag| &flag.entity);
         let entities = self.alerts.iter().chain(readings).chain(figures);
         entities.cloned().collect()
     }

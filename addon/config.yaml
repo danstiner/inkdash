@@ -27,8 +27,8 @@ schema:
   weather_flags:
     - label: str
       threshold: int
-      days:
-        - str
+      entity: str
+      attribute: str
   weather_readings:
     - entity: str
       attribute: str?
