@@ -28,6 +28,16 @@ impl Page {
         }
     }
 
+    /// The page's key in the caller's cache: 0 for the cookbook, and the first 8 bytes of a
+    /// recipe's id. Two that share one take each other's slot and nothing worse, for a frame
+    /// names what it is.
+    pub fn key(self) -> u64 {
+        match self {
+            Page::Cookbook => 0,
+            Page::Recipe(id) => (u128::from_be_bytes(id.0) >> 64) as u64,
+        }
+    }
+
     /// The request for the page. `etag` is the held copy's.
     fn request(self, etag: Option<ETag>) -> RequestKind {
         match self {

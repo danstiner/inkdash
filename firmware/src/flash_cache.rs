@@ -1,13 +1,12 @@
 //! The flash cache on the device: the `cache` partition under `crates/cache`. The cooking
-//! pages open from it, and the frames they hold are written to it a sector at a time by the
-//! UI thread while the panel is idle. An erase stops both cores, so a press must never arrive
+//! pages and the showcase's picture open from it, and the frames they hold are written to it a
+//! sector at a time by the UI thread while the panel is idle. An erase stops both cores, so a press must never arrive
 //! in the middle of one that could have waited.
 
 use cache::{Cache, Flash};
 use esp_idf_svc::partition::EspPartition;
 use esp_idf_svc::sys::EspError;
 use protocol::ETag;
-use ui::cooking::Page;
 use ui::cooking_pages::Held;
 
 use crate::flash_check;
@@ -15,6 +14,8 @@ use crate::live::RESPONSE_DATA_BYTES;
 
 const LABEL: &str = "cache";
 const _: () = assert!(RESPONSE_DATA_BYTES <= cache::SLOT);
+// A picture's rows and the 8 bytes before them.
+const _: () = assert!(protocol::PICTURE_PIXELS_MAX + 8 <= cache::SLOT);
 
 pub struct Store {
     flash: Partition,
@@ -46,54 +47,44 @@ impl Store {
             .ok()
     }
 
-    /// Puts the cached frame of `page` in `into`. With none, `into` is as it was, or empty.
-    pub fn load(&mut self, page: Page, into: &mut Vec<u8>) {
-        let key = key(page);
+    /// Puts the frame cached under `key` in `into`. With none, `into` is as it was, or empty.
+    pub fn load(&mut self, key: u64, into: &mut Vec<u8>) {
         if self.cache.etag(key).is_none() {
             return;
         }
         into.resize(into.capacity(), 0);
         let read = self.cache.read(&mut self.flash, key, into);
         let len = read.unwrap_or_else(|e| {
-            log::warn!("cache: read of {page:?} failed: {e:?}");
+            log::warn!("cache: read of {key:#x} failed: {e:?}");
             None
         });
         into.truncate(len.unwrap_or(0));
     }
 
-    /// Does one sector of a write of the first of `held`, the frames the pages hold, that is
+    /// Does one sector of a write of the first of `held`, the frames that are held, that is
     /// not cached. False when there is none.
     pub fn keep<'a>(&mut self, held: impl Iterator<Item = Held<'a>>) -> bool {
-        for Held { page, etag, frame } in held {
-            let this = Some((key(page), etag));
+        for Held { key, etag, frame } in held {
+            let this = Some((key, etag));
             if self.begun == this {
                 if !self.cache.writing() {
                     continue;
                 }
-            } else if self.cache.etag(key(page)) == Some(etag) {
+            } else if self.cache.etag(key) == Some(etag) {
                 continue;
             } else {
-                // In place of an open write, whose frame the pages no longer hold.
+                // In place of an open write, whose frame is no longer held.
                 self.begun = this;
-                if !self.cache.begin(key(page), etag, frame.len()) {
+                if !self.cache.begin(key, etag, frame.len()) {
                     continue;
                 }
             }
             if let Err(e) = self.cache.step(&mut self.flash, frame) {
-                log::warn!("cache: write of {page:?} failed: {e:?}");
+                log::warn!("cache: write of {key:#x} failed: {e:?}");
             }
             return true;
         }
         false
-    }
-}
-
-/// The cookbook's key, and a recipe's: the first 8 bytes of its id. Two pages that share one
-/// take each other's slot and nothing worse, for a frame names its page.
-fn key(page: Page) -> u64 {
-    match page {
-        Page::Cookbook => 0,
-        Page::Recipe(id) => (u128::from_be_bytes(id.0) >> 64) as u64,
     }
 }
 

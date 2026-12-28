@@ -846,7 +846,7 @@ fn cache_press(runner: &mut Runner<ui::App, Device>, tap: (u16, u16)) -> anyhow:
         return Ok(());
     };
     // An id no recipe has.
-    let page = Page::Recipe(RecipeId([0xFF; 16]));
+    let key = Page::Recipe(RecipeId([0xFF; 16])).key();
     let frame: Vec<u8> = (0..RESPONSE_DATA_BYTES).map(|i| (i % 251) as u8).collect();
     let (mut inks, mut sectors) = (Vec::new(), Vec::new());
     for run in 0..CACHE_RUNS {
@@ -855,7 +855,7 @@ fn cache_press(runner: &mut Runner<ui::App, Device>, tap: (u16, u16)) -> anyhow:
         let mut sector = || {
             let t = Instant::now();
             let frame = &frame[..];
-            let wrote = store.keep([Held { page, etag, frame }].into_iter());
+            let wrote = store.keep([Held { key, etag, frame }].into_iter());
             if wrote {
                 sectors.push(t.elapsed().as_micros() as u64);
             }
@@ -876,7 +876,7 @@ fn cache_press(runner: &mut Runner<ui::App, Device>, tap: (u16, u16)) -> anyhow:
         let press = timings.first().context("the press left no timing")?;
         inks.push(press.ink.saturating_sub(press.touch).as_micros() as u64);
         let mut back = Vec::with_capacity(RESPONSE_DATA_BYTES);
-        store.load(page, &mut back);
+        store.load(key, &mut back);
         anyhow::ensure!(back == frame, "the frame did not read back");
     }
     for (name, mut us) in [("press_ink", inks), ("sector_step", sectors)] {

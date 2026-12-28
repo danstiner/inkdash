@@ -5,7 +5,10 @@ use protocol::calendar::Calendar;
 use protocol::weather::Forecast;
 use protocol::{Actions, Clock, DashState, LayoutId, Showcase, TodoList, Widget};
 
-use crate::WidgetKind;
+use render::Rect;
+use slint::ComponentHandle;
+
+use crate::{App, Grid, WidgetKind};
 
 /// The slots of the overview layout (`protocol::overview`).
 pub const SLOTS: usize = 9;
@@ -140,12 +143,33 @@ pub fn todo<'a>(state: &DashState<'a>) -> Option<TodoList<'a>> {
     })
 }
 
-/// The showcase in the first slot that holds one and can draw it: the screen shows one.
-pub fn showcase<'a>(state: &DashState<'a>) -> Option<Showcase<'a>> {
-    first_drawn(state, |widget| match widget {
-        Widget::Showcase(showcase) => Some(showcase),
+/// The showcase in the first slot that holds one and can draw it, with that slot: the screen
+/// shows one.
+pub fn showcase<'a>(state: &DashState<'a>) -> Option<(usize, Showcase<'a>)> {
+    let mut slots = placed(state).into_iter().enumerate();
+    slots.find_map(|(slot, widget)| match widget? {
+        Widget::Showcase(showcase) if can_draw(slot, WidgetKind::Showcase) => {
+            Some((slot, showcase))
+        }
         _ => None,
     })
+}
+
+/// The box of `slot` on the screen: two at the top, three in the middle, four at the bottom.
+pub fn rect(app: &App, slot: usize) -> Rect {
+    let g = app.global::<Grid>();
+    let (column, span, y, height) = match slot as i32 {
+        0 => (0, 8, g.get_top_y(), g.get_top_height()),
+        1 => (8, 4, g.get_top_y(), g.get_top_height()),
+        s @ 2..=4 => (4 * (s - 2), 4, g.get_middle_y(), g.get_middle_height()),
+        s => (3 * (s - 5), 3, g.get_bottom_y(), g.get_bottom_height()),
+    };
+    Rect::new(
+        g.invoke_left(column) as u16,
+        y as u16,
+        g.invoke_span(span) as u16,
+        height as u16,
+    )
 }
 
 /// The widget in `slot`, when the slot can draw its kind.

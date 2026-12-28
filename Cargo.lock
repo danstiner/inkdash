@@ -4855,6 +4855,7 @@ dependencies = [
  "golden",
  "localepack",
  "log",
+ "miniz_oxide 0.9.1",
  "protocol",
  "read-fonts 0.41.0",
  "read-fonts 0.47.0",

@@ -85,7 +85,7 @@ impl IntoIterator for Changes {
 }
 
 /// Takes a cookbook's or a recipe's frame.
-type Deliver = Box<dyn Fn(&[u8]) + Send>;
+type Deliver = Box<dyn Fn(&ToDevice<'_>, &[u8]) + Send>;
 
 /// The rules. It keeps the last state as bytes, in a buffer made once by `new`.
 pub struct Link {
@@ -152,9 +152,13 @@ impl Link {
     }
 
     /// What a request asked for comes as a message of its own, before its `Response`. Each such
-    /// frame, a cookbook or a recipe, is given to `deliver` as it is heard, on the link's thread,
-    /// in the websocket's own message: the link keeps no copy, and without this drops it.
-    pub fn with_response_data(mut self, deliver: impl Fn(&[u8]) + Send + 'static) -> Link {
+    /// message, a cookbook, a recipe or a picture, is given to `deliver` as it is heard, with
+    /// its frame, on the link's thread, in the websocket's own message: the link keeps no copy,
+    /// and without this drops it.
+    pub fn with_response_data(
+        mut self,
+        deliver: impl Fn(&ToDevice<'_>, &[u8]) + Send + 'static,
+    ) -> Link {
         self.response_data = Some(Box::new(deliver));
         self
     }
@@ -233,14 +237,14 @@ impl Link {
             Ok(Read::Message(
                 data @ (ToDevice::Cookbook(_) | ToDevice::Recipe(_) | ToDevice::Picture(_)),
             )) => {
-                let requested = match (self.request_slot.and_then(|s| s.in_flight()), data) {
+                let requested = match (self.request_slot.and_then(|s| s.in_flight()), &data) {
                     (Some(RequestKind::Cookbook { .. }), ToDevice::Cookbook(_)) => true,
                     (Some(RequestKind::Recipe { id, .. }), ToDevice::Recipe(r)) => r.id == id,
                     (Some(RequestKind::Picture { id }), ToDevice::Picture(p)) => p.id == id,
                     _ => false,
                 };
                 match &self.response_data {
-                    Some(deliver) if requested => deliver(frame),
+                    Some(deliver) if requested => deliver(&data, frame),
                     _ => log::debug!("dropped response data no request waits for"),
                 }
                 return changes;

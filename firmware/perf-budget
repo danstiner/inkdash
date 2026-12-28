@@ -94,4 +94,5 @@ device.looks.controls_us 694783
 # the product has (the network and the link) does not show here.
 device.internal_ram.lowest_free_bytes 100000
 
-device.psram.lowest_free_bytes 3644706
+# The showcase's picture is 207 KB of it: its rows and the inflater's tables, made at start.
+device.psram.lowest_free_bytes 2967305

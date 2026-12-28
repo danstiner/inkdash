@@ -33,6 +33,7 @@ use ui::calendar_widget::Shown as Calendars;
 use ui::clock::Widest;
 use ui::dashboard::{self, ClockText, Seen};
 use ui::navigation::{Draw, Navigation};
+use ui::showcase_widget::Shown as Picture;
 use ui::slots::Layout;
 use ui::todo_widget::Shown as Todos;
 use ui::weather_widget::Shown;
@@ -111,7 +112,9 @@ pub struct Live {
     cleaned: Option<Date>,
     /// The page open over the dashboard.
     navigation: Navigation,
-    /// The flash cache the cooking pages open from, if it opened.
+    /// The showcase's picture.
+    picture: Picture,
+    /// The flash cache the cooking pages and the picture open from, if it opened.
     store: Option<Store>,
     /// What the Cook button on the panel shows.
     cook: ui::cooking::View,
@@ -144,6 +147,7 @@ impl Live {
             looked: None,
             cleaned: None,
             navigation,
+            picture: Picture::new(),
             store: Store::open(),
             cook: ui::cooking::View::default(),
         }
@@ -222,7 +226,9 @@ impl Live {
         };
         if let Some(ended) = net::take_ended() {
             log::info!("request {:?} ended: {:?}", ended.kind, ended.result);
-            turned |= self.todos.ended(ended.kind) | self.timers.ended(ended.kind);
+            turned |= self.todos.ended(ended.kind)
+                | self.timers.ended(ended.kind)
+                | self.picture.ended(ended.kind);
             self.navigation
                 .ended(ended.kind, |into| io.take_response_data(into));
         }
@@ -311,6 +317,17 @@ impl Live {
             fonts::strings(),
             &mut net::request,
         );
+        let store = &mut self.store;
+        let picture = self.picture.update(
+            state.as_ref(),
+            posted,
+            |key, into| {
+                if let Some(store) = store {
+                    store.load(key, into);
+                }
+            },
+            &mut net::request,
+        );
         if text == self.drawn
             && !marked
             && !cooked
@@ -319,6 +336,7 @@ impl Live {
             && !calendar
             && !todo
             && !timers
+            && !picture
             && !restoring
         {
             if posted {
@@ -365,6 +383,7 @@ impl Live {
         let (widest, shown, calendars) = (&mut self.widest, &mut self.weather, &mut self.calendars);
         let todos = &mut self.todos;
         let rows = &mut self.timers;
+        let showcase = &mut self.picture;
         let t = Instant::now();
         let draw = |app: &ui::App| {
             if restoring {
@@ -373,6 +392,7 @@ impl Live {
             dashboard::show(app, &seen, widest, shown, calendars);
             todos.apply(app);
             rows.apply(app);
+            showcase.apply(app);
             ui::cooking_frame::show(app, fonts::strings(), &cook);
         };
         if restoring {
@@ -397,6 +417,8 @@ impl Live {
             log::debug!("to-do list: render {ms} ms");
         } else if timers {
             log::debug!("timers: render {ms} ms");
+        } else if picture {
+            log::debug!("picture: render {ms} ms");
         }
         if marked {
             log::debug!("status marks: render {ms} ms");
@@ -417,7 +439,8 @@ impl Live {
 
     /// Does a sector of the flash cache's work, if it has any, and says whether it did.
     pub fn keep(&mut self) -> bool {
-        let held = self.navigation.held();
+        let picture = ui::showcase_widget::held();
+        let held = self.navigation.held().chain(picture.frame());
         self.store.as_mut().is_some_and(|store| store.keep(held))
     }
 
@@ -466,7 +489,7 @@ struct Copies<'a>(&'a mut Option<Store>);
 impl ui::cooking::Source for Copies<'_> {
     fn load(&mut self, page: ui::cooking::Page, into: &mut Vec<u8>) {
         if let Some(store) = self.0 {
-            store.load(page, into);
+            store.load(page.key(), into);
         }
     }
 

@@ -578,7 +578,12 @@ fn hold(settings: &Settings, handle: &Handle, updates: impl link::Updates) -> ! 
             .with_request_slot(&REQUEST_SLOT)
             .with_response_data({
                 let handle = handle.clone();
-                move |frame| handle.post_response_data(frame)
+                // A picture is inflated here, into the one buffer it is drawn from: no copy
+                // of its message crosses to the UI.
+                move |data, frame| match data {
+                    protocol::ToDevice::Picture(picture) => ui::showcase_widget::fill(picture),
+                    _ => handle.post_response_data(frame),
+                }
             }),
     )
 }

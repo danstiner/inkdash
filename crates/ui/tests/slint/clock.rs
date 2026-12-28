@@ -259,11 +259,12 @@ pub fn top_1_shows_the_clock_top_2_the_weather_and_the_rest_nothing() -> Result<
     let ink = ink_inside(&p, slots[0])?;
     eq(ink.w < slots[0].w - 100, true)?;
     eq(d.ink(&p, d.names()).is_some(), true)?;
-    // The sample puts the weather in Top 2 and the calendar in Middle 1; a slot with no widget
-    // draws nothing.
-    ink_inside(&p, slots[1])?;
-    ink_inside(&p, slots[2])?;
-    for s in &slots[3..] {
+    // The sample puts the weather in Top 2, the calendar in Middle 1 and the showcase in
+    // Middle 3; a slot with no widget draws nothing.
+    for filled in [1, 2, 4] {
+        ink_inside(&p, slots[filled])?;
+    }
+    for s in slots[3..4].iter().chain(&slots[5..]) {
         eq(p.crop(*s).ink(), None)?;
     }
     Ok(())
