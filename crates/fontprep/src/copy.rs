@@ -65,7 +65,7 @@ pub(crate) fn draw(
     Ok((pen.path, advance))
 }
 
-fn cap_height(font: &FontRef, location: LocationRef) -> Result<f64, Error> {
+pub(crate) fn cap_height(font: &FontRef, location: LocationRef) -> Result<f64, Error> {
     let (path, _) = draw(font, location, 'H')?;
     Ok(path.bounding_box().max_y())
 }

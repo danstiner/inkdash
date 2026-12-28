@@ -1,4 +1,5 @@
-use fontprep::{emoji_font, emoji_set};
+use fontprep::{STARS, emoji_font, emoji_set};
+use kurbo::Shape;
 use read_fonts::types::Tag;
 use read_fonts::{FontRef, TableProvider};
 
@@ -120,4 +121,57 @@ fn every_character_maps_to_a_glyph_with_ink_and_an_advance() {
 #[test]
 fn the_same_input_gives_the_same_bytes() {
     assert!(build().0 == build().0);
+}
+
+/// The ink of `c` in the built font, in square units: a hole takes its area away.
+fn ink(font: &FontRef, c: char) -> f64 {
+    use skrifa::MetadataProvider;
+    use skrifa::instance::{LocationRef, Size};
+    use skrifa::outline::{DrawSettings, OutlinePen};
+    struct Pen(kurbo::BezPath);
+    impl OutlinePen for Pen {
+        fn move_to(&mut self, x: f32, y: f32) {
+            self.0.move_to((f64::from(x), f64::from(y)));
+        }
+        fn line_to(&mut self, x: f32, y: f32) {
+            self.0.line_to((f64::from(x), f64::from(y)));
+        }
+        fn quad_to(&mut self, _: f32, _: f32, _: f32, _: f32) {
+            panic!("a star has straight edges");
+        }
+        fn curve_to(&mut self, _: f32, _: f32, _: f32, _: f32, _: f32, _: f32) {
+            panic!("a star has straight edges");
+        }
+        fn close(&mut self) {
+            self.0.close_path();
+        }
+    }
+    let glyph = font.charmap().map(c).unwrap();
+    let mut pen = Pen(kurbo::BezPath::new());
+    let settings = DrawSettings::unhinted(Size::unscaled(), LocationRef::default());
+    font.outline_glyphs()
+        .get(glyph)
+        .unwrap()
+        .draw(settings, &mut pen)
+        .unwrap();
+    pen.0.area().abs()
+}
+
+#[test]
+fn the_stars_are_drawn_black_white_and_half() {
+    let (bytes, _, chars) = build();
+    let font = FontRef::new(&bytes).unwrap();
+    assert!(STARS.iter().all(|s| chars.contains(s)));
+    let [black, white, half] = STARS.map(|c| ink(&font, c));
+    // The white star is a line round a hole, and the half star has half of that hole.
+    assert!(white < black * 0.75, "{white} of {black}");
+    let middle = (black + white) / 2.0;
+    assert!((half - middle).abs() < black * 0.01, "{half}, not {middle}");
+    let (cmap, hmtx) = (font.cmap().unwrap(), font.hmtx().unwrap());
+    for c in STARS {
+        assert_eq!(
+            hmtx.advance(cmap.map_codepoint(c as u32).unwrap()),
+            Some(1050)
+        );
+    }
 }
