@@ -21,7 +21,7 @@ const HEADER: usize = 8;
 /// them, not compressed. Anything else is no picture.
 struct Rows {
     bytes: Vec<u8>,
-    /// 10 KiB of tables, too large for the stack of the link's thread.
+    /// 10 KiB of tables.
     inflater: Box<DecompressorOxide>,
 }
 
@@ -193,7 +193,8 @@ enum Asked {
 }
 
 impl Shown {
-    /// Makes the buffer, on the calling thread's stack first.
+    /// Makes the buffer now, on this thread: the inflater's tables cross the stack on their way
+    /// to the heap, and the stack of the link's thread is too small for them.
     pub fn new() -> Shown {
         LazyLock::force(&ROWS);
         Shown::default()
