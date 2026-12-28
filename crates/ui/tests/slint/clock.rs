@@ -7,7 +7,7 @@ use ui::dashboard::{Seen, sample_state};
 
 use crate::dashboard::slots;
 use crate::looks::pipeline;
-use crate::{Kept, MARGIN, ink_inside, page, say, show, whole};
+use crate::{Kept, MARGIN, ink_inside, page, say, show};
 
 /// The Display digits' right side bearings, in 1000ths of the 192 px size, for 0 to 9.
 const BEARINGS: [f32; 10] = [44.0, 72.0, 47.0, 49.0, 24.0, 42.0, 40.0, 65.0, 50.0, 43.0];
@@ -78,13 +78,9 @@ impl Desk {
         Rect::new(slot.x + end + 16, slot.y, slot.w - end - 16, slot.h)
     }
 
-    /// The ink of `p` in `r`, relative to the slot. None when the slot holds a stand-in, whose
-    /// outline spans it; the clock has none.
+    /// The ink of `p` in `r`, relative to the slot.
     fn ink(&self, p: &Image, r: Rect) -> Option<Rect> {
         let slot = self.slot();
-        if p.crop(slot).ink()?.w == slot.w {
-            return None;
-        }
         let ink = p.crop(r).ink()?;
         Some(Rect::new(
             r.x + ink.x - slot.x,
@@ -232,7 +228,7 @@ pub fn a_device_not_set_up_draws_nothing_in_top_1() -> Result<(), String> {
     eq(ui::cuts(&d.app), Vec::new())
 }
 
-pub fn top_1_shows_the_clock_top_2_the_weather_and_the_rest_stand_in() -> Result<(), String> {
+pub fn top_1_shows_the_clock_top_2_the_weather_and_the_rest_nothing() -> Result<(), String> {
     eq(ui::slots::Layout::FRESH.widgets[0], ui::WidgetKind::Clock)?;
     let d = desk();
     // A new app says what a device that is not set up does, and no sample.
@@ -263,12 +259,12 @@ pub fn top_1_shows_the_clock_top_2_the_weather_and_the_rest_stand_in() -> Result
     let ink = ink_inside(&p, slots[0])?;
     eq(ink.w < slots[0].w - 100, true)?;
     eq(d.ink(&p, d.names()).is_some(), true)?;
-    // The weather and the calendar in Middle 1 have no outline either; the other slots hold a
-    // stand-in, which is its outline.
+    // The sample puts the weather in Top 2 and the calendar in Middle 1; a slot with no widget
+    // draws nothing.
     ink_inside(&p, slots[1])?;
     ink_inside(&p, slots[2])?;
     for s in &slots[3..] {
-        eq(ink_inside(&p, *s)?, whole(*s))?;
+        eq(p.crop(*s).ink(), None)?;
     }
     Ok(())
 }

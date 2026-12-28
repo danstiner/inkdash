@@ -652,7 +652,7 @@ pub fn without_a_view_the_slot_is_empty() -> Result<(), String> {
     let mut board = board();
     // A device with no state draws nothing there.
     eq(board.crop().ink(), None)?;
-    // A state with no forecast leaves the slot empty: the stand-in.
+    // A state with no forecast leaves the slot empty.
     board.say(&home_with(None), on(0, 9, 41));
     let empty = board.crop();
     // A forecast that went away leaves nothing behind.
