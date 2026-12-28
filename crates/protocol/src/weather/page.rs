@@ -163,6 +163,13 @@ impl<'b, C> Decode<'b, C> for Page<'b> {
 pub struct Packed<'a>(&'a [u8]);
 
 impl<'a> Packed<'a> {
+    /// `page` written to `bytes`; none when it breaks a bound.
+    pub fn write(page: &Page<'_>, bytes: &'a mut Vec<u8>) -> Option<Self> {
+        bytes.clear();
+        minicbor::encode(page, &mut *bytes).ok()?;
+        Some(Packed(bytes))
+    }
+
     /// The page: always one, for the bytes read as one before.
     pub fn read(&self) -> Option<Page<'a>> {
         minicbor::decode(self.0).ok()

@@ -288,15 +288,18 @@ export global WeatherPagePlacement {
     out property <length> chance-y: 1300px;
     // The rules' labels end here.
     out property <length> labels-right: 96px;
-    // The left of a dot's number `width` wide: centred on the dot, but inside its column by enough
-    // to be clear of a line that goes on past midnight.
-    pure public function number-x(dot: length, width: length) -> length {
+    // A dot's number is centred in a box this wide, a minus and two digits' or three digits'.
+    out property <length> number-width: 64px;
+    // The box's left: centred on the dot, but inside its column by enough to be clear of a line
+    // that goes on past midnight.
+    pure public function number-x(dot: length) -> length {
         return clamp(
-            Size.nearest(dot - width / 2),
-            self.day-x(floor((dot - self.day-x(0)) / self.day-width)) + Space.m,
-            self.day-x(floor((dot - self.day-x(0)) / self.day-width) + 1) - Space.m - width
+            dot - self.number-width / 2,
+            self.day-x(floor((dot - self.day-x(0)) / self.day-width)) + Space.xs,
+            self.day-x(floor((dot - self.day-x(0)) / self.day-width) + 1) - Space.xs - self.number-width
         );
     }
+    out property <length> number-under-name: 716px;
     // A snowflake, and how far its top is over its bar's.
     out property <length> snow: 28px;
     out property <length> snow-rise: 34px;

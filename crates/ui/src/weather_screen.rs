@@ -30,9 +30,6 @@ const LIKELY: u8 = 30;
 /// From a dot's middle up to its number's box when it is over it, and down when it is under.
 const OVER: u16 = 60;
 const UNDER: u16 = 6;
-/// The highest a number's box may be where the plot's name is over it, up to `NAME_END`.
-const UNDER_NAME: u16 = 716;
-const NAME_END: u16 = 290;
 /// From a rule up to its label's box.
 const RISE: u16 = 24;
 
@@ -129,11 +126,7 @@ impl Shown {
                 let y = page.plots.y(degrees);
                 MarkLook {
                     x,
-                    y: match high {
-                        true if x < NAME_END => (y - OVER).max(UNDER_NAME),
-                        true => y - OVER,
-                        false => y + UNDER,
-                    },
+                    y: if high { y - OVER } else { y + UNDER },
                     strong: high,
                     rule: false,
                 }

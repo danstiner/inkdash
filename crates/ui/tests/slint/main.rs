@@ -1121,6 +1121,14 @@ fn main() {
                 weather_page::weather_page_text_golden,
             ),
             Case::new(
+                "the_day_columns_are_the_plots",
+                weather_page::the_day_columns_are_the_plots,
+            ),
+            Case::new(
+                "the_longest_texts_stay_in_their_places",
+                weather_page::the_longest_texts_stay_in_their_places,
+            ),
+            Case::new(
                 "a_cooking_page_has_the_timers_where_the_third_middle_slot_has_them",
                 timers::a_cooking_page_has_the_timers_where_the_third_middle_slot_has_them,
             ),

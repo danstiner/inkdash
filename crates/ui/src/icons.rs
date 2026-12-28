@@ -386,6 +386,9 @@ pub fn update_mark() -> Mark {
     }
 }
 
+/// The widest icon kept: the weather page's large one is 172 KB, and there are fifteen of it.
+const KEPT_PX: u32 = 128;
+
 /// The icons drawn so far, by (name, width, height, stroke) in px.
 #[derive(Default)]
 struct Cache {
@@ -415,7 +418,9 @@ impl Cache {
             *p = Rgba8Pixel::new(0, 0, 0, a);
         }
         let image = Image::from_rgba8_premultiplied(pixels);
-        self.drawn.insert(key, image.clone());
+        if size <= KEPT_PX {
+            self.drawn.insert(key, image.clone());
+        }
         image
     }
 
@@ -646,6 +651,8 @@ mod tests {
         );
         assert_eq!((first.size().width, cache.len()), (54, 1));
         assert_eq!(cache.image("no-such-icon", 54, 54, 4).size().width, 0);
+        cache.image("weather-rainy", 192, 224, 8);
+        assert_eq!(cache.len(), 1);
     }
 
     #[test]

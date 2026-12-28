@@ -3,7 +3,7 @@ use std::rc::Rc;
 use protocol::calendar::Event as Planned;
 use protocol::cooking::{Cookbook, Entry, Ingredient, Recipe, RecipeId, Step};
 use protocol::weather::page::{
-    Page as WeatherPage, PageDay, Reading as PageReading, Scale, Step as WeatherStep,
+    Packed, Page as WeatherPage, PageDay, Reading as PageReading, Scale, Step as WeatherStep,
 };
 use protocol::weather::{DAYS_MAX, Day as WeatherDay, Forecast, Reading};
 use protocol::{Date, UtcSeconds};
@@ -312,6 +312,7 @@ pub fn sample_weather_page<R>(with: impl FnOnce(&Forecast<'_>, UtcSeconds) -> R)
         readings: readings[..].into(),
         alerts: [][..].into(),
     };
+    let mut bytes = Vec::new();
     let forecast = Forecast {
         date: DATE,
         days: [WeatherDay::EMPTY; DAYS_MAX],
@@ -319,7 +320,7 @@ pub fn sample_weather_page<R>(with: impl FnOnce(&Forecast<'_>, UtcSeconds) -> R)
             degrees: 48,
             observed: FIRST,
         }),
-        page: Some((&page).into()),
+        page: Packed::write(&page, &mut bytes),
     };
     with(&forecast, FIRST + 41 * 60)
 }

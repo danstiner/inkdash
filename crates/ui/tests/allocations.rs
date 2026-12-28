@@ -447,6 +447,7 @@ fn the_weather_page_keeps_its_texts_without_allocating() {
         readings: readings[..].into(),
         alerts: [][..].into(),
     };
+    let mut bytes = Vec::new();
     let forecast = Forecast {
         date,
         days: [Day::EMPTY; 4],
@@ -454,7 +455,7 @@ fn the_weather_page_keeps_its_texts_without_allocating() {
             degrees: -12,
             observed: at(9),
         }),
-        page: Some((&page).into()),
+        page: page::Packed::write(&page, &mut bytes),
     };
     let mut shown = ui::weather_screen::Shown::new();
     // The first look, the same again, then an hour on.

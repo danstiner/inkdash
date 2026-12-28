@@ -149,10 +149,10 @@ pub fn view<'a>(
             continue;
         }
         let Some(left) = x_at(from) else { continue };
-        let hours_left = (end.0 - from.0 + HOUR_S - 1) / HOUR_S;
         // Hourly bars touch; longer ones are 4 px apart.
         let inset = if step.hours > 1 { 2 } else { 0 };
-        let right = (left + hours_left as u16 * HOUR_PX - inset).min(RIGHT);
+        // Its last hour is placed as its first is, for the clocks may change between them.
+        let right = x_at(end + -HOUR_S).map_or(RIGHT, |last| last.max(left) + HOUR_PX - inset);
         steps[step_count] = StepPx {
             x: left + inset,
             width: right - left - inset,
@@ -281,8 +281,8 @@ impl Plots {
 
 #[cfg(test)]
 mod tests {
-    use protocol::weather::page::{PageDay, Scale, Step};
-    use protocol::weather::{DAYS_MAX, Day, page::Page};
+    use protocol::weather::page::{Packed, Page, PageDay, Scale, Step};
+    use protocol::weather::{DAYS_MAX, Day};
     use protocol::{Date, TimeZoneChange};
 
     use super::*;
@@ -312,13 +312,14 @@ mod tests {
             first_hour: first,
             degrees: degrees.into(),
             conditions: &vec![Condition::Rainy as u8; degrees.len()],
-            days: [PageDay {
+            // Each day's chance is its number.
+            days: std::array::from_fn(|i| PageDay {
                 day: None,
                 night: None,
-                chance: None,
+                chance: Some(i as u8),
                 total: "",
                 flags: [""; 2],
-            }; DAYS],
+            }),
             first_step: first,
             steps: steps.into(),
             scale: Scale {
@@ -330,11 +331,12 @@ mod tests {
             readings: [][..].into(),
             alerts: [][..].into(),
         };
+        let mut bytes = Vec::new();
         let forecast = Forecast {
             date: zone.date_at(first),
             days: [Day::EMPTY; DAYS_MAX],
             current: None,
-            page: Some((&page).into()),
+            page: Packed::write(&page, &mut bytes),
         };
         with(view(&forecast, None, zone, now))
     }
@@ -420,11 +422,39 @@ mod tests {
             }),
         };
         let midnight = at(day, 4, 0);
-        viewed(midnight, &[40; 26], &[], &zone, midnight, |page| {
+        let six = Step {
+            hours: 6,
+            height: 255,
+            level: 6,
+            snow: false,
+        };
+        viewed(midnight, &[40; 26], &[six; 2], &zone, midnight, |page| {
             let plots = page.unwrap().plots;
             let x = |hour: usize| plots.degrees[hour].0;
             assert_eq!([x(0), x(1), x(2), x(3)], [112, 126, 126, 140]);
             assert_eq!([x(24), x(25)], [112 + 23 * 14, 448]);
+            // The first six hours end at 05:00 by the clock, where the next six start.
+            let steps = [plots.steps[0], plots.steps[1]].map(|s| (s.x, s.width));
+            assert_eq!(steps, [(114, 5 * 14 - 4), (112 + 5 * 14 + 2, 6 * 14 - 4)]);
+        });
+    }
+
+    #[test]
+    fn after_midnight_the_days_move_one_column() {
+        let first = at(TODAY, 0, 0);
+        viewed(first, &[40; 30], &[], &UTC, at(TODAY, 24, 5), |page| {
+            let page = page.unwrap();
+            let days = page.days.map(|day| (day.day_of_month, day.chance));
+            assert_eq!(
+                days,
+                [
+                    (25, Some(1)),
+                    (26, Some(2)),
+                    (27, Some(3)),
+                    (28, Some(4)),
+                    (29, None)
+                ]
+            );
         });
     }
 
