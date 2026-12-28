@@ -78,4 +78,7 @@
     ("weather", "Weather"),
     ("temperature", "Temperature"),
     ("precipitation", "Precipitation"),
+    // A weather alert's pop-up: who issued it, and its button.
+    ("national_weather_service", "National Weather Service"),
+    ("close", "Close"),
 ]

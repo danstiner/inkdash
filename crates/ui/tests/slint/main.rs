@@ -1130,6 +1130,10 @@ fn main() {
                 weather_page::the_weather_page_follows_taps_the_state_and_the_hour,
             ),
             Case::new(
+                "the_alerts_pop_up_covers_the_plots_and_gives_them_back",
+                weather_page::the_alerts_pop_up_covers_the_plots_and_gives_them_back,
+            ),
+            Case::new(
                 "the_day_columns_are_the_plots",
                 weather_page::the_day_columns_are_the_plots,
             ),

@@ -1,12 +1,14 @@
 //! What the weather page says and where its plots' parts are: a forecast's page by the clock.
 //! No drawing.
 
+use localepack::Strings;
 use protocol::weather::page::{
-    FLAGS_MAX, HOURS_MAX, PAGE_DAYS, PageDay, Readings, STEPS_MAX, Scale,
+    ALERTS_MAX, FLAGS_MAX, HOURS_MAX, PAGE_DAYS, PageDay, Readings, STEPS_MAX, Scale,
 };
 use protocol::weather::{Condition, Forecast};
 use protocol::{Locale, TimeZone, UtcSeconds};
 
+use crate::strings::{Key, text};
 use crate::weather::{self, Degrees};
 
 pub const HOUR_PX: u16 = 14;
@@ -43,9 +45,24 @@ pub struct PageView<'a> {
     pub days: [DayView<'a>; DAYS],
     pub plots: Plots,
     pub scale: Scale<'a>,
+    /// The alerts that are not over, the most severe first.
+    pub alerts: [Option<AlertView<'a>>; ALERTS_MAX],
+    /// The first alert's hours over the temperature plot, from its left to its right.
+    pub bracket: Option<(u16, u16)>,
     /// When the page next changes by itself.
     pub changes_at: UtcSeconds,
     locale: &'a Locale<'a>,
+}
+
+/// An alert. It starts and ends at a minute of a weekday, 0 being Monday.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct AlertView<'a> {
+    pub name: &'a str,
+    pub starts: (u16, usize),
+    pub ends: (u16, usize),
+    /// What is between the two: `{}` is the end.
+    pub until: &'a str,
+    pub text: &'a str,
 }
 
 /// A day column's words and icons. What the forecast lacks is none or empty.
@@ -108,6 +125,7 @@ pub struct Rule {
 pub fn view<'a>(
     forecast: &Forecast<'a>,
     locale: Option<&'a Locale<'a>>,
+    pack: Option<Strings<'a>>,
     tz: &TimeZone,
     now: UtcSeconds,
 ) -> Option<PageView<'a>> {
@@ -188,6 +206,27 @@ pub fn view<'a>(
         }
     });
 
+    let when = |at: UtcSeconds| (tz.minute_of_day_at(at), tz.date_at(at).weekday());
+    let held = || page.alerts.iter().filter(|alert| alert.ends > now);
+    let mut alerts = [None; ALERTS_MAX];
+    for (view, alert) in alerts.iter_mut().zip(held()) {
+        *view = Some(AlertView {
+            name: alert.name,
+            starts: when(alert.starts),
+            ends: when(alert.ends),
+            until: text(pack, Key::PackCalendarUntil),
+            text: alert.text,
+        });
+    }
+    let bracket = held().next().and_then(|alert| {
+        let left = x_at(alert.starts.max(in_progress))?;
+        Some((
+            left,
+            x_at(alert.ends + -1).map_or(RIGHT, |last| last + HOUR_PX),
+        ))
+    });
+    let next_over = held().map(|alert| alert.ends).min();
+
     Some(PageView {
         now_icon: page.condition(passed as usize),
         now_degrees: weather::current(forecast, now).map(|value| Degrees::new(locale, value)),
@@ -204,7 +243,11 @@ pub fn view<'a>(
             step_count,
         },
         scale: page.scale,
-        changes_at: widget_changes.min(in_progress + HOUR_S),
+        alerts,
+        bracket,
+        changes_at: widget_changes
+            .min(in_progress + HOUR_S)
+            .min(next_over.unwrap_or(widget_changes)),
         locale,
     })
 }
@@ -238,6 +281,10 @@ fn dots(hours: &[(u16, i16)]) -> [Option<Dot>; 2 * DAYS] {
 impl<'a> PageView<'a> {
     pub fn degrees(&self, value: i16) -> Degrees<'a> {
         Degrees::new(self.locale, value)
+    }
+
+    pub fn locale(&self) -> Option<&'a Locale<'a>> {
+        Some(self.locale)
     }
 
     /// The house's digits; none for ASCII.
@@ -282,7 +329,7 @@ impl Plots {
 
 #[cfg(test)]
 pub(crate) mod tests {
-    use protocol::weather::page::{Packed, Page, PageDay, Scale, Step};
+    use protocol::weather::page::{Alert, Packed, Page, PageDay, Scale, Step};
     use protocol::weather::{DAYS_MAX, Day};
     use protocol::{Date, TimeZoneChange};
 
@@ -309,6 +356,19 @@ pub(crate) mod tests {
         now: UtcSeconds,
         with: impl FnOnce(Option<PageView<'_>>) -> R,
     ) -> R {
+        warned(first, degrees, steps, &[], zone, now, with)
+    }
+
+    /// As `viewed`, with `alerts`.
+    fn warned<R>(
+        first: UtcSeconds,
+        degrees: &[i16],
+        steps: &[Step],
+        alerts: &[Alert<'_>],
+        zone: &TimeZone,
+        now: UtcSeconds,
+        with: impl FnOnce(Option<PageView<'_>>) -> R,
+    ) -> R {
         let page = Page {
             first_hour: first,
             degrees: degrees.into(),
@@ -330,7 +390,7 @@ pub(crate) mod tests {
             },
             freezing: 32,
             readings: [][..].into(),
-            alerts: [][..].into(),
+            alerts: alerts.into(),
         };
         let mut bytes = Vec::new();
         let forecast = Forecast {
@@ -339,7 +399,7 @@ pub(crate) mod tests {
             current: None,
             page: Packed::write(&page, &mut bytes),
         };
-        with(view(&forecast, None, zone, now))
+        with(view(&forecast, None, None, zone, now))
     }
 
     /// The plots of `degrees` and `steps`, both from the start of today.
@@ -348,6 +408,47 @@ pub(crate) mod tests {
         viewed(start, degrees, steps, &UTC, start, |page| {
             page.unwrap().plots
         })
+    }
+
+    #[test]
+    fn an_alert_goes_when_it_is_over_and_the_first_has_the_bracket() {
+        let first = at(TODAY, 9, 0);
+        let alert = |name, starts, ends| Alert {
+            name,
+            starts,
+            ends,
+            text: "",
+        };
+        let storm = alert("Storm", at(TODAY, 6, 0), at(TODAY, 11, 30));
+        let wind = alert("Wind", at(TODAY, 40, 0), at(TODAY, 300, 0));
+        let look = |now, with: fn(PageView<'_>)| {
+            let with = |page: Option<PageView<'_>>| with(page.unwrap());
+            warned(first, &[40; 48], &[], &[storm, wind], &UTC, now, with);
+        };
+        // From the hour in progress to the end of the hour it ends in.
+        look(at(TODAY, 10, 40), |page| {
+            assert_eq!(
+                page.alerts.map(|a| a.map_or("", |a| a.name)),
+                ["Storm", "Wind", ""]
+            );
+            assert_eq!(page.alerts[0].unwrap().ends, (11 * 60 + 30, 3));
+            assert_eq!(
+                page.bracket,
+                Some((LEFT + 10 * HOUR_PX, LEFT + 12 * HOUR_PX))
+            );
+            assert_eq!(page.changes_at, at(TODAY, 11, 0));
+        });
+        look(at(TODAY, 11, 10), |page| {
+            assert_eq!(page.changes_at, at(TODAY, 11, 30));
+        });
+        // The next one ends past the page's days.
+        look(at(TODAY, 11, 30), |page| {
+            assert_eq!(
+                page.alerts.map(|a| a.map_or("", |a| a.name)),
+                ["Wind", "", ""]
+            );
+            assert_eq!(page.bracket, Some((LEFT + 40 * HOUR_PX, RIGHT)));
+        });
     }
 
     #[test]

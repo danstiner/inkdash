@@ -44,7 +44,7 @@ pub fn a_changed_hour_is_repainted_by_a_partial_draw() -> Result<(), String> {
     let (surface, app) = surface();
     let mut shown = Shown::new();
     ui::gallery::sample_weather_page(|forecast, now| {
-        let mut view = ui::weather_page::view(forecast, None, &SAMPLE_ZONE, now).unwrap();
+        let mut view = ui::weather_page::view(forecast, None, None, &SAMPLE_ZONE, now).unwrap();
         shown.update(&view);
         shown.apply(&app);
         let before = surface.render(&zones);
@@ -121,9 +121,8 @@ pub fn the_weather_page_follows_taps_the_state_and_the_hour() -> Result<(), Stri
         eq(step(&home, 0, false), Draw::Opened)?;
         navigation.show(&app, None, &Default::default());
         eq(app.get_view(), View::WeatherPage)?;
-        let close = ui::controls(&app);
-        eq(close.len(), 1)?;
-        let close = centre(close[0].drawn);
+        // Over the alert bar.
+        let close = centre(ui::controls(&app)[0].drawn);
         surface.tap(close.0, close.1);
         let now = Some(now);
         let closed = navigation.step(Some(&home), now, start, None, false, &mut |_| false);
@@ -139,6 +138,43 @@ pub fn nothing_is_painted_over_the_update_pop_up() -> Result<(), String> {
     let painted = page(&surface);
     surface.set_painter(None);
     eq(painted.changed_from(&page(&surface)), None)
+}
+
+/// Slint does not know that the plots are painted over its pop-up: the painter leaves the box and
+/// its shadow alone, and paints what was under them when it closes.
+pub fn the_alerts_pop_up_covers_the_plots_and_gives_them_back() -> Result<(), String> {
+    let zones = Zones::default();
+    let (surface, app) = surface();
+    ui::gallery::show(&app, View::WeatherPage);
+    let closed = page(&surface);
+    let bar = ui::controls(&app).into_iter().map(|c| c.drawn);
+    let bar = centre(bar.max_by_key(|drawn| drawn.w).ok_or("no control")?);
+    surface.tap(bar.0, bar.1);
+    let open = page(&surface);
+    golden!(open, "weather-page-alert")?;
+
+    let area = open.changed_from(&closed).ok_or("no pop-up")?;
+    surface.set_painter(None);
+    let unpainted = page(&surface);
+    // The box, and the shadow it throws down and to the right.
+    for by in [0, 16] {
+        let part = Rect::new(area.x + by, area.y + by, area.w - 16, area.h - 16);
+        eq(open.crop(part).changed_from(&unpainted.crop(part)), None)?;
+    }
+
+    surface.set_painter(Some(ui::weather_plots::painter(&app)));
+    page(&surface);
+    // The lowest control.
+    let close = centre(ui::controls(&app).last().ok_or("no control")?.drawn);
+    surface.tap(close.0, close.1);
+    let drawn = surface.render_changed(&zones);
+    let whole = surface.render(&zones);
+    eq(Image::of(&whole).changed_from(&closed), None)?;
+    eq(drawn.iter().any(|(part, _)| part.holds(area)), true)?;
+    for (part, levels) in &drawn {
+        eq(*levels == whole.area(*part), true)?;
+    }
+    Ok(())
 }
 
 /// The plots' px are in `ui::weather_page` and the columns' in the tokens.
@@ -189,7 +225,7 @@ pub fn the_longest_texts_stay_in_their_places() -> Result<(), String> {
         page: Packed::write(&forecast_page, &mut bytes),
     };
     let mut shown = Shown::new();
-    shown.update(&ui::weather_page::view(&forecast, None, &SAMPLE_ZONE, first).unwrap());
+    shown.update(&ui::weather_page::view(&forecast, None, None, &SAMPLE_ZONE, first).unwrap());
     shown.apply(&app);
     let image = page(&surface);
     // Left of the rules' labels, right of each reading, and right of each day's flags and total.

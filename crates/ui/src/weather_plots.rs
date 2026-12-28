@@ -3,12 +3,13 @@
 
 use std::any::Any;
 use std::cell::RefCell;
+use std::ops::Range;
 
 use render::{Grey, Painter};
 use slint::{ComponentHandle, Model, ModelNotify, ModelTracker};
 
 use crate::weather_page::{BAR_PX, BAR_RULES, BASE_Y, LEFT, Plots, RIGHT, StepPx};
-use crate::{App, Updating, View, WeatherPagePlacement, WeatherPageText};
+use crate::{App, Size, Updating, View, WeatherPagePlacement, WeatherPageText};
 
 /// The panel's lightest level but one.
 const RULE_GREY: u8 = 13 * 17;
@@ -71,9 +72,41 @@ pub fn painter(app: &App) -> Painter {
             return;
         };
         if let Some(plots) = &*held.plots.borrow() {
-            paint_line(plots, y, x, line);
+            let covered = covered(&app, y);
+            let at = |column: u16| usize::from(column.saturating_sub(x)).min(line.len());
+            let (from, to) = (at(covered.start), at(covered.end));
+            let (left, rest) = line.split_at_mut(from);
+            if !left.is_empty() {
+                paint_line(plots, y, x, left);
+            }
+            paint_line(plots, y, x + to as u16, &mut rest[to - from..]);
         }
     })
+}
+
+/// The columns of row `y` that the alerts' pop-up and its shadow are over: none while it is closed.
+fn covered(app: &App, y: u16) -> Range<u16> {
+    let lines = app.global::<WeatherPageText>().get_popup_lines();
+    if lines == 0 {
+        return 0..0;
+    }
+    let (placement, size) = (app.global::<WeatherPagePlacement>(), app.global::<Size>());
+    let shadow = size.get_shadow() as u16;
+    let left = placement.get_popup_x() as u16;
+    let right = left + size.get_notice() as u16;
+    let top = placement.invoke_popup_y(lines) as u16;
+    let bottom = top + placement.invoke_popup_height(lines) as u16;
+    if y < top || y >= bottom + shadow {
+        return 0..0;
+    }
+    // The shadow is as large as the box, down and to the right of it.
+    let from = if y < bottom { left } else { left + shadow };
+    let to = if y < top + shadow {
+        right
+    } else {
+        right + shadow
+    };
+    from..to
 }
 
 /// Paints the plots into row `y`, whose first pixel is column `x`. It only darkens, but for the

@@ -6,7 +6,8 @@ use std::fmt::Write as _;
 use std::rc::Rc;
 
 use protocol::weather::Condition;
-use protocol::weather::page::READINGS_MAX;
+use protocol::weather::page::{ALERTS_MAX, READINGS_MAX};
+use protocol::write_time;
 use slint::{ComponentHandle, ModelRc};
 
 use crate::calendar_screen::Rows;
@@ -15,13 +16,16 @@ use crate::weather_page::{BAR_RULES, DAYS, Dot, PageView, Rule};
 use crate::weather_plots::Held;
 use crate::weather_widget::{Icon, Text};
 use crate::{
-    App, WeatherPageDay, WeatherPageMark, WeatherPageReading, WeatherPageSnow, WeatherPageText,
-    icons,
+    App, WeatherPageAlert, WeatherPageDay, WeatherPageMark, WeatherPageReading, WeatherPageSnow,
+    WeatherPageText, icons,
 };
 
 /// The most labels and snowflakes shown; more would be on top of each other.
 const RULES_MAX: usize = 12;
 const SNOW_MAX: usize = 16;
+
+/// The most lines of an alert's text its pop-up has room for on the screen.
+const ALERT_LINES_MAX: u32 = 16;
 
 /// Parts the texts of a row that has several, which are kept as one.
 const PART: char = '\n';
@@ -47,6 +51,8 @@ pub struct Shown {
     days: Rows<DayLook, WeatherPageDay>,
     marks: Rows<MarkLook, WeatherPageMark>,
     snow: Rows<(u16, u16), WeatherPageSnow>,
+    alerts: Rows<(), WeatherPageAlert>,
+    bracket: Option<(u16, u16)>,
     /// What the painter draws.
     plots: Rc<Held>,
     /// Where a text is written before it is compared with the one kept.
@@ -85,6 +91,8 @@ impl Shown {
             days: Rows::new(DAYS),
             marks: Rows::new(2 * DAYS + RULES_MAX + BAR_RULES.len()),
             snow: Rows::new(SNOW_MAX),
+            alerts: Rows::new(ALERTS_MAX),
+            bracket: None,
             plots: Rc::default(),
             scratch: String::with_capacity(64),
             dirty: false,
@@ -168,6 +176,21 @@ impl Shown {
         });
         let snow = page.plots.snowfalls().take(SNOW_MAX);
         changed |= self.snow.keep(snow, scratch, |_, place| place);
+        // Its text, which may have line breaks of its own, is the last part.
+        let alerts = page.alerts.iter().flatten();
+        changed |= self.alerts.keep(alerts, scratch, |text, alert| {
+            let time = |text: &mut String, (minute, weekday)| {
+                let _ = write_time(text, page.locale(), minute, Some(weekday));
+            };
+            let _ = write!(text, "{}{PART}", alert.name);
+            time(text, alert.starts);
+            let (before, after) = alert.until.split_once("{}").unwrap_or((alert.until, ""));
+            text.push_str(before);
+            time(text, alert.ends);
+            let _ = write!(text, "{after}{PART}{}", alert.text);
+        });
+        changed |= self.bracket != page.bracket;
+        self.bracket = page.bracket;
         if self.plots.plots.borrow().as_ref() != Some(&page.plots) {
             self.plots.plots.replace(Some(page.plots.clone()));
             self.plots.notify.reset();
@@ -186,6 +209,7 @@ impl Shown {
             text.set_days(ModelRc::from(self.days.model.clone()));
             text.set_marks(ModelRc::from(self.marks.model.clone()));
             text.set_snow(ModelRc::from(self.snow.model.clone()));
+            text.set_alerts(ModelRc::from(self.alerts.model.clone()));
             text.set_plots(ModelRc::from(self.plots.clone()));
             self.installed = true;
         }
@@ -229,6 +253,20 @@ impl Shown {
             x: x.into(),
             y: y.into(),
         });
+        self.alerts.apply(|text, ()| {
+            let mut parts = text.splitn(3, PART);
+            let mut part = || parts.next().unwrap_or_default();
+            let (name, times, text) = (part(), part(), part());
+            WeatherPageAlert {
+                name: name.into(),
+                times: times.into(),
+                lines: app.alert_lines(text).min(ALERT_LINES_MAX) as i32,
+                text: text.into(),
+            }
+        });
+        let (left, right) = self.bracket.unwrap_or_default();
+        text.set_bracket_x(left.into());
+        text.set_bracket_width((right - left).into());
         self.dirty = false;
     }
 }

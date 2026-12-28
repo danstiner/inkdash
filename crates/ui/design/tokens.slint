@@ -308,6 +308,29 @@ export global WeatherPagePlacement {
     // A snowflake, and how far its top is over its bar's.
     out property <length> snow: 28px;
     out property <length> snow-rise: 34px;
+    // The first alert's bar, beside the title.
+    out property <length> bar-x: 504px;
+    out property <length> bar-width: 1188px;
+    // The bracket over the first alert's hours, with ends down, and its icon standing on it.
+    out property <length> bracket-y: 684px;
+    out property <length> bracket-end: 16px;
+    out property <length> bracket-icon: 32px;
+    out property <length> bracket-icon-tall: 37px;
+    // The alerts' pop-up, centred. It is as tall as the lines of its alert's text make it.
+    out property <length> popup-x: 416px;
+    out property <length> popup-inset: Space.xxl;
+    out property <length> popup-text-width: Size.notice - 2 * self.popup-inset;
+    out property <length> popup-times-y: Space.xl + Type.title.box-height;
+    out property <length> popup-text-y: self.popup-times-y + Type.body-secondary.box-height + Space.m;
+    pure public function popup-text-height(lines: int) -> length {
+        return (lines - 1) * Type.body-serif.line-pitch + Type.body-serif.box-height;
+    }
+    pure public function popup-height(lines: int) -> length {
+        return self.popup-text-y + self.popup-text-height(lines) + Space.s + Type.body-secondary.box-height + Space.m + Size.control + Space.xl;
+    }
+    pure public function popup-y(lines: int) -> length {
+        return Size.nearest((Screen.height - self.popup-height(lines)) / 2);
+    }
 }
 
 // Where the weather widget puts its parts in its slot, in px from the slot's left. The slot is

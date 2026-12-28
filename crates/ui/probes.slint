@@ -1,4 +1,4 @@
-import { RecipePlacement, Type } from "design/tokens.slint";
+import { Type } from "design/tokens.slint";
 import { Body, BodyEmphasized, BodySecondary, BodySerif, Display, Label } from "design/type.slint";
 import { CrossOffText } from "design/text.slint";
 
@@ -9,15 +9,15 @@ export component Probes {
     in property <string> display-text;
     in property <string> body-text;
     in property <string> body-secondary-text;
-    // The measures of `lines-text`: the height it wraps to as a step, as a heading in
-    // `lines-width`, and as cross-off words in `lines-width` after `quantity-text`; and its
-    // width as a chip's text.
+    // The measures of `lines-text`: the height it wraps to in `lines-width` as Body
+    // Serif, as a heading, and as cross-off words after `quantity-text`; and its width as a
+    // chip's text.
     in property <string> lines-text;
     in property <string> quantity-text;
     in property <length> lines-width;
     out property <length> ingredient-height: ingredient-probe.preferred-height;
     out property <length> heading-height: heading-probe.preferred-height;
-    out property <length> step-height: step-probe.preferred-height;
+    out property <length> serif-height: serif-probe.preferred-height;
     out property <length> chip-width: chip-probe.preferred-width;
     out property <length> lead-width: lead-probe.preferred-width;
     out property <length> pager-width: pager-probe.preferred-width;
@@ -31,6 +31,6 @@ export component Probes {
     pager-probe := Body { visible: false; text: "12 / 12"; }
     ingredient-probe := CrossOffText { visible: false; width: root.lines-width; lead: root.quantity-text; words: root.lines-text; }
     heading-probe := Label { visible: false; wrap: word-wrap; width: root.lines-width; text: Type.label.caps ? root.lines-text.to-uppercase() : root.lines-text; }
-    step-probe := BodySerif { visible: false; wrap: word-wrap; width: RecipePlacement.step-width; text: root.lines-text; }
+    serif-probe := BodySerif { visible: false; wrap: word-wrap; width: root.lines-width; text: root.lines-text; }
     chip-probe := BodyEmphasized { visible: false; text: root.lines-text; }
 }

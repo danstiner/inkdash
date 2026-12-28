@@ -135,9 +135,21 @@ impl App {
 
     /// The lines `text` wraps to as a step's text.
     pub fn step_lines(&self, text: &str) -> u32 {
+        let width = self.global::<RecipePlacement>().get_step_width();
+        self.serif_lines(text, width)
+    }
+
+    /// The lines `text` wraps to in a weather alert's pop-up.
+    pub fn alert_lines(&self, text: &str) -> u32 {
+        let width = self.global::<WeatherPagePlacement>().get_popup_text_width();
+        self.serif_lines(text, width)
+    }
+
+    fn serif_lines(&self, text: &str, width: f32) -> u32 {
+        self.set_lines_probe_width(width);
         self.set_lines_probe_text(text.into());
         lines(
-            self.get_step_probe_height(),
+            self.get_serif_probe_height(),
             self.global::<Type>().get_body_serif(),
         )
     }

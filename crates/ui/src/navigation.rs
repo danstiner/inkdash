@@ -333,7 +333,7 @@ impl Navigation {
                 (page.changes_at(), self.calendar.update(&page, locale))
             }
             Open::Weather => {
-                let page = weather_page::view(&slots::weather(state)?, locale, zone, now)?;
+                let page = weather_page::view(&slots::weather(state)?, locale, pack, zone, now)?;
                 (page.changes_at, self.weather.update(&page))
             }
             Open::Cooking => return None,
