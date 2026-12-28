@@ -21,6 +21,7 @@ use tokio::time::error::Elapsed;
 use tokio::time::{Instant, sleep, timeout, timeout_at};
 use tokio_tungstenite::tungstenite::Message;
 
+use crate::todo;
 use crate::weather::temperature_unusable;
 use calendar::{Answer, Answers};
 use call::{Call, CallError};
@@ -59,6 +60,13 @@ pub struct Calendars {
     pub refresh: Arc<Notify>,
 }
 
+/// The to-do list entity to follow, and where its items go: the whole list, each time Home
+/// Assistant sends it. A lost connection and a refused subscription leave the last one.
+pub struct TodoList {
+    pub entity: EntityId,
+    pub out: watch::Sender<Option<Vec<todo::Item>>>,
+}
+
 #[derive(Debug, PartialEq)]
 pub enum Fatal {
     TokenRefused,
@@ -84,6 +92,7 @@ pub async fn run(
     wanted: Vec<EntityId>,
     weather: Option<Weather>,
     calendars: Option<Calendars>,
+    todo: Option<TodoList>,
     mut calls: mpsc::Receiver<Call>,
 ) -> Fatal {
     let mut backoff = Backoff::new();
@@ -94,6 +103,7 @@ pub async fn run(
         wanted: &wanted,
         weather: weather.as_ref(),
         calendars: calendars.as_ref(),
+        todo: todo.as_ref(),
     };
     loop {
         let mut read_config = false;
@@ -169,14 +179,22 @@ async fn converse(
         wanted,
         weather,
         calendars,
+        todo,
         ..
     } = *out;
-    // The weather entity's state is subscribed too, for the current temperature.
+    // The weather entity's state is subscribed too, for the current temperature, and the
+    // to-do list's, which says when its subscription has to be made again.
     let mut subscribed = wanted.to_vec();
-    if let Some(weather) = weather.filter(|w| !wanted.contains(&w.entity)) {
-        subscribed.push(weather.entity.clone());
+    let more = [weather.map(|w| &w.entity), todo.map(|t| &t.entity)];
+    for entity in more.into_iter().flatten() {
+        if !subscribed.contains(entity) {
+            subscribed.push(entity.clone());
+        }
     }
     let mut session = Session::new(token, &subscribed, Instant::now().into_std());
+    if let Some(todo) = todo {
+        session = session.with_todo(&todo.entity);
+    }
     if let Some(weather) = weather {
         session = session
             .with_forecast(&weather.entity)
@@ -264,6 +282,7 @@ struct Out<'a> {
     wanted: &'a [EntityId],
     weather: Option<&'a Weather>,
     calendars: Option<&'a Calendars>,
+    todo: Option<&'a TodoList>,
 }
 
 /// What the forecast log lines last said: a line is for a change, not for every update.
@@ -281,6 +300,10 @@ struct Said {
     calendar_refused: HashMap<String, String>,
     /// The calendars whose odd answer has been warned of, until a valid one comes.
     calendar_odd: HashSet<String>,
+    /// The to-do list's refusal has been warned of, until a list comes, and its items left
+    /// out, until a list has none.
+    todo_refused: bool,
+    todo_odd: bool,
 }
 
 #[derive(Clone, PartialEq)]
@@ -314,6 +337,7 @@ fn publish(
         wanted,
         weather,
         calendars,
+        todo,
     } = *out;
     let mut read_config = false;
     for event in events {
@@ -366,6 +390,32 @@ fn publish(
                     );
                 } else {
                     log::trace!("Home Assistant refused the forecast subscription again ({code})");
+                }
+            }
+            Event::Todo(listed) => {
+                if let Some(todo) = todo {
+                    let items = todo::items(&listed);
+                    let odd = items.len() != listed.as_array().map_or(0, Vec::len);
+                    if odd && !said.todo_odd {
+                        log::warn!("to-do list: items with no summary or no uid are left out");
+                    }
+                    (said.todo_odd, said.todo_refused) = (odd, false);
+                    todo.out.send_if_modified(|held| {
+                        let news = held.as_ref() != Some(&items);
+                        if news {
+                            *held = Some(items);
+                        }
+                        news
+                    });
+                }
+            }
+            // The entity and the code's message are left out: the entity names the house.
+            Event::TodoRefused(code) => {
+                if !std::mem::replace(&mut said.todo_refused, true) {
+                    log::warn!(
+                        "Home Assistant refused the to-do list subscription ({code}); \
+                         trying again later"
+                    );
                 }
             }
             Event::Calendar { entity, events } => {
@@ -574,6 +624,7 @@ mod tests {
             wanted: &[],
             weather: Some(&weather),
             calendars: None,
+            todo: None,
         };
         let refused = vec![Event::ForecastRefused("invalid_entity_id".into())];
         publish(

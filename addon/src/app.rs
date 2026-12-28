@@ -25,7 +25,7 @@ pub enum Source {
         widgets: Widgets,
     },
     /// No Home Assistant: the home stays as given, and the screen shows the clock if `widgets`
-    /// has one. It has no weather or calendars to show, and its cookbook is a sample.
+    /// has one. It has no weather, calendars or to-do list to show, and its cookbook is a sample.
     Fixed { home: Home, widgets: Widgets },
 }
 
@@ -63,6 +63,17 @@ where
     let (periods_tx, periods_rx) = watch::channel(None);
     let (states_tx, states_rx) = watch::channel(States::default());
     let (answers_tx, answers_rx) = watch::channel(Answers::new());
+    let (items_tx, items_rx) = watch::channel(None);
+    let todo_writes = match &source {
+        Source::HomeAssistant { widgets, .. } => {
+            widgets.todo.as_ref().map(|todo| requests::TodoWrites {
+                entity: todo.entity.clone(),
+                items: items_rx.clone(),
+                state: state_rx.clone(),
+            })
+        }
+        Source::Fixed { .. } => None,
+    };
     let widgets = match &source {
         Source::HomeAssistant { widgets, .. } => home::Sources {
             clock: widgets.clock,
@@ -76,6 +87,10 @@ where
                 answers: answers_rx,
             }),
             fixed: widgets.fixed.clone(),
+            todo: widgets.todo.as_ref().map(|todo| home::TodoSource {
+                slot: todo.slot,
+                items: items_rx,
+            }),
         },
         Source::Fixed { widgets, .. } => home::Sources {
             clock: widgets.clock,
@@ -98,7 +113,7 @@ where
     let (calls_tx, calls) = ha::call::channel();
     server = server.requests(match source {
         Source::Fixed { .. } => requests::sample(),
-        Source::HomeAssistant { .. } => requests::home_assistant(calls_tx),
+        Source::HomeAssistant { .. } => requests::home_assistant(calls_tx, todo_writes),
     });
     let serving = server::serve(listener, server);
     let wall = now.clone();
@@ -131,6 +146,10 @@ where
                     Vec::new(),
                     weather,
                     calendars,
+                    widgets.todo.map(|todo| ha::TodoList {
+                        entity: todo.entity,
+                        out: items_tx,
+                    }),
                     calls,
                 )
                 .await;

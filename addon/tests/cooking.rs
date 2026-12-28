@@ -1,11 +1,12 @@
-//! The cook requests of a Home Assistant home, against a fake one that answers as the Mealie
-//! integration does, with invented recipes.
+//! The requests of a Home Assistant home, against a fake one that answers as the Mealie
+//! integration does, with invented recipes, and takes a to-do change.
 
 mod fake_ha;
 mod fixtures;
 
 use addon::ha::{Fatal, Home, run};
-use addon::requests::{self, Handler};
+use addon::requests::{self, Handler, TodoWrites};
+use addon::todo;
 use fake_ha::{Behaviour::Serve, Fake, Reply};
 use protocol::cooking::{Cookbook, RecipeId};
 use protocol::{Read, RequestKind, RequestResult, Secret, ToDevice, decode};
@@ -15,6 +16,10 @@ use tokio::task::JoinHandle;
 
 /// A handler whose Home Assistant is `fake`, with one loaded Mealie entry.
 fn handler(fake: &Fake) -> (JoinHandle<Fatal>, Handler) {
+    handler_with(fake, None)
+}
+
+fn handler_with(fake: &Fake, todo: Option<TodoWrites>) -> (JoinHandle<Fatal>, Handler) {
     let entries = json!([{"entry_id": "e1", "domain": "mealie", "state": "loaded"}]);
     fake.set_reply("config_entries/get", Reply::Result(entries));
     let (client, calls) = addon::ha::call::channel();
@@ -23,9 +28,20 @@ fn handler(fake: &Fake) -> (JoinHandle<Fatal>, Handler) {
     let url = fake.url.clone();
     let task = tokio::spawn(async move {
         let token = Secret::new("invented-token-0123456789abcdef0123456789");
-        run(&url, token, home, states, Vec::new(), None, None, calls).await
+        run(
+            &url,
+            token,
+            home,
+            states,
+            Vec::new(),
+            None,
+            None,
+            None,
+            calls,
+        )
+        .await
     });
-    (task, requests::home_assistant(client))
+    (task, requests::home_assistant(client, todo))
 }
 
 fn reply(fake: &Fake, service: &str, response: Value) {
@@ -198,4 +214,51 @@ async fn a_recipe_is_read_by_its_id_and_shaped_for_the_page() {
         etag: Some(recipe.etag),
     };
     assert_eq!(handler(held).await, (None, RequestResult::Done));
+}
+
+#[tokio::test]
+async fn a_to_do_request_updates_the_item_and_is_done_once_the_state_follows() {
+    let fake = Fake::start(vec![Serve]).await;
+    let item = |uid: &str, done| todo::Item {
+        uid: uid.into(),
+        title: "Invented".into(),
+        done,
+        due: None,
+    };
+    let (_items, items) = watch::channel(Some(vec![item("a", false), item("b", true)]));
+    let (state_tx, state) = watch::channel(None);
+    let writes = TodoWrites {
+        entity: "todo.invented".into(),
+        items,
+        state,
+    };
+    let (_task, handler) = handler_with(&fake, Some(writes));
+    let set = |uid: &str, done| {
+        let id = todo::id(uid);
+        handler(RequestKind::SetTodo { id, done })
+    };
+
+    // An item that has left the list, and one already as asked, make no call.
+    assert_eq!(set("gone", true).await.1, RequestResult::Changed);
+    assert_eq!(set("b", true).await.1, RequestResult::Done);
+
+    let mut request = tokio::spawn(set("a", true));
+    let call = loop {
+        let seen = fake.seen.lock().unwrap().clone();
+        if let Some(call) = seen.iter().find(|m| m["type"] == "call_service") {
+            break call.clone();
+        }
+        tokio::task::yield_now().await;
+    };
+    assert_eq!(call["domain"], "todo");
+    assert_eq!(call["service"], "update_item");
+    let data = json!({"entity_id": "todo.invented", "item": "a", "status": "completed"});
+    assert_eq!(call["service_data"], data);
+    // Home Assistant refuses a request for the response of a service that has none.
+    assert_eq!(call["return_response"], Value::Null);
+
+    let waited = tokio::time::timeout(std::time::Duration::from_millis(100), &mut request);
+    assert!(waited.await.is_err(), "done before the state followed");
+    state_tx.send(Some([0u8][..].into())).unwrap();
+    assert_eq!(request.await.unwrap().1, RequestResult::Done);
 }
