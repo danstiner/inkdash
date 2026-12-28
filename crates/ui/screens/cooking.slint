@@ -4,7 +4,7 @@ import { CookingPlacement as Placement, Grid, PageFrame, Palette, Size, Space, T
 import { IconButton } from "../design/controls.slint";
 import { PageClose } from "../design/navigation.slint";
 import { Cut } from "../design/cut.slint";
-import { Headline, Title } from "../design/type.slint";
+import { Body, BodySecondary, Headline, Title } from "../design/type.slint";
 import { ClockText } from "../widgets/clock.slint";
 import { Cooking } from "../widgets/actions.slint";
 import { OfflineMark } from "../widgets/status.slint";
@@ -45,19 +45,42 @@ export component CookingFrame inherits Rectangle {
         width: Grid.margin + Placement.main-width - self.x;
         text: root.title;
     }
-    // The time sits in a Cut, so a minute is black and white. Nothing is beside it, so it is
-    // plain text, not the dashboard clock's fixed block.
+    // The time sits in a Cut, so a minute is black and white: a block with room for the widest
+    // time of most formats, so the day beside it does not move, and wider for a format that
+    // needs it. The weekday's capitals are on the digits' cap line and the date on their
+    // baseline.
+    property <length> time-inset: Space.xs / 2;
+    property <length> time-block: max(Placement.time-block, Grid.wide(time.preferred-width + self.time-inset));
+    property <length> day-x: Placement.side-x + self.time-block + Space.xs;
+    property <length> time-baseline: Grid.margin + Type.headline.baseline;
+    property <length> weekday-baseline: Size.nearest(self.time-baseline - time.font-metrics.cap-height + weekday.font-metrics.cap-height);
     if ClockText.hours != "": Cut {
         x: Placement.side-x;
         y: Grid.margin;
-        width: Placement.time-width;
+        width: root.time-block;
         height: Size.header;
     }
-    Headline {
+    time := Headline {
+        horizontal-alignment: right;
         x: Placement.side-x;
         y: Grid.margin;
-        width: Placement.time-width;
+        width: root.time-block - root.time-inset;
         text: ClockText.hours + ClockText.rest;
+    }
+    weekday := Body {
+        elide: true;
+        x: root.day-x;
+        y: root.weekday-baseline - Type.body.baseline;
+        // To Close's drawn box: its reach over a word costs no tap.
+        width: PageFrame.close-x(root.width) - self.x;
+        text: ClockText.weekday;
+    }
+    BodySecondary {
+        elide: true;
+        x: root.day-x;
+        y: root.time-baseline - Type.body-secondary.baseline;
+        width: weekday.width;
+        text: ClockText.date;
     }
     PageClose {
         page-width: root.width;
