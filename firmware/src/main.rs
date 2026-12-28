@@ -432,8 +432,16 @@ fn serve(board: &mut board::Board, io: &io::Io, declared: u16) -> anyhow::Result
     let mut dropped = 0;
     let mut failures = 0u32;
     let mut failing = Streak::new(NOTE_EVERY);
+    let mut announced = false;
 
     loop {
+        // The link thread restarts the device for an update a few seconds after it asks. The
+        // pop-up goes over what is showing and the loop carries on: touches still work until
+        // the restart.
+        if io.restarting() && !std::mem::replace(&mut announced, true) {
+            log::info!("update pop-up: asked for");
+            runner.change(|app| ui::update_notice::show(app, fonts::strings()));
+        }
         live.poll(&mut runner, io);
         let step = match runner.step() {
             Ok(step) => step,

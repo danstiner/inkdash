@@ -481,6 +481,9 @@ impl link::Updates for Updates {
     /// sent, so the add-on sees the link close and offers again to the update boot.
     fn restart(&mut self) {
         log::info!("restarting into an update boot for a locale pack");
+        // Before the guard comes down and the flag is set: a crash while the pop-up draws is
+        // still a crash, and leads to a normal boot.
+        announce(&self.handle);
         // The restart is deliberate: the guard this boot may hold for the pack it loaded, if the
         // first frame is not drawn yet, is not a crash's.
         crate::fonts::settled();
@@ -509,8 +512,24 @@ impl link::Updates for Updates {
         // not.
         #[cfg(feature = "bench")]
         crate::bench_boot::pull_written();
+        announce(&self.handle);
         crate::net::restart()
     }
+}
+
+/// How long the UI loop has to draw the update pop-up before the restart: a page's draw may
+/// be under way when it is asked for.
+const RESTART_NOTICE: Duration = Duration::from_secs(5);
+
+/// Has the UI loop say that the device restarts for an update, and gives it `RESTART_NOTICE`
+/// to: the panel keeps its image through a restart, and would look alive.
+fn announce(handle: &Handle) {
+    // The bench's loops draw their own pages.
+    if cfg!(feature = "bench") {
+        return;
+    }
+    handle.set_restarting();
+    std::thread::sleep(RESTART_NOTICE);
 }
 
 /// The tray shows the icon from the start of a download. After an image is written the icon

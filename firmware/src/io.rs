@@ -62,6 +62,9 @@ struct Shared {
     offline: AtomicBool,
     /// Whether an update is being fetched or installed, which the tray says with an icon.
     updating: AtomicBool,
+    /// Whether the link thread is about to restart the device for an update: the UI loop shows
+    /// the update pop-up.
+    restarting: AtomicBool,
     stats: Stats,
 }
 
@@ -141,6 +144,12 @@ impl Handle {
         }
     }
 
+    /// Says that a restart for an update comes next, and wakes the UI loop.
+    pub fn set_restarting(&self) {
+        self.shared.restarting.store(true, Ordering::Release);
+        self.shared.reports.wake();
+    }
+
     /// Ends the mark with no wake and says whether it was on. The caller posts after it, so the
     /// UI takes both at once.
     pub fn clear_offline(&self) -> bool {
@@ -168,6 +177,7 @@ pub fn pair() -> (Io, Worker) {
         response_data: Mailbox::new(Vec::with_capacity(RESPONSE_DATA_BYTES)),
         offline: AtomicBool::new(false),
         updating: AtomicBool::new(false),
+        restarting: AtomicBool::new(false),
         stats: Stats::default(),
     });
     (
@@ -209,6 +219,11 @@ impl Io {
     /// Whether an update is under way, as the link thread last said.
     pub fn updating(&self) -> bool {
         self.shared.updating.load(Ordering::Acquire)
+    }
+
+    /// Whether the link thread is about to restart the device for an update.
+    pub fn restarting(&self) -> bool {
+        self.shared.restarting.load(Ordering::Acquire)
     }
 
     /// Waits up to `timeout` for a report or the link's wake, which ends the wait with `None`.
