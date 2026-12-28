@@ -1126,6 +1126,10 @@ fn main() {
                 weather_page::nothing_is_painted_over_the_update_pop_up,
             ),
             Case::new(
+                "the_weather_page_follows_taps_the_state_and_the_hour",
+                weather_page::the_weather_page_follows_taps_the_state_and_the_hour,
+            ),
+            Case::new(
                 "the_day_columns_are_the_plots",
                 weather_page::the_day_columns_are_the_plots,
             ),

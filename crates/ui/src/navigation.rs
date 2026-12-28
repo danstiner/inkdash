@@ -16,7 +16,7 @@ use crate::dashboard::ClockText;
 use crate::recipe_page::Column;
 use crate::{
     App, CookbookList, CookingPlacement, Grid, PageEvents, PageFrame, Recipe, RecipePlacement,
-    View, calendar_page, cooking, cooking_frame, dashboard, slots,
+    View, calendar_page, cooking, cooking_frame, dashboard, slots, weather_page, weather_screen,
 };
 
 /// How long an open page may go untouched before it closes.
@@ -25,8 +25,8 @@ pub const IDLE_CLOSE: Duration = Duration::from_secs(60 * 60);
 /// What a tap asked.
 #[derive(Clone, Copy)]
 enum Ask {
-    /// The calendar page of the widget in this slot.
-    Calendar(usize),
+    /// A widget's page.
+    Open(Open),
     /// The Cook button: the cookbook page.
     Cook,
     /// The cookbook page's pager, forward or not.
@@ -49,6 +49,7 @@ enum Ask {
 enum Open {
     /// The calendar page of the widget in this slot.
     Calendar(usize),
+    Weather,
     /// The cooking page that the rules of [`cooking`] show.
     Cooking,
 }
@@ -69,10 +70,10 @@ pub enum Draw {
 }
 
 /// The page over the dashboard, as one app's taps open and close it. A tap on a calendar
-/// widget opens its slot's page, and a tap on the Cook button the cookbook page, where a tap
-/// on a row opens its recipe, both by the rules of [`cooking`]. The page's Close, Up from a
-/// page with none above it, an hour without a touch, or a slot that no longer holds a calendar
-/// the page may show closes it.
+/// widget opens its slot's page, a tap on the weather its page, and a tap on the Cook button the
+/// cookbook page, where a tap on a row opens its recipe, both by the rules of [`cooking`]. The
+/// page's Close, Up from a page with none above it, an hour without a touch, or a state that no
+/// longer holds what the page may show closes it.
 ///
 /// Whether the page is open belongs to the device alone and is never sent, so a restart shows
 /// the dashboard. The idle hour is counted on the monotonic clock: a step of the wall clock can
@@ -83,6 +84,7 @@ pub struct Navigation {
     /// What a tap asked, left by the app's callbacks for the next step.
     asked: Rc<Cell<Option<Ask>>>,
     calendar: Shown,
+    weather: weather_screen::Shown,
     /// The calendar page's room and line, from the app's tokens.
     size: (u16, u16),
     cooking: CookingPages,
@@ -108,8 +110,10 @@ impl Navigation {
         let events = app.global::<PageEvents>();
         let open = Rc::clone(&asked);
         events.on_open_calendar(move |slot| {
-            open.set(usize::try_from(slot).ok().map(Ask::Calendar));
+            let slot = usize::try_from(slot).ok();
+            open.set(slot.map(|slot| Ask::Open(Open::Calendar(slot))));
         });
+        events.on_open_weather(ask(Ask::Open(Open::Weather)));
         events.on_open_cooking(ask(Ask::Cook));
         events.on_up(ask(Ask::Up));
         events.on_close(ask(Ask::Close));
@@ -139,6 +143,7 @@ impl Navigation {
             open: None,
             asked,
             calendar: Shown::new(),
+            weather: weather_screen::Shown::new(),
             size: calendar_screen::room_and_line(app),
             placed: cooking.place(),
             cooking,
@@ -217,7 +222,7 @@ impl Navigation {
     /// the last step: an open page looks again then, and otherwise only when its own time has
     /// come. A tap that opens a cooking page takes its copy from `source`.
     ///
-    /// The calendar page opens only with a clock and a calendar it may show.
+    /// A widget's page opens only with a clock and data it may show.
     pub fn step(
         &mut self,
         state: Option<&DashState<'_>>,
@@ -229,11 +234,11 @@ impl Navigation {
     ) -> Draw {
         let was = self.open.map(|(open, _)| open);
         match self.asked.take() {
-            Some(Ask::Calendar(slot)) if was.is_none() => {
-                if self.look(slot, state, now, pack).is_some() {
+            Some(Ask::Open(open)) if was.is_none() => {
+                if self.look(open, state, now, pack).is_some() {
                     // A Cook button that waits would open its page over this one.
                     self.cooking.view.close();
-                    self.open = Some((Open::Calendar(slot), at));
+                    self.open = Some((open, at));
                     return Draw::Opened;
                 }
             }
@@ -250,7 +255,7 @@ impl Navigation {
                 Ask::Tick(index) => self.cooking.ticked(index),
                 Ask::Start(index) => self.cooking.start(index, source),
                 Ask::TurnColumn(column, forward) => self.cooking.turn_column(column, forward),
-                Ask::Calendar(_) | Ask::Cook | Ask::Up | Ask::Close => {}
+                Ask::Open(_) | Ask::Cook | Ask::Up | Ask::Close => {}
             },
             _ => {}
         }
@@ -272,11 +277,11 @@ impl Navigation {
             };
         };
         match open {
-            Open::Calendar(slot) => {
+            Open::Calendar(_) | Open::Weather => {
                 if !posted && !dashboard::needs_draw(self.due, self.looked, now) {
                     return Draw::Same;
                 }
-                match self.look(slot, state, now, pack) {
+                match self.look(open, state, now, pack) {
                     Some(true) => Draw::Changed,
                     Some(false) => Draw::Same,
                     None => {
@@ -306,24 +311,35 @@ impl Navigation {
         }
     }
 
-    /// Keeps what the page of `slot` shows at `now` and when it next changes. Returns whether
-    /// its texts changed, or none, keeping nothing, when there is no clock or no calendar in
-    /// the slot that the page may show.
+    /// Keeps what the widget's page `open` shows at `now` and when it next changes. Returns
+    /// whether its texts changed, or none, keeping nothing, when there is no clock or no data that
+    /// the page may show.
     fn look(
         &mut self,
-        slot: usize,
+        open: Open,
         state: Option<&DashState<'_>>,
         now: Option<UtcSeconds>,
         pack: Option<Strings<'_>>,
     ) -> Option<bool> {
         let (state, now) = state.zip(now)?;
-        let calendar = slots::calendar(state, slot)?;
         let locale = state.locale.as_ref();
         let zone = &state.context.tz;
-        let (room, line) = self.size;
-        let page = calendar_page::view(Some(&calendar), locale, pack, zone, now, room, line)?;
-        (self.due, self.looked) = (Some(page.changes_at()), Some(now));
-        Some(self.calendar.update(&page, locale))
+        let (due, changed) = match open {
+            Open::Calendar(slot) => {
+                let calendar = slots::calendar(state, slot)?;
+                let (room, line) = self.size;
+                let page =
+                    calendar_page::view(Some(&calendar), locale, pack, zone, now, room, line)?;
+                (page.changes_at(), self.calendar.update(&page, locale))
+            }
+            Open::Weather => {
+                let page = weather_page::view(&slots::weather(state)?, locale, zone, now)?;
+                (page.changes_at, self.weather.update(&page))
+            }
+            Open::Cooking => return None,
+        };
+        (self.due, self.looked) = (Some(due), Some(now));
+        Some(changed)
     }
 
     /// Makes `app` show the open page as the last step kept it: a cooking page in `pack`'s
@@ -333,6 +349,10 @@ impl Navigation {
             Some((Open::Calendar(_), _)) => {
                 app.set_view(View::CalendarPage);
                 self.calendar.apply(app);
+            }
+            Some((Open::Weather, _)) => {
+                app.set_view(View::WeatherPage);
+                self.weather.apply(app);
             }
             Some((Open::Cooking, _)) => {
                 app.set_view(match self.cooking.view.shown {

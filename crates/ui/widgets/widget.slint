@@ -22,6 +22,7 @@ export component Widget inherits Rectangle {
     if root.widget == WidgetKind.weather: Weather {
         width: parent.width;
         height: parent.height;
+        reach: root.reach;
     }
     if root.widget == WidgetKind.calendar: Calendar {
         width: parent.width;

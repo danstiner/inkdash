@@ -1,18 +1,23 @@
 //! View::WeatherPage: the sample's forecast, and texts as long as the wire allows. What the view
 //! says is tested in `ui::weather_page`.
 
+use std::time::Instant;
+
 use golden::{Image, eq, golden};
 use protocol::weather::page::{PAGE_DAYS, Packed, Page, PageDay, Reading, Scale};
 use protocol::weather::{DAYS_MAX, Day, Forecast};
-use protocol::{Date, UtcSeconds};
+use protocol::{DashState, Date, Slot, UtcSeconds, Widget, overview};
 use render::{E1003, Rect, Surface, Zones};
 use slint::ComponentHandle;
 use ui::dashboard::SAMPLE_ZONE;
+use ui::navigation::{Draw, Navigation};
 use ui::weather_page::{DAY_PX, LEFT};
 use ui::weather_screen::Shown;
 use ui::{View, WeatherPagePlacement};
 
-use crate::{page, show};
+use crate::clock::seen;
+use crate::dashboard::slots;
+use crate::{Kept, centre, page, say, show};
 
 /// The page's surface, with its painter.
 fn surface() -> (Surface, ui::App) {
@@ -57,6 +62,72 @@ pub fn a_changed_hour_is_repainted_by_a_partial_draw() -> Result<(), String> {
             eq(*levels == whole.area(*area), true)?;
         }
         Ok(())
+    })
+}
+
+/// The sample home with `forecast` in the weather's slot, and nothing else.
+fn home_with<'a>(mut forecast: Forecast<'a>) -> DashState<'a> {
+    // Without a day the widget draws nothing.
+    forecast.days[0].high = Some(49);
+    let mut home: DashState<'a> = ui::dashboard::sample_state();
+    home.slots = vec![Slot {
+        id: overview::TOP_2,
+        widget: Widget::Weather(forecast),
+    }]
+    .into();
+    home
+}
+
+/// A tap on the widget opens the page and Close closes it. The open page changes on the hour, and
+/// closes when its state has no weather or the clock has passed its hours. A tap on a forecast
+/// without a page opens nothing.
+pub fn the_weather_page_follows_taps_the_state_and_the_hour() -> Result<(), String> {
+    let (surface, app) = show(View::Dashboard);
+    let mut kept = Kept::new(&app);
+    let mut navigation = Navigation::new(&app, 0);
+    let start = Instant::now();
+    ui::gallery::sample_weather_page(|forecast, now| {
+        let home = home_with(*forecast);
+        let mut bare = home_with(*forecast);
+        bare.slots = Vec::new().into();
+        let pageless = home_with(Forecast {
+            page: None,
+            ..*forecast
+        });
+        let mut step = |home: &DashState<'_>, minutes: i64, posted| {
+            let now = Some(now + minutes * 60);
+            navigation.step(Some(home), now, start, None, posted, &mut |_| false)
+        };
+        let widget = centre(slots(&app)[1]);
+
+        say(&app, &seen(&pageless, now.0 / 60), &mut kept);
+        surface.tap(widget.0, widget.1);
+        eq(step(&pageless, 0, false), Draw::Dashboard)?;
+
+        say(&app, &seen(&home, now.0 / 60), &mut kept);
+        surface.tap(widget.0, widget.1);
+        eq(step(&home, 0, false), Draw::Opened)?;
+        // It is 09:41.
+        eq(step(&home, 18, false), Draw::Same)?;
+        eq(step(&home, 19, false), Draw::Changed)?;
+        eq(step(&home, 19, true), Draw::Same)?;
+        eq(step(&bare, 19, true), Draw::Closed)?;
+
+        surface.tap(widget.0, widget.1);
+        eq(step(&home, 0, false), Draw::Opened)?;
+        eq(step(&home, 6 * 24 * 60, false), Draw::Closed)?;
+
+        surface.tap(widget.0, widget.1);
+        eq(step(&home, 0, false), Draw::Opened)?;
+        navigation.show(&app, None, &Default::default());
+        eq(app.get_view(), View::WeatherPage)?;
+        let close = ui::controls(&app);
+        eq(close.len(), 1)?;
+        let close = centre(close[0].drawn);
+        surface.tap(close.0, close.1);
+        let now = Some(now);
+        let closed = navigation.step(Some(&home), now, start, None, false, &mut |_| false);
+        eq(closed, Draw::Closed)
     })
 }
 

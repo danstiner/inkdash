@@ -263,7 +263,7 @@ impl Live {
                     timers.apply(app);
                 };
                 if draw == Draw::Opened {
-                    // Once per open: the calendar page shows what is held now, and a changed
+                    // Once per open: a widget's page shows what is held now, and a changed
                     // state redraws it. A cooking page shows none of the state.
                     if cook.shown.is_none() {
                         net::ask_refresh();
