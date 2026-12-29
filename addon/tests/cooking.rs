@@ -11,7 +11,7 @@ use addon::requests::{self, Handler, TodoWrites};
 use addon::todo;
 use fake_ha::{Behaviour::Serve, Fake, Reply};
 use protocol::cooking::{Cookbook, RecipeId};
-use protocol::{Read, RequestKind, RequestResult, Secret, ToDevice, decode};
+use protocol::{Read, RequestKind, RequestResult, Secret, ShortName, ToDevice, decode};
 use serde_json::{Value, json};
 use tokio::sync::watch;
 use tokio::task::JoinHandle;
@@ -173,20 +173,21 @@ async fn a_recipe_is_read_by_its_id_and_shaped_for_the_page() {
     };
     assert_eq!(recipe.id, asked);
     assert_eq!(recipe.name, "Mushroom risotto");
-    let meta = "4 servings \u{b7} Prep 20 min \u{b7} Cook 1 h \u{b7} Total 1 h 20 min";
-    assert_eq!(recipe.meta, meta);
+    assert_eq!((recipe.yields, recipe.yield_text), (4.0, ""));
+    let times = "Prep 20 min \u{b7} Cook 1 h \u{b7} Total 1 h 20 min";
+    assert_eq!(recipe.times, times);
     let rows: Vec<_> = recipe.ingredients.iter().collect();
-    let shown: Vec<(bool, &str, &str)> = rows
+    let shown: Vec<(bool, f32, &str, &str)> = rows
         .iter()
-        .map(|r| (r.heading, r.quantity, r.text))
+        .map(|r| (r.heading, r.amount, r.unit, r.text))
         .collect();
     assert_eq!(
         shown,
         [
-            (true, "", "Base"),
-            (false, "1\u{202f}\u{bd} cup", "rice, rinsed"),
-            (false, "", "a pinch of salt"),
-            (false, "1", "Stock"),
+            (true, 0.0, "", "Base"),
+            (false, 1.5, "cup", "rice, rinsed"),
+            (false, 0.0, "", "a pinch of salt"),
+            (false, 1.0, "", "Stock"),
         ]
     );
     let steps: Vec<_> = recipe.steps.iter().collect();
@@ -304,9 +305,11 @@ async fn a_timer_request_does_its_action_on_the_timer_list_before_the_timers_cha
         key: 7,
         step: 2,
         seconds: 600,
+        recipe: ShortName::cut("Mushroom risotto"),
     };
     assert_eq!(ask(start).await, Some(RequestResult::Done));
-    let created = json!({"entity_id": entity, "duration": {"seconds": 600}, "name": "Step 2"});
+    let name = "Step 2 \u{b7} Mushroom risotto";
+    let created = json!({"entity_id": entity, "duration": {"seconds": 600}, "name": name});
     assert_eq!(sent("create_timer"), Some(created));
     let named = json!({"entity_id": entity, "timer_id": "t1"});
     assert_eq!(

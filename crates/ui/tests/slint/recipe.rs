@@ -22,7 +22,9 @@ pub fn recipe(ingredients: usize, steps: usize) -> Recipe<'static> {
     let name = |what: &str, i: usize| -> &'static str { Box::leak(format!("{what} {i}").into()) };
     let rows = (0..ingredients).map(|i| Ingredient {
         heading: i == 0,
-        quantity: if i == 0 { "" } else { "1 cup" },
+        amount: if i == 0 { 0.0 } else { 1.0 },
+        unit: if i == 0 { "" } else { "cup" },
+        unit_plural: "",
         text: name("flour", i),
     });
     let parts = (0..steps).map(|i| Step {
@@ -38,7 +40,9 @@ pub fn recipe(ingredients: usize, steps: usize) -> Recipe<'static> {
         id: RecipeId([5; 16]),
         etag: 1,
         name: "Pasta",
-        meta: "Serves 4",
+        yields: 4.0,
+        yield_text: "",
+        times: "",
         ingredients: leak(rows.collect()).into(),
         steps: leak(parts.collect()).into(),
         more: 0,

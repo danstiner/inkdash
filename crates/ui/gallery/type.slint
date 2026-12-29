@@ -98,6 +98,9 @@ export component TypePage inherits Rectangle {
     Test { x: Grid.left(8); y: 1136px; width: 64px; family: "serif"; text: "☀"; }
     Test { x: Grid.left(9); y: 1136px; width: 64px; family: "serif"; text: "☀\u{fe0f}"; }
     Test { x: Grid.left(10); y: 1136px; width: 64px; family: "serif"; text: "🎂"; }
+    // A rating's stars, which the font build draws: alone, and before a word.
+    Test { x: Grid.left(10); y: 1200px; width: Grid.span(2); text: "★★★⯪☆"; }
+    Test { x: Grid.left(10); y: 1256px; width: Grid.span(2); text: "★⯪☆ Read"; }
 
     // The section label's capitals: the same word in both cases draws the same.
     SectionLabel { x: Grid.left(6); y: 1200px; width: Grid.span(4); text: "Today"; }

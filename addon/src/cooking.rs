@@ -68,13 +68,16 @@ pub fn recipe(id: RecipeId, recipe: &mealie::Recipe) -> (ETag, Vec<u8>) {
     let (ingredients, more_ingredients) = ingredients(&recipe.ingredients);
     let (steps, more_steps) = steps(&recipe.steps);
     let name = shown(&recipe.name, wire::TITLE_MAX);
-    let meta = shown(&meta(recipe), wire::TITLE_MAX);
+    let (yields, yield_text) = yields(recipe);
+    let times = shown(&times(recipe), wire::TITLE_MAX);
     let rows: Vec<wire::Ingredient> = ingredients
         .iter()
-        .map(|(heading, quantity, text)| wire::Ingredient {
-            heading: *heading,
-            quantity,
-            text,
+        .map(|row| wire::Ingredient {
+            heading: row.heading,
+            amount: row.amount,
+            unit: &row.unit,
+            unit_plural: &row.unit_plural,
+            text: &row.text,
         })
         .collect();
     let steps: Vec<wire::Step> = steps
@@ -91,7 +94,9 @@ pub fn recipe(id: RecipeId, recipe: &mealie::Recipe) -> (ETag, Vec<u8>) {
             id,
             etag,
             name: &name,
-            meta: &meta,
+            yields,
+            yield_text: &yield_text,
+            times: &times,
             ingredients: rows.as_slice().into(),
             steps: steps.as_slice().into(),
             more: saturate(more_ingredients + more_steps),
@@ -102,16 +107,18 @@ pub fn recipe(id: RecipeId, recipe: &mealie::Recipe) -> (ETag, Vec<u8>) {
     (etag, frame(etag))
 }
 
-/// The yield, else the servings, then the times Mealie has: `4 servings · Prep 20 min · Cook
-/// 1 h · Total 1 h 20 min`. A total alone has no word before it.
-fn meta(recipe: &mealie::Recipe) -> String {
-    let yields = match (&recipe.yield_text, recipe.yield_quantity, recipe.servings) {
-        (Some(text), Some(n), _) => Some(format!("{} {text}", number(n))),
-        (Some(text), None, _) => Some(text.clone()),
-        (None, _, Some(1.0)) => Some("1 serving".into()),
-        (None, _, Some(n)) => Some(format!("{} servings", number(n))),
-        (None, _, None) => None,
+/// How many the recipe makes, and of what: its yield, else its servings, which have no text.
+fn yields(recipe: &mealie::Recipe) -> (f32, String) {
+    let (count, text) = match &recipe.yield_text {
+        Some(text) => (recipe.yield_quantity, shown(text, wire::YIELD_MAX)),
+        None => (recipe.servings, String::new()),
     };
+    (count.unwrap_or(0.0) as f32, text)
+}
+
+/// The times Mealie has: `Prep 20 min · Cook 1 h · Total 1 h 20 min`. A total alone has no
+/// word before it.
+fn times(recipe: &mealie::Recipe) -> String {
     let time = |seconds: Option<u64>| {
         let minutes = seconds.unwrap_or(0) / 60;
         match (minutes / 60, minutes % 60) {
@@ -126,74 +133,87 @@ fn meta(recipe: &mealie::Recipe) -> String {
     let named = prep.is_some() || cook.is_some();
     let total = time(recipe.total_time_seconds);
     let total = total.map(|t| if named { format!("Total {t}") } else { t });
-    let parts = yields.into_iter().chain(prep).chain(cook).chain(total);
+    let parts = prep.into_iter().chain(cook).chain(total);
     parts.collect::<Vec<_>>().join(" \u{b7} ")
 }
 
-/// The rows as `(heading, quantity, text)`, and how many ingredients the cap left out. A row
-/// with nothing to show is dropped, and the cut never ends on a heading.
-fn ingredients(all: &[mealie::Ingredient]) -> (Vec<(bool, String, String)>, usize) {
+#[derive(Default)]
+struct Row {
+    heading: bool,
+    amount: f32,
+    unit: String,
+    unit_plural: String,
+    text: String,
+}
+
+/// The rows, and how many ingredients the cap left out. A row with nothing to show is dropped,
+/// and the cut never ends on a heading.
+fn ingredients(all: &[mealie::Ingredient]) -> (Vec<Row>, usize) {
     let mut rows = Vec::new();
     for ingredient in all {
         if let Some(title) = &ingredient.title {
-            let title = shown(title, wire::INGREDIENT_MAX);
-            rows.push((true, String::new(), title));
+            rows.push(Row {
+                heading: true,
+                text: shown(title, wire::INGREDIENT_MAX),
+                ..Row::default()
+            });
         }
-        let (quantity, text) = parts(ingredient);
-        if !(quantity.is_empty() && text.is_empty()) {
-            let quantity = shown(&quantity, wire::QUANTITY_MAX);
-            rows.push((false, quantity, shown(&text, wire::INGREDIENT_MAX)));
+        let row = row(ingredient);
+        if row.amount > 0.0 || !(row.unit.is_empty() && row.text.is_empty()) {
+            rows.push(row);
         }
     }
     let cut = rows.iter().skip(wire::INGREDIENTS_MAX);
-    let more = cut.filter(|(heading, ..)| !heading).count();
+    let more = cut.filter(|row| !row.heading).count();
     rows.truncate(wire::INGREDIENTS_MAX);
-    while rows.last().is_some_and(|(heading, ..)| *heading) {
+    while rows.last().is_some_and(|row| row.heading) {
         rows.pop();
     }
     (rows, more)
 }
 
-/// An ingredient's quantity and text. With a food (or a linked recipe, whose name stands for
-/// it) they come from its parts. With none, Mealie's own line is the text: it holds the amount,
-/// and leaves out a quantity of 1 that nobody wrote.
-fn parts(ingredient: &mealie::Ingredient) -> (String, String) {
+/// An ingredient's row. With a food (or a linked recipe, whose name stands for it) the amount,
+/// the unit and the text come from its parts, and the device writes the amount. With none,
+/// Mealie's own line is the text: it holds the amount, and leaves out a quantity of 1 that
+/// nobody wrote.
+fn row(ingredient: &mealie::Ingredient) -> Row {
     let food = ingredient
         .food
         .as_ref()
         .or(ingredient.linked_recipe.as_ref());
     let Some(food) = food else {
         let line = ingredient.display.as_ref().or(ingredient.note.as_ref());
-        return (
-            String::new(),
-            line.map(|line| shortened(line)).unwrap_or_default(),
-        );
+        let line = line.map(|line| shortened(line)).unwrap_or_default();
+        return Row {
+            text: shown(&line, wire::INGREDIENT_MAX),
+            ..Row::default()
+        };
     };
-    let quantity = match (ingredient.quantity, unit(ingredient)) {
-        (Some(n), Some(unit)) => format!("{} {unit}", number(n)),
-        (Some(n), None) => number(n),
-        (None, Some(unit)) => unit.into(),
-        (None, None) => String::new(),
-    };
+    let (unit, unit_plural) = units(ingredient);
     let text = match &ingredient.note {
         Some(note) => format!("{food}, {note}"),
         None => food.clone(),
     };
-    (quantity, text)
+    Row {
+        heading: false,
+        amount: ingredient.quantity.unwrap_or(0.0) as f32,
+        unit: shown(unit, wire::UNIT_MAX),
+        unit_plural: shown(unit_plural, wire::UNIT_MAX),
+        text: shown(&text, wire::INGREDIENT_MAX),
+    }
 }
 
-/// A parsed ingredient's unit: Mealie's abbreviation, else ours, else its name, plural over one.
-fn unit(ingredient: &mealie::Ingredient) -> Option<&str> {
-    let name = ingredient.unit.as_deref()?;
-    let many = ingredient.quantity.is_some_and(|n| n > 1.0);
-    let plural = ingredient.unit_plural.as_deref().filter(|_| many);
+/// A parsed ingredient's unit, after one and after more: Mealie's abbreviation, else ours,
+/// which serve both, else its name and its plural. The plural is empty when it is the same.
+fn units(ingredient: &mealie::Ingredient) -> (&str, &str) {
+    let Some(name) = ingredient.unit.as_deref() else {
+        return ("", "");
+    };
     let ours = Some(short(name)).filter(|short| *short != name);
-    ingredient
-        .unit_short
-        .as_deref()
-        .or(ours)
-        .or(plural)
-        .or(Some(name))
+    match ingredient.unit_short.as_deref().or(ours) {
+        Some(short) => (short, ""),
+        None => (name, ingredient.unit_plural.as_deref().unwrap_or("")),
+    }
 }
 
 /// A unit word as a cook writes it on a card, `tsp` for `Teaspoons`; any other word as it came.
@@ -320,42 +340,6 @@ fn split(text: &str, max: usize) -> Vec<&str> {
     parts
 }
 
-/// A quantity as a cook writes it: `2 ½`, `1 1/3`, `1.25`. Only the quarters and the half have
-/// a glyph in the device's fonts, set a narrow no-break space (U+202F) off a whole number;
-/// thirds and eighths are written out. A third is matched to a thousandth, as Mealie stores it.
-fn number(n: f64) -> String {
-    const FRACTIONS: [(f64, &str); 9] = [
-        (1.0 / 8.0, " 1/8"),
-        (1.0 / 4.0, "\u{202f}\u{bc}"),
-        (1.0 / 3.0, " 1/3"),
-        (3.0 / 8.0, " 3/8"),
-        (1.0 / 2.0, "\u{202f}\u{bd}"),
-        (5.0 / 8.0, " 5/8"),
-        (2.0 / 3.0, " 2/3"),
-        (3.0 / 4.0, "\u{202f}\u{be}"),
-        (7.0 / 8.0, " 7/8"),
-    ];
-    let (whole, part) = (n.floor(), n - n.floor());
-    if part < 1e-9 {
-        return format!("{whole}");
-    }
-    if let Some((_, written)) = FRACTIONS.iter().find(|(f, _)| (part - f).abs() < 1e-3) {
-        let whole = if whole > 0.0 {
-            format!("{whole}")
-        } else {
-            String::new()
-        };
-        return format!("{whole}{written}").trim_start().to_string();
-    }
-    // The shortest text that reads back, unless that is float noise.
-    let exact = format!("{n}");
-    if exact.len() <= 5 {
-        return exact;
-    }
-    let rounded = format!("{n:.2}");
-    rounded.trim_end_matches('0').trim_end_matches('.').into()
-}
-
 /// A recipe's category names, as sent.
 fn filed(recipe: &Listed) -> impl Iterator<Item = String> + '_ {
     let names = recipe.categories.iter();
@@ -401,50 +385,33 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_quantity_is_written_as_a_cook_would() {
-        let cases = [
-            (2.0, "2"),
-            (0.5, "\u{bd}"),
-            (2.5, "2\u{202f}\u{bd}"),
-            (1.25, "1\u{202f}\u{bc}"),
-            (0.333, "1/3"),
-            (1.3333333, "1 1/3"),
-            (0.125, "1/8"),
-            (0.2, "0.2"),
-            (2.675, "2.675"),
-            (0.1 + 0.2, "0.3"),
-        ];
-        for (n, written) in cases {
-            assert_eq!(number(n), written, "{n}");
-        }
-    }
-
-    #[test]
     fn a_unit_is_written_short_parsed_or_not() {
-        let parsed = |quantity: f64, unit: &str, short: Option<&str>, plural: Option<&str>| {
+        let parsed = |unit: &str, short: Option<&str>, plural: Option<&str>| {
             let ingredient = mealie::Ingredient {
-                quantity: Some(quantity),
+                quantity: Some(2.0),
                 unit: Some(unit.into()),
                 unit_short: short.map(Into::into),
                 unit_plural: plural.map(Into::into),
                 food: Some("oil".into()),
                 ..Default::default()
             };
-            parts(&ingredient).0
+            let row = row(&ingredient);
+            (row.amount, row.unit, row.unit_plural)
         };
-        assert_eq!(parsed(2.0, "teaspoon", None, Some("teaspoons")), "2 tsp");
-        assert_eq!(parsed(1.0, "Tablespoon", None, None), "1 tbsp");
-        // Mealie's own short form comes before ours, and a unit with neither is counted.
-        assert_eq!(parsed(2.0, "ounce", Some("oz."), None), "2 oz.");
-        assert_eq!(parsed(2.0, "cup", None, Some("cups")), "2 cups");
-        assert_eq!(parsed(1.0, "cup", None, Some("cups")), "1 cup");
+        let both = |unit: &str| (2.0, unit.to_string(), String::new());
+        assert_eq!(parsed("teaspoon", None, Some("teaspoons")), both("tsp"));
+        assert_eq!(parsed("Tablespoon", None, None), both("tbsp"));
+        // Mealie's own short form comes before ours, and a unit with neither has its plural.
+        assert_eq!(parsed("ounce", Some("oz."), None), both("oz."));
+        let cups = (2.0, "cup".to_string(), "cups".to_string());
+        assert_eq!(parsed("cup", None, Some("cups")), cups);
 
         let line = |text: &str| {
             let ingredient = mealie::Ingredient {
                 display: Some(text.into()),
                 ..Default::default()
             };
-            parts(&ingredient).1
+            row(&ingredient).text
         };
         assert_eq!(line("2 tablespoons soy sauce"), "2 tbsp soy sauce");
         assert_eq!(line("1\u{bd} Teaspoons. salt"), "1\u{bd} tsp salt");
@@ -501,7 +468,7 @@ mod tests {
         all.extend([row(Some("Topping")), row(None)]);
         let (rows, more) = ingredients(&all);
         assert_eq!(rows.len(), wire::INGREDIENTS_MAX - 1);
-        assert!(rows.iter().all(|(heading, ..)| !heading));
+        assert!(rows.iter().all(|row| !row.heading));
         assert_eq!(more, 2);
     }
 

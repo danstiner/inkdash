@@ -26,12 +26,14 @@ pub const CATEGORY_MAX: usize = 32;
 pub const RECIPES_MAX: usize = 512;
 /// The longest name of a listed recipe, in bytes.
 pub const NAME_MAX: usize = 48;
-/// The longest name of the recipe itself, and its meta line, in bytes.
+/// The longest name of the recipe itself, and its times, in bytes.
 pub const TITLE_MAX: usize = 64;
+/// The longest text of what a recipe yields, in bytes.
+pub const YIELD_MAX: usize = 32;
 /// The most ingredient rows, headings included.
 pub const INGREDIENTS_MAX: usize = 64;
-/// The longest quantity, in bytes.
-pub const QUANTITY_MAX: usize = 24;
+/// The longest unit, in bytes.
+pub const UNIT_MAX: usize = 16;
 /// The longest ingredient text, in bytes.
 pub const INGREDIENT_MAX: usize = 160;
 /// The most steps, headings and continued parts included.
@@ -76,27 +78,38 @@ pub struct Category<'a>(pub &'a str);
 
 /// One recipe, to cook from.
 ///
-/// Encoded as `[id, etag, name, meta, ingredients, steps, more]`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// Encoded as `[id, etag, name, yields, yield_text, times, ingredients, steps, more]`.
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Recipe<'a> {
     pub id: RecipeId,
     pub etag: ETag,
     /// At most [`TITLE_MAX`] bytes.
     pub name: &'a str,
-    /// Servings or yield, then the times: at most [`TITLE_MAX`] bytes.
-    pub meta: &'a str,
+    /// How many it makes, 0 when it does not say. The device scales the amounts by it.
+    pub yields: f32,
+    /// What it makes that many of, such as `loaves`; empty for servings. At most
+    /// [`YIELD_MAX`] bytes.
+    pub yield_text: &'a str,
+    /// The times it takes, as text: at most [`TITLE_MAX`] bytes.
+    pub times: &'a str,
     pub ingredients: List<'a, Ingredient<'a>, INGREDIENTS_MAX>,
     pub steps: List<'a, Step<'a>, STEPS_MAX>,
     /// The ingredients and steps left out by the caps.
     pub more: u16,
 }
 
-/// An ingredient row, or a heading over those after it: `[heading, quantity, text]`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// An ingredient row, or a heading over those after it:
+/// `[heading, amount, unit, unit_plural, text]`. The device writes the amount, so it can scale
+/// it.
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Ingredient<'a> {
     pub heading: bool,
-    /// At most [`QUANTITY_MAX`] bytes.
-    pub quantity: &'a str,
+    /// The number before the unit, 0 for none.
+    pub amount: f32,
+    /// The unit after an amount of one or less: at most [`UNIT_MAX`] bytes.
+    pub unit: &'a str,
+    /// The unit after a larger amount, when it differs from `unit`; else empty.
+    pub unit_plural: &'a str,
     /// At most [`INGREDIENT_MAX`] bytes.
     pub text: &'a str,
 }
@@ -191,14 +204,14 @@ record!(Entry, "entry is short", [id, name, categories], [name: NAME_MAX]);
 record!(
     Recipe,
     "recipe is short",
-    [id, etag, name, meta, ingredients, steps, more],
-    [name: TITLE_MAX, meta: TITLE_MAX]
+    [id, etag, name, yields, yield_text, times, ingredients, steps, more],
+    [name: TITLE_MAX, yield_text: YIELD_MAX, times: TITLE_MAX]
 );
 record!(
     Ingredient,
     "ingredient is short",
-    [heading, quantity, text],
-    [quantity: QUANTITY_MAX, text: INGREDIENT_MAX]
+    [heading, amount, unit, unit_plural, text],
+    [unit: UNIT_MAX, unit_plural: UNIT_MAX, text: INGREDIENT_MAX]
 );
 record!(
     Step,

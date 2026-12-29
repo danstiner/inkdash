@@ -352,8 +352,8 @@ fn change(runs: u32, report: &mut dyn FnMut(Sample), count: &mut dyn FnMut(Strin
     hide(pipe.next());
 }
 
-/// The recipe page's two changes, through the pipeline: a wrapped row crossed off or back, and
-/// the method turned a page on or back.
+/// The recipe page's changes, through the pipeline: a wrapped row crossed off or back, the
+/// method turned a page on or back, and a serving more or fewer.
 fn recipe(runs: u32, report: &mut dyn FnMut(Sample), count: &mut dyn FnMut(String)) {
     let zones = Zones::default();
     let mut pipe = Pipeline::new(E1003, ui::INK_BLEED, || show(View::RecipePage));
@@ -362,14 +362,14 @@ fn recipe(runs: u32, report: &mut dyn FnMut(Sample), count: &mut dyn FnMut(Strin
         let mut page = Page::new(pipe.next());
         page.open(pipe.next(), recipe, None);
         let mut forward = false;
-        for (name, turn) in [("change/cross-off", false), ("change/column-turn", true)] {
+        for name in ["change/cross-off", "change/column-turn", "change/servings"] {
             let mut draw = |pipe: &mut Pipeline<App>| {
-                if turn {
-                    forward = !forward;
-                    page.turn(Column::Steps, forward);
-                } else {
+                forward = !forward;
+                match name {
                     // The fourth row wraps.
-                    page.tick(3);
+                    "change/cross-off" => page.tick(3),
+                    "change/column-turn" => page.turn(Column::Steps, forward),
+                    _ => page.serve(recipe, forward),
                 }
                 page.show(pipe.next(), recipe, None);
                 pipe.advance(|_| {}, &zones).len()
