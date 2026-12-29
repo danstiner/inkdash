@@ -11,7 +11,7 @@ use render::{E1003, Rect, Surface, Zones};
 use slint::ComponentHandle;
 use ui::dashboard::SAMPLE_ZONE;
 use ui::navigation::{Draw, Navigation};
-use ui::weather_page::{DAY_PX, LEFT, PageView};
+use ui::weather_page::{DAY_PX, HOUR_PX, LEFT, PageView};
 use ui::weather_screen::Shown;
 use ui::{View, WeatherPagePlacement, WeatherPageText};
 
@@ -54,6 +54,8 @@ pub fn a_changed_hour_is_repainted_by_a_partial_draw() -> Result<(), String> {
         eq(whole.levels != before.levels, true)?;
         let changed = Image::of(&whole).changed_from(&Image::of(&before));
         let changed = changed.ok_or("nothing changed")?;
+        // The two hours beside it at most: a number's edges do not change with the place's white.
+        eq((changed.w <= 3 * HOUR_PX, changed), (true, changed))?;
         eq(drawn.iter().any(|(area, _)| area.holds(changed)), true)?;
         for (area, levels) in &drawn {
             eq((PLOTS.holds(*area), *area), (true, *area))?;
