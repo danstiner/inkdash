@@ -33,7 +33,6 @@ use ui::calendar_widget::Shown as Calendars;
 use ui::clock::Widest;
 use ui::dashboard::{self, ClockText, Seen};
 use ui::navigation::{Draw, Navigation};
-use ui::showcase_widget::Shown as Picture;
 use ui::slots::Layout;
 use ui::todo_widget::Shown as Todos;
 use ui::weather_widget::Shown;
@@ -113,7 +112,7 @@ pub struct Live {
     /// The page open over the dashboard.
     navigation: Navigation,
     /// The showcase's picture.
-    picture: Picture,
+    showcase: ui::showcase_widget::Shown,
     /// The flash cache the cooking pages and the picture open from, if it opened.
     store: Option<Store>,
     /// What the Cook button on the panel shows.
@@ -147,7 +146,7 @@ impl Live {
             looked: None,
             cleaned: None,
             navigation,
-            picture: Picture::new(),
+            showcase: ui::showcase_widget::Shown::new(),
             store: Store::open(),
             cook: ui::cooking::View::default(),
         }
@@ -228,7 +227,7 @@ impl Live {
             log::info!("request {:?} ended: {:?}", ended.kind, ended.result);
             turned |= self.todos.ended(ended.kind)
                 | self.timers.ended(ended.kind)
-                | self.picture.ended(ended.kind);
+                | self.showcase.ended(ended.kind);
             self.navigation
                 .ended(ended.kind, |into| io.take_response_data(into));
         }
@@ -318,7 +317,7 @@ impl Live {
             &mut net::request,
         );
         let store = &mut self.store;
-        let picture = self.picture.update(
+        let picture = self.showcase.update(
             state.as_ref(),
             posted,
             |key, into| {
@@ -383,7 +382,7 @@ impl Live {
         let (widest, shown, calendars) = (&mut self.widest, &mut self.weather, &mut self.calendars);
         let todos = &mut self.todos;
         let rows = &mut self.timers;
-        let showcase = &mut self.picture;
+        let showcase = &mut self.showcase;
         let t = Instant::now();
         let draw = |app: &ui::App| {
             if restoring {

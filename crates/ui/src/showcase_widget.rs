@@ -7,7 +7,7 @@ use std::sync::{LazyLock, Mutex, MutexGuard};
 
 use miniz_oxide::inflate::TINFLStatus;
 use miniz_oxide::inflate::core::{DecompressorOxide, decompress, inflate_flags};
-use protocol::{DashState, PICTURE_PIXELS_MAX, Picture, PictureId, RequestKind};
+use protocol::{DashState, PICTURE_PIXELS_MAX, PictureId, RequestKind};
 use render::{Grey, Painter};
 use slint::ComponentHandle;
 
@@ -17,26 +17,26 @@ use crate::{App, Painted, ShowcaseText, View, slots};
 /// Before the rows: the picture's id, then its width and height, little-endian.
 const HEADER: usize = 8;
 
-/// A picture as it is drawn and cached: `HEADER`, then the rows as [`Picture::pixels`] has
-/// them, not compressed. Anything else is no picture.
-struct Rows {
+/// A picture as it is drawn and cached: `HEADER`, then the rows as
+/// [`protocol::Picture::pixels`] has them, not compressed. Anything else is no picture.
+struct Picture {
     bytes: Vec<u8>,
-    /// 10 KiB of tables.
-    inflater: Box<DecompressorOxide>,
 }
 
-static ROWS: LazyLock<Mutex<Rows>> = LazyLock::new(|| {
-    Mutex::new(Rows {
+static PICTURE: LazyLock<Mutex<Picture>> = LazyLock::new(|| {
+    Mutex::new(Picture {
         bytes: Vec::with_capacity(HEADER + PICTURE_PIXELS_MAX),
-        inflater: Box::default(),
     })
 });
 
-fn rows() -> MutexGuard<'static, Rows> {
-    ROWS.lock().unwrap_or_else(|e| e.into_inner())
+/// The inflater `fill` uses: 10 KiB of tables, kept from one picture to the next.
+static INFLATER: LazyLock<Mutex<Box<DecompressorOxide>>> = LazyLock::new(Mutex::default);
+
+fn picture() -> MutexGuard<'static, Picture> {
+    PICTURE.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-impl Rows {
+impl Picture {
     /// The picture held: its id, width and height.
     fn named(&self) -> Option<(PictureId, u16, u16)> {
         let head = self.bytes.first_chunk::<HEADER>()?;
@@ -51,7 +51,7 @@ impl Rows {
     fn hold(
         &mut self,
         (id, width, height): (PictureId, u16, u16),
-        fill: impl FnOnce(&mut [u8], &mut DecompressorOxide) -> bool,
+        fill: impl FnOnce(&mut [u8]) -> bool,
     ) {
         let len = usize::from(width / 2) * usize::from(height);
         self.bytes.clear();
@@ -59,7 +59,7 @@ impl Rows {
             return;
         }
         self.bytes.resize(HEADER + len, 0);
-        if !fill(&mut self.bytes[HEADER..], &mut self.inflater) {
+        if !fill(&mut self.bytes[HEADER..]) {
             self.bytes.clear();
             return;
         }
@@ -71,19 +71,15 @@ impl Rows {
 
 /// Holds `picture` in place of the one held, inflated: for the thread that hears it. One that
 /// does not inflate to its size leaves none held.
-pub fn fill(picture: &Picture<'_>) {
-    rows().hold(
-        (picture.id, picture.width, picture.height),
-        |rows, inflater| {
-            use inflate_flags::{
-                TINFL_FLAG_PARSE_ZLIB_HEADER, TINFL_FLAG_USING_NON_WRAPPING_OUTPUT_BUF,
-            };
-            inflater.init();
-            let flags = TINFL_FLAG_PARSE_ZLIB_HEADER | TINFL_FLAG_USING_NON_WRAPPING_OUTPUT_BUF;
-            let (status, _, wrote) = decompress(inflater, picture.pixels, rows, 0, flags);
-            status == TINFLStatus::Done && wrote == rows.len()
-        },
-    );
+pub fn fill(heard: &protocol::Picture<'_>) {
+    use inflate_flags::{TINFL_FLAG_PARSE_ZLIB_HEADER, TINFL_FLAG_USING_NON_WRAPPING_OUTPUT_BUF};
+    let mut inflater = INFLATER.lock().unwrap_or_else(|e| e.into_inner());
+    picture().hold((heard.id, heard.width, heard.height), |rows| {
+        inflater.init();
+        let flags = TINFL_FLAG_PARSE_ZLIB_HEADER | TINFL_FLAG_USING_NON_WRAPPING_OUTPUT_BUF;
+        let (status, _, wrote) = decompress(&mut inflater, heard.pixels, rows, 0, flags);
+        status == TINFLStatus::Done && wrote == rows.len()
+    });
 }
 
 /// Holds a picture whose levels `level` gives by column and row: the sample's.
@@ -92,7 +88,7 @@ pub(crate) fn hold_drawn(
     (width, height): (u16, u16),
     mut level: impl FnMut(u16, u16) -> u8,
 ) {
-    rows().hold((id, width, height), |rows, _| {
+    picture().hold((id, width, height), |rows| {
         let places = (0..height).flat_map(|y| (0..width).step_by(2).map(move |x| (x, y)));
         for (pair, (x, y)) in rows.iter_mut().zip(places) {
             *pair = level(x, y) << 4 | level(x + 1, y);
@@ -102,13 +98,13 @@ pub(crate) fn hold_drawn(
 }
 
 /// The picture held, for the caller to cache. The link's thread waits while this lives.
-pub struct HeldRows(MutexGuard<'static, Rows>);
+pub struct HeldPicture(MutexGuard<'static, Picture>);
 
-pub fn held() -> HeldRows {
-    HeldRows(rows())
+pub fn held() -> HeldPicture {
+    HeldPicture(picture())
 }
 
-impl HeldRows {
+impl HeldPicture {
     pub fn frame(&self) -> Option<Held<'_>> {
         self.0.named().map(|(id, ..)| Held {
             key: key(id),
@@ -141,8 +137,8 @@ pub(crate) fn painter(app: &App) -> Painter {
         let Some(row) = y.checked_sub(painted.y as u16) else {
             return;
         };
-        let rows = rows();
-        let Some((id, width, height)) = rows.named() else {
+        let picture = picture();
+        let Some((id, width, height)) = picture.named() else {
             return;
         };
         if id.0 as i32 != painted.id || row >= height {
@@ -158,7 +154,7 @@ pub(crate) fn painter(app: &App) -> Painter {
         if from >= to {
             return;
         }
-        let pairs = &rows.bytes[HEADER + usize::from(row) * usize::from(width / 2)..];
+        let pairs = &picture.bytes[HEADER + usize::from(row) * usize::from(width / 2)..];
         // A pair at a time: a pixel at a time took 100 ms more for a cover, on the device.
         let (two, _) = greys[from - x..to - x].as_chunks_mut::<2>();
         for ([first, second], pair) in two.iter_mut().zip(&pairs[(from - left) / 2..]) {
@@ -193,10 +189,11 @@ enum Asked {
 }
 
 impl Shown {
-    /// Makes the buffer now, on this thread: the inflater's tables cross the stack on their way
-    /// to the heap, and the stack of the link's thread is too small for them.
+    /// Makes the buffer and the inflater now, on this thread: the inflater's tables cross the
+    /// stack on their way to the heap, and the stack of the link's thread is too small for them.
     pub fn new() -> Shown {
-        LazyLock::force(&ROWS);
+        LazyLock::force(&PICTURE);
+        LazyLock::force(&INFLATER);
         Shown::default()
     }
 
@@ -214,18 +211,18 @@ impl Shown {
         let wanted = state
             .and_then(slots::showcase)
             .map(|(slot, showcase)| (showcase.picture, slot));
-        let mut rows = rows();
-        let held = |rows: &Rows| rows.named().map(|(id, ..)| id);
-        if let Some((id, _)) = wanted.filter(|(id, _)| held(&rows) != Some(*id)) {
+        let mut picture = picture();
+        let held = |picture: &Picture| picture.named().map(|(id, ..)| id);
+        if let Some((id, _)) = wanted.filter(|(id, _)| held(&picture) != Some(*id)) {
             let asked = match self.sought {
                 Some((sought, asked)) if sought == id => asked,
                 _ => {
-                    load(key(id), &mut rows.bytes);
+                    load(key(id), &mut picture.bytes);
                     Asked::No
                 }
             };
-            let ask =
-                held(&rows) != Some(id) && (asked == Asked::No || asked == Asked::Failed && posted);
+            let ask = held(&picture) != Some(id)
+                && (asked == Asked::No || asked == Asked::Failed && posted);
             let asked = match ask.then(|| request(RequestKind::Picture { id })) {
                 Some(true) => Asked::Waiting,
                 Some(false) => Asked::No,
@@ -233,7 +230,7 @@ impl Shown {
             };
             self.sought = Some((id, asked));
         }
-        self.showing = wanted.filter(|(id, _)| held(&rows) == Some(*id));
+        self.showing = wanted.filter(|(id, _)| held(&picture) == Some(*id));
         self.showing != self.painted
     }
 
@@ -243,7 +240,7 @@ impl Shown {
         let RequestKind::Picture { id } = kind else {
             return matches!(self.sought, Some((_, Asked::No)));
         };
-        if rows().named().map(|(held, ..)| held) != Some(id) {
+        if picture().named().map(|(held, ..)| held) != Some(id) {
             self.sought = Some((id, Asked::Failed));
         }
         true
