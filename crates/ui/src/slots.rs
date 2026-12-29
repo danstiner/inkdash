@@ -3,9 +3,12 @@
 
 use protocol::calendar::Calendar;
 use protocol::weather::Forecast;
-use protocol::{Actions, Clock, DashState, LayoutId, TodoList, Widget};
+use protocol::{Actions, Clock, DashState, LayoutId, Showcase, TodoList, Widget};
 
-use crate::WidgetKind;
+use render::Rect;
+use slint::ComponentHandle;
+
+use crate::{App, Grid, WidgetKind};
 
 /// The slots of the overview layout (`protocol::overview`).
 pub const SLOTS: usize = 9;
@@ -78,13 +81,13 @@ impl Layout {
 /// The kinds each slot can draw, by the slot's number. A new kind is listed in the slots that
 /// draw it.
 const CAN_DRAW: [&[WidgetKind]; SLOTS] = {
-    use WidgetKind::{Actions, Calendar as Cal, Clock, Timers, Todo, Weather};
+    use WidgetKind::{Actions, Calendar as Cal, Clock, Showcase, Timers, Todo, Weather};
     [
         &[Clock],
         &[Weather],
-        &[Cal, Todo, Timers],
-        &[Cal, Todo, Timers],
-        &[Cal, Todo, Timers],
+        &[Cal, Todo, Timers, Showcase],
+        &[Cal, Todo, Timers, Showcase],
+        &[Cal, Todo, Timers, Showcase],
         &[Cal, Actions],
         &[Cal, Actions],
         &[Cal, Actions],
@@ -140,6 +143,35 @@ pub fn todo<'a>(state: &DashState<'a>) -> Option<TodoList<'a>> {
     })
 }
 
+/// The showcase in the first slot that holds one and can draw it, with that slot: the screen
+/// shows one.
+pub fn showcase<'a>(state: &DashState<'a>) -> Option<(usize, Showcase<'a>)> {
+    let mut slots = placed(state).into_iter().enumerate();
+    slots.find_map(|(slot, widget)| match widget? {
+        Widget::Showcase(showcase) if can_draw(slot, WidgetKind::Showcase) => {
+            Some((slot, showcase))
+        }
+        _ => None,
+    })
+}
+
+/// The box of `slot` on the screen: two at the top, three in the middle, four at the bottom.
+pub fn rect(app: &App, slot: usize) -> Rect {
+    let g = app.global::<Grid>();
+    let (column, span, y, height) = match slot as i32 {
+        0 => (0, 8, g.get_top_y(), g.get_top_height()),
+        1 => (8, 4, g.get_top_y(), g.get_top_height()),
+        s @ 2..=4 => (4 * (s - 2), 4, g.get_middle_y(), g.get_middle_height()),
+        s => (3 * (s - 5), 3, g.get_bottom_y(), g.get_bottom_height()),
+    };
+    Rect::new(
+        g.invoke_left(column) as u16,
+        y as u16,
+        g.invoke_span(span) as u16,
+        height as u16,
+    )
+}
+
 /// The widget in `slot`, when the slot can draw its kind.
 fn drawn<'a>(state: &DashState<'a>, slot: usize) -> Option<Widget<'a>> {
     let widget = placed(state).get(slot).copied().flatten()?;
@@ -178,6 +210,7 @@ fn kind_of(widget: &Widget<'_>) -> WidgetKind {
         Widget::Actions(_) => WidgetKind::Actions,
         Widget::Todo(_) => WidgetKind::Todo,
         Widget::Timers => WidgetKind::Timers,
+        Widget::Showcase(_) => WidgetKind::Showcase,
         // A kind this build does not know leaves its slot empty.
         Widget::Unknown => WidgetKind::None,
     }

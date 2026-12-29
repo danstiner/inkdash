@@ -1,7 +1,8 @@
 use std::path::Path;
 
+use crate::ha::states::EntityId;
 use crate::offer::Updates;
-use crate::widgets::Widgets;
+use crate::widgets::{Widgets, entity_id};
 
 /// The shortest `device_token` the add-on accepts.
 pub const MIN_TOKEN_LEN: usize = 32;
@@ -13,10 +14,14 @@ pub const MIN_TOKEN_LEN: usize = 32;
 /// is set.
 pub struct Options {
     pub device_token: protocol::Secret,
+    /// The user's Hardcover API token, for their books.
+    pub hardcover_token: Option<protocol::Secret>,
     /// The most detailed lines the log gets.
     pub log_level: log::LevelFilter,
     /// What the add-on hands the device.
     pub updates: Updates,
+    /// Home Assistant's timer list that the timers are. Without it they are the add-on's own.
+    pub timer_list: Option<EntityId>,
     /// What fills the screen's slots.
     pub widgets: Widgets,
 }
@@ -24,8 +29,10 @@ pub struct Options {
 impl Options {
     pub const NAMES: &'static [&'static str] = &[
         "device_token",
+        "hardcover_token",
         "log_level",
         "updates",
+        "timers_entity",
         "weather_entity",
         "widgets",
     ];
@@ -60,10 +67,33 @@ impl Options {
             );
         }
         let widgets = Widgets::read(json.get("widgets"))?;
+        let hardcover_token = json
+            .get("hardcover_token")
+            .and_then(|v| v.as_str())
+            .filter(|token| !token.is_empty())
+            .map(protocol::Secret::new);
+        if widgets.showcase.is_some() && hardcover_token.is_none() {
+            return Err(
+                "the showcase of the option widgets needs the option hardcover_token".into(),
+            );
+        }
+        let timer_list = json
+            .get("timers_entity")
+            .filter(|entity| is_set(Some(entity)))
+            .map(|entity| {
+                entity_id(entity, "timer_list.", || {
+                    "the option timers_entity takes a timer list entity's ID such as \
+                    timer_list.kitchen_timers"
+                        .into()
+                })
+            })
+            .transpose()?;
         Ok(Self {
             device_token: protocol::Secret::new(token),
+            hardcover_token,
             log_level: log_level(&json)?,
             updates: updates(&json)?,
+            timer_list,
             widgets,
         })
     }
@@ -115,6 +145,7 @@ impl std::fmt::Debug for Options {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Options")
             .field("device_token", &self.device_token)
+            .field("hardcover_token", &self.hardcover_token)
             .field("log_level", &self.log_level)
             .field("updates", &self.updates)
             .field("widgets", &self.widgets)
@@ -138,6 +169,21 @@ mod tests {
         let options = Options::read(&path).unwrap();
         assert_eq!(options.device_token.expose(), TOKEN);
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn the_timer_list_is_a_timer_list_entity_or_none() {
+        let read = |entity: &str| {
+            Options::parse(&format!(
+                r#"{{"device_token":"{TOKEN}","timers_entity":"{entity}"}}"#
+            ))
+        };
+        assert_eq!(read("").unwrap().timer_list, None);
+        let list = read("timer_list.invented").unwrap().timer_list;
+        assert_eq!(list.as_deref(), Some("timer_list.invented"));
+        let other = read("weather.hidden_house").err().unwrap();
+        assert!(other.contains("timer list"), "{other}");
+        assert!(!other.contains("hidden_house"), "{other}");
     }
 
     #[test]
@@ -264,7 +310,9 @@ mod tests {
 
     #[test]
     fn options_never_print_the_token_or_the_widgets_ids() {
-        let options = Options::parse(&format!(r#"{{"device_token":"{TOKEN}"}}"#)).unwrap();
+        let both = format!(r#"{{"device_token":"{TOKEN}","hardcover_token":"books-{TOKEN}"}}"#);
+        let options = Options::parse(&both).unwrap();
+        assert!(options.hardcover_token.is_some());
         assert!(!format!("{options:?}").contains(TOKEN));
         assert!(!format!("{options:#?}").contains(TOKEN));
         let options = with_widgets(EXAMPLE).unwrap();

@@ -1,0 +1,63 @@
+// The showcase widget for a middle slot: a picture at the slot's top left with words under it.
+// The add-on writes the words and says the picture's size; `ui::dashboard::show` sets
+// `ShowcaseText`'s words. Slint draws no picture: it draws the picture's place in a white of
+// its own, and `ui::showcase_widget` paints the picture's rows over the pixels of each line
+// that are still that white, so whatever Slint draws over the place stays over the picture.
+// Until the picture is held the place is blank.
+import { Space, Type } from "../design/tokens.slint";
+import { BodyRegular, BodySerif } from "../design/type.slint";
+
+// The picture painted, and its top left on the screen.
+export struct Painted {
+    shown: bool,
+    id: int,
+    x: length,
+    y: length,
+}
+
+export global ShowcaseText {
+    in property <length> picture-width;
+    in property <length> picture-height;
+    in property <Painted> painted;
+    // Changes with `painted`. Slint draws again only what it knows has changed, so the place is
+    // one of two such whites, and this picks which.
+    in property <bool> repaint;
+    in property <string> title;
+    in property <string> caption;
+    in property <string> note;
+}
+
+export component Showcase inherits Rectangle {
+    property <length> picture-width: min(ShowcaseText.picture-width, root.width);
+    Rectangle {
+        x: 0;
+        y: 0;
+        width: root.picture-width;
+        height: min(ShowcaseText.picture-height, root.height);
+        // Greys 254 and 253: `showcase_widget::PLACE`. Both are white on the panel.
+        background: ShowcaseText.repaint ? #fefefe : #fdfdfd;
+    }
+    // Up to two lines, and no room when there is no title.
+    title := BodySerif {
+        elide: true;
+        x: 0;
+        y: min(ShowcaseText.picture-height, root.height) + Space.s;
+        width: root.width;
+        height: ShowcaseText.title == "" ? 0 : min(self.preferred-height, 2 * Type.body-serif.line-pitch) + Type.body-serif.box-height - Type.body-serif.line-pitch;
+        text: ShowcaseText.title;
+    }
+    note := BodyRegular {
+        horizontal-alignment: right;
+        x: 0;
+        y: title.y + title.height;
+        width: root.picture-width;
+        text: ShowcaseText.note;
+    }
+    BodyRegular {
+        elide: true;
+        x: 0;
+        y: note.y;
+        width: max(0, root.picture-width - (ShowcaseText.note == "" ? 0 : note.preferred-width + Space.s));
+        text: ShowcaseText.caption;
+    }
+}

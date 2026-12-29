@@ -9,7 +9,6 @@ use protocol::{ETag, Read, RequestKind, ToDevice, decode};
 use crate::cookbook_page::{self, Room, Row};
 use crate::cookbook_screen::{self, Shown};
 use crate::cooking::{Page, Source, View};
-use crate::recipe::Ticks;
 use crate::recipe_page::{self, Column};
 use crate::{App, cooking_frame};
 
@@ -31,15 +30,15 @@ pub struct CookingPages {
     held: [Option<(Page, ETag)>; 2],
 }
 
-/// A frame the pages hold, as it came.
+/// A frame that is held, as it came, and its key in the caller's cache.
 pub struct Held<'a> {
-    pub page: Page,
+    pub key: u64,
     pub etag: ETag,
     pub frame: &'a [u8],
 }
 
 /// See [`CookingPages::place`].
-pub type Place = (View, usize, (Ticks, [usize; 2], Option<u32>), Option<ETag>);
+pub type Place = (View, usize, recipe_page::Place, Option<ETag>);
 
 impl CookingPages {
     /// `response_data_bytes` is the most bytes a cookbook's or a recipe's frame has.
@@ -79,7 +78,13 @@ impl CookingPages {
     pub fn held(&self) -> impl Iterator<Item = Held<'_>> {
         let frames = [&self.book, &self.recipe];
         let named = self.held.iter().zip(frames);
-        named.filter_map(|(held, frame)| held.map(|(page, etag)| Held { page, etag, frame }))
+        named.filter_map(|(held, frame)| {
+            held.map(|(page, etag)| Held {
+                key: page.key(),
+                etag,
+                frame,
+            })
+        })
     }
 
     /// The `etag` of the held copy of `page`.
@@ -141,6 +146,13 @@ impl CookingPages {
     /// A tap on the ingredient at `index` of the open recipe.
     pub fn ticked(&mut self, index: usize) {
         self.recipe_page.tick(index);
+    }
+
+    /// A tap on a servings mark of the open recipe.
+    pub fn serve(&mut self, more: bool) {
+        if let Some(recipe) = recipe(&self.recipe) {
+            self.recipe_page.serve(&recipe, more);
+        }
     }
 
     /// A tap on the chip at `index` of the open recipe's method page.

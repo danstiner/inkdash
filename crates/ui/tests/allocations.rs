@@ -407,7 +407,9 @@ fn opening_a_recipe_and_reading_its_pages_allocates_nothing() {
 
     let ingredients = [Ingredient {
         heading: false,
-        quantity: "2½ cups",
+        amount: 2.5,
+        unit: "cup",
+        unit_plural: "cups",
         text: "plain flour, sifted",
     }; 40];
     let steps = [Step {
@@ -420,7 +422,9 @@ fn opening_a_recipe_and_reading_its_pages_allocates_nothing() {
         id: RecipeId([3; 16]),
         etag: 9,
         name: "Pasta",
-        meta: "Serves 4",
+        yields: 4.0,
+        yield_text: "",
+        times: "",
         ingredients: List::from(&ingredients[..]),
         steps: List::from(&steps[..]),
         more: 0,

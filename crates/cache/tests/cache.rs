@@ -157,7 +157,8 @@ fn a_power_cut_at_every_step_and_torn_write_loses_only_what_was_being_written() 
     let new = body(9000, 3);
     // 9000 bytes are 3 sectors, an erase and a write each; then the index, the same.
     const OPS: usize = 8;
-    for tear in [0, 7, 1000] {
+    // A torn write keeps this many bytes: each less than the index's 780.
+    for tear in [0, 7, 500] {
         for budget in 0..=OPS {
             let mut f = Fake::new();
             let mut c = Cache::open(&mut f).unwrap();

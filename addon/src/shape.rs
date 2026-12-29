@@ -8,8 +8,8 @@ use jiff::{Span, Timestamp};
 use protocol::calendar::{Calendar, DAYS_MAX};
 use protocol::weather::Forecast;
 use protocol::{
-    Clock, Context, DashState, Day, LayoutId, Slot, SlotId, Slots, TimeZoneChange, TodoList,
-    UtcMillis, UtcSeconds, Widget, overview,
+    Clock, Context, DashState, Day, LayoutId, Showcase, Slot, SlotId, Slots, TimeZoneChange,
+    TodoList, UtcMillis, UtcSeconds, Widget, overview,
 };
 
 use crate::ha::forecast::Period;
@@ -198,8 +198,8 @@ pub fn calendar_days(zone: &TimeZone, now: Timestamp) -> usize {
 }
 
 /// The state to send: the overview layout, with the clock in the top row's wide slot, the weather
-/// in the slot beside it, and the calendars, the actions widgets and the to-do list in their
-/// slots, each where it is given.
+/// in the slot beside it, and the calendars, the actions widgets, the to-do list and the
+/// showcase in their slots, each where it is given.
 pub fn state<'a>(
     context: Context,
     clock: Option<Clock<'a>>,
@@ -207,6 +207,7 @@ pub fn state<'a>(
     calendars: Vec<(SlotId, Calendar<'a>)>,
     fixed: &'a [FixedWidget],
     todo: Option<(SlotId, TodoList<'a>)>,
+    showcase: Option<(SlotId, Showcase<'a>)>,
 ) -> DashState<'a> {
     let mut slots = Vec::new();
     slots.extend(clock.map(|clock| Slot {
@@ -231,6 +232,10 @@ pub fn state<'a>(
     slots.extend(todo.map(|(id, list)| Slot {
         id,
         widget: Widget::Todo(list),
+    }));
+    slots.extend(showcase.map(|(id, showcase)| Slot {
+        id,
+        widget: Widget::Showcase(showcase),
     }));
     DashState {
         context,
@@ -293,6 +298,7 @@ mod tests {
             Vec::new(),
             &[],
             None,
+            None,
         );
         assert_eq!(s.context, context(&z, now));
         assert_eq!(s.layout, LayoutId::OVERVIEW);
@@ -311,6 +317,7 @@ mod tests {
             Some(f),
             Vec::new(),
             &[],
+            None,
             None,
         );
         assert_eq!(
@@ -331,7 +338,15 @@ mod tests {
             slot: overview::BOTTOM_2,
             kind: Fixed::Actions(vec![Action::Cook]),
         }];
-        let s = state(context(&z, now), None, None, Vec::new(), &actions, None);
+        let s = state(
+            context(&z, now),
+            None,
+            None,
+            Vec::new(),
+            &actions,
+            None,
+            None,
+        );
         assert_eq!(
             s.slots.iter().collect::<Vec<_>>(),
             [Slot {

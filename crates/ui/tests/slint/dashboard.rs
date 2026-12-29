@@ -8,20 +8,9 @@ use crate::{MARGIN, SPAN, STEP, cell, page, show, taps_of};
 /// The nine slots of the overview layout, from the app's own `Grid`: two on top, three in the middle,
 /// four at the bottom.
 pub fn slots(app: &ui::App) -> Vec<Rect> {
-    let g = app.global::<ui::Grid>();
-    let at = |column: i32, span: i32, y: f32, h: f32| {
-        Rect::new(
-            g.invoke_left(column) as u16,
-            y as u16,
-            g.invoke_span(span) as u16,
-            h as u16,
-        )
-    };
-    let (y, h) = (g.get_top_y(), g.get_top_height());
-    let top = [at(0, 8, y, h), at(8, 4, y, h)];
-    let middle = [0, 4, 8].map(|c| at(c, 4, g.get_middle_y(), g.get_middle_height()));
-    let bottom = [0, 3, 6, 9].map(|c| at(c, 3, g.get_bottom_y(), g.get_bottom_height()));
-    top.into_iter().chain(middle).chain(bottom).collect()
+    (0..ui::slots::SLOTS)
+        .map(|slot| ui::slots::rect(app, slot))
+        .collect()
 }
 
 /// The slots in pixels: 1184 x 152 and 560 x 152 at y 32, three of 560 x 836 at y 248, four of
@@ -182,6 +171,121 @@ pub fn a_bottom_slot_draws_the_buttons_the_state_lists() -> Result<(), String> {
     let state = placed(&[(TOP_1, clock)]);
     crate::say(&app, &crate::clock::seen(&state, 0), &mut kept);
     eq(ui::controls(&app).len(), 0)
+}
+
+/// A showcase with no title: nothing where its picture goes, the caption from the slot's left
+/// edge and the note ending at the picture's right edge. With a title the row stands under the
+/// title's lines, of which there are at most two.
+pub fn a_showcase_s_words_stand_under_its_picture() -> Result<(), String> {
+    use protocol::overview::MIDDLE_3;
+    use protocol::{PictureId, Showcase, Widget};
+    let (surface, app) = show(View::Dashboard);
+    let mut kept = crate::Kept::new(&app);
+    let slot = slots(&app)[4];
+    let mut look = |width, height, title, caption, note| {
+        let showcase = Showcase {
+            picture: PictureId(1),
+            width,
+            height,
+            title,
+            caption,
+            note,
+        };
+        let state = placed(&[(MIDDLE_3, Widget::Showcase(showcase))]);
+        crate::say(&app, &crate::clock::seen(&state, 0), &mut kept);
+        page(&surface).crop(slot)
+    };
+    let book = look(
+        504,
+        756,
+        "",
+        "\u{2605}\u{2605}\u{2605}\u{2bea}\u{2606}",
+        "Read 2026",
+    );
+    eq(book.crop(Rect::new(0, 0, slot.w, 756 + 16)).ink(), None)?;
+    let row = book.ink().ok_or("a book draws no words")?;
+    if row.x > 8 || !(496..=504).contains(&row.right()) || row.bottom() > slot.h {
+        return Err(format!("the book's row is drawn at {row:?}"));
+    }
+    // The picture leaves three rows. The row under a title of one line ends a line above the
+    // slot's end, and under two lines or more at it.
+    let last_line = Rect::new(0, slot.h - 48, slot.w, 48);
+    let mut under = |title| {
+        look(560, 652, title, "Hokusai, 1831", "")
+            .crop(last_line)
+            .ink()
+    };
+    eq(under("The Great Wave").is_some(), false)?;
+    let long = "Under the Wave off Kanagawa, from the series Thirty-six Views of Mount Fuji, a \
+                print that is known by a much shorter name";
+    eq(under(long).is_some(), true)
+}
+
+/// A picture that is not held is asked for once, and painted pixel for pixel in its slot once
+/// the link has filled it in, where it is also held for the cache. Another view paints none.
+pub fn a_showcase_s_picture_is_asked_for_and_painted() -> Result<(), String> {
+    use protocol::overview::MIDDLE_3;
+    use protocol::{Picture, PictureId, RequestKind, Showcase, Widget};
+    let (surface, app) = Surface::tracking(E1003, ui::app);
+    app.set_view(View::Dashboard);
+    app.show().unwrap();
+    let mut kept = crate::Kept::new(&app);
+    let slot = slots(&app)[4];
+    let id = PictureId(7);
+    let showcase = Showcase {
+        picture: id,
+        width: 8,
+        height: 4,
+        title: "",
+        caption: "",
+        note: "",
+    };
+    let state = placed(&[(MIDDLE_3, Widget::Showcase(showcase))]);
+    crate::say(&app, &crate::clock::seen(&state, 0), &mut kept);
+    let mut shown = ui::showcase_widget::Shown::new();
+    let asked = std::cell::RefCell::new(Vec::new());
+    let mut request = |kind| {
+        asked.borrow_mut().push(kind);
+        true
+    };
+    eq(
+        shown.update(Some(&state), true, |_, _| {}, &mut request),
+        false,
+    )?;
+    shown.update(Some(&state), false, |_, _| {}, &mut request);
+    eq(asked.borrow().clone(), vec![RequestKind::Picture { id }])?;
+    surface.settle();
+
+    // Levels 0, 15, 5 and 10, twice a row.
+    let rows = [[0x0f, 0x5a, 0x0f, 0x5a]; 4].concat();
+    let pixels = miniz_oxide::deflate::compress_to_vec_zlib(&rows, 6);
+    ui::showcase_widget::fill(&Picture {
+        id,
+        width: 8,
+        height: 4,
+        pixels: pixels.as_slice().into(),
+    });
+    shown.ended(RequestKind::Picture { id });
+    eq(
+        shown.update(Some(&state), false, |_, _| {}, &mut request),
+        true,
+    )?;
+    shown.apply(&app);
+    // Slint draws the picture's place again, though nothing it draws there has changed.
+    let place = Rect::new(slot.x, slot.y, 8, 4);
+    let again = surface.render_changed(&Zones::default());
+    eq(again.iter().any(|(area, _)| area.holds(place)), true)?;
+    let drawn = page(&surface).crop(slot);
+    let last_row: Vec<u8> = (0..8).map(|x| drawn.at(x, 3)).collect();
+    eq(last_row, vec![0, 255, 85, 170, 0, 255, 85, 170])?;
+    eq((drawn.at(8, 3), drawn.at(0, 4)), (255, 255))?;
+    let held = ui::showcase_widget::held();
+    eq(
+        held.frame().map(|held| (held.etag, held.frame.len())),
+        Some((7, 24)),
+    )?;
+    app.set_view(View::Controls);
+    eq(page(&surface).crop(slot).at(0, 3) == 0, false)
 }
 
 /// Each slot draws the kind the state puts there; the slots it leaves out are empty.

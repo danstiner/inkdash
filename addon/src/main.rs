@@ -200,6 +200,7 @@ fn run() -> Result<(), String> {
                 url: args.ha_url.clone(),
                 token,
                 widgets: options.widgets,
+                timer_list: options.timer_list,
             },
             (None, fixed) => Source::Fixed {
                 home: fixed.unwrap_or_default(),
@@ -217,6 +218,7 @@ fn run() -> Result<(), String> {
                 upgrade_within: UPGRADE_WITHIN,
             },
             offering,
+            hardcover_token: options.hardcover_token,
         }));
         while !stop.load(Ordering::Relaxed) {
             tokio::select! {

@@ -183,6 +183,7 @@ async fn run(
         url: fake.url.clone(),
         token: Secret::new("invented-supervisor"),
         widgets,
+        timer_list: None,
     };
     tokio::spawn(app::run(Parts {
         listener,
@@ -191,6 +192,7 @@ async fn run(
         now,
         timing: TIMING,
         offering: None,
+        hardcover_token: None,
     }));
     let (tx, rx) = channel();
     // One per rig: the tests of this file run at once.

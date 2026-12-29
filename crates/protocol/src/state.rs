@@ -5,6 +5,7 @@ use minicbor::{Decode, Encode};
 use crate::action::Actions;
 use crate::calendar::Calendar;
 use crate::locale::Locale;
+use crate::showcase::Showcase;
 use crate::time::{TimeZone, UtcMillis, UtcSeconds};
 use crate::timer::Timers;
 use crate::todo::TodoList;
@@ -46,6 +47,7 @@ pub enum Widget<'a> {
     Actions(Actions<'a>),
     /// The state's timers, which every slot that shows them shares.
     Timers,
+    Showcase(Showcase<'a>),
     Unknown,
 }
 
@@ -55,6 +57,7 @@ const KIND_CALENDAR: u64 = 2;
 const KIND_TODO: u64 = 3;
 const KIND_ACTIONS: u64 = 4;
 const KIND_TIMERS: u64 = 5;
+const KIND_SHOWCASE: u64 = 6;
 /// What `Unknown` is written as. No reader knows it, so it reads back as `Unknown`.
 const KIND_UNKNOWN: u64 = u16::MAX as u64;
 
@@ -118,6 +121,7 @@ impl<'b, C> Decode<'b, C> for Widget<'b> {
                 d.skip()?;
                 Widget::Timers
             }
+            KIND_SHOWCASE => Widget::Showcase(d.decode()?),
             _ => {
                 d.skip()?;
                 Widget::Unknown
@@ -143,6 +147,7 @@ impl<C> Encode<C> for Widget<'_> {
             Widget::Todo(list) => e.u64(KIND_TODO)?.encode(list)?,
             Widget::Actions(actions) => e.u64(KIND_ACTIONS)?.encode(actions)?,
             Widget::Timers => e.u64(KIND_TIMERS)?.null()?,
+            Widget::Showcase(showcase) => e.u64(KIND_SHOWCASE)?.encode(showcase)?,
             Widget::Unknown => e.u64(KIND_UNKNOWN)?.null()?,
         };
         Ok(())

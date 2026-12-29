@@ -6,8 +6,8 @@ use addon::server::{Encoded, Server, Timing, token_matches};
 use futures_util::{SinkExt, StreamExt};
 use protocol::{
     CURRENT, Context, DashState, FromDevice, Hello, LayoutId, Read, RequestKind, RequestResult,
-    Response, Secret, Slots, TimeZone, Timer, TimerState, ToDevice, UtcMillis, UtcSeconds, Version,
-    decode, encode,
+    Response, Secret, ShortName, Slots, TimeZone, Timer, TimerState, ToDevice, UtcMillis,
+    UtcSeconds, Version, decode, encode,
 };
 use tokio::io::{DuplexStream, duplex};
 use tokio::sync::watch;
@@ -413,6 +413,40 @@ async fn a_read_sends_its_frame_before_done_and_no_frame_for_a_current_etag() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn the_largest_picture_is_sent_whole_before_done_and_another_id_has_changed() {
+    use addon::picture::Prepared;
+    use addon::showcase::Pick;
+    let pick = Pick {
+        title: String::new(),
+        caption: "\u{2605}".into(),
+        note: String::new(),
+        picture: Arc::new(Prepared {
+            width: 504,
+            height: 756,
+            pixels: (0..protocol::PICTURE_PIXELS_MAX).map(|i| i as u8).collect(),
+        }),
+    };
+    let (_held, picks) = tokio::sync::watch::channel(Some(pick.clone()));
+    let r = rig_handling(requests::with_picture(requests::sample(), picks));
+    let mut ws = r.join("a1b2c3").await;
+    request(&mut ws, 1, RequestKind::Picture { id: pick.id() }).await;
+    let frame = binary(&mut ws).await;
+    assert!(frame.len() <= protocol::PICTURE_MESSAGE_MAX);
+    let Ok(Read::Message(ToDevice::Picture(picture))) = decode::<ToDevice>(&frame) else {
+        panic!("not a picture");
+    };
+    assert_eq!(
+        (picture.id, picture.width, picture.height),
+        (pick.id(), 504, 756)
+    );
+    assert_eq!(&picture.pixels[..], &pick.picture.pixels[..]);
+    assert_eq!(binary(&mut ws).await, response(1, RequestResult::Done));
+    let other = protocol::PictureId(pick.id().0 ^ 1);
+    request(&mut ws, 2, RequestKind::Picture { id: other }).await;
+    assert_eq!(binary(&mut ws).await, response(2, RequestResult::Changed));
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_request_past_its_deadline_gets_its_response_and_the_connection_goes_on() {
     let r = rig_handling(Box::new(|_| Box::pin(std::future::pending())));
     let mut ws = r.join("a1b2c3").await;
@@ -457,16 +491,21 @@ async fn a_timer_request_s_state_goes_before_its_response() {
     let r = rig(state(1));
     let mut ws = r.join("a1b2c3").await;
     assert_eq!(binary(&mut ws).await, sent(1));
-    let (key, step, seconds) = (1, 3, 600);
-    let start = RequestKind::StartTimer { key, step, seconds };
+    let start = RequestKind::StartTimer {
+        key: 1,
+        step: 3,
+        seconds: 600,
+        recipe: ShortName::cut("Slow-braised short ribs with red"),
+    };
     request(&mut ws, 1, start).await;
     let with_timer = binary(&mut ws).await;
     let Ok(Read::Message(ToDevice::State(state))) = decode::<ToDevice>(&with_timer) else {
         panic!("not a state");
     };
+    // The step, then as much of the recipe's name as a timer's name holds.
     let timer = Timer {
         id: 1,
-        name: "Step 3",
+        name: "Step 3 \u{b7} Slow-braised short\u{2026}",
         state: TimerState::Running {
             ends: UtcSeconds(600),
         },

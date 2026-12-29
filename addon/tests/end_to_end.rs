@@ -62,6 +62,7 @@ async fn run_with(source: impl FnOnce(&Fake) -> Source, fake: Fake, start: &str)
         now: clock(start),
         timing: TIMING,
         offering: None,
+        hardcover_token: None,
     }));
     let (dates, forecasts) = dial(addr);
     Rig {
@@ -88,6 +89,7 @@ async fn start_at(zone: &str, at: &str, weather_entity: Option<&str>) -> Rig {
                 weather: weather_entity.map(Into::into),
                 ..Widgets::default()
             },
+            timer_list: None,
         },
         fake,
         at,
@@ -400,6 +402,7 @@ async fn start_after_a_restart(before_value: Option<&str>) -> Rig {
                 weather: Some("weather.example".into()),
                 ..Widgets::default()
             },
+            timer_list: None,
         },
         fake,
         "2026-12-12T17:40:00Z",

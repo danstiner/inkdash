@@ -127,15 +127,19 @@ jobs:
       - name: Build the firmware
         working-directory: firmware
         run: . ~/exports && cargo build --release --locked
+      # With the toolchain's variables, as every build here: bindgen's build script watches
+      # them, and a step without them rebuilds from esp-idf-sys up, as does the next with them.
       - name: Check the image's size
         shell: bash
-        run: scripts/image-size.sh 2>&1 | tee -a "$GITHUB_STEP_SUMMARY"
+        run: . ~/exports && scripts/image-size.sh 2>&1 | tee -a "$GITHUB_STEP_SUMMARY"
       # The bundle carries this build's release, so it is made where the firmware builds.
       - name: Make the release
         run: . ~/exports && scripts/release.sh
       # The root workspace builds with its pinned toolchain, not the ESP one.
-      - name: Install the pinned toolchain and the musl target
-        run: rustup toolchain install && rustup target add x86_64-unknown-linux-musl
+      - name: Install the pinned toolchain, the musl target and its C compiler
+        run: |
+          rustup toolchain install && rustup target add x86_64-unknown-linux-musl
+          sudo apt-get update && sudo apt-get install -y --no-install-recommends musl-tools
       - uses: Swatinem/rust-cache@v2
         with:
           key: bundle

@@ -11,11 +11,13 @@ use minicbor::{Decode, Encode};
 
 use crate::cooking::RecipeId;
 use crate::list::Fields;
+use crate::showcase::PictureId;
+use crate::timer::TIMER_NAME_MAX;
 
 const K_SET_TODO: u64 = 0;
 const K_COOKBOOK: u64 = 1;
 const K_RECIPE: u64 = 2;
-const K_PHOTO: u64 = 3;
+const K_PICTURE: u64 = 3;
 const K_START_TIMER: u64 = 4;
 const K_PAUSE: u64 = 5;
 const K_RESUME: u64 = 6;
@@ -25,7 +27,8 @@ const K_UNKNOWN: u64 = u16::MAX as u64;
 
 /// One request from the device.
 ///
-/// Encoded as `[seq, kind, ...the kind's fields]`. Over the envelope it is at most 30 bytes.
+/// Encoded as `[seq, kind, ...the kind's fields]`. With the envelope it is at most
+/// [`FRAME_TARGET`](crate::FRAME_TARGET) bytes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Request {
     pub seq: u8,
@@ -48,18 +51,19 @@ pub enum RequestKind {
         id: RecipeId,
         etag: Option<ETag>,
     },
-    /// A recipe's photo, likewise.
-    Photo {
-        id: RecipeId,
-        etag: Option<ETag>,
+    /// A picture a state names. One with an id never changes, so there is no `etag`.
+    Picture {
+        id: PictureId,
     },
     /// A kitchen timer from a recipe step's chip, which `key` names. `step` is the step's
-    /// number as the page shows it, from 1. The add-on checks `step` and `seconds`: it can
+    /// number as the page shows it, from 1, and `recipe` the start of the recipe's name: the
+    /// add-on names the timer after both. The add-on checks `step` and `seconds`: it can
     /// respond, and a message refused here gets no response.
     StartTimer {
         key: u32,
         step: u8,
         seconds: u32,
+        recipe: ShortName,
     },
     /// The timer `id` stops counting and keeps its time left.
     Pause {
@@ -81,6 +85,50 @@ pub enum RequestKind {
     Unknown,
 }
 
+/// The start of a name, at most [`TIMER_NAME_MAX`] bytes, held in place: a request is `Copy`.
+/// On the wire it is text.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct ShortName {
+    len: u8,
+    bytes: [u8; TIMER_NAME_MAX],
+}
+
+impl ShortName {
+    /// `name`, cut after its last whole character that fits.
+    pub fn cut(name: &str) -> ShortName {
+        let mut len = name.len().min(TIMER_NAME_MAX);
+        while !name.is_char_boundary(len) {
+            len -= 1;
+        }
+        let mut bytes = [0; TIMER_NAME_MAX];
+        bytes[..len].copy_from_slice(&name.as_bytes()[..len]);
+        ShortName {
+            len: len as u8,
+            bytes,
+        }
+    }
+
+    pub fn as_str(&self) -> &str {
+        core::str::from_utf8(&self.bytes[..usize::from(self.len)]).unwrap_or_default()
+    }
+}
+
+impl core::fmt::Debug for ShortName {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        self.as_str().fmt(f)
+    }
+}
+
+impl<'b, C> Decode<'b, C> for ShortName {
+    fn decode(d: &mut Decoder<'b>, _: &mut C) -> Result<Self, decode::Error> {
+        let name = d.str()?;
+        if name.len() > TIMER_NAME_MAX {
+            return Err(decode::Error::message("name is too long"));
+        }
+        Ok(ShortName::cut(name))
+    }
+}
+
 impl<C> Encode<C> for Request {
     fn encode<W: Write>(
         &self,
@@ -90,8 +138,8 @@ impl<C> Encode<C> for Request {
         let (kind, fields) = match self.kind {
             RequestKind::Cookbook { .. } => (K_COOKBOOK, 1),
             RequestKind::Recipe { .. } => (K_RECIPE, 2),
-            RequestKind::Photo { .. } => (K_PHOTO, 2),
-            RequestKind::StartTimer { .. } => (K_START_TIMER, 3),
+            RequestKind::Picture { .. } => (K_PICTURE, 1),
+            RequestKind::StartTimer { .. } => (K_START_TIMER, 4),
             RequestKind::Pause { .. } => (K_PAUSE, 1),
             RequestKind::Resume { .. } => (K_RESUME, 1),
             RequestKind::Dismiss { .. } => (K_DISMISS, 1),
@@ -104,11 +152,19 @@ impl<C> Encode<C> for Request {
             RequestKind::Cookbook { etag } => {
                 e.encode(etag)?;
             }
-            RequestKind::Recipe { id, etag } | RequestKind::Photo { id, etag } => {
+            RequestKind::Recipe { id, etag } => {
                 e.encode(id)?.encode(etag)?;
             }
-            RequestKind::StartTimer { key, step, seconds } => {
-                e.u32(key)?.u8(step)?.u32(seconds)?;
+            RequestKind::Picture { id } => {
+                e.encode(id)?;
+            }
+            RequestKind::StartTimer {
+                key,
+                step,
+                seconds,
+                recipe,
+            } => {
+                e.u32(key)?.u8(step)?.u32(seconds)?.str(recipe.as_str())?;
             }
             RequestKind::Pause { id }
             | RequestKind::Resume { id }
@@ -133,14 +189,12 @@ impl<'b, C> Decode<'b, C> for Request {
                 id: f.read(d)?,
                 etag: f.read(d)?,
             },
-            K_PHOTO => RequestKind::Photo {
-                id: f.read(d)?,
-                etag: f.read(d)?,
-            },
+            K_PICTURE => RequestKind::Picture { id: f.read(d)? },
             K_START_TIMER => RequestKind::StartTimer {
                 key: f.read(d)?,
                 step: f.read(d)?,
                 seconds: f.read(d)?,
+                recipe: f.read(d)?,
             },
             K_PAUSE => RequestKind::Pause { id: f.read(d)? },
             K_RESUME => RequestKind::Resume { id: f.read(d)? },
@@ -252,14 +306,15 @@ mod tests {
                 id: ID,
                 etag: Some(u32::MAX),
             },
-            RequestKind::Photo {
-                id: ID,
-                etag: Some(u32::MAX),
+            RequestKind::Picture {
+                id: PictureId(u32::MAX),
             },
             RequestKind::StartTimer {
                 key: u32::MAX,
                 step: u8::MAX,
                 seconds: u32::MAX,
+                // Cut inside its last character, which has two bytes.
+                recipe: ShortName::cut(&"é".repeat(TIMER_NAME_MAX)),
             },
             RequestKind::Pause { id: u16::MAX },
             RequestKind::Resume { id: u16::MAX },
@@ -293,23 +348,19 @@ mod tests {
             ),
             (RequestKind::Recipe { id: ID, etag: None }, &recipe),
             (
-                RequestKind::Photo {
-                    id: RecipeId([7; 16]),
-                    etag: Some(9),
-                },
-                &[
-                    0x84, 0x18, 0x34, 0x03, 0x50, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7,
-                    0x09,
-                ],
+                RequestKind::Picture { id: PictureId(9) },
+                &[0x83, 0x18, 0x34, 0x03, 0x09],
             ),
             (
                 RequestKind::StartTimer {
                     key: 0xAABB_CCDD,
                     step: 2,
                     seconds: 600,
+                    recipe: ShortName::cut("Soup"),
                 },
                 &[
-                    0x85, 0x18, 0x34, 0x04, 0x1A, 0xAA, 0xBB, 0xCC, 0xDD, 0x02, 0x19, 0x02, 0x58,
+                    0x86, 0x18, 0x34, 0x04, 0x1A, 0xAA, 0xBB, 0xCC, 0xDD, 0x02, 0x19, 0x02, 0x58,
+                    0x64, b'S', b'o', b'u', b'p',
                 ],
             ),
             (

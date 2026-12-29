@@ -70,9 +70,11 @@ device.load.whole_ms 508
 device.load.narrow_us 998
 
 device.change.checkbox_us 38725
-# The recipe page: a row of four lines crossed off, and the method turned a page.
+# The recipe page: a row of four lines crossed off, the method turned a page, and a serving more,
+# which measures the ingredients again. Measured 753,636 for the last.
 device.change.cross-off_us 191857
 device.change.column-turn_us 502936
+device.change.servings_us 866681
 
 # From a tap's request to the first socket write after it, in the check-in boot. Measured 1 ms; the ceiling is 10 ms, an absolute slack for scheduling jitter (15 % of 1 ms is nothing).
 device.request.tap_to_wire_ms 10
@@ -94,4 +96,5 @@ device.looks.controls_us 694783
 # the product has (the network and the link) does not show here.
 device.internal_ram.lowest_free_bytes 100000
 
-device.psram.lowest_free_bytes 3644706
+# The showcase's picture is 207 KB of it: its rows and the inflater's tables, made at start.
+device.psram.lowest_free_bytes 3316400

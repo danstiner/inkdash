@@ -18,7 +18,13 @@ if [ ! -f "$release/app.bin" ] || ! ls "$release"/locale-*.pack >/dev/null 2>&1;
     exit 1
 fi
 
-# rust-lld and Rust's own C runtime link it; no cross C compiler is needed.
+# The TLS library is C, so the build needs a musl C compiler: Homebrew's
+# filosottile/musl-cross/musl-cross on a Mac, musl-tools on Debian and Ubuntu.
+if ! command -v x86_64-linux-musl-gcc >/dev/null && ! command -v musl-gcc >/dev/null; then
+    echo "error: no musl C compiler (x86_64-linux-musl-gcc or musl-gcc); see README.md." >&2
+    exit 1
+fi
+# rust-lld and Rust's own C runtime link it.
 RUSTFLAGS="${RUSTFLAGS:-} -C linker=rust-lld -C link-self-contained=yes -C relocation-model=static" \
     cargo build --release --locked -p addon --target "$target"
 

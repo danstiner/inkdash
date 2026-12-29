@@ -21,7 +21,7 @@ Designed to run for months on a battery, so you can put it wherever it's most us
 
 `cargo run -p addon -- --release out/release --home addon/tests/fixtures/home.json --options <file>` runs the add-on on the Mac without Home Assistant: the file gives the time zone, the cookbook is a sample, and `--options` points at a JSON file with a `device_token` of at least 32 characters. It listens on port 8766; `--port` changes that.
 
-`scripts/release.sh` builds the firmware and writes the tree's release (`app.bin` and the English locale pack) to `out/release/`. `scripts/addon-bundle.sh` writes the add-on to `out/inkdash-addon/`, a static `x86_64-unknown-linux-musl` binary beside its app files and that release (or the directory it is given); it needs `rustup target add x86_64-unknown-linux-musl`. Copy the folder into Home Assistant's `addons` share to install it.
+`scripts/release.sh` builds the firmware and writes the tree's release (`app.bin` and the English locale pack) to `out/release/`. `scripts/addon-bundle.sh` writes the add-on to `out/inkdash-addon/`, a static `x86_64-unknown-linux-musl` binary beside its app files and that release (or the directory it is given); it needs `rustup target add x86_64-unknown-linux-musl` and a musl C compiler for the TLS library (`brew install filosottile/musl-cross/musl-cross` on a Mac, `musl-tools` on Debian and Ubuntu). Copy the folder into Home Assistant's `addons` share to install it.
 
 `cargo run -p desktop -- all out/gallery` draws every gallery page as the panel will show it, one PNG each.
 
