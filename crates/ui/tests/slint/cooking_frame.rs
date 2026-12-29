@@ -9,7 +9,8 @@ use ui::{ActionButtons, ActionKind, ClockText, Cooking, View, WidgetKind};
 use crate::looks::pipeline;
 use crate::{ink_in, ink_inside, page, show, sized};
 
-/// The frame's areas, in px: the main area, and in the side column the time and the failure row.
+/// The frame's areas, in px: the main area, and in the side column the time's row up to Close's
+/// tap area and the failure row.
 const MAIN: Rect = Rect::new(32, 184, 1184, 1188);
 const TIME: Rect = Rect::new(1280, 32, 468, 128);
 const FAILURE: Rect = Rect::new(1280, 1316, 560, 56);
@@ -59,14 +60,16 @@ fn minute(from: (&str, &str), to: (&str, &str)) -> (Vec<Update>, Rect) {
 }
 
 pub fn a_minute_is_du_inside_the_time_s_cut() -> Result<(), String> {
-    // A minute, an hour that gains a digit and moves the minutes, and the widest time.
-    for (from, to) in [
-        (("9", ":41"), ("9", ":42")),
-        (("9", ":59"), ("10", ":00")),
-        (("08", " h 07"), ("08", " h 08")),
+    // The widest `H:MM` minute, an hour that gains a digit and moves the minutes, and the
+    // widest time, whose block is wider than the others'.
+    for (from, to, block) in [
+        (("20", ":07"), ("20", ":08"), true),
+        (("9", ":59"), ("10", ":00"), true),
+        (("08", " h 07"), ("08", " h 08"), false),
     ] {
         let (sent, cut) = minute(from, to);
-        eq(cut, TIME)?;
+        eq((cut.x, cut.y, cut.h), (TIME.x, TIME.y, TIME.h))?;
+        eq((cut.w == 236, cut.right() <= TIME.right()), (block, true))?;
         let du = sent
             .iter()
             .all(|u| u.waveform == Waveform::Du && cut.holds(u.area));

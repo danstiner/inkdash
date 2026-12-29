@@ -13,7 +13,7 @@ use crate::{
 /// What the add-on sends the device. Reading borrows from the received bytes.
 // A state is read in place and dropped; boxing it would allocate on every read.
 #[allow(clippy::large_enum_variant)]
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum ToDevice<'a> {
     State(DashState<'a>),
     Heartbeat(Context),
