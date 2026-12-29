@@ -13,6 +13,8 @@ pub const MIN_TOKEN_LEN: usize = 32;
 /// is set.
 pub struct Options {
     pub device_token: protocol::Secret,
+    /// The user's Hardcover API token, for their books.
+    pub hardcover_token: Option<protocol::Secret>,
     /// The most detailed lines the log gets.
     pub log_level: log::LevelFilter,
     /// What the add-on hands the device.
@@ -24,6 +26,7 @@ pub struct Options {
 impl Options {
     pub const NAMES: &'static [&'static str] = &[
         "device_token",
+        "hardcover_token",
         "log_level",
         "updates",
         "weather_entity",
@@ -62,6 +65,11 @@ impl Options {
         let widgets = Widgets::read(json.get("widgets"))?;
         Ok(Self {
             device_token: protocol::Secret::new(token),
+            hardcover_token: json
+                .get("hardcover_token")
+                .and_then(|v| v.as_str())
+                .filter(|token| !token.is_empty())
+                .map(protocol::Secret::new),
             log_level: log_level(&json)?,
             updates: updates(&json)?,
             widgets,
@@ -115,6 +123,7 @@ impl std::fmt::Debug for Options {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Options")
             .field("device_token", &self.device_token)
+            .field("hardcover_token", &self.hardcover_token)
             .field("log_level", &self.log_level)
             .field("updates", &self.updates)
             .field("widgets", &self.widgets)
@@ -264,7 +273,9 @@ mod tests {
 
     #[test]
     fn options_never_print_the_token_or_the_widgets_ids() {
-        let options = Options::parse(&format!(r#"{{"device_token":"{TOKEN}"}}"#)).unwrap();
+        let both = format!(r#"{{"device_token":"{TOKEN}","hardcover_token":"books-{TOKEN}"}}"#);
+        let options = Options::parse(&both).unwrap();
+        assert!(options.hardcover_token.is_some());
         assert!(!format!("{options:?}").contains(TOKEN));
         assert!(!format!("{options:#?}").contains(TOKEN));
         let options = with_widgets(EXAMPLE).unwrap();

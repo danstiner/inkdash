@@ -5,6 +5,7 @@ The add-on for the inkDash e-paper screen. It sends the screen the date, the wea
 ## Options
 
 - `device_token`: the secret the screen presents when it connects. At least 32 characters; the add-on won't start without it.
+- `hardcover_token`: optional. An API token from your Hardcover account (Settings, Hardcover API), for the books you have read and rated. The add-on reads your library with it and nothing else; it is never logged. For now the add-on only logs that it picked a book.
 - `log_level`: how much the add-on logs: `debug`, `info` (the default), `warning` or `error`.
 - `updates`: what the add-on hands the screen from the release it carries: `off` (nothing), `packs` (the default: language packs only) or `all` (packs and the app itself). Any other value stops the add-on at start.
 - `widgets`: a list of the widgets on the screen, one entry for each slot in order, and what each shows. See below. The default is the clock alone.

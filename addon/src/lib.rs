@@ -8,6 +8,7 @@ pub mod cooking;
 pub mod devicelog;
 pub mod durations;
 pub mod ha;
+pub mod hardcover;
 pub mod home;
 pub mod https;
 pub mod locale;
