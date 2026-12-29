@@ -64,6 +64,7 @@ pub struct AlertView<'a> {
     pub ends: (u16, usize),
     /// What is between the two: `{}` is the end.
     pub until: &'a str,
+    pub text: &'a str,
 }
 
 /// A day column's words and icons. What the page lacks is none.
@@ -220,6 +221,7 @@ pub fn view<'a>(
             starts: when(alert.starts),
             ends: when(alert.ends),
             until: text(pack, Key::PackCalendarUntil),
+            text: alert.text,
         });
     }
     let bracket = held().next().and_then(|alert| {

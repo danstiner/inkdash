@@ -13,9 +13,9 @@ use protocol::{
 use render::{E1003, Rect, Surface, Zones};
 use slint::ComponentHandle;
 use ui::navigation::{Draw, Navigation};
-use ui::weather_page::{DAY_PX, HOUR_PX, LEFT};
+use ui::weather_page::{DAY_PX, HOUR_PX, LEFT, PageView};
 use ui::weather_screen::Shown;
-use ui::{View, WeatherPagePlacement};
+use ui::{View, WeatherPagePlacement, WeatherPageText};
 
 use crate::clock::seen;
 use crate::dashboard::slots;
@@ -26,6 +26,16 @@ const UTC: TimeZone = TimeZone {
     offset_s: 0,
     next: None,
 };
+
+/// The page's surface, which can draw only what changed.
+fn surface() -> (Surface, ui::App) {
+    Surface::tracking(E1003, || {
+        let app = ui::app();
+        app.set_view(View::WeatherPage);
+        app.show().unwrap();
+        app
+    })
+}
 
 pub fn weather_page_golden() -> Result<(), String> {
     let (surface, app) = show(View::WeatherPage);
@@ -38,12 +48,7 @@ pub fn weather_page_golden() -> Result<(), String> {
 pub fn a_changed_hour_is_repainted_by_a_partial_draw() -> Result<(), String> {
     const PLOTS: Rect = Rect::new(96, 606, 1712, 694);
     let zones = Zones::default();
-    let (surface, app) = Surface::tracking(E1003, || {
-        let app = ui::app();
-        app.set_view(View::WeatherPage);
-        app.show().unwrap();
-        app
-    });
+    let (surface, app) = surface();
     let mut shown = Shown::new();
     ui::gallery::sample_weather_page(|sample, forecast, now| {
         let view = ui::weather_page::view(sample, Some(forecast), None, None, &UTC, now);
@@ -75,16 +80,75 @@ pub fn nothing_is_painted_over_the_update_pop_up() -> Result<(), String> {
     ui::gallery::show(&app, View::WeatherPage);
     let closed = page(&surface);
     ui::update_notice::show(&app, None);
-    let open = page(&surface);
-    let area = open.changed_from(&closed).ok_or("no pop-up")?;
+    pop_up_is_clear(&surface, &closed, &page(&surface))
+}
+
+/// Whether nothing is painted over the pop-up that `open` has and `closed` has not. Takes the
+/// painter away.
+fn pop_up_is_clear(surface: &Surface, closed: &Image, open: &Image) -> Result<(), String> {
+    let area = open.changed_from(closed).ok_or("no pop-up")?;
     surface.set_painter(None);
-    let unpainted = page(&surface);
+    let unpainted = page(surface);
     // The box, and the shadow it throws down and to the right.
     for by in [0, 16] {
         let part = Rect::new(area.x + by, area.y + by, area.w - 16, area.h - 16);
         eq(open.crop(part).changed_from(&unpainted.crop(part)), None)?;
     }
     Ok(())
+}
+
+/// The alerts' pop-up is over the plots, and what was under it is painted when it closes.
+pub fn the_alerts_pop_up_covers_the_plots_and_gives_them_back() -> Result<(), String> {
+    let zones = Zones::default();
+    let (surface, app) = surface();
+    ui::gallery::show(&app, View::WeatherPage);
+    let closed = page(&surface);
+    let bar = ui::controls(&app).into_iter().map(|c| c.drawn);
+    let bar = centre(bar.max_by_key(|drawn| drawn.w).ok_or("no control")?);
+    surface.tap(bar.0, bar.1);
+    let open = page(&surface);
+    golden!(open, "weather-page-alert")?;
+
+    // The lowest control.
+    let close = ui::controls(&app).into_iter().map(|c| c.drawn);
+    let close = centre(close.max_by_key(|drawn| drawn.y).ok_or("no control")?);
+    surface.tap(close.0, close.1);
+    let area = open.changed_from(&closed).ok_or("no pop-up")?;
+    let drawn = surface.render_changed(&zones);
+    let whole = surface.render(&zones);
+    eq(Image::of(&whole).changed_from(&closed), None)?;
+    eq(drawn.iter().any(|(part, _)| part.holds(area)), true)?;
+    for (part, levels) in &drawn {
+        eq(*levels == whole.area(*part), true)?;
+    }
+
+    surface.tap(bar.0, bar.1);
+    pop_up_is_clear(&surface, &closed, &open)
+}
+
+/// An alert that ends takes its open pop-up with it, and the one that follows stays closed.
+pub fn a_pop_up_whose_alert_went_stays_closed() -> Result<(), String> {
+    let (_surface, app) = show(View::WeatherPage);
+    let text = app.global::<WeatherPageText>();
+    let mut shown = Shown::new();
+    ui::gallery::sample_weather_page(|sample, forecast, now| {
+        let view = ui::weather_page::view(sample, Some(forecast), None, None, &UTC, now);
+        let mut view = view.ok_or("no view")?;
+        let mut show = |view: &PageView<'_>| {
+            shown.update(view);
+            shown.apply(&app);
+        };
+        show(&view);
+        let last = view.alerts.iter().flatten().count() - 1;
+        text.set_open(last as i32);
+        eq(text.get_opened(), true)?;
+        let alert = view.alerts[last].take();
+        show(&view);
+        eq(text.get_opened(), false)?;
+        view.alerts[last] = alert;
+        show(&view);
+        eq(text.get_opened(), false)
+    })
 }
 
 /// Texts as long as the wire allows stay out of their neighbours' places. The plots' px are in
@@ -214,9 +278,9 @@ pub fn a_tap_on_the_weather_asks_for_its_page_and_opens_it_when_it_comes() -> Re
         came(&mut navigation);
         step(&mut navigation, 19);
 
-        let close = ui::controls(&app);
-        eq(close.len(), 1)?;
-        let close = centre(close[0].drawn);
+        // The rightmost: the alert bar is a control too.
+        let close = ui::controls(&app).into_iter().map(|c| c.drawn);
+        let close = centre(close.max_by_key(|drawn| drawn.x).ok_or("no control")?);
         surface.tap(close.0, close.1);
         eq(step(&mut navigation, 20), Draw::Closed)?;
         // The copy of this hour opens the page at once.

@@ -5,8 +5,10 @@
 // each fixed part is.
 import { Grid, PageFrame, Palette, Size, Space, Type, WeatherPagePlacement as Placement } from "../design/tokens.slint";
 import { Icon } from "../design/icons.slint";
-import { Page } from "../design/navigation.slint";
-import { Body, BodyEmphasized, BodyRegular, BodySecondary, Headline, Label } from "../design/type.slint";
+import { Hit, TextButton } from "../design/controls.slint";
+import { Page, Pager } from "../design/navigation.slint";
+import { Popup } from "../design/popup.slint";
+import { Body, BodyEmphasized, BodyRegular, BodySecondary, BodySerif, Headline, Label, Title } from "../design/type.slint";
 import { Strings } from "../widgets/strings.slint";
 
 // One of the figures beside the weather now.
@@ -47,6 +49,7 @@ export struct WeatherPageSnow {
 export struct WeatherPageAlert {
     name: string,
     times: string,
+    text: string,
 }
 
 export global WeatherPageText {
@@ -60,6 +63,10 @@ export global WeatherPageText {
     // The first alert's hours over the temperature plot; no width when none is drawn.
     in property <length> bracket-x;
     in property <length> bracket-width;
+    // The alert whose pop-up is open, or -1. The page's controls set it, and an alert that is
+    // gone has no pop-up.
+    in-out property <int> open: -1;
+    out property <bool> opened: self.open >= 0 && self.open < self.alerts.length;
     in property <string> caption;
     // Changes with the plots, for Slint to draw their place again.
     in property <bool> repaint;
@@ -165,10 +172,13 @@ component PlotName inherits Label {
     text: Type.label.caps ? root.name.to-uppercase() : root.name;
 }
 
-// The first alert, and how many more there are.
+// The first alert, and how many more there are. A tap opens its pop-up.
 component AlertBar inherits Rectangle {
     property <WeatherPageAlert> alert: WeatherPageText.alerts[0];
+    property <bool> down: touch.pressed;
+    property <color> ink: root.down ? Palette.paper : Palette.ink;
     height: Size.touch;
+    background: root.down ? Palette.ink : Palette.paper;
     border-width: Size.stroke;
     border-color: Palette.ink;
     Icon {
@@ -177,23 +187,33 @@ component AlertBar inherits Rectangle {
         name: "weather-exceptional";
         size: Size.condition;
         tall: Size.icon;
+        ink: root.ink;
     }
     name := BodyEmphasized {
         x: Space.s + Size.condition + Space.s;
         y: (parent.height - self.height) / 2;
         width: min(self.preferred-width, more.x - Space.s - times.preferred-width - Space.s - self.x);
+        color: root.ink;
         text: root.alert.name;
         elide: true;
     }
     times := BodySecondary {
         x: name.x + name.width + Space.s;
         y: name.y;
+        color: root.down ? Palette.paper : Palette.secondary;
         text: root.alert.times;
     }
     more := Body {
         x: parent.width - Space.s - self.preferred-width;
         y: name.y;
+        color: root.ink;
         text: WeatherPageText.alerts.length > 1 ? "+" + (WeatherPageText.alerts.length - 1) : "";
+    }
+    touch := Hit {
+        box-width: root.width;
+        box-height: root.height;
+        enabled: root.visible && !WeatherPageText.opened;
+        clicked => { WeatherPageText.open = 0; }
     }
 }
 
@@ -212,15 +232,69 @@ component Bracket inherits Rectangle {
     }
 }
 
+component AlertPopup inherits Popup {
+    property <WeatherPageAlert> alert: WeatherPageText.alerts[WeatherPageText.open];
+    property <length> text-height: min(Size.up(text.preferred-height), Placement.popup-text-most);
+    x: Placement.popup-x;
+    y: Placement.popup-y(root.text-height);
+    width: Size.notice;
+    height: Placement.popup-height(root.text-height);
+    Title {
+        x: Placement.popup-inset;
+        y: Space.xl;
+        width: Placement.popup-text-width;
+        text: root.alert.name;
+        elide: true;
+    }
+    BodySecondary {
+        x: Placement.popup-inset;
+        y: Placement.popup-times-y;
+        text: root.alert.times;
+    }
+    text := BodySerif {
+        x: Placement.popup-inset;
+        y: Placement.popup-text-y;
+        width: Placement.popup-text-width;
+        height: root.text-height;
+        text: root.alert.text;
+        elide: true;
+    }
+    BodySecondary {
+        x: Placement.popup-inset;
+        y: text.y + text.height + Space.s;
+        text: Strings.national-weather-service;
+    }
+    Pager {
+        x: Placement.popup-inset - PageFrame.close-overhang;
+        y: close.y;
+        width: self.min-width;
+        height: Size.control;
+        page: WeatherPageText.open + 1;
+        pages: WeatherPageText.alerts.length;
+        previous => { WeatherPageText.open -= 1; }
+        next => { WeatherPageText.open += 1; }
+    }
+    close := TextButton {
+        x: parent.width - Placement.popup-inset - self.width;
+        y: parent.height - Space.xl - self.height;
+        width: self.preferred-width;
+        height: Size.control;
+        text: Strings.close;
+        tapped => { WeatherPageText.open = -1; }
+    }
+}
+
 export component WeatherPage inherits Rectangle {
     callback closed();
+    init => { WeatherPageText.open = -1; }
     Page {
         width: root.width;
         height: root.height;
         title: Strings.weather;
         closed => { root.closed(); }
     }
-    if WeatherPageText.alerts.length > 0: AlertBar {
+    AlertBar {
+        visible: WeatherPageText.alerts.length > 0;
         x: Placement.bar-x;
         y: PageFrame.middle - self.height / 2;
         width: Placement.bar-width;
@@ -311,4 +385,6 @@ export component WeatherPage inherits Rectangle {
         name: "snowflake";
         size: Placement.snow;
     }
+    // Last, so it is over the page.
+    if WeatherPageText.opened: AlertPopup {}
 }
