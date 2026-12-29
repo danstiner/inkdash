@@ -6,7 +6,7 @@ use std::time::Instant;
 
 use golden::{Image, eq, golden};
 use protocol::weather::Forecast;
-use protocol::weather::page::{Figure, PAGE_DAYS, Page, PageDay, Scale};
+use protocol::weather::page::{Alert, Figure, PAGE_DAYS, Page, PageDay, Scale};
 use protocol::{
     DashState, Date, RequestKind, Slot, TimeZone, ToDevice, UtcSeconds, Widget, encode, overview,
 };
@@ -46,7 +46,7 @@ pub fn a_changed_hour_is_repainted_by_a_partial_draw() -> Result<(), String> {
     });
     let mut shown = Shown::new();
     ui::gallery::sample_weather_page(|sample, forecast, now| {
-        let view = ui::weather_page::view(sample, Some(forecast), None, &UTC, now);
+        let view = ui::weather_page::view(sample, Some(forecast), None, None, &UTC, now);
         let mut view = view.ok_or("no view")?;
         shown.update(&view);
         shown.apply(&app);
@@ -95,6 +95,13 @@ pub fn the_longest_texts_stay_in_their_places() -> Result<(), String> {
     eq(placement.invoke_day_x(0), f32::from(LEFT))?;
     eq(placement.get_day_width(), f32::from(DAY_PX))?;
     let first = UtcSeconds(i64::from(Date(20_811).0) * 86_400);
+    // The wire's longest name, three times: the bar has its times and "+2" too.
+    let alerts = [Alert {
+        name: "WIND, WAVES AND WIDESPREAD WATER WARNING AHEAD W",
+        starts: first,
+        ends: first + 14 * 3600,
+        text: "",
+    }; 3];
     let wire = Page {
         first_hour: first,
         degrees: [40; 24][..].into(),
@@ -119,16 +126,16 @@ pub fn the_longest_texts_stay_in_their_places() -> Result<(), String> {
             value: "100 per cent",
         }; 6][..]
             .into(),
-        alerts: [][..].into(),
+        alerts: alerts[..].into(),
     };
     let mut shown = Shown::new();
-    let view = ui::weather_page::view(&wire, None, None, &UTC, first);
+    let view = ui::weather_page::view(&wire, None, None, None, &UTC, first);
     shown.update(&view.ok_or("no view")?);
     shown.apply(&app);
     let image = page(&surface);
-    // Left of the rules' labels, right of each figure, and right of each day's flags and of its
+    // Left of the rules' labels, before the alert bar's outline, right of each figure, and right of each day's flags and of its
     // chance and total.
-    let mut gaps = vec![Rect::new(0, 1140, 1, 120)];
+    let mut gaps = vec![Rect::new(0, 1140, 1, 120), Rect::new(1674, 58, 12, 60)];
     gaps.extend((1..=3).map(|cell| Rect::new(464 + cell * 448 - 12, 201, 10, 96)));
     for column in 1..=PAGE_DAYS as u16 {
         let side = LEFT + column * DAY_PX;

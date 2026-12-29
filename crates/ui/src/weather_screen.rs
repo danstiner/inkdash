@@ -5,7 +5,8 @@
 use std::fmt::Write as _;
 
 use protocol::weather::Condition;
-use protocol::weather::page::FIGURES_MAX;
+use protocol::weather::page::{ALERTS_MAX, FIGURES_MAX};
+use protocol::write_time;
 use slint::{ComponentHandle, ModelRc};
 
 use crate::calendar_screen::Rows;
@@ -13,8 +14,8 @@ use crate::weather::write_digits;
 use crate::weather_page::{BAR_RULES, DAYS, Dot, PageView, Rule};
 use crate::weather_widget::{Icon, Text};
 use crate::{
-    App, WeatherPageDay, WeatherPageFigure, WeatherPageMark, WeatherPageSnow, WeatherPageText,
-    icons, weather_plots,
+    App, WeatherPageAlert, WeatherPageDay, WeatherPageFigure, WeatherPageMark, WeatherPageSnow,
+    WeatherPageText, icons, weather_plots,
 };
 
 /// The most labels and snowflakes shown; more would be on top of each other.
@@ -45,6 +46,8 @@ pub struct Shown {
     days: Rows<DayLook, WeatherPageDay>,
     marks: Rows<MarkLook, WeatherPageMark>,
     snow: Rows<(u16, u16), WeatherPageSnow>,
+    alerts: Rows<(), WeatherPageAlert>,
+    bracket: Option<(u16, u16)>,
     /// The painter has other plots, which has not reached the app yet.
     repaint: bool,
     /// Where a text is written before it is compared with the one kept.
@@ -83,6 +86,8 @@ impl Shown {
             days: Rows::new(DAYS),
             marks: Rows::new(2 * DAYS + RULES_MAX + BAR_RULES.len()),
             snow: Rows::new(SNOW_MAX),
+            alerts: Rows::new(ALERTS_MAX),
+            bracket: None,
             repaint: false,
             scratch: String::with_capacity(64),
             dirty: false,
@@ -166,6 +171,20 @@ impl Shown {
         });
         let snow = page.plots.snowfalls().take(SNOW_MAX);
         changed |= self.snow.keep(snow, scratch, |_, place| place);
+        let alerts = page.alerts.iter().flatten();
+        changed |= self.alerts.keep(alerts, scratch, |text, alert| {
+            let time = |text: &mut String, (minute, weekday)| {
+                let _ = write_time(text, Some(page.locale()), minute, Some(weekday));
+            };
+            let _ = write!(text, "{}{PART}", alert.name);
+            time(text, alert.starts);
+            let (before, after) = alert.until.split_once("{}").unwrap_or((alert.until, ""));
+            text.push_str(before);
+            time(text, alert.ends);
+            text.push_str(after);
+        });
+        changed |= self.bracket != page.bracket;
+        self.bracket = page.bracket;
         if weather_plots::hold(&page.plots) {
             (self.repaint, changed) = (true, true);
         }
@@ -182,6 +201,7 @@ impl Shown {
             text.set_days(ModelRc::from(self.days.model.clone()));
             text.set_marks(ModelRc::from(self.marks.model.clone()));
             text.set_snow(ModelRc::from(self.snow.model.clone()));
+            text.set_alerts(ModelRc::from(self.alerts.model.clone()));
             self.installed = true;
         }
         if !self.dirty {
@@ -202,6 +222,16 @@ impl Shown {
                 value: parts.next().unwrap_or_default(),
             }
         });
+        self.alerts.apply(|text, ()| {
+            let (name, times) = text.split_once(PART).unwrap_or((text, ""));
+            WeatherPageAlert {
+                name: name.into(),
+                times: times.into(),
+            }
+        });
+        let (left, right) = self.bracket.unwrap_or_default();
+        text.set_bracket_x(f32::from(left));
+        text.set_bracket_width(f32::from(right - left));
         self.days.apply(|text, look| {
             let mut parts = text.split(PART).map(Into::into);
             let mut part = || parts.next().unwrap_or_default();
