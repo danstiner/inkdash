@@ -2,8 +2,8 @@
 
 use protocol::weather::Condition;
 use protocol::weather::page::{
-    ALERTS_MAX, Alert, HOURS_MAX, PAGE_DAYS, Page, PageDay, READINGS_MAX, Reading, STEPS_MAX,
-    Scale, Step,
+    ALERTS_MAX, Alert, FIGURES_MAX, Figure, HOURS_MAX, PAGE_DAYS, Page, PageDay, STEPS_MAX, Scale,
+    Step,
 };
 use protocol::{Read, ToDevice, UtcSeconds};
 
@@ -17,7 +17,7 @@ struct Parts {
     days: [PageDay<'static>; PAGE_DAYS],
     steps: Vec<Step>,
     scale: Scale<'static>,
-    readings: Vec<(String, String)>,
+    figures: Vec<(String, String)>,
     alerts: Vec<(String, String)>,
 }
 
@@ -44,7 +44,7 @@ fn parts() -> Parts {
         steps: vec![Step {
             hours: 6,
             height: 255,
-            level: 2,
+            shade: 9,
             snow: true,
         }],
         scale: Scale {
@@ -52,17 +52,17 @@ fn parts() -> Parts {
             low: "50%",
             high: "100%",
         },
-        readings: vec![("Humidity".into(), "82%".into())],
+        figures: vec![("Humidity".into(), "82%".into())],
         alerts: vec![("Flood Watch".into(), "Rain.".into())],
     }
 }
 
 /// The page of `parts`, handed to `with`: the lists borrow from this call.
 fn with_page<R>(parts: &Parts, with: impl FnOnce(Page<'_>) -> R) -> R {
-    let readings: Vec<Reading<'_>> = parts
-        .readings
+    let figures: Vec<Figure<'_>> = parts
+        .figures
         .iter()
-        .map(|(label, value)| Reading { label, value })
+        .map(|(label, value)| Figure { label, value })
         .collect();
     let alerts: Vec<Alert<'_>> = parts
         .alerts
@@ -83,7 +83,7 @@ fn with_page<R>(parts: &Parts, with: impl FnOnce(Page<'_>) -> R) -> R {
         steps: parts.steps.as_slice().into(),
         scale: parts.scale,
         freezing: 32,
-        readings: readings.as_slice().into(),
+        figures: figures.as_slice().into(),
         alerts: alerts.as_slice().into(),
     })
 }
@@ -107,11 +107,11 @@ fn a_page_is_these_bytes_and_reads_back() {
     assert!(minicbor::decode::<Step>(&[0x83, 6, 0, 2]).is_err());
 }
 
-/// `[1, 0, 9, [first_hour, [41, -3], h'09ff', [five days], first_step, [[6, 255, 2, true]],
+/// `[1, 0, 9, [first_hour, [41, -3], h'09ff', [five days], first_step, [[6, 255, 9, true]],
 /// [caption, low, high], 32, [[label, value]], [[name, starts, ends, text]]]]`.
 const PINNED: &str = "840100098a1a69376680821829224209ff858509f6185a66302e3620696e82674151492031313260\
     85f6f6f66082606085f6f6f66082606085f6f6f66082606085f6f6f6608260601a69376680818406\
-    18ff02f583664368616e6365633530256431303025182081826848756d6964697479633832258184\
+    18ff09f583664368616e6365633530256431303025182081826848756d6964697479633832258184\
     6b466c6f6f642057617463681a693766801a693782a0655261696e2e";
 
 /// A page over a bound is not written. Reading checks the same, by the same code.
@@ -133,7 +133,7 @@ fn a_page_over_a_bound_is_refused() {
     let mut most = parts();
     hours(HOURS_MAX)(&mut most);
     most.steps = vec![step; STEPS_MAX];
-    most.readings = vec![("a".repeat(16), "b".repeat(12)); READINGS_MAX];
+    most.figures = vec![("a".repeat(16), "b".repeat(12)); FIGURES_MAX];
     most.alerts = vec![("a".repeat(48), "b".repeat(600)); ALERTS_MAX];
     assert!(with_page(&most, |page| minicbor::to_vec(page)).is_ok());
     refused("an hour too many", &hours(HOURS_MAX + 1));
@@ -141,12 +141,11 @@ fn a_page_over_a_bound_is_refused() {
     refused("an unknown condition", &|p| p.conditions[0] = 15);
     refused("a step too many", &|p| p.steps = vec![step; STEPS_MAX + 1]);
     refused("a step of five hours", &|p| p.steps[0].hours = 5);
-    refused("level 12", &|p| p.steps[0].level = 12);
-    refused("level 1", &|p| p.steps[0].level = 1);
-    refused("a long label", &|p| p.readings[0].0 = "a".repeat(17));
-    refused("a long value", &|p| p.readings[0].1 = "a".repeat(13));
-    refused("a reading too many", &|p| {
-        p.readings = vec![("a".into(), "b".into()); READINGS_MAX + 1]
+    refused("shade 10", &|p| p.steps[0].shade = 10);
+    refused("a long label", &|p| p.figures[0].0 = "a".repeat(17));
+    refused("a long value", &|p| p.figures[0].1 = "a".repeat(13));
+    refused("a figure too many", &|p| {
+        p.figures = vec![("a".into(), "b".into()); FIGURES_MAX + 1]
     });
     refused("an alert too many", &|p| {
         p.alerts = vec![("a".into(), "b".into()); ALERTS_MAX + 1]
@@ -176,13 +175,13 @@ fn the_largest_page_is_this_many_bytes() {
     let steps = [Step {
         hours: 12,
         height: 255,
-        level: 11,
+        shade: 9,
         snow: true,
     }; STEPS_MAX];
-    let readings = [Reading {
+    let figures = [Figure {
         label: &label,
         value: &value,
-    }; READINGS_MAX];
+    }; FIGURES_MAX];
     let alerts = [Alert {
         name: &name,
         starts: UtcSeconds(i64::MIN),
@@ -208,7 +207,7 @@ fn the_largest_page_is_this_many_bytes() {
             high: &text[..8],
         },
         freezing: i16::MIN,
-        readings: readings.as_slice().into(),
+        figures: figures.as_slice().into(),
         alerts: alerts.as_slice().into(),
     };
     assert_eq!(protocol::encode(&ToDevice::WeatherPage(page)).len(), 3727);

@@ -1,5 +1,5 @@
 //! The weather page's data: the hours' temperatures and conditions, five days, the
-//! precipitation steps and their scale, the readings and the alerts. Numbers and short texts,
+//! precipitation steps and their scale, the figures and the alerts. Numbers and short texts,
 //! shaped by the add-on; the device places and draws them. Sent only in answer to a request.
 
 use minicbor::bytes::ByteSlice;
@@ -17,10 +17,15 @@ pub const STEPS_MAX: usize = 120;
 pub const PAGE_DAYS: usize = 5;
 /// The most flags on a day.
 pub const FLAGS_MAX: usize = 2;
-pub const READINGS_MAX: usize = 6;
+pub const FIGURES_MAX: usize = 6;
 pub const ALERTS_MAX: usize = 3;
 /// An hour with no condition, in [`Page::conditions`].
 pub const NO_CONDITION: u8 = 255;
+/// A step's height when its bar is as tall as the plot, and when it would be taller.
+pub const HEIGHT_FULL: u8 = 254;
+pub const HEIGHT_OVER: u8 = 255;
+/// A step's darkest shade: ten shades in all.
+pub const SHADE_MAX: u8 = 9;
 
 /// The bounds of the page's texts, in bytes.
 pub const LABEL_MAX: usize = 16;
@@ -32,7 +37,7 @@ pub const RULE_LABEL_MAX: usize = 8;
 pub const ALERT_NAME_MAX: usize = 48;
 pub const ALERT_TEXT_MAX: usize = 600;
 
-/// `[first_hour, degrees, conditions, days, first_step, steps, scale, freezing, readings,
+/// `[first_hour, degrees, conditions, days, first_step, steps, scale, freezing, figures,
 /// alerts]`. One over a bound is neither written nor read.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Page<'a> {
@@ -50,7 +55,7 @@ pub struct Page<'a> {
     pub scale: Scale<'a>,
     /// Where water freezes in the house's unit: 32 or 0.
     pub freezing: i16,
-    pub readings: List<'a, Reading<'a>, READINGS_MAX>,
+    pub figures: List<'a, Figure<'a>, FIGURES_MAX>,
     /// The most severe first, then the soonest.
     pub alerts: List<'a, Alert<'a>, ALERTS_MAX>,
 }
@@ -69,9 +74,9 @@ impl Page<'_> {
         if !(0..self.conditions.len()).all(known) {
             return Err("unknown condition");
         }
-        let drawn = |step: Step| [1, 6, 12].contains(&step.hours) && (2..=11).contains(&step.level);
+        let drawn = |step: Step| [1, 6, 12].contains(&step.hours) && step.shade <= SHADE_MAX;
         if !self.steps.iter().all(drawn) {
-            return Err("a step is not 1, 6 or 12 hours at level 2 to 11");
+            return Err("a step is not 1, 6 or 12 hours, or is over the darkest shade");
         }
         Ok(())
     }
@@ -81,7 +86,7 @@ record!(
     Page,
     "page is short",
     [
-        first_hour, degrees, conditions, days, first_step, steps, scale, freezing, readings, alerts
+        first_hour, degrees, conditions, days, first_step, steps, scale, freezing, figures, alerts
     ],
     [],
     hours_and_steps
@@ -121,18 +126,19 @@ record!(
     chance_and_flags
 );
 
-/// A stretch of the precipitation plot: `[hours, height, level, snow]`.
+/// A stretch of the precipitation plot: `[hours, height, shade, snow]`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Encode, Decode)]
 pub struct Step {
     /// How long it lasts: 1, 6 or 12.
     #[n(0)]
     pub hours: u8,
-    /// Its bar's height; 255 is the plot's height.
+    /// Its bar's height, where [`HEIGHT_FULL`] is the plot's; [`HEIGHT_OVER`] is a bar that
+    /// goes over the plot's top, drawn cut off.
     #[n(1)]
     pub height: u8,
-    /// Its shade, a panel level from 2 to 11.
+    /// How dark its bar is, from 0 to [`SHADE_MAX`], the darkest. The device picks the greys.
     #[n(2)]
-    pub level: u8,
+    pub shade: u8,
     #[n(3)]
     pub snow: bool,
 }
@@ -152,16 +158,16 @@ record!(
     [caption: CAPTION_MAX, low: RULE_LABEL_MAX, high: RULE_LABEL_MAX]
 );
 
-/// One of the readings beside the weather now, ready to draw: `[label, value]`.
+/// One of the figures beside the weather now, ready to draw: `[label, value]`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Reading<'a> {
+pub struct Figure<'a> {
     pub label: &'a str,
     pub value: &'a str,
 }
 
 record!(
-    Reading,
-    "reading is short",
+    Figure,
+    "figure is short",
     [label, value],
     [label: LABEL_MAX, value: VALUE_MAX]
 );
