@@ -74,4 +74,7 @@
     // the line under it.
     ("pack_updating", "Updating"),
     ("pack_updating_back_soon", "Back in a moment"),
+    // How many a recipe serves, with the count for `{}`: for one, and for any other count.
+    ("pack_cook_serving", "{} serving"),
+    ("pack_cook_servings", "{} servings"),
 ]

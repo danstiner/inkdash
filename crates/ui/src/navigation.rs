@@ -39,6 +39,8 @@ enum Ask {
     Start(usize),
     /// A pager of the recipe page, forward or not.
     TurnColumn(Column, bool),
+    /// A servings mark of the open recipe: more, or fewer.
+    Serve(bool),
     /// Up: from a recipe to the cookbook page, and from any other page to the dashboard.
     Up,
     Close,
@@ -128,6 +130,8 @@ impl Navigation {
         recipe.on_ingredients_next(ask(Ask::TurnColumn(Column::Ingredients, true)));
         recipe.on_steps_previous(ask(Ask::TurnColumn(Column::Steps, false)));
         recipe.on_steps_next(ask(Ask::TurnColumn(Column::Steps, true)));
+        recipe.on_fewer(ask(Ask::Serve(false)));
+        recipe.on_more(ask(Ask::Serve(true)));
         let cooking = CookingPages::new(app, response_data_bytes);
         let margin = app.global::<Grid>().get_margin();
         let main = [
@@ -250,6 +254,7 @@ impl Navigation {
                 Ask::Tick(index) => self.cooking.ticked(index),
                 Ask::Start(index) => self.cooking.start(index, source),
                 Ask::TurnColumn(column, forward) => self.cooking.turn_column(column, forward),
+                Ask::Serve(more) => self.cooking.serve(more),
                 Ask::Calendar(_) | Ask::Cook | Ask::Up | Ask::Close => {}
             },
             _ => {}
