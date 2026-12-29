@@ -202,14 +202,15 @@ export component WeatherPage inherits Rectangle {
             elide: true;
         }
     }
-    // The plots' place, in one of two whites of its own (`ui::weather_plots::PLACE`): the painter
-    // replaces only these, so what is drawn after this stays over the plots.
+    // The plots' place, in a white of its own (`ui::weather_plots::PLACE`): the painter replaces
+    // only that, so what is drawn after this stays over the plots. It reads `repaint` to be drawn
+    // again when that changes. A second white would change the edges of every number too.
     Rectangle {
         x: Placement.plots-x;
         y: Placement.plots-y;
         width: Placement.plots-width;
         height: Placement.plots-height;
-        background: WeatherPageText.repaint ? #fefefe : #fdfdfd;
+        background: WeatherPageText.repaint ? #fefefe : #fefefe;
     }
     // The last column's right side.
     Side { x: Placement.day-x(WeatherPageText.days.length) - Size.rule / 2; }
