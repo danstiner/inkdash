@@ -491,6 +491,10 @@ fn main() {
             ),
             Case::new("dashboard_golden", dashboard::dashboard_golden),
             Case::new(
+                "a_failed_request_shows_a_toast_over_the_bottom_slots",
+                dashboard::a_failed_request_shows_a_toast_over_the_bottom_slots,
+            ),
+            Case::new(
                 "the_state_names_each_slots_widget",
                 dashboard::the_state_names_each_slots_widget,
             ),
