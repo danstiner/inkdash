@@ -12,6 +12,7 @@ pub mod hardcover;
 pub mod home;
 pub mod https;
 pub mod locale;
+pub mod noaa;
 pub mod offer;
 pub mod options;
 pub mod pattern;

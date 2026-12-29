@@ -197,6 +197,7 @@ where
                 figures: &figures,
                 flags: &flags,
                 alerts: &alerts,
+                amounts: &[],
             }),
             _ => None,
         };
