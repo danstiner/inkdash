@@ -134,10 +134,11 @@ fn seconds(from: UtcSeconds, to: UtcSeconds) -> u32 {
 }
 
 /// A timer's length as a chip offers it: to the second under an hour, where a countdown rounds
-/// up to the minute.
+/// up to the minute, and whole hours as hours alone, where a countdown keeps its minutes.
 pub fn length<'a>(seconds: u32, pack: Option<Strings<'a>>) -> Numbers<'a> {
     match (seconds / 60, seconds % 60) {
         (0, s) => Numbers::of(pack, Key::PackTimerSec, [s, 0]),
+        (m @ 60.., 0) if m % 60 == 0 => Numbers::of(pack, Key::PackTimerHr, [m / 60, 0]),
         (m @ 1..60, s @ 1..) => Numbers::of(pack, Key::PackTimerMinSec, [m, s]),
         (m, s) => countdown(m + u32::from(s > 0), pack),
     }
@@ -263,12 +264,14 @@ mod tests {
     }
 
     #[test]
-    fn a_length_is_said_to_the_second_under_an_hour() {
+    fn a_length_is_said_to_the_second_under_an_hour_and_whole_hours_alone() {
         let table = [
             (30, "30 sec"),
             (60, "1 min"),
             (90, "1 min 30 sec"),
-            (2 * 3600, "2 hr 0 min"),
+            (3600, "1 hr"),
+            (2 * 3600, "2 hr"),
+            (150 * 60, "2 hr 30 min"),
         ];
         for (seconds, text) in table {
             assert_eq!(length(seconds, None).to_string(), text, "{seconds} s");
