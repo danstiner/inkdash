@@ -5,7 +5,7 @@
 import { Grid, Palette, Size, Space, Type, WeatherPagePlacement as Placement } from "../design/tokens.slint";
 import { Icon } from "../design/icons.slint";
 import { Page } from "../design/navigation.slint";
-import { BodyRegular, Display } from "../design/type.slint";
+import { BodyRegular, Headline } from "../design/type.slint";
 import { Strings } from "../widgets/strings.slint";
 
 // A day column. An icon is a condition's name, empty for none.
@@ -84,7 +84,7 @@ export component WeatherPage inherits Rectangle {
         tall: Placement.now-icon-tall;
         stroke: Placement.now-icon-line;
     }
-    Display {
+    Headline {
         x: Placement.now-x;
         y: Placement.now-y;
         text: WeatherPageText.now;
