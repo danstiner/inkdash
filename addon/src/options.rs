@@ -1,7 +1,8 @@
 use std::path::Path;
 
+use crate::ha::states::EntityId;
 use crate::offer::Updates;
-use crate::widgets::Widgets;
+use crate::widgets::{Widgets, entity_id};
 
 /// The shortest `device_token` the add-on accepts.
 pub const MIN_TOKEN_LEN: usize = 32;
@@ -19,6 +20,8 @@ pub struct Options {
     pub log_level: log::LevelFilter,
     /// What the add-on hands the device.
     pub updates: Updates,
+    /// Home Assistant's timer list that the timers are. Without it they are the add-on's own.
+    pub timer_list: Option<EntityId>,
     /// What fills the screen's slots.
     pub widgets: Widgets,
 }
@@ -29,6 +32,7 @@ impl Options {
         "hardcover_token",
         "log_level",
         "updates",
+        "timers_entity",
         "weather_entity",
         "widgets",
     ];
@@ -73,11 +77,23 @@ impl Options {
                 "the showcase of the option widgets needs the option hardcover_token".into(),
             );
         }
+        let timer_list = json
+            .get("timers_entity")
+            .filter(|entity| is_set(Some(entity)))
+            .map(|entity| {
+                entity_id(entity, "timer_list.", || {
+                    "the option timers_entity takes a timer list entity's ID such as \
+                    timer_list.kitchen_timers"
+                        .into()
+                })
+            })
+            .transpose()?;
         Ok(Self {
             device_token: protocol::Secret::new(token),
             hardcover_token,
             log_level: log_level(&json)?,
             updates: updates(&json)?,
+            timer_list,
             widgets,
         })
     }
@@ -153,6 +169,21 @@ mod tests {
         let options = Options::read(&path).unwrap();
         assert_eq!(options.device_token.expose(), TOKEN);
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn the_timer_list_is_a_timer_list_entity_or_none() {
+        let read = |entity: &str| {
+            Options::parse(&format!(
+                r#"{{"device_token":"{TOKEN}","timers_entity":"{entity}"}}"#
+            ))
+        };
+        assert_eq!(read("").unwrap().timer_list, None);
+        let list = read("timer_list.invented").unwrap().timer_list;
+        assert_eq!(list.as_deref(), Some("timer_list.invented"));
+        let other = read("weather.hidden_house").err().unwrap();
+        assert!(other.contains("timer list"), "{other}");
+        assert!(!other.contains("hidden_house"), "{other}");
     }
 
     #[test]

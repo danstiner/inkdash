@@ -9,7 +9,7 @@ use tokio::net::TcpListener;
 use tokio::sync::{Notify, watch};
 
 use crate::ha::calendar::Answers;
-use crate::ha::states::States;
+use crate::ha::states::{EntityId, States};
 use crate::ha::{self, Home};
 use crate::server::{self, Server, Timing};
 use crate::update::Offering;
@@ -23,6 +23,8 @@ pub enum Source {
         token: Secret,
         /// What fills the screen's slots.
         widgets: Widgets,
+        /// The timer list the timers are, if they are not the add-on's own.
+        timer_list: Option<EntityId>,
     },
     /// No Home Assistant: the home stays as given, and the screen shows the clock if `widgets`
     /// has one. It has no weather, calendars or to-do list to show, and its cookbook is a sample.
@@ -134,7 +136,7 @@ where
     }
     let (calls_tx, calls) = ha::call::channel();
     let timer_list = match &source {
-        Source::HomeAssistant { widgets, .. } => widgets.timer_list.clone(),
+        Source::HomeAssistant { timer_list, .. } => timer_list.clone(),
         Source::Fixed { .. } => None,
     };
     let list_now = now.clone();
@@ -167,6 +169,7 @@ where
                 url,
                 token,
                 widgets,
+                ..
             } => {
                 let weather = widgets.weather.clone().map(|entity| ha::Weather {
                     entity,
