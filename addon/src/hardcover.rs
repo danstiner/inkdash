@@ -9,7 +9,7 @@ use crate::https::{self, Request};
 
 const URL: &str = "https://api.hardcover.app/v1/graphql";
 /// Status 3 is Read. One top-level field: one request of the day's allowance.
-const QUERY: &str = r#"{"query":"{ me { user_books(where: {status_id: {_eq: 3}, rating: {_is_null: false}}) { rating last_read_date book { title image { url } } } } }"}"#;
+const QUERY: &str = r#"{"query":"{ me { user_books(where: {status_id: {_eq: 3}, rating: {_is_null: false}}) { rating last_read_date edition { image { url } } book { title image { url } } } } }"}"#;
 /// A library of some thousand books is well under this.
 const ANSWER_MAX: u64 = 4 * 1024 * 1024;
 /// Hardcover ends a query at 30 seconds.
@@ -18,7 +18,7 @@ const TIMEOUT: Duration = Duration::from_secs(40);
 #[derive(Debug, PartialEq, Eq)]
 pub struct Book {
     pub title: String,
-    /// The cover's address.
+    /// The cover's address: the user's edition's, or the book's own when that has none.
     pub cover: String,
     /// The rating in half stars, 1 to 10.
     pub half_stars: u8,
@@ -83,7 +83,10 @@ fn book(row: &Value) -> Option<Book> {
         .and_then(|date| date.get(..4)?.parse().ok());
     Some(Book {
         title: row.pointer("/book/title")?.as_str()?.to_string(),
-        cover: row.pointer("/book/image/url")?.as_str()?.to_string(),
+        cover: ["/edition/image/url", "/book/image/url"]
+            .iter()
+            .find_map(|at| row.pointer(at)?.as_str())?
+            .to_string(),
         half_stars: (1.0..=10.0)
             .contains(&half_stars)
             .then_some(half_stars as u8)?,
@@ -99,8 +102,9 @@ mod tests {
     fn rated_books_with_a_cover_are_read_and_a_refusal_says_why() {
         let body = br#"{"data":{"me":[{"user_books":[
             {"rating":4.5,"last_read_date":"2026-12-12",
+             "edition":{"image":{"url":"https://example.org/dune-mine.jpg"}},
              "book":{"title":"Dune","image":{"url":"https://example.org/dune.jpg"}}},
-            {"rating":"3.0","last_read_date":null,
+            {"rating":"3.0","last_read_date":null,"edition":{"image":null},
              "book":{"title":"Emma","image":{"url":"https://example.org/emma.jpg"}}},
             {"rating":5,"last_read_date":"2020-01-01","book":{"title":"No cover","image":null}},
             {"rating":0,"last_read_date":"2020-01-01",
@@ -115,7 +119,7 @@ mod tests {
         assert_eq!(
             read(body).unwrap(),
             [
-                book("Dune", "https://example.org/dune.jpg", 9, Some(2026)),
+                book("Dune", "https://example.org/dune-mine.jpg", 9, Some(2026)),
                 book("Emma", "https://example.org/emma.jpg", 6, None),
             ]
         );
