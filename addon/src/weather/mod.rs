@@ -1,5 +1,6 @@
 //! The forecast shaped into days, and the current temperature.
 
+pub mod alerts;
 pub mod figures;
 pub mod flags;
 pub mod page;

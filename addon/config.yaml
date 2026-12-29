@@ -17,6 +17,7 @@ options:
   timers_entity: ""
   weather_figures: []
   weather_flags: []
+  weather_alerts_entity: ""
   widgets:
     - widget: clock
 schema:
@@ -36,6 +37,7 @@ schema:
       threshold: int
       entity: str
       attribute: str
+  weather_alerts_entity: str?
   widgets:
     - widget: list(clock|weather|calendar|actions|timers|todo|showcase)?
       entity: str?

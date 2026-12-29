@@ -32,6 +32,8 @@ pub enum Source {
         weather_figures: Vec<FigureOption>,
         /// What the weather page flags a day for.
         weather_flags: Vec<FlagOption>,
+        /// The sensor of the alerts the weather page shows.
+        weather_alerts: Option<EntityId>,
     },
     /// No Home Assistant: the home stays as given, and the screen shows the clock if `widgets`
     /// has one. It has no weather, calendars or to-do list to show, and its cookbook is a sample.
@@ -113,6 +115,7 @@ where
             widgets,
             weather_figures,
             weather_flags,
+            weather_alerts,
             ..
         } => widgets.weather.clone().map(|entity| requests::PageSource {
             entity,
@@ -123,6 +126,7 @@ where
             now: now.clone(),
             figures: weather_figures.clone(),
             flags: weather_flags.clone(),
+            alerts: weather_alerts.clone(),
         }),
         Source::Fixed { .. } => None,
     };
@@ -205,11 +209,13 @@ where
                 widgets,
                 weather_figures,
                 weather_flags,
+                weather_alerts,
                 ..
             } => {
                 // Without a weather widget nothing opens its page, so nothing needs its entities.
                 let figures = weather_figures.iter().map(|f| &f.entity);
                 let figures = figures.chain(weather_flags.iter().map(|f| &f.entity));
+                let figures = figures.chain(&weather_alerts);
                 let figures = figures.filter(|_| widgets.weather.is_some());
                 let figures: BTreeSet<EntityId> = figures.cloned().collect();
                 let weather = widgets.weather.clone().map(|entity| ha::Weather {

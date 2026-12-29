@@ -22,6 +22,7 @@ use crate::server::Encoded;
 use crate::showcase::Pick;
 use crate::timers::{self, TimerList};
 use crate::todo;
+use crate::weather::alerts;
 use crate::weather::figures::{self, FigureOption};
 use crate::weather::flags::{self, FlagOption};
 use crate::weather::{self, page};
@@ -161,6 +162,8 @@ pub struct PageSource<N> {
     pub figures: Vec<FigureOption>,
     /// What a day is flagged for, from entities whose states are in `states` too.
     pub flags: Vec<FlagOption>,
+    /// The sensor of the weather alerts, whose state is in `states` too.
+    pub alerts: Option<EntityId>,
 }
 
 /// `handler` with the weather page, made when it is asked for. The home has failed the request
@@ -182,6 +185,8 @@ where
             .collect();
         let now = (source.now)();
         let flags = flags::flags(&source.flags, &states, zone.to_datetime(now).date());
+        let sensor = source.alerts.as_ref().and_then(|id| states.get(id));
+        let alerts = sensor.map_or_else(Vec::new, |sensor| alerts::alerts(sensor, now));
         let frame = match (&*source.hours.borrow(), &*source.periods.borrow(), freezing) {
             (Some(hours), Some(periods), Some(freezing)) => page::build(&page::Inputs {
                 hours,
@@ -191,6 +196,7 @@ where
                 freezing,
                 figures: &figures,
                 flags: &flags,
+                alerts: &alerts,
             }),
             _ => None,
         };

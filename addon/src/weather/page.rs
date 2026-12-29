@@ -5,10 +5,11 @@ use jiff::tz::TimeZone;
 use jiff::{Timestamp, ToSpan};
 use protocol::weather::Condition;
 use protocol::weather::page::{
-    Figure, HEIGHT_FULL, HOURS_MAX, NO_CONDITION, PAGE_DAYS, Page, PageDay, Scale, Step,
+    Alert, Figure, HEIGHT_FULL, HOURS_MAX, NO_CONDITION, PAGE_DAYS, Page, PageDay, Scale, Step,
 };
 use protocol::{ToDevice, UtcSeconds};
 
+use super::alerts::AlertBuilt;
 use super::{Paired, pair};
 use crate::ha::forecast::Period;
 use crate::ha::hourly::Hour;
@@ -24,6 +25,7 @@ pub struct Inputs<'a> {
     pub figures: &'a [(&'a str, String)],
     /// Each day's flags, from today.
     pub flags: &'a [Vec<String>; PAGE_DAYS],
+    pub alerts: &'a [AlertBuilt],
 }
 
 const HOUR_MS: i64 = 3_600_000;
@@ -81,6 +83,13 @@ pub fn build(inputs: &Inputs<'_>) -> Option<Vec<u8>> {
         .collect();
     let days: [Paired<'_>; PAGE_DAYS] = pair(inputs.periods, today, inputs.zone);
     let first = UtcSeconds(first.div_euclid(1000));
+    let alerts = inputs.alerts.iter().map(|alert| Alert {
+        name: &alert.name,
+        starts: alert.starts,
+        ends: alert.ends,
+        text: &alert.text,
+    });
+    let alerts: Vec<Alert<'_>> = alerts.collect();
     let page = Page {
         first_hour: first,
         degrees: degrees.as_slice().into(),
@@ -95,7 +104,7 @@ pub fn build(inputs: &Inputs<'_>) -> Option<Vec<u8>> {
         },
         freezing: inputs.freezing,
         figures: figures.as_slice().into(),
-        alerts: [].as_slice().into(),
+        alerts: alerts.as_slice().into(),
     };
     Some(protocol::encode(&ToDevice::WeatherPage(page)))
 }
@@ -178,6 +187,7 @@ mod tests {
             figures: &[],
             // Tomorrow has one.
             flags: &[vec![], vec!["UV 9".into()], vec![], vec![], vec![]],
+            alerts: &[],
         });
         with(built.as_deref().map(|frame| match protocol::decode(frame) {
             Ok(protocol::Read::Message(ToDevice::WeatherPage(page))) => page,

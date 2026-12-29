@@ -69,6 +69,8 @@ With a `weather` widget, the add-on reads that entity's forecast and temperature
 
 The add-on also follows the entity's hourly forecast. A screen that asks for the weather page is sent one made then: the hours from now to the end of the fifth day, with their temperature, condition and chance of precipitation, and the five days. An entity with no hourly forecast has no weather page, and the log says so.
 
+With the option `weather_alerts_entity` the page also shows the alerts of the National Weather Service: set it to the alerts sensor of the [NWS Alerts](https://github.com/finity69x2/nws_alerts) integration. The page shows up to three alerts that are not over, the most severe first, each with the what, when and impacts parts of its text. A new alert is read when the page is opened; it does not reach the screen by itself.
+
 The page has room for up to six figures beside the weather now, which the option `weather_figures` lists. Each takes an `entity`, a `label` of at most 16 bytes and, if wanted, an `attribute` to show in place of the entity's state and a `unit` to follow a number:
 
 ```yaml
