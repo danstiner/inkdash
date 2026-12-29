@@ -181,3 +181,55 @@ impl Fields {
         skip_rest(d, self.len, self.read)
     }
 }
+
+pub(crate) fn within(text: &str, max: usize, too_long: &'static str) -> Result<(), &'static str> {
+    if text.len() > max {
+        return Err(too_long);
+    }
+    Ok(())
+}
+
+/// Encodes and decodes a struct as an array of its fields, in this order, each by its own
+/// `Encode` and `Decode`. Each text is at most its bound, and the method `also` holds, checked
+/// both ways.
+macro_rules! record {
+    ($ty:ident, $short:literal, [$($field:ident),+], [$($text:ident: $max:expr),*] $(, $also:ident)?) => {
+        impl $ty<'_> {
+            fn check(&self) -> Result<(), &'static str> {
+                $($crate::list::within(self.$text, $max, concat!(stringify!($text), " too long"))?;)*
+                $(self.$also()?;)?
+                Ok(())
+            }
+        }
+
+        impl<C> minicbor::Encode<C> for $ty<'_> {
+            fn encode<W: minicbor::encode::Write>(
+                &self,
+                e: &mut minicbor::Encoder<W>,
+                _: &mut C,
+            ) -> Result<(), minicbor::encode::Error<W::Error>> {
+                self.check().map_err(minicbor::encode::Error::message)?;
+                e.array([$(stringify!($field)),+].len() as u64)?;
+                $(e.encode(&self.$field)?;)+
+                Ok(())
+            }
+        }
+
+        impl<'b, C> minicbor::Decode<'b, C> for $ty<'b> {
+            fn decode(
+                d: &mut minicbor::Decoder<'b>,
+                _: &mut C,
+            ) -> Result<Self, minicbor::decode::Error> {
+                let mut f = $crate::list::Fields::open(d, $short)?;
+                let start = f.start;
+                $(let $field = f.read(d)?;)+
+                f.close(d)?;
+                let item = $ty { $($field),+ };
+                item.check()
+                    .map_err(|why| minicbor::decode::Error::message(why).at(start))?;
+                Ok(item)
+            }
+        }
+    };
+}
+pub(crate) use record;

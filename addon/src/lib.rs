@@ -19,6 +19,7 @@ pub mod release;
 pub mod requests;
 pub mod server;
 pub mod shape;
+pub mod showcase;
 mod standalone_titlecase;
 pub mod text;
 pub mod timers;

@@ -1,0 +1,40 @@
+// The showcase widget for a middle slot: a picture at the slot's top left with words under it.
+// The add-on writes the words and says the picture's size; `ui::dashboard::show` sets
+// `ShowcaseText`. The picture's place is blank: nothing draws one yet.
+import { Space, Type } from "../design/tokens.slint";
+import { BodyRegular, BodySerif } from "../design/type.slint";
+
+export global ShowcaseText {
+    in property <length> picture-width;
+    in property <length> picture-height;
+    in property <string> title;
+    in property <string> caption;
+    in property <string> note;
+}
+
+export component Showcase inherits Rectangle {
+    property <length> picture-width: min(ShowcaseText.picture-width, root.width);
+    // Up to two lines, and no room when there is no title.
+    title := BodySerif {
+        elide: true;
+        x: 0;
+        y: min(ShowcaseText.picture-height, root.height) + Space.s;
+        width: root.width;
+        height: ShowcaseText.title == "" ? 0 : min(self.preferred-height, 2 * Type.body-serif.line-pitch) + Type.body-serif.box-height - Type.body-serif.line-pitch;
+        text: ShowcaseText.title;
+    }
+    note := BodyRegular {
+        horizontal-alignment: right;
+        x: 0;
+        y: title.y + title.height;
+        width: root.picture-width;
+        text: ShowcaseText.note;
+    }
+    BodyRegular {
+        elide: true;
+        x: 0;
+        y: note.y;
+        width: max(0, root.picture-width - (ShowcaseText.note == "" ? 0 : note.preferred-width + Space.s));
+        text: ShowcaseText.caption;
+    }
+}

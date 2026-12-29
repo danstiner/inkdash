@@ -206,9 +206,6 @@ fn run() -> Result<(), String> {
                 widgets: options.widgets,
             },
         };
-        if let Some(token) = options.hardcover_token {
-            tokio::task::spawn_blocking(move || addon::hardcover::log_pick(&token));
-        }
         let mut running = Box::pin(app::run(Parts {
             listener,
             token: options.device_token,
@@ -220,6 +217,7 @@ fn run() -> Result<(), String> {
                 upgrade_within: UPGRADE_WITHIN,
             },
             offering,
+            hardcover_token: options.hardcover_token,
         }));
         while !stop.load(Ordering::Relaxed) {
             tokio::select! {

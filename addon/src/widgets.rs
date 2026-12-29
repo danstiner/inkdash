@@ -26,6 +26,8 @@ pub struct Widgets {
     /// Home Assistant's timer list that the timers are, when a timers widget names one.
     /// Without it they are the add-on's own.
     pub timer_list: Option<EntityId>,
+    /// The showcase's slot: the screen shows one.
+    pub showcase: Option<SlotId>,
 }
 
 /// The to-do widget: the slot it fills and the to-do list entity it shows.
@@ -68,6 +70,7 @@ impl Default for Widgets {
             fixed: Vec::new(),
             todo: None,
             timer_list: None,
+            showcase: None,
         }
     }
 }
@@ -95,6 +98,7 @@ impl Widgets {
             fixed: Vec::new(),
             todo: None,
             timer_list: None,
+            showcase: None,
         };
         for (position, (entry, slot)) in entries.iter().zip(&SLOTS).enumerate() {
             match Widget::read(position, slot, entry)? {
@@ -120,6 +124,11 @@ impl Widgets {
                         return Err(refused(
                             "has more than one timer list: the screen shows one",
                         ));
+                    }
+                }
+                Some(Widget::Showcase) => {
+                    if widgets.showcase.replace(slot.id).is_some() {
+                        return Err(refused("has more than one showcase: the screen shows one"));
                     }
                 }
                 Some(Widget::Todo(entity)) => {
@@ -160,12 +169,15 @@ impl std::fmt::Debug for Widgets {
             .field("calendars", &self.calendar_entities().len())
             .field("fixed_widgets", &self.fixed.len())
             .field("todo_set", &self.todo.is_some())
+            .field("showcase_set", &self.showcase.is_some())
             .finish()
     }
 }
 
 /// The widgets the option names, as `config.yaml`'s schema lists them.
-pub const WIDGET_NAMES: [&str; 6] = ["clock", "weather", "calendar", "actions", "timers", "todo"];
+pub const WIDGET_NAMES: [&str; 7] = [
+    "clock", "weather", "calendar", "actions", "timers", "todo", "showcase",
+];
 
 /// The buttons an actions widget names, as `config.yaml`'s schema lists them.
 pub const BUTTON_NAMES: [&str; 1] = ["cook"];
@@ -178,7 +190,7 @@ pub const SLOT_COUNT: usize = SLOTS.len();
 enum Takes {
     Clock,
     Weather,
-    /// A calendar, the timers or the to-do list.
+    /// A calendar, the timers, the to-do list or the showcase.
     Middle,
     /// A calendar or the actions widget.
     Bottom,
@@ -224,6 +236,7 @@ enum Widget {
     Fixed(Fixed),
     Timers(Option<EntityId>),
     Todo(EntityId),
+    Showcase,
 }
 
 impl Widget {
@@ -336,10 +349,18 @@ impl Widget {
                     at(NEEDS_LIST)
                 })?)))
             }
+            ("showcase", Takes::Middle) => {
+                if entity.is_some() || calendars.is_some() {
+                    return Err(at("the showcase takes no settings"));
+                }
+                Ok(Some(Widget::Showcase))
+            }
             (name, _) if WIDGET_NAMES.contains(&name) => Err(at(match slot.takes {
                 Takes::Clock => "takes only the clock",
                 Takes::Weather => "takes only the weather",
-                Takes::Middle => "takes only a calendar, the timers or the to-do list",
+                Takes::Middle => {
+                    "takes only a calendar, the timers, the to-do list or the showcase"
+                }
                 Takes::Bottom => "takes only a calendar or the actions widget",
             })),
             _ => Err(at(NEEDS_WIDGET)),

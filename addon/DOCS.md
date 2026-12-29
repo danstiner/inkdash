@@ -39,17 +39,18 @@ The positions, drawn as the screen's three rows:
  6 calendar   7 calendar   8 calendar   9 calendar
 ```
 
-- Position 1 takes the clock, position 2 the weather and positions 3 to 9 a calendar. Positions 3 to 5 also take the timers and the to-do list, and positions 6 to 9 the actions widget. The top row has two slots, the middle row three and the bottom row four. Slots past the end of the list are empty, and a list of more than nine entries stops the add-on at start.
+- Position 1 takes the clock, position 2 the weather and positions 3 to 9 a calendar. Positions 3 to 5 also take the timers, the to-do list and the showcase, and positions 6 to 9 the actions widget. The top row has two slots, the middle row three and the bottom row four. Slots past the end of the list are empty, and a list of more than nine entries stops the add-on at start.
 - `clock` takes no settings.
 - `weather` takes an `entity`: a weather entity with a twice-daily forecast, such as `weather.home`.
 - `calendar` takes `calendars`: a list of one or more calendar entities, such as `calendar.family`. Two slots may name the same calendar.
 - `timers` shows the timers, three to a page. Without settings they are the add-on's own, which a recipe step starts and a restart of the add-on forgets. With `entity`, a timer list entity of Home Assistant's such as a voice satellite's (`timer_list.kitchen_timers`, Home Assistant 2026.12 or later), they are that list's: its running and paused timers, and those finished in the last 10 minutes. A recipe step then starts its timer on the list, so the satellite announces it, and the screen's pause, resume and dismiss act on the list. The add-on reads the list when its entity changes, after each of its own requests, and every 30 seconds while it has timers. The screen shows one timer list.
 - `actions` takes `buttons`: a list of one or more button names. The only button is `cook`, which opens the cookbook: the recipes of Home Assistant's Mealie integration, the most recently made first. The add-on reads the list when the button is tapped, and a recipe when it is opened. Without that integration set up, the tap reports a failure.
 - `todo` takes an `entity`: one of Home Assistant's to-do lists, such as `todo.shopping_list`. The screen shows one list, so only one entry may be a `todo`.
+- `showcase` takes no settings and needs `hardcover_token`. At start the add-on asks Hardcover for the books you have read and rated, picks one at random and sends its rating as stars and the year you read it, where Hardcover has one. The cover is not drawn yet. Only one entry may be a `showcase`. If Hardcover cannot be reached the slot stays empty until the add-on restarts.
 
 Your list replaces the default whole, so a list without a `clock` in its first entry has no clock. Leave the option alone for the clock alone.
 
-A widget at a position that cannot draw it, a calendar with no calendars, an actions widget with no buttons, a second to-do list, an entity ID of the wrong kind and an unknown widget, button or setting stop the add-on at start. The message names the option, the position and its slot, never the value.
+A widget at a position that cannot draw it, a calendar with no calendars, an actions widget with no buttons, a second to-do list or showcase, a showcase with no `hardcover_token`, an entity ID of the wrong kind and an unknown widget, button or setting stop the add-on at start. The message names the option, the position and its slot, never the value.
 
 The `widgets` option replaces `weather_entity`. The add-on won't start while `weather_entity` is set, even with a weather widget: move the entity into `widgets`, as the entry at position 2 with `widget: weather` and `entity`, and clear `weather_entity`.
 

@@ -184,6 +184,54 @@ pub fn a_bottom_slot_draws_the_buttons_the_state_lists() -> Result<(), String> {
     eq(ui::controls(&app).len(), 0)
 }
 
+/// A showcase with no title: nothing where its picture goes, the caption from the slot's left
+/// edge and the note ending at the picture's right edge. With a title the row stands under the
+/// title's lines, of which there are at most two.
+pub fn a_showcase_s_words_stand_under_its_picture() -> Result<(), String> {
+    use protocol::overview::MIDDLE_3;
+    use protocol::{PictureId, Showcase, Widget};
+    let (surface, app) = show(View::Dashboard);
+    let mut kept = crate::Kept::new(&app);
+    let slot = slots(&app)[4];
+    let mut look = |width, height, title, caption, note| {
+        let showcase = Showcase {
+            picture: PictureId(1),
+            width,
+            height,
+            title,
+            caption,
+            note,
+        };
+        let state = placed(&[(MIDDLE_3, Widget::Showcase(showcase))]);
+        crate::say(&app, &crate::clock::seen(&state, 0), &mut kept);
+        page(&surface).crop(slot)
+    };
+    let book = look(
+        504,
+        756,
+        "",
+        "\u{2605}\u{2605}\u{2605}\u{2bea}\u{2606}",
+        "Read 2026",
+    );
+    eq(book.crop(Rect::new(0, 0, slot.w, 756 + 16)).ink(), None)?;
+    let row = book.ink().ok_or("a book draws no words")?;
+    if row.x > 8 || !(496..=504).contains(&row.right()) || row.bottom() > slot.h {
+        return Err(format!("the book's row is drawn at {row:?}"));
+    }
+    // The picture leaves three rows. The row under a title of one line ends a line above the
+    // slot's end, and under two lines or more at it.
+    let last_line = Rect::new(0, slot.h - 48, slot.w, 48);
+    let mut under = |title| {
+        look(560, 652, title, "Hokusai, 1831", "")
+            .crop(last_line)
+            .ink()
+    };
+    eq(under("The Great Wave").is_some(), false)?;
+    let long = "Under the Wave off Kanagawa, from the series Thirty-six Views of Mount Fuji, a \
+                print that is known by a much shorter name";
+    eq(under(long).is_some(), true)
+}
+
 /// Each slot draws the kind the state puts there; the slots it leaves out are empty.
 pub fn the_state_names_each_slots_widget() -> Result<(), String> {
     use protocol::overview::{TOP_1, TOP_2};

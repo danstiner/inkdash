@@ -42,26 +42,8 @@ pub fn books(token: &Secret) -> Result<Vec<Book>, String> {
     read(&body)
 }
 
-/// Asks for the books and logs one of them, picked at random; its title only at debug.
-pub fn log_pick(token: &Secret) {
-    match books(token) {
-        Ok(books) if books.is_empty() => log::warn!("hardcover: no rated book with a cover"),
-        Ok(books) => {
-            let book = &books[any(books.len())];
-            log::info!(
-                "hardcover: {} rated books; picked one of {} half stars, read in {:?}",
-                books.len(),
-                book.half_stars,
-                book.year
-            );
-            log::debug!("hardcover: picked {:?}, cover {}", book.title, book.cover);
-        }
-        Err(why) => log::warn!("hardcover: no books: {why}"),
-    }
-}
-
 /// One of `count`, at random: std seeds each hasher anew.
-fn any(count: usize) -> usize {
+pub fn any(count: usize) -> usize {
     use std::hash::{BuildHasher, Hasher};
     let random = std::collections::hash_map::RandomState::new()
         .build_hasher()

@@ -6,9 +6,10 @@ import { Calendar } from "calendar.slint";
 import { Actions } from "actions.slint";
 import { Todo } from "todo.slint";
 import { Timers } from "timers.slint";
+import { Showcase } from "showcase.slint";
 
 // One variant per widget the device can draw, and `none` for an empty slot.
-export enum WidgetKind { none, clock, weather, calendar, actions, todo, timers }
+export enum WidgetKind { none, clock, weather, calendar, actions, todo, timers, showcase }
 
 export component Widget inherits Rectangle {
     in property <WidgetKind> widget;
@@ -43,5 +44,9 @@ export component Widget inherits Rectangle {
         width: parent.width;
         height: parent.height;
         reach: root.reach;
+    }
+    if root.widget == WidgetKind.showcase: Showcase {
+        width: parent.width;
+        height: parent.height;
     }
 }

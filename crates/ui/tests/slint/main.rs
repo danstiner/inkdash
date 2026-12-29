@@ -503,6 +503,10 @@ fn main() {
                 dashboard::a_bottom_slot_draws_the_buttons_the_state_lists,
             ),
             Case::new(
+                "a_showcase_s_words_stand_under_its_picture",
+                dashboard::a_showcase_s_words_stand_under_its_picture,
+            ),
+            Case::new(
                 "the_list_wraps_dates_what_is_overdue_and_pages_what_does_not_fit",
                 todo::the_list_wraps_dates_what_is_overdue_and_pages_what_does_not_fit,
             ),

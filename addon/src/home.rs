@@ -17,6 +17,7 @@ use crate::ha::session::ANSWER_WITHIN;
 use crate::ha::states::{EntityId, States};
 use crate::server::Encoded;
 use crate::shape::{self, ClockLabels};
+use crate::showcase::Pick;
 use crate::todo;
 use crate::weather::{reading, without_stale_reading};
 use crate::widgets::{CalendarWidget, FixedWidget};
@@ -39,8 +40,8 @@ use crate::widgets::{CalendarWidget, FixedWidget};
 /// reading to a device that has none is sent at once. A calendar that differs from the one last
 /// sent is sent as a whole state, at most every `PUSH_EVERY`.
 ///
-/// A to-do list that changes after the first state is sent at once, with the weather and
-/// calendars last sent. The first state does not wait for the list.
+/// A to-do list or a showcase that changes after the first state is sent at once, with the
+/// weather and calendars last sent. The first state does not wait for either.
 ///
 /// From the day's end, or a change of zone, until the state it calls for is sent, nothing else
 /// is sent: that state carries the weather and the calendars.
@@ -60,6 +61,7 @@ pub async fn run(
         mut calendars,
         fixed,
         mut todo,
+        mut showcase,
     } = widgets;
     let mut seen: Option<String> = None;
     let mut due: Option<Instant> = None;
@@ -76,7 +78,7 @@ pub async fn run(
     let mut recheck_weather = false;
     // Whether a whole state is waiting for the calendars now.
     let mut waiting_for_calendars = false;
-    let mut check_todo = false;
+    let mut resend = false;
     // A whole state is due, after the day's end or a change of zone, and not sent yet.
     let mut rebuilding = false;
     // The instant the day ends, as of the last state sent.
@@ -131,7 +133,7 @@ pub async fn run(
             None => false,
         };
         // A whole state that is due carries the list.
-        if std::mem::take(&mut check_todo) && due.is_some() && !rebuilding {
+        if std::mem::take(&mut resend) && due.is_some() && !rebuilding {
             let (zone, at) = (zone.borrow().clone(), now());
             state.send_replace(shaped(
                 &zone,
@@ -140,11 +142,11 @@ pub async fn run(
                 sent_weather,
                 &sent_calendars,
                 &fixed,
-                todo.as_ref(),
+                (todo.as_ref(), showcase.as_ref()),
             ));
             // `sent_at` stands: a tapped row waits on this state, and it must not put off a
             // calendar's push.
-            log::info!("to-do list sent");
+            log::info!("a to-do list or showcase that changed is sent");
         }
         if reshape {
             let (zone, at) = (zone.borrow().clone(), now());
@@ -179,7 +181,7 @@ pub async fn run(
                     latest,
                     &shaped_calendars,
                     &fixed,
-                    todo.as_ref(),
+                    (todo.as_ref(), showcase.as_ref()),
                 ));
                 (sent_weather, sent_calendars, sent_at) =
                     (latest, shaped_calendars, Some(Instant::now()));
@@ -234,7 +236,7 @@ pub async fn run(
                         Some(latest),
                         &sent_calendars,
                         &fixed,
-                        todo.as_ref(),
+                        (todo.as_ref(), showcase.as_ref()),
                     ));
                     (sent_weather, sent_at) = (Some(latest), Some(Instant::now()));
                     log::info!("weather sent: {reason}");
@@ -260,7 +262,7 @@ pub async fn run(
                         sent_weather,
                         &changed,
                         &fixed,
-                        todo.as_ref(),
+                        (todo.as_ref(), showcase.as_ref()),
                     ));
                     log::info!("{}", pushed(&sent_calendars, &changed));
                     (sent_calendars, sent_at) = (changed, Some(Instant::now()));
@@ -275,6 +277,7 @@ pub async fn run(
         };
         let answers = calendars.as_mut().map(|c| &mut c.answers);
         let list = todo.as_mut().map(|t| &mut t.items);
+        let pick = showcase.as_mut().map(|s| &mut s.pick);
         // The first state's wait ends at the report deadline, or the weather's after it.
         let weather_wait = report_deadline
             .filter(|at| *at > Instant::now())
@@ -315,7 +318,13 @@ pub async fn run(
             changed = changed(list) => if changed.is_err() {
                 return;
             } else {
-                check_todo = true;
+                resend = true;
+            },
+            // Sent as the list is: with the weather and calendars last sent.
+            changed = changed(pick) => if changed.is_err() {
+                return;
+            } else {
+                resend = true;
             },
             () = sleep_until(wait_until), if waiting_for_weather => reshape = true,
             () = sleep_until(check_weather_at.unwrap_or_else(Instant::now)),
@@ -335,6 +344,13 @@ pub struct Sources {
     /// The widgets with no source: the option says all there is to them.
     pub fixed: Vec<FixedWidget>,
     pub todo: Option<TodoSource>,
+    pub showcase: Option<ShowcaseSource>,
+}
+
+/// The showcase's slot and what it shows: none until a source has answered.
+pub struct ShowcaseSource {
+    pub slot: SlotId,
+    pub pick: watch::Receiver<Option<Pick>>,
 }
 
 /// The to-do widget's slot and its list's items as Home Assistant last sent them: none until the
@@ -353,6 +369,7 @@ impl Sources {
             calendars: None,
             fixed: Vec::new(),
             todo: None,
+            showcase: None,
         }
     }
 }
@@ -573,8 +590,8 @@ fn same(a: &Placed, b: &Placed) -> bool {
 }
 
 /// The state for `now`: the clock if the widgets have one, the weather, each calendar widget in
-/// its slot and the to-do list in its own. A widget with no calendar is left out, and so is a
-/// list not read yet.
+/// its slot, and the to-do list and the showcase in theirs. A widget with no calendar is left
+/// out, and so are a list not read yet and a showcase with nothing picked.
 fn shaped(
     zone: &TimeZone,
     now: Timestamp,
@@ -582,7 +599,7 @@ fn shaped(
     weather: Option<Forecast>,
     calendars: &[Placed],
     fixed: &[FixedWidget],
-    todo: Option<&TodoSource>,
+    (todo, showcase): (Option<&TodoSource>, Option<&ShowcaseSource>),
 ) -> Encoded {
     let labels = ClockLabels::at(zone, now);
     let events: Vec<_> = calendars
@@ -601,6 +618,7 @@ fn shaped(
         Some((t.slot, list))
     });
     let todos = list.as_ref().map(|(_, list)| list.todos());
+    let pick = showcase.and_then(|s| Some((s.slot, s.pick.borrow().clone()?)));
     let state = shape::state(
         shape::context(zone, now),
         clock.then(|| labels.clock()),
@@ -610,6 +628,7 @@ fn shaped(
         list.as_ref()
             .zip(todos.as_deref())
             .map(|((slot, list), todos)| (*slot, list.list(todos))),
+        pick.as_ref().map(|(slot, pick)| (*slot, pick.widget())),
     );
     Some(protocol::encode(&ToDevice::State(state)).into())
 }
@@ -1018,7 +1037,7 @@ mod tests {
             )),
             &[],
             &[],
-            None,
+            (None, None),
         );
         assert!(first.is_some());
         assert_eq!(first, second);
@@ -1114,15 +1133,20 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
-    async fn a_to_do_list_that_changes_is_sent_at_once_in_its_slot() {
+    async fn a_to_do_list_or_a_showcase_that_changes_is_sent_at_once_in_its_slot() {
         let (_home, home_rx) = watch::channel(new_york());
         let (zone_tx, _) = watch::channel(TimeZone::UTC);
         let (state_tx, state) = watch::channel(None);
         let (items, items_rx) = watch::channel(None);
+        let (pick, pick_rx) = watch::channel(None);
         let sources = Sources {
             todo: Some(TodoSource {
                 slot: overview::MIDDLE_2,
                 items: items_rx,
+            }),
+            showcase: Some(ShowcaseSource {
+                slot: overview::MIDDLE_3,
+                pick: pick_rx,
             }),
             ..Sources::clock_only()
         };
@@ -1158,6 +1182,25 @@ mod tests {
         items.send_replace(Some(vec![item("Bins")]));
         sleep(Duration::from_secs(1)).await;
         assert_eq!(titles(), Some(vec!["Bins".to_string()]));
+        let book = Pick {
+            picture: protocol::PictureId(7),
+            width: 504,
+            height: 756,
+            title: String::new(),
+            caption: "\u{2605}".into(),
+            note: "Read 2026".into(),
+        };
+        pick.send_replace(Some(book.clone()));
+        sleep(Duration::from_secs(1)).await;
+        let state = state.borrow().clone().unwrap();
+        let Ok(protocol::Read::Message(ToDevice::State(state))) = protocol::decode(&state) else {
+            panic!("not a state");
+        };
+        let shown = protocol::Slot {
+            id: overview::MIDDLE_3,
+            widget: protocol::Widget::Showcase(book.widget()),
+        };
+        assert!(state.slots.iter().any(|slot| slot == shown));
         task.abort();
     }
 

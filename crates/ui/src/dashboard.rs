@@ -278,6 +278,7 @@ pub fn show(
     let layout = Layout::of(seen.state);
     set_slots(app, &layout);
     set_actions(app, &layout, seen.state);
+    set_showcase(app, seen.state);
     let (text, shown) = (clock_text(seen, widest), app.global::<crate::ClockText>());
     // The separator and the minutes are one text, and the widest of them is measured for the
     // block. Their widths are measured when the format changes, not at each minute.
@@ -360,6 +361,20 @@ fn set_actions(app: &App, layout: &Layout, state: Option<&DashState<'_>>) {
             by_slot.set_row_data(slot, ModelRc::new(kinds().collect::<VecModel<_>>()));
         }
     }
+}
+
+/// Gives the showcase widget its words and its picture's size; with no showcase they stand, as
+/// nothing draws them.
+fn set_showcase(app: &App, state: Option<&DashState<'_>>) {
+    let Some(showcase) = state.and_then(slots::showcase) else {
+        return;
+    };
+    let say = app.global::<crate::ShowcaseText>();
+    say.set_picture_width(f32::from(showcase.width));
+    say.set_picture_height(f32::from(showcase.height));
+    say.set_title(showcase.title.into());
+    say.set_caption(showcase.caption.into());
+    say.set_note(showcase.note.into());
 }
 
 /// The minute of the sample's first day that the gallery and the goldens show: 09:41.
