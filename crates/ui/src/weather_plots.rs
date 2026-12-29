@@ -12,10 +12,10 @@ use crate::weather_page::{
 };
 use crate::{App, View, WeatherPagePlacement};
 
-/// Two pixels of the plots' place, in either grey Slint draws it in (screens/weather.slint), white
-/// on the panel. Another pair has something over the plots, a number or a pop-up, and is left. One
-/// pixel is not enough: the faintest edge of a letter is often of such a grey too.
-const PLACE: [[Grey; 2]; 2] = [[Grey(253); 2], [Grey(254); 2]];
+/// Two pixels of the plots' place, in the grey Slint draws it in (screens/weather.slint), white on
+/// the panel. Another pair has something over the plots, a number or a pop-up, and is left. One
+/// pixel is not enough: the faintest edge of a letter can be of that grey too.
+const PLACE: [Grey; 2] = [Grey(254); 2];
 const PAPER: Grey = Grey(255);
 /// The panel's lightest level but one.
 const RULE_GREY: u8 = 13 * 17;
@@ -104,7 +104,7 @@ impl Brush {
             let pairs = part.start / 2..part.end.div_ceil(2);
             let own = &self.own.as_chunks().0[pairs.clone()];
             for (pair, own) in line.as_chunks_mut().0[pairs].iter_mut().zip(own) {
-                if PLACE.contains(pair) {
+                if *pair == PLACE {
                     *pair = *own;
                 }
             }
@@ -272,7 +272,7 @@ mod tests {
     #[test]
     fn a_part_of_a_line_is_painted_as_the_whole_is() {
         let plots = plots(&degrees(), &[step(4, true); 48]);
-        let blank = || vec![Grey(253); usize::from(E1003.width)];
+        let blank = || vec![PLACE[0]; usize::from(E1003.width)];
         let mut brush = Brush::new();
         let mut painted = 0;
         for y in 0..E1003.height {
@@ -280,7 +280,7 @@ mod tests {
             brush.paint(&plots, y, 0, &mut whole);
             painted += usize::from(whole != blank());
             for from in [100, 204, 516] {
-                let mut part = vec![Grey(253); 300];
+                let mut part = vec![PLACE[0]; 300];
                 brush.paint(&plots, y, from, &mut part);
                 assert!(
                     part == whole[usize::from(from)..][..300],
@@ -299,7 +299,7 @@ mod tests {
         let column = |x: u16| -> Vec<u8> {
             (BASE_Y - 63..BASE_Y)
                 .map(|y| {
-                    let mut line = vec![Grey(254); usize::from(E1003.width)];
+                    let mut line = vec![PLACE[0]; usize::from(E1003.width)];
                     Brush::new().paint(&plots, y, 0, &mut line);
                     let mut levels = vec![0; line.len() / 4];
                     E1003.reduce(&line, 0, y, &Zones::default(), &mut levels);
