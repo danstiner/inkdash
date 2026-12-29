@@ -41,10 +41,11 @@ pub const ICONS: [(&str, &str); 29] = [
     lucide::DOWNLOAD,
     lucide::COOKING_POT,
     lucide::WEATHER_CLEAR_NIGHT,
-    // Ours, a closed cloud in Lucide's style, smaller than its own.
+    // Ours, a closed cloud in Lucide's style, smaller than its own. It is where the cloud of rain
+    // and of snow is, not in the box's middle: beside one of them it is level with it.
     (
         "weather-cloudy",
-        "v1 24 28;w1.5 M7.45 20C4.96 19.83 3.08 17.69 3.25 15.2C3.42 12.71 5.56 10.83 8.05 11C9.17 8.99 11.43 7.88 13.71 8.24C15.99 8.6 17.8 10.34 18.25 12.6C19.96 13.07 21.12 14.65 21.04 16.42C20.97 18.19 19.69 19.67 17.95 20Z",
+        "v1 24 28;w1.5 M7.45 15C4.96 14.83 3.08 12.69 3.25 10.2C3.42 7.71 5.56 5.83 8.05 6C9.17 3.99 11.43 2.88 13.71 3.24C15.99 3.6 17.8 5.34 18.25 7.6C19.96 8.07 21.12 9.65 21.04 11.42C20.97 13.19 19.69 14.67 17.95 15Z",
     ),
     lucide::WEATHER_EXCEPTIONAL,
     // Ours, our closed cloud over two bars, after Lucide `cloud-fog`.
