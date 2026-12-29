@@ -15,6 +15,7 @@ use crate::ha::call::{CallError, Client};
 use crate::ha::mealie::Mealie;
 use crate::ha::states::EntityId;
 use crate::server::Encoded;
+use crate::showcase::Pick;
 use crate::timers::{self, TimerList};
 use crate::todo;
 
@@ -49,7 +50,7 @@ pub async fn respond(
     let late = match kind {
         RequestKind::Cookbook { .. }
         | RequestKind::Recipe { .. }
-        | RequestKind::Photo { .. }
+        | RequestKind::Picture { .. }
         | RequestKind::Unknown => RequestResult::TimedOut,
         // A write may already have reached the home.
         RequestKind::StartTimer { .. }
@@ -116,6 +117,26 @@ pub fn sample() -> Handler {
                 _ => (None, RequestResult::Unknown),
             }
         })
+    })
+}
+
+/// `handler` with the showcase's picture: a request for the picture the slot shows now is
+/// answered with it, and one for another picture is told that it has changed.
+pub fn with_picture(handler: Handler, pick: watch::Receiver<Option<Pick>>) -> Handler {
+    Box::new(move |kind| {
+        let RequestKind::Picture { id } = kind else {
+            return handler(kind);
+        };
+        let frame = pick
+            .borrow()
+            .as_ref()
+            .filter(|p| p.id() == id)
+            .map(Pick::message);
+        let result = match frame {
+            Some(_) => RequestResult::Done,
+            None => RequestResult::Changed,
+        };
+        Box::pin(async move { (frame, result) })
     })
 }
 

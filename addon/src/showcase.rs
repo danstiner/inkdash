@@ -1,44 +1,68 @@
-//! What the showcase slot shows: a pick from a source, as the widget's words and its picture's
-//! place. The source is Hardcover.
+//! What the showcase slot shows: a pick from a source, as the widget's words and its picture
+//! made ready. The source is Hardcover.
 
-use protocol::{PictureId, Secret, Showcase};
+use std::sync::Arc;
+use std::time::Duration;
+
+use protocol::{Picture, PictureId, Secret, Showcase, ToDevice};
 use tokio::sync::watch;
 
 use crate::hardcover::{self, Book};
+use crate::https;
+use crate::picture::{self, Prepared};
 
 /// The room a book's cover has in a middle slot, over one row of words.
 const COVER_ROOM: (u16, u16) = (504, 756);
+/// The most bytes of a cover as its source sends it, and how long it may take.
+const COVER_MAX: u64 = 16 * 1024 * 1024;
+const COVER_WITHIN: Duration = Duration::from_secs(30);
+/// The books tried before the slot is left empty: a cover can be missing or unreadable.
+const TRIES: usize = 3;
 
-/// A showcase widget's body, owned.
+/// A showcase widget's words and its picture.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Pick {
-    pub picture: PictureId,
-    pub width: u16,
-    pub height: u16,
     pub title: String,
     pub caption: String,
     pub note: String,
+    pub picture: Arc<Prepared>,
 }
 
 impl Pick {
+    /// A hash of the picture and its size: another picture is another id.
+    pub fn id(&self) -> PictureId {
+        let mut hash = crc32fast::Hasher::new();
+        hash.update(&self.picture.width.to_le_bytes());
+        hash.update(&self.picture.height.to_le_bytes());
+        hash.update(&self.picture.pixels);
+        PictureId(hash.finalize())
+    }
+
     pub fn widget(&self) -> Showcase<'_> {
         Showcase {
-            picture: self.picture,
-            width: self.width,
-            height: self.height,
+            picture: self.id(),
+            width: self.picture.width,
+            height: self.picture.height,
             title: &self.title,
             caption: &self.caption,
             note: &self.note,
         }
     }
 
+    /// The picture's message, for the device that asks for it.
+    pub fn message(&self) -> Vec<u8> {
+        protocol::encode(&ToDevice::Picture(Picture {
+            id: self.id(),
+            width: self.picture.width,
+            height: self.picture.height,
+            pixels: self.picture.pixels.as_slice().into(),
+        }))
+    }
+
     /// A book: its rating as stars, and the year it was read when Hardcover has one. The cover
     /// says the title.
-    fn of(book: &Book) -> Pick {
+    fn of(book: &Book, cover: Prepared) -> Pick {
         Pick {
-            picture: PictureId(crc32fast::hash(book.cover.as_bytes())),
-            width: COVER_ROOM.0,
-            height: COVER_ROOM.1,
             title: String::new(),
             caption: stars(book.half_stars),
             // TODO: the word in the device's language, once a second one has books.
@@ -46,6 +70,7 @@ impl Pick {
                 .year
                 .map(|year| format!("Read {year}"))
                 .unwrap_or_default(),
+            picture: Arc::new(cover),
         }
     }
 }
@@ -57,29 +82,49 @@ fn stars(half_stars: u8) -> String {
     "\u{2605}".repeat(black) + &"\u{2bea}".repeat(half) + &"\u{2606}".repeat(5 - black - half)
 }
 
+/// A book of the token's user, at random, with its cover made ready. Blocks.
+fn pick(token: &Secret) -> Option<Pick> {
+    let books = hardcover::books(token)
+        .inspect_err(|why| log::warn!("showcase: no books from Hardcover: {why}"))
+        .ok()?;
+    if books.is_empty() {
+        log::warn!("showcase: Hardcover has no rated book with a cover");
+    }
+    for _ in 0..TRIES.min(books.len()) {
+        let book = &books[hardcover::any(books.len())];
+        log::debug!("showcase: {:?}, cover {}", book.title, book.cover);
+        let fetched = https::fetch(&https::Request {
+            url: &book.cover,
+            bearer: None,
+            json: None,
+            limit: COVER_MAX,
+            timeout: COVER_WITHIN,
+        });
+        let cover = fetched
+            .map_err(|e| e.to_string())
+            .and_then(|bytes| picture::prepare(&bytes, COVER_ROOM));
+        match cover {
+            Ok(cover) => {
+                log::info!(
+                    "showcase: one of {} books, {} half stars, read in {:?}, cover {} x {} in {} bytes",
+                    books.len(),
+                    book.half_stars,
+                    book.year,
+                    cover.width,
+                    cover.height,
+                    cover.pixels.len()
+                );
+                return Some(Pick::of(book, cover));
+            }
+            Err(why) => log::warn!("showcase: a book's cover is left out: {why}"),
+        }
+    }
+    None
+}
+
 /// Picks a book at start and gives it out. A source that fails leaves the slot empty.
 pub async fn follow(token: Secret, out: watch::Sender<Option<Pick>>) {
-    let picked = tokio::task::spawn_blocking(move || match hardcover::books(&token) {
-        Ok(books) if books.is_empty() => {
-            log::warn!("showcase: Hardcover has no rated book with a cover");
-            None
-        }
-        Ok(books) => {
-            let book = &books[hardcover::any(books.len())];
-            log::info!(
-                "showcase: one of {} books, {} half stars, read in {:?}",
-                books.len(),
-                book.half_stars,
-                book.year
-            );
-            log::debug!("showcase: {:?}, cover {}", book.title, book.cover);
-            Some(Pick::of(book))
-        }
-        Err(why) => {
-            log::warn!("showcase: no books from Hardcover: {why}");
-            None
-        }
-    });
+    let picked = tokio::task::spawn_blocking(move || pick(&token));
     out.send_replace(picked.await.ok().flatten());
     // The sender stays: the shaping ends when a source's sender is gone.
     std::future::pending().await
@@ -90,18 +135,25 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_book_is_its_stars_and_its_year() {
+    fn a_book_is_its_stars_and_its_year_and_another_cover_is_another_picture() {
         let book = |half_stars, year| Book {
             title: "Dune".into(),
             cover: "https://example.org/dune.jpg".into(),
             half_stars,
             year,
         };
-        let odd = Pick::of(&book(9, Some(2026)));
-        assert_eq!(odd.caption, "\u{2605}\u{2605}\u{2605}\u{2605}\u{2bea}");
-        assert_eq!((odd.title.as_str(), odd.note.as_str()), ("", "Read 2026"));
-        let even = Pick::of(&book(4, None));
-        assert_eq!(even.caption, "\u{2605}\u{2605}\u{2606}\u{2606}\u{2606}");
-        assert_eq!(even.note, "");
+        let cover = |pixels: &[u8]| Prepared {
+            width: 504,
+            height: 756,
+            pixels: pixels.to_vec(),
+        };
+        let read = Pick::of(&book(9, Some(2026)), cover(&[1]));
+        assert_eq!(read.caption, "\u{2605}\u{2605}\u{2605}\u{2605}\u{2bea}");
+        assert_eq!((read.title.as_str(), read.note.as_str()), ("", "Read 2026"));
+        let undated = Pick::of(&book(4, None), cover(&[2]));
+        assert_eq!(undated.caption, "\u{2605}\u{2605}\u{2606}\u{2606}\u{2606}");
+        assert_eq!(undated.note, "");
+        assert_ne!(read.id(), undated.id());
+        assert_eq!(read.widget().picture, read.id());
     }
 }

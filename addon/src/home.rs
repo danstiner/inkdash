@@ -1183,12 +1183,14 @@ mod tests {
         sleep(Duration::from_secs(1)).await;
         assert_eq!(titles(), Some(vec!["Bins".to_string()]));
         let book = Pick {
-            picture: protocol::PictureId(7),
-            width: 504,
-            height: 756,
             title: String::new(),
             caption: "\u{2605}".into(),
             note: "Read 2026".into(),
+            picture: std::sync::Arc::new(crate::picture::Prepared {
+                width: 504,
+                height: 756,
+                pixels: vec![7],
+            }),
         };
         pick.send_replace(Some(book.clone()));
         sleep(Duration::from_secs(1)).await;

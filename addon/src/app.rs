@@ -79,6 +79,7 @@ where
         Source::Fixed { .. } => None,
     };
     let (pick_tx, pick_rx) = watch::channel(None);
+    let pictures = pick_rx.clone();
     let showcase = match &source {
         Source::HomeAssistant { widgets, .. } | Source::Fixed { widgets, .. } => widgets.showcase,
     }
@@ -152,10 +153,11 @@ where
             None => std::future::pending().await,
         }
     };
-    server = server.requests(match source {
+    let handler = match source {
         Source::Fixed { .. } => requests::sample(),
         Source::HomeAssistant { .. } => requests::home_assistant(calls_tx, todo_writes),
-    });
+    };
+    server = server.requests(requests::with_picture(handler, pictures));
     let serving = server::serve(listener, server);
     let wall = now.clone();
     let shaping = home::run(home_rx, zone_tx, state_tx, widgets, now);

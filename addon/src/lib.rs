@@ -15,6 +15,7 @@ pub mod locale;
 pub mod offer;
 pub mod options;
 pub mod pattern;
+pub mod picture;
 pub mod release;
 pub mod requests;
 pub mod server;

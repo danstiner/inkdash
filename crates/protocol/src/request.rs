@@ -11,12 +11,13 @@ use minicbor::{Decode, Encode};
 
 use crate::cooking::RecipeId;
 use crate::list::Fields;
+use crate::showcase::PictureId;
 use crate::timer::TIMER_NAME_MAX;
 
 const K_SET_TODO: u64 = 0;
 const K_COOKBOOK: u64 = 1;
 const K_RECIPE: u64 = 2;
-const K_PHOTO: u64 = 3;
+const K_PICTURE: u64 = 3;
 const K_START_TIMER: u64 = 4;
 const K_PAUSE: u64 = 5;
 const K_RESUME: u64 = 6;
@@ -50,10 +51,9 @@ pub enum RequestKind {
         id: RecipeId,
         etag: Option<ETag>,
     },
-    /// A recipe's photo, likewise.
-    Photo {
-        id: RecipeId,
-        etag: Option<ETag>,
+    /// A picture a state names. One with an id never changes, so there is no `etag`.
+    Picture {
+        id: PictureId,
     },
     /// A kitchen timer from a recipe step's chip, which `key` names. `step` is the step's
     /// number as the page shows it, from 1, and `recipe` the start of the recipe's name: the
@@ -138,7 +138,7 @@ impl<C> Encode<C> for Request {
         let (kind, fields) = match self.kind {
             RequestKind::Cookbook { .. } => (K_COOKBOOK, 1),
             RequestKind::Recipe { .. } => (K_RECIPE, 2),
-            RequestKind::Photo { .. } => (K_PHOTO, 2),
+            RequestKind::Picture { .. } => (K_PICTURE, 1),
             RequestKind::StartTimer { .. } => (K_START_TIMER, 4),
             RequestKind::Pause { .. } => (K_PAUSE, 1),
             RequestKind::Resume { .. } => (K_RESUME, 1),
@@ -152,8 +152,11 @@ impl<C> Encode<C> for Request {
             RequestKind::Cookbook { etag } => {
                 e.encode(etag)?;
             }
-            RequestKind::Recipe { id, etag } | RequestKind::Photo { id, etag } => {
+            RequestKind::Recipe { id, etag } => {
                 e.encode(id)?.encode(etag)?;
+            }
+            RequestKind::Picture { id } => {
+                e.encode(id)?;
             }
             RequestKind::StartTimer {
                 key,
@@ -186,10 +189,7 @@ impl<'b, C> Decode<'b, C> for Request {
                 id: f.read(d)?,
                 etag: f.read(d)?,
             },
-            K_PHOTO => RequestKind::Photo {
-                id: f.read(d)?,
-                etag: f.read(d)?,
-            },
+            K_PICTURE => RequestKind::Picture { id: f.read(d)? },
             K_START_TIMER => RequestKind::StartTimer {
                 key: f.read(d)?,
                 step: f.read(d)?,
@@ -306,9 +306,8 @@ mod tests {
                 id: ID,
                 etag: Some(u32::MAX),
             },
-            RequestKind::Photo {
-                id: ID,
-                etag: Some(u32::MAX),
+            RequestKind::Picture {
+                id: PictureId(u32::MAX),
             },
             RequestKind::StartTimer {
                 key: u32::MAX,
@@ -349,14 +348,8 @@ mod tests {
             ),
             (RequestKind::Recipe { id: ID, etag: None }, &recipe),
             (
-                RequestKind::Photo {
-                    id: RecipeId([7; 16]),
-                    etag: Some(9),
-                },
-                &[
-                    0x84, 0x18, 0x34, 0x03, 0x50, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7,
-                    0x09,
-                ],
+                RequestKind::Picture { id: PictureId(9) },
+                &[0x83, 0x18, 0x34, 0x03, 0x09],
             ),
             (
                 RequestKind::StartTimer {
