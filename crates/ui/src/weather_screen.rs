@@ -112,6 +112,9 @@ impl Shown {
                 text.push('%');
             }
             let _ = write!(text, "{PART}{}", day.total);
+            for flag in day.flags {
+                let _ = write!(text, "{PART}{flag}");
+            }
             DayLook {
                 day: day.day,
                 night: day.night,
@@ -206,6 +209,8 @@ impl Shown {
                 name: part(),
                 chance: part(),
                 total: part(),
+                flag_1: part(),
+                flag_2: part(),
                 day: icon(look.day),
                 night: icon(look.night),
                 likely: look.likely,

@@ -308,17 +308,19 @@ pub fn sample_weather_page<R>(
         ("Sunset", "16:24"),
     ]
     .map(|(label, value)| Figure { label, value });
+    let mut days = [
+        day(Rainy, Rainy, 90, "0.6 in"),
+        day(Rainy, Rainy, 60, "0.2 in"),
+        day(Pouring, Snowy, 90, "1.4 in"),
+        day(Snowy, Cloudy, 70, "2 in snow"),
+        day(PartlyCloudy, ClearNight, 20, ""),
+    ];
+    days[4].flags[0] = "AQI 112";
     let page = WeatherPage {
         first_hour: FIRST,
         degrees: DEGREES[..].into(),
         conditions: [Rainy as u8; DEGREES.len()][..].into(),
-        days: [
-            day(Rainy, Rainy, 90, "0.6 in"),
-            day(Rainy, Rainy, 60, "0.2 in"),
-            day(Pouring, Snowy, 90, "1.4 in"),
-            day(Snowy, Cloudy, 70, "2 in snow"),
-            day(PartlyCloudy, ClearNight, 20, ""),
-        ],
+        days,
         first_step: FIRST,
         steps: steps[..].into(),
         scale: Scale {

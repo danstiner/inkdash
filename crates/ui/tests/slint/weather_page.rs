@@ -104,7 +104,7 @@ pub fn the_longest_texts_stay_in_their_places() -> Result<(), String> {
             night: None,
             chance: Some(100),
             total: "12.5 inches snow",
-            flags: [""; 2],
+            flags: ["AQI 112 high", "Wind 40 mph!"],
         }; PAGE_DAYS],
         first_step: first,
         steps: [][..].into(),
@@ -126,10 +126,15 @@ pub fn the_longest_texts_stay_in_their_places() -> Result<(), String> {
     shown.update(&view.ok_or("no view")?);
     shown.apply(&app);
     let image = page(&surface);
-    // Left of the rules' labels, right of each figure, and right of each day's chance and total.
+    // Left of the rules' labels, right of each figure, and right of each day's flags and of its
+    // chance and total.
     let mut gaps = vec![Rect::new(0, 1140, 1, 120)];
     gaps.extend((1..=3).map(|cell| Rect::new(464 + cell * 448 - 12, 201, 10, 96)));
-    gaps.extend((1..=PAGE_DAYS as u16).map(|c| Rect::new(LEFT + c * DAY_PX - 12, 1300, 10, 48)));
+    for column in 1..=PAGE_DAYS as u16 {
+        let side = LEFT + column * DAY_PX;
+        gaps.push(Rect::new(side - 12, 470, 10, 48));
+        gaps.push(Rect::new(side - 12, 1300, 10, 48));
+    }
     for gap in gaps {
         if let Some(ink) = image.crop(gap).ink() {
             return Err(format!("ink in {gap:?}, at {ink:?}"));

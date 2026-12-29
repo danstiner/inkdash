@@ -2,7 +2,8 @@
 //! clock. No drawing.
 
 use protocol::weather::page::{
-    FIGURES_MAX, Figure, HEIGHT_FULL, HEIGHT_OVER, HOURS_MAX, PAGE_DAYS, Page, STEPS_MAX, Scale,
+    FIGURES_MAX, FLAGS_MAX, Figure, HEIGHT_FULL, HEIGHT_OVER, HOURS_MAX, PAGE_DAYS, Page,
+    STEPS_MAX, Scale,
 };
 use protocol::weather::{Condition, Forecast};
 use protocol::{List, Locale, TimeZone, UtcSeconds};
@@ -57,6 +58,8 @@ pub struct DayView<'a> {
     pub night: Option<Condition>,
     pub chance: Option<u8>,
     pub total: &'a str,
+    /// What the day is flagged for, such as its air; empty for none.
+    pub flags: [&'a str; FLAGS_MAX],
 }
 
 /// What is drawn in the two plots, in the screen's px.
@@ -188,6 +191,7 @@ pub fn view<'a>(
             night: day.and_then(|d| d.night),
             chance: day.and_then(|d| d.chance),
             total: day.map_or("", |d| d.total),
+            flags: day.map_or([""; FLAGS_MAX], |d| d.flags),
         }
     });
     // The hours are whole local hours, so a local midnight is one of them.
