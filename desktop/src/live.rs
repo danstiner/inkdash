@@ -537,10 +537,13 @@ mod tests {
         let bytes = encode(&ToDevice::State(home));
         let now = UtcMillis(home_now(&bytes) + (9 * 60 + 41) * 60_000);
         let image = Window::new().render(&bytes, false, now).unwrap();
-        // Above the bottom margin: the gallery's sample has a battery, which this client has not.
-        let above = render::Rect::new(0, 0, 1872, 1372);
+        // The top slots and the first two of the middle: the gallery's sample has a showcase in
+        // Middle 3 and a battery under it, which this state and this client have not.
         let gallery = Image::of(&crate::draw(ui::View::Dashboard));
-        assert!(image.crop(above) == gallery.crop(above));
+        for same in [(0, 0, 1872, 248), (0, 248, 1280, 1124)] {
+            let same = render::Rect::new(same.0, same.1, same.2, same.3);
+            assert!(image.crop(same) == gallery.crop(same));
+        }
     }
 
     /// The state's own time, the sample's origin.

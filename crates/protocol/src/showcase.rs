@@ -38,10 +38,11 @@ record!(
     [title: SHOWCASE_TITLE_MAX, caption: SHOWCASE_CAPTION_MAX, note: SHOWCASE_CAPTION_MAX]
 );
 
-/// The most bytes of a picture's message, which a device keeps whole. A picture that fills a
-/// middle slot of the screen, 504 x 756, is 186 KiB before it is compressed.
+/// The most bytes of a picture's message.
 pub const PICTURE_MESSAGE_MAX: usize = 192 * 1024;
-/// The most bytes of [`Picture::pixels`]: the message less its head.
+/// The most bytes of a picture's rows, compressed as [`Picture::pixels`] has them or not as a
+/// device keeps them: the message less its head. A picture that fills a middle slot of the
+/// screen, 504 x 756, is 186 KiB of rows.
 pub const PICTURE_PIXELS_MAX: usize = PICTURE_MESSAGE_MAX - 32;
 
 /// A picture, ready to draw: `[id, width, height, pixels]`, sent only in answer to a request.
@@ -52,16 +53,22 @@ pub struct Picture<'a> {
     pub width: u16,
     pub height: u16,
     /// The rows from the top, zlib-compressed. Each pixel is a 4-bit level, 0 black to 15
-    /// white, the first of a pair in its byte's high half. At most [`PICTURE_PIXELS_MAX`].
+    /// white, the first of a pair in its byte's high half. At most [`PICTURE_PIXELS_MAX`],
+    /// as [`Picture::rows_len`] is.
     pub pixels: &'a ByteSlice,
 }
 
 impl Picture<'_> {
+    /// The bytes of the rows once they are not compressed.
+    pub fn rows_len(&self) -> usize {
+        usize::from(self.width / 2) * usize::from(self.height)
+    }
+
     fn sized(&self) -> Result<(), &'static str> {
         if self.width == 0 || !self.width.is_multiple_of(2) || self.height == 0 {
             return Err("picture has no size, or an odd width");
         }
-        if self.pixels.len() > PICTURE_PIXELS_MAX {
+        if self.pixels.len().max(self.rows_len()) > PICTURE_PIXELS_MAX {
             return Err("picture too large");
         }
         Ok(())

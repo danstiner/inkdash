@@ -30,9 +30,9 @@ pub struct CookingPages {
     held: [Option<(Page, ETag)>; 2],
 }
 
-/// A frame the pages hold, as it came.
+/// A frame that is held, as it came, and its key in the caller's cache.
 pub struct Held<'a> {
-    pub page: Page,
+    pub key: u64,
     pub etag: ETag,
     pub frame: &'a [u8],
 }
@@ -78,7 +78,13 @@ impl CookingPages {
     pub fn held(&self) -> impl Iterator<Item = Held<'_>> {
         let frames = [&self.book, &self.recipe];
         let named = self.held.iter().zip(frames);
-        named.filter_map(|(held, frame)| held.map(|(page, etag)| Held { page, etag, frame }))
+        named.filter_map(|(held, frame)| {
+            held.map(|(page, etag)| Held {
+                key: page.key(),
+                etag,
+                frame,
+            })
+        })
     }
 
     /// The `etag` of the held copy of `page`.

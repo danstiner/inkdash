@@ -17,7 +17,8 @@ const VIEWS: [(&str, View); 3] = [
     ("cooking", View::Cooking),
 ];
 
-/// Over the bare dashboard it draws its box exactly; over a full view it changes nothing else.
+/// Over the bare dashboard it draws its box exactly; over a full view it changes nothing else,
+/// and it covers a painted picture.
 pub fn the_update_pop_up_changes_only_its_box() -> Result<(), String> {
     let (surface, app) = show(View::Dashboard);
     let before = page(&surface);
@@ -28,10 +29,15 @@ pub fn the_update_pop_up_changes_only_its_box() -> Result<(), String> {
         ui::gallery::show(&app, view);
         let before = page(&surface);
         ui::update_notice::show(&app, None);
-        let changed = page(&surface)
-            .changed_from(&before)
-            .ok_or("nothing drawn")?;
+        let after = page(&surface);
+        let changed = after.changed_from(&before).ok_or("nothing drawn")?;
         eq(BOX.holds(changed), true).map_err(|e| format!("over {name}: {e}"))?;
+        // The sample's picture is painted after Slint draws, and still the pop-up's paper is
+        // over it.
+        if view == View::Dashboard {
+            let (x, y) = (u32::from(FRAME.right()) - 24, u32::from(FRAME.y) + 24);
+            eq((before.at(x, y) == 255, after.at(x, y)), (false, 255))?;
+        }
     }
     Ok(())
 }

@@ -164,6 +164,11 @@ pub(crate) fn sample_calendar(days: u8, events: &'static [Event<'static>]) -> Ca
 /// that day and a reading at 09:00: for the pages the desktop writes, the goldens and the
 /// tests. A device that has heard from no add-on shows no such home.
 pub fn sample_state() -> DashState<'static> {
+    sample_home(None)
+}
+
+/// `sample_state`, with `showcase` in Middle 3.
+fn sample_home(showcase: Option<protocol::Showcase<'static>>) -> DashState<'static> {
     use protocol::weather::{Condition, Reading};
     use protocol::{
         ClockFormat, Context, Date, HourFormat, LayoutId, Locale, Period, Slot, TimeFormat,
@@ -202,13 +207,17 @@ pub fn sample_state() -> DashState<'static> {
             observed: UtcSeconds(9 * 3600),
         }),
     };
+    let showcase = showcase.map(|showcase| Slot {
+        id: overview::MIDDLE_3,
+        widget: Widget::Showcase(showcase),
+    });
     DashState {
         context: Context {
             now: UtcMillis(0),
             tz: SAMPLE_ZONE,
         },
         layout: LayoutId::OVERVIEW,
-        slots: vec![
+        slots: [
             Slot {
                 id: overview::TOP_1,
                 widget: Widget::Clock(Clock {
@@ -225,6 +234,9 @@ pub fn sample_state() -> DashState<'static> {
                 widget: Widget::Calendar(sample_calendar(2, &SAMPLE_EVENTS)),
             },
         ]
+        .into_iter()
+        .chain(showcase)
+        .collect::<Vec<_>>()
         .into(),
         locale: Some(Locale {
             time: TimeFormat {
@@ -366,7 +378,7 @@ fn set_actions(app: &App, layout: &Layout, state: Option<&DashState<'_>>) {
 /// Gives the showcase widget its words and its picture's size; with no showcase they stand, as
 /// nothing draws them.
 fn set_showcase(app: &App, state: Option<&DashState<'_>>) {
-    let Some(showcase) = state.and_then(slots::showcase) else {
+    let Some((_, showcase)) = state.and_then(slots::showcase) else {
         return;
     };
     let say = app.global::<crate::ShowcaseText>();
@@ -380,13 +392,41 @@ fn set_showcase(app: &App, state: Option<&DashState<'_>>) {
 /// The minute of the sample's first day that the gallery and the goldens show: 09:41.
 pub const SAMPLE_MINUTE: i64 = 9 * 60 + 41;
 
-/// `sample_state` with what the widgets keep of it, for one app. The caller that shows it
-/// builds it once, and then every `show` measures and allocates nothing more.
+/// The sample home's picture, as large as a middle slot takes: a pale disc over a ground that
+/// darkens down it, in noise as a dithered cover is. It takes the place of the picture held.
+fn sample_picture() -> protocol::Showcase<'static> {
+    use protocol::{PictureId, Showcase};
+    // An id no test asks for.
+    let (id, width, height) = (PictureId(0x5a4d_504c), 504, 756);
+    let mut noise = 1u32;
+    crate::showcase_widget::hold_drawn(id, (width, height), |x, y| {
+        noise ^= noise << 13;
+        noise ^= noise >> 17;
+        noise ^= noise << 5;
+        let (x, y) = (i32::from(x), i32::from(y));
+        let (dx, dy) = (x - 252, y - 252);
+        let disc = dx * dx + dy * dy < 150 * 150;
+        let tone = if disc { 235 } else { 200 - y * 160 / 756 };
+        ((tone * 15 + (noise % 255) as i32) / 255) as u8
+    });
+    Showcase {
+        picture: id,
+        width,
+        height,
+        title: "",
+        caption: "\u{2605}\u{2605}\u{2605}\u{2605}\u{2bea}",
+        note: "Read 2026",
+    }
+}
+
+/// `sample_state` and a showcase, with what the widgets keep of them, for one app. The caller
+/// that shows it builds it once, and then every `show` measures and allocates nothing more.
 pub struct Sample {
     pub(crate) home: DashState<'static>,
     widest: Widest,
     weather: Shown,
     calendars: Calendars,
+    picture: crate::showcase_widget::Shown,
     /// The gallery's calendar page.
     #[cfg(feature = "gallery")]
     pub(crate) page: crate::calendar_screen::Shown,
@@ -396,7 +436,9 @@ impl Sample {
     /// A sample for `app`, which `show` then gives all of it. The calendars' time column is
     /// measured here. The sample's calendar words are the built-in English ones.
     pub fn new(app: &App) -> Self {
-        let home = sample_state();
+        let home = sample_home(Some(sample_picture()));
+        let mut picture = crate::showcase_widget::Shown::new();
+        picture.update(Some(&home), false, |_, _| {}, &mut |_| false);
         let mut calendars = Calendars::new(app, None);
         calendars.update(
             &sample_seen(&home, SAMPLE_MINUTE),
@@ -408,6 +450,7 @@ impl Sample {
             widest: Widest::new(app.measure_clock_digits()),
             weather: Shown::new(),
             calendars,
+            picture,
             #[cfg(feature = "gallery")]
             page: crate::calendar_screen::Shown::new(),
         }
@@ -422,6 +465,7 @@ impl Sample {
             &mut self.weather,
             &mut self.calendars,
         );
+        self.picture.apply(app);
     }
 }
 
