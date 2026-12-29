@@ -125,46 +125,46 @@ fn key(id: PictureId) -> u64 {
 const PLACE: std::ops::RangeInclusive<u8> = 253..=254;
 
 /// Paints the held picture over the lines of `app`'s dashboard, where `Shown::apply` last put
-/// it.
+/// it. The picture is held for the whole of a draw.
 pub(crate) fn painter(app: &App) -> Painter {
     let app = app.as_weak();
-    Box::new(move |y, x, greys| {
-        let Some(app) = app.upgrade() else { return };
+    Box::new(move || {
+        let app = app.upgrade()?;
         let painted = app.global::<ShowcaseText>().get_painted();
         if !painted.shown || app.get_view() != View::Dashboard {
-            return;
+            return None;
         }
-        let Some(row) = y.checked_sub(painted.y as u16) else {
-            return;
-        };
         let picture = picture();
-        let Some((id, width, height)) = picture.named() else {
-            return;
-        };
-        if id.0 as i32 != painted.id || row >= height {
-            return;
-        }
-        // The part of the line in the picture. Slint's lines and the picture's left are on the
-        // panel's 4-px grid, so it is whole pairs.
-        let (left, x) = (usize::from(painted.x as u16), usize::from(x));
-        let (from, to) = (
-            left.max(x),
-            (left + usize::from(width)).min(x + greys.len()),
-        );
-        if from >= to {
-            return;
-        }
-        let pairs = &picture.bytes[HEADER + usize::from(row) * usize::from(width / 2)..];
-        // A pair at a time: a pixel at a time took 100 ms more for a cover, on the device.
-        let (two, _) = greys[from - x..to - x].as_chunks_mut::<2>();
-        for ([first, second], pair) in two.iter_mut().zip(&pairs[(from - left) / 2..]) {
-            if PLACE.contains(&first.0) {
-                *first = Grey((pair >> 4) * 17);
+        let (_, width, height) = picture
+            .named()
+            .filter(|(id, ..)| id.0 as i32 == painted.id)?;
+        let (left, top) = (usize::from(painted.x as u16), painted.y as u16);
+        Some(Box::new(move |y, x, greys| {
+            let Some(row) = y.checked_sub(top).filter(|row| *row < height) else {
+                return;
+            };
+            // The part of the line in the picture. Slint's lines and the picture's left are on
+            // the panel's 4-px grid, so it is whole pairs.
+            let x = usize::from(x);
+            let (from, to) = (
+                left.max(x),
+                (left + usize::from(width)).min(x + greys.len()),
+            );
+            if from >= to {
+                return;
             }
-            if PLACE.contains(&second.0) {
-                *second = Grey((pair & 15) * 17);
+            let pairs = &picture.bytes[HEADER + usize::from(row) * usize::from(width / 2)..];
+            // A pair at a time: a pixel at a time took 100 ms more for a cover, on the device.
+            let (two, _) = greys[from - x..to - x].as_chunks_mut::<2>();
+            for ([first, second], pair) in two.iter_mut().zip(&pairs[(from - left) / 2..]) {
+                if PLACE.contains(&first.0) {
+                    *first = Grey((pair >> 4) * 17);
+                }
+                if PLACE.contains(&second.0) {
+                    *second = Grey((pair & 15) * 17);
+                }
             }
-        }
+        }))
     })
 }
 

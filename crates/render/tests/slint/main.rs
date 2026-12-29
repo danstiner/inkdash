@@ -917,12 +917,14 @@ fn a_painter_darkens_whole_and_partial_draws_alike() -> Result<(), String> {
         slint::ComponentHandle::show(&p).unwrap();
         p
     });
-    surface.set_painter(Some(Box::new(|y, x, greys: &mut [Grey]| {
-        for (x, grey) in (x..).zip(greys) {
-            if PAINTED.contains(x, y) {
-                *grey = Grey(0);
+    surface.set_painter(Some(Box::new(|| {
+        Some(Box::new(|y, x, greys: &mut [Grey]| {
+            for (x, grey) in (x..).zip(greys) {
+                if PAINTED.contains(x, y) {
+                    *grey = Grey(0);
+                }
             }
-        }
+        }))
     })));
     let whole = page(&surface, &zones);
     eq(

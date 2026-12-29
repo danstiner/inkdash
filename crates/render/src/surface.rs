@@ -1,4 +1,4 @@
-use std::cell::{Cell, RefCell, RefMut};
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
@@ -93,10 +93,14 @@ impl Counts {
     }
 }
 
+/// Called once a draw, for what darkens that draw's lines, if anything does. What it checks, it
+/// checks here: a check a line cost every page 6 ms a draw, on the device.
+pub type Painter = Box<dyn FnMut() -> Option<LinePainter>>;
+
 /// Darkens a blended line before it is reduced to levels: called as `paint(y, x, greys)`, where
 /// `greys` are the line's pixels from column `x`. It may only lower a grey, so that its order
 /// against Slint's own ink does not matter.
-pub type Painter = Box<dyn FnMut(u16, u16, &mut [Grey])>;
+pub type LinePainter = Box<dyn FnMut(u16, u16, &mut [Grey])>;
 
 /// The window of one Slint component, drawn into a panel's levels.
 pub struct Surface {
@@ -279,7 +283,11 @@ impl Surface {
             before(renderer);
             let lines = AreaLines {
                 counts: &self.counts,
-                painter: self.painter.borrow_mut(),
+                painter: self
+                    .painter
+                    .borrow_mut()
+                    .as_mut()
+                    .and_then(|painter| painter()),
                 panel: self.panel,
                 zones,
                 areas,
@@ -378,7 +386,11 @@ impl Surface {
         self.window.draw_if_needed(|renderer| {
             let lines = ChangedLines {
                 counts: &self.counts,
-                painter: self.painter.borrow_mut(),
+                painter: self
+                    .painter
+                    .borrow_mut()
+                    .as_mut()
+                    .and_then(|painter| painter()),
                 panel: self.panel,
                 zones,
                 row: &mut row,
@@ -475,7 +487,7 @@ impl<F: FnMut(usize, usize, &[Grey])> LineBufferProvider for BlendLines<'_, F> {
 
 struct AreaLines<'a, F> {
     counts: &'a Counts,
-    painter: RefMut<'a, Option<Painter>>,
+    painter: Option<LinePainter>,
     panel: Panel,
     zones: &'a Zones<'a>,
     areas: &'a [Rect],
@@ -509,7 +521,7 @@ impl<F: FnMut(u16, u16, &[u16])> LineBufferProvider for AreaLines<'_, F> {
             let line = &mut self.line[range.clone()];
             line.fill(Grey(255));
             render_fn(line);
-            if let Some(paint) = &mut *self.painter {
+            if let Some(paint) = &mut self.painter {
                 paint(y, range.start as u16, line);
             }
         }
@@ -536,7 +548,7 @@ impl<F: FnMut(u16, u16, &[u16])> LineBufferProvider for AreaLines<'_, F> {
 
 struct ChangedLines<'a, F> {
     counts: &'a Counts,
-    painter: RefMut<'a, Option<Painter>>,
+    painter: Option<LinePainter>,
     panel: Panel,
     zones: &'a Zones<'a>,
     row: &'a mut F,
@@ -576,7 +588,7 @@ impl<F: FnMut(u16, u16, &[u16])> LineBufferProvider for ChangedLines<'_, F> {
         let line = &mut self.line[..range.len()];
         line.fill(Grey(255));
         render_fn(line);
-        if let Some(paint) = &mut *self.painter {
+        if let Some(paint) = &mut self.painter {
             paint(y as u16, range.start as u16, line);
         }
         let from = part.start - range.start;
