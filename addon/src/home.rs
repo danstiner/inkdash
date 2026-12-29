@@ -78,7 +78,7 @@ pub async fn run(
     let mut recheck_weather = false;
     // Whether a whole state is waiting for the calendars now.
     let mut waiting_for_calendars = false;
-    let mut check_todo = false;
+    let mut resend = false;
     // A whole state is due, after the day's end or a change of zone, and not sent yet.
     let mut rebuilding = false;
     // The instant the day ends, as of the last state sent.
@@ -133,7 +133,7 @@ pub async fn run(
             None => false,
         };
         // A whole state that is due carries the list.
-        if std::mem::take(&mut check_todo) && due.is_some() && !rebuilding {
+        if std::mem::take(&mut resend) && due.is_some() && !rebuilding {
             let (zone, at) = (zone.borrow().clone(), now());
             state.send_replace(shaped(
                 &zone,
@@ -318,13 +318,13 @@ pub async fn run(
             changed = changed(list) => if changed.is_err() {
                 return;
             } else {
-                check_todo = true;
+                resend = true;
             },
             // Sent as the list is: with the weather and calendars last sent.
             changed = changed(pick) => if changed.is_err() {
                 return;
             } else {
-                check_todo = true;
+                resend = true;
             },
             () = sleep_until(wait_until), if waiting_for_weather => reshape = true,
             () = sleep_until(check_weather_at.unwrap_or_else(Instant::now)),
