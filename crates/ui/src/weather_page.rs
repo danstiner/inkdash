@@ -225,7 +225,8 @@ pub fn view<'a>(
     let bracket = held().next().and_then(|alert| {
         let left = x_at(alert.starts.max(in_progress))?;
         let right = x_at(alert.ends + -1).map_or(RIGHT, |last| last + HOUR_PX);
-        Some((left, right))
+        // One that starts after it ends has none.
+        (left < right).then_some((left, right))
     });
 
     // The hours are whole local hours, so a local midnight is one of them.
@@ -438,6 +439,15 @@ pub(crate) mod tests {
         let wind = look(at(TODAY, 11, 30));
         assert_eq!(names(&wind), ["Wind", "", ""]);
         assert_eq!(wind.bracket, Some((LEFT + 40 * HOUR_PX, RIGHT)));
+
+        let backwards = [alert("Backwards", at(TODAY, 30, 0), at(TODAY, 12, 0))];
+        page.alerts = backwards[..].into();
+        assert_eq!(
+            view(&page, None, None, None, &UTC, at(TODAY, 10, 0))
+                .unwrap()
+                .bracket,
+            None
+        );
     }
 
     #[test]
