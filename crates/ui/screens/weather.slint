@@ -9,6 +9,12 @@ import { Page } from "../design/navigation.slint";
 import { Body, BodyRegular, BodySecondary, Headline, Label } from "../design/type.slint";
 import { Strings } from "../widgets/strings.slint";
 
+// One of the figures beside the weather now.
+export struct WeatherPageFigure {
+    label: string,
+    value: string,
+}
+
 // A day column. An icon is a condition's name; what there is none of is empty.
 export struct WeatherPageDay {
     name: string,
@@ -39,6 +45,7 @@ export struct WeatherPageSnow {
 export global WeatherPageText {
     in property <string> now-icon;
     in property <string> now;
+    in property <[WeatherPageFigure]> figures;
     in property <[WeatherPageDay]> days;
     in property <[WeatherPageMark]> marks;
     in property <[WeatherPageSnow]> snow;
@@ -136,6 +143,26 @@ export component WeatherPage inherits Rectangle {
         x: Placement.now-x;
         y: Placement.now-y;
         text: WeatherPageText.now;
+    }
+    // In rows of three, each a label and its value on one line.
+    for figure[i] in WeatherPageText.figures: Rectangle {
+        x: Placement.figures-x + mod(i, 3) * Placement.figure-width;
+        y: Placement.figures-y + floor(i / 3) * Placement.figure-height;
+        width: Placement.figure-width;
+        height: Placement.figure-height;
+        label := BodySecondary {
+            x: 0;
+            y: 0;
+            color: Palette.muted;
+            text: figure.label;
+        }
+        Body {
+            x: label.preferred-width + Space.s;
+            y: 0;
+            width: Placement.figure-width - Space.m - self.x;
+            text: figure.value;
+            elide: true;
+        }
     }
     // The plots' place, in a white of its own (`ui::weather_plots::PLACE`): the painter replaces
     // only that, so what is drawn after this stays over the plots. It reads `repaint` to be drawn

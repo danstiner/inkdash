@@ -247,6 +247,12 @@ export global WeatherPagePlacement {
     out property <length> now-icon-y: 214px;
     out property <length> now-x: 152px;
     out property <length> now-y: 196px;
+    // The figures beside it: two rows of three, their middle on the digits', the first column
+    // on the second day's words.
+    out property <length> figures-x: 464px;
+    out property <length> figures-y: 201px;
+    out property <length> figure-width: 448px;
+    out property <length> figure-height: 48px;
     // The day columns, a day of the plots' hours wide, from `day-x(0)` to `day-x(5)`.
     out property <length> day-width: 336px;
     pure public function day-x(column: int) -> length {

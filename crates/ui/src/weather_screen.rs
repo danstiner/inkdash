@@ -5,6 +5,7 @@
 use std::fmt::Write as _;
 
 use protocol::weather::Condition;
+use protocol::weather::page::FIGURES_MAX;
 use slint::{ComponentHandle, ModelRc};
 
 use crate::calendar_screen::Rows;
@@ -12,7 +13,8 @@ use crate::weather::write_digits;
 use crate::weather_page::{BAR_RULES, DAYS, Dot, PageView, Rule};
 use crate::weather_widget::{Icon, Text};
 use crate::{
-    App, WeatherPageDay, WeatherPageMark, WeatherPageSnow, WeatherPageText, icons, weather_plots,
+    App, WeatherPageDay, WeatherPageFigure, WeatherPageMark, WeatherPageSnow, WeatherPageText,
+    icons, weather_plots,
 };
 
 /// The most labels and snowflakes shown; more would be on top of each other.
@@ -39,6 +41,7 @@ pub struct Shown {
     now_icon: Icon,
     now: Text,
     caption: Text,
+    figures: Rows<(), WeatherPageFigure>,
     days: Rows<DayLook, WeatherPageDay>,
     marks: Rows<MarkLook, WeatherPageMark>,
     snow: Rows<(u16, u16), WeatherPageSnow>,
@@ -76,6 +79,7 @@ impl Shown {
             now_icon: Icon::default(),
             now: Text::new(),
             caption: Text::new(),
+            figures: Rows::new(FIGURES_MAX),
             days: Rows::new(DAYS),
             marks: Rows::new(2 * DAYS + RULES_MAX + BAR_RULES.len()),
             snow: Rows::new(SNOW_MAX),
@@ -94,6 +98,11 @@ impl Shown {
         changed |= self.now.keep_written(page.now_degrees, scratch);
         changed |= self.caption.keep(page.scale.caption);
         // Writing to a String cannot fail.
+        changed |= self
+            .figures
+            .keep(page.figures.iter(), scratch, |text, figure| {
+                let _ = write!(text, "{}{PART}{}", figure.label, figure.value);
+            });
         changed |= self.days.keep(&page.days, scratch, |text, day| {
             let _ = write!(text, "{} ", day.weekday);
             let _ = write_digits(text, day.day_of_month.into(), page.digits());
@@ -166,6 +175,7 @@ impl Shown {
     pub fn apply(&mut self, app: &App) {
         let text = app.global::<WeatherPageText>();
         if !self.installed {
+            text.set_figures(ModelRc::from(self.figures.model.clone()));
             text.set_days(ModelRc::from(self.days.model.clone()));
             text.set_marks(ModelRc::from(self.marks.model.clone()));
             text.set_snow(ModelRc::from(self.snow.model.clone()));
@@ -182,6 +192,13 @@ impl Shown {
         text.set_now(self.now.text.as_str().into());
         let icon = |condition: Option<Condition>| condition.map_or("", icons::weather).into();
         text.set_caption(self.caption.text.as_str().into());
+        self.figures.apply(|text, ()| {
+            let mut parts = text.split(PART).map(Into::into);
+            WeatherPageFigure {
+                label: parts.next().unwrap_or_default(),
+                value: parts.next().unwrap_or_default(),
+            }
+        });
         self.days.apply(|text, look| {
             let mut parts = text.split(PART).map(Into::into);
             let mut part = || parts.next().unwrap_or_default();
