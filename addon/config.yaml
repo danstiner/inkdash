@@ -14,6 +14,7 @@ options:
   hardcover_token: ""
   log_level: info
   updates: packs
+  timers_entity: ""
   widgets:
     - widget: clock
 schema:
@@ -21,6 +22,7 @@ schema:
   hardcover_token: password?
   log_level: list(debug|info|warning|error)
   updates: list(off|packs|all)
+  timers_entity: str?
   weather_entity: str?
   widgets:
     - widget: list(clock|weather|calendar|actions|timers|todo|showcase)?
