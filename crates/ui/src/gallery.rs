@@ -2,7 +2,7 @@ use std::rc::Rc;
 
 use protocol::calendar::Event as Planned;
 use protocol::cooking::{Cookbook, Entry, Ingredient, Recipe, RecipeId, Step};
-use protocol::weather::page::{Page as WeatherPage, PageDay, Scale};
+use protocol::weather::page::{Page as WeatherPage, PageDay, Scale, Step as WeatherStep};
 use protocol::weather::{DAYS_MAX, Day as WeatherDay, Forecast, Reading};
 use protocol::{Date, UtcSeconds};
 use render::{Direction, Event};
@@ -237,31 +237,85 @@ pub fn sample_weather_page<R>(
     const DATE: Date = Date(20_811);
     const FIRST: UtcSeconds = UtcSeconds(DATE.0 as i64 * 86_400 + 9 * 3600);
     // From 09:00 on the first day to the end of the fifth.
-    const HOURS: usize = 111;
-    let day = |day: Condition, night: Condition| PageDay {
+    const DEGREES: [i16; 111] = [
+        47, 47, 48, 48, 49, 49, 49, 49, 49, 49, 49, 48, 48, 47, 46, //
+        44, 42, 41, 40, 40, 39, 39, 40, 41, 42, 43, 45, 46, 48, 48, 49, 49, 48, 48, 47, 46, 45, 44,
+        42, //
+        39, 37, 36, 35, 35, 34, 34, 35, 36, 37, 38, 40, 41, 43, 43, 44, 44, 43, 43, 42, 41, 40, 39,
+        38, //
+        36, 34, 33, 33, 33, 32, 32, 33, 33, 34, 35, 37, 38, 39, 39, 40, 40, 40, 39, 39, 38, 37, 36,
+        35, //
+        34, 32, 31, 31, 31, 30, 30, 31, 31, 32, 33, 35, 36, 37, 37, 38, 38, 38, 37, 37, 36, 35, 35,
+        34,
+    ];
+    // Each run of like steps: how many, their hours, height, shade and whether they are snow.
+    const STEPS: [(usize, u8, u8, u8, bool); 28] = [
+        (1, 1, 102, 9, false),
+        (1, 1, 179, 9, false),
+        (2, 1, 230, 9, false),
+        (1, 1, 179, 9, false),
+        (1, 1, 128, 9, false),
+        (1, 1, 102, 6, false),
+        (1, 1, 77, 6, false),
+        (1, 1, 51, 3, false),
+        (3, 1, 26, 0, false),
+        (2, 1, 51, 3, false),
+        (2, 1, 51, 6, false),
+        (2, 1, 51, 3, false),
+        (1, 1, 26, 3, false),
+        (4, 1, 26, 0, false),
+        (1, 1, 26, 3, false),
+        (1, 1, 51, 3, false),
+        (1, 6, 26, 6, false),
+        (1, 6, 26, 3, false),
+        (1, 6, 51, 6, false),
+        (1, 6, 77, 6, false),
+        // Six hours over the plot's top, then six that fill it.
+        (1, 6, 255, 9, false),
+        (1, 6, 254, 9, false),
+        (1, 6, 153, 9, true),
+        (1, 6, 128, 6, true),
+        (1, 6, 77, 3, true),
+        (1, 6, 26, 0, false),
+        (2, 6, 9, 0, false),
+        (2, 12, 9, 0, false),
+    ];
+    let steps: Vec<WeatherStep> = STEPS
+        .into_iter()
+        .flat_map(|(count, hours, height, shade, snow)| {
+            let step = WeatherStep {
+                hours,
+                height,
+                shade,
+                snow,
+            };
+            std::iter::repeat_n(step, count)
+        })
+        .collect();
+    let day = |day: Condition, night: Condition, chance, total| PageDay {
         day: Some(day),
         night: Some(night),
-        chance: None,
-        total: "",
+        chance: Some(chance),
+        total,
         flags: [""; 2],
     };
     let page = WeatherPage {
         first_hour: FIRST,
-        degrees: [48; HOURS][..].into(),
-        conditions: [Rainy as u8; HOURS][..].into(),
+        degrees: DEGREES[..].into(),
+        conditions: [Rainy as u8; DEGREES.len()][..].into(),
         days: [
-            day(Rainy, Rainy),
-            day(Rainy, Rainy),
-            day(Pouring, Snowy),
-            day(Snowy, Cloudy),
-            day(PartlyCloudy, ClearNight),
+            day(Rainy, Rainy, 90, "0.6 in"),
+            day(Rainy, Rainy, 60, "0.2 in"),
+            day(Pouring, Snowy, 90, "1.4 in"),
+            day(Snowy, Cloudy, 70, "2 in snow"),
+            day(PartlyCloudy, ClearNight, 20, ""),
         ],
         first_step: FIRST,
-        steps: [][..].into(),
+        steps: steps[..].into(),
         scale: Scale {
-            caption: "",
-            low: "",
-            high: "",
+            caption: "Inches per hour",
+            low: "0.04",
+            high: "0.08",
         },
         freezing: 32,
         figures: [][..].into(),

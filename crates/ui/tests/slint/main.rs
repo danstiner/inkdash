@@ -1126,6 +1126,18 @@ fn main() {
             ),
             Case::new("weather_page_golden", weather_page::weather_page_golden),
             Case::new(
+                "a_changed_hour_is_repainted_by_a_partial_draw",
+                weather_page::a_changed_hour_is_repainted_by_a_partial_draw,
+            ),
+            Case::new(
+                "nothing_is_painted_over_the_update_pop_up",
+                weather_page::nothing_is_painted_over_the_update_pop_up,
+            ),
+            Case::new(
+                "the_longest_texts_stay_in_their_places",
+                weather_page::the_longest_texts_stay_in_their_places,
+            ),
+            Case::new(
                 "a_tap_on_the_weather_asks_for_its_page_and_opens_it_when_it_comes",
                 weather_page::a_tap_on_the_weather_asks_for_its_page_and_opens_it_when_it_comes,
             ),

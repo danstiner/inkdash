@@ -1,24 +1,50 @@
-// The weather page: the weather now, and five day columns with their icons. An `if` or a `for`
-// adds about 5 KB to the image, so what a day lacks is drawn empty.
+// The weather page: the weather now, five day columns with their icons, and the texts of the
+// temperature and precipitation plots, whose lines and bars are painted by `ui::weather_plots`.
+// An `if` or a `for` adds about 5 KB to the image, so what a day lacks is drawn empty.
 // `ui::weather_screen::Shown` sets `WeatherPageText`, and `WeatherPagePlacement` says where
-// each part is.
+// each fixed part is.
 import { Grid, Palette, Size, Space, Type, WeatherPagePlacement as Placement } from "../design/tokens.slint";
 import { Icon } from "../design/icons.slint";
 import { Page } from "../design/navigation.slint";
-import { BodyRegular, Headline } from "../design/type.slint";
+import { Body, BodyRegular, BodySecondary, Headline, Label } from "../design/type.slint";
 import { Strings } from "../widgets/strings.slint";
 
-// A day column. An icon is a condition's name, empty for none.
+// A day column. An icon is a condition's name; what there is none of is empty.
 export struct WeatherPageDay {
     name: string,
     day: string,
     night: string,
+    chance: string,
+    // The chance is worth reading: it is ink, not grey.
+    likely: bool,
+    total: string,
+}
+
+// A dot's number, centred on `x`, or a rule's label. Its box's top is at `y`.
+export struct WeatherPageMark {
+    text: string,
+    x: length,
+    y: length,
+    // A day's high, or where water freezes.
+    strong: bool,
+    rule: bool,
+}
+
+// A snowflake over the bar whose top's middle is here.
+export struct WeatherPageSnow {
+    x: length,
+    y: length,
 }
 
 export global WeatherPageText {
     in property <string> now-icon;
     in property <string> now;
     in property <[WeatherPageDay]> days;
+    in property <[WeatherPageMark]> marks;
+    in property <[WeatherPageSnow]> snow;
+    in property <string> caption;
+    // Changes with the plots, for Slint to draw their place again.
+    in property <bool> repaint;
 }
 
 component DayIcon inherits Rectangle {
@@ -32,12 +58,12 @@ component DayIcon inherits Rectangle {
     }
 }
 
-// The line between two day columns.
+// The line between two day columns: beside the days' words, and under the plots. Beside the
+// plots it is painted.
 component Side inherits Rectangle {
-    y: Placement.side-y;
     width: Size.rule;
-    height: Placement.side-height;
-    background: Palette.track;
+    Rectangle { y: Placement.side-y; height: Placement.side-height; background: Palette.track; }
+    Rectangle { y: Placement.low-side-y; height: Placement.low-side-height; background: Palette.track; }
 }
 
 component Day inherits Rectangle {
@@ -66,6 +92,28 @@ component Day inherits Rectangle {
         y: Placement.day-icon-y;
         name: root.day.night;
     }
+    HorizontalLayout {
+        y: Placement.chance-y;
+        width: parent.width;
+        alignment: center;
+        spacing: root.day.total == "" ? 0 : Space.m;
+        chance := Body {
+            color: root.day.likely ? Palette.ink : Palette.muted;
+            text: root.day.chance;
+        }
+        BodySecondary {
+            // Slint makes an empty text as wide as a space.
+            width: self.text == "" ? 0 : min(self.preferred-width, root.width - chance.preferred-width - Space.m - 2 * Space.s);
+            text: root.day.total;
+            elide: true;
+        }
+    }
+}
+
+component PlotName inherits Label {
+    in property <string> name;
+    x: Grid.margin;
+    text: Type.label.caps ? root.name.to-uppercase() : root.name;
 }
 
 export component WeatherPage inherits Rectangle {
@@ -89,11 +137,52 @@ export component WeatherPage inherits Rectangle {
         y: Placement.now-y;
         text: WeatherPageText.now;
     }
+    // The plots' place, in a white of its own (`ui::weather_plots::PLACE`): the painter replaces
+    // only that, so what is drawn after this stays over the plots. It reads `repaint` to be drawn
+    // again when that changes. A second white would change the edges of every number too.
+    Rectangle {
+        x: Placement.plots-x;
+        y: Placement.plots-y;
+        width: Placement.plots-width;
+        height: Placement.plots-height;
+        background: WeatherPageText.repaint ? #fefefe : #fefefe;
+    }
     // The last column's right side.
     Side { x: Placement.day-x(WeatherPageText.days.length) - Size.rule / 2; }
     for day[c] in WeatherPageText.days: Day {
         x: Placement.day-x(c);
         day: day;
         today: c == 0;
+    }
+    temperature := PlotName {
+        y: Placement.temperature-y;
+        name: Strings.temperature;
+    }
+    PlotName {
+        y: Placement.precipitation-y;
+        name: Strings.precipitation;
+    }
+    BodySecondary {
+        x: Placement.day-x(1) + Space.s;
+        y: Placement.caption-y;
+        color: Palette.muted;
+        text: WeatherPageText.caption;
+    }
+    for mark in WeatherPageText.marks: Body {
+        x: mark.rule ? 0 : Placement.number-x(mark.x);
+        // A number that would reach under the plot's name is lower.
+        y: !mark.rule && self.x < temperature.x + temperature.preferred-width + Space.s ? max(mark.y, Placement.number-under-name) : mark.y;
+        width: mark.rule ? Placement.labels-right : Placement.number-width;
+        horizontal-alignment: mark.rule ? right : center;
+        elide: mark.rule;
+        style: mark.strong ? Type.body : Type.body-secondary;
+        color: mark.strong ? Palette.ink : mark.rule ? Palette.muted : Palette.secondary;
+        text: mark.text;
+    }
+    for flake in WeatherPageText.snow: Icon {
+        x: flake.x - self.width / 2;
+        y: flake.y - Placement.snow-rise;
+        name: "snowflake";
+        size: Placement.snow;
     }
 }
