@@ -1142,7 +1142,7 @@ fn an_ask_to_refresh_is_sent_once() {
 fn a_request_is_written_once_and_its_result_or_its_connections_end_reaches_the_slot() {
     static SLOT: RequestSlot = RequestSlot::new();
     static DELIVERED: Mutex<Vec<u8>> = Mutex::new(Vec::new());
-    fn deliver(frame: &[u8]) {
+    fn deliver(_: &protocol::ToDevice<'_>, frame: &[u8]) {
         DELIVERED.lock().unwrap().extend_from_slice(frame);
     }
     let pause = |id| protocol::RequestKind::Pause { id };

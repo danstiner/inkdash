@@ -405,10 +405,10 @@ pub fn a_page_opens_from_the_cache_and_the_pages_name_the_frames_they_hold() -> 
         &cached.requests,
         &vec![RequestKind::Cookbook { etag: Some(1) }],
     )?;
-    let held = navigation.held().map(|h| (h.page, h.etag, h.frame));
+    let held = navigation.held().map(|h| (h.key, h.etag, h.frame));
     eq(
         held.collect::<Vec<_>>(),
-        vec![(Page::Cookbook, 1, &cached.cookbook[..])],
+        vec![(Page::Cookbook.key(), 1, &cached.cookbook[..])],
     )
 }
 

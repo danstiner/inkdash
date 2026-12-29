@@ -20,6 +20,7 @@ pub mod icons;
 pub mod navigation;
 pub mod recipe;
 pub mod recipe_page;
+pub mod showcase_widget;
 pub mod slots;
 pub mod strings;
 pub mod timers;
@@ -188,6 +189,7 @@ pub fn app_with(pack: Option<localepack::Strings<'_>>) -> App {
             ModelRc::default();
             slots::SLOTS
         ])));
+    render::paint_with(showcase_widget::painter(&app));
     app
 }
 
