@@ -605,6 +605,7 @@ mod tests {
             key: 1,
             step: 1,
             seconds: 60,
+            recipe: protocol::ShortName::cut(""),
         };
         timers::apply(&timers, start, UtcSeconds(0));
         assert_eq!(widgets(&sent(None)), [Widget::Timers]);
