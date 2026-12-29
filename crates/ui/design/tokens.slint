@@ -236,6 +236,35 @@ export global CalendarPagePlacement {
     out property <length> now-block-x: self.hours-x + self.hours-width + (self.strip-width - self.now-block-width) / 2;
 }
 
+// Where the weather page puts its parts, in px from the screen's top left.
+export global WeatherPagePlacement {
+    // The weather now: its icon at the left margin, and its temperature.
+    out property <length> now-icon: 192px;
+    out property <length> now-icon-tall: 224px;
+    out property <length> now-icon-line: 8px;
+    out property <length> now-icon-y: 200px;
+    out property <length> now-x: 264px;
+    out property <length> now-y: 224px;
+    // The day columns, from `day-x(0)` to `day-x(5)`.
+    out property <length> day-width: 336px;
+    pure public function day-x(column: int) -> length {
+        return 112px + column * self.day-width;
+    }
+    // Where their sides are drawn, beside the days' words.
+    out property <length> side-y: 536px;
+    out property <length> side-height: 116px;
+    // The bar over today's column.
+    out property <length> today-y: 520px;
+    out property <length> today-height: 8px;
+    out property <length> date-y: 544px;
+    // The day's icon and the night's, 6:7 as every weather icon, from the column's left.
+    out property <length> day-icon: 56px;
+    out property <length> day-icon-tall: 65px;
+    out property <length> day-icon-y: 536px;
+    out property <length> day-icon-x: 188px;
+    out property <length> night-icon-x: 264px;
+}
+
 // Where the weather widget puts its parts in its slot, in px from the slot's left. The slot is
 // four grid columns wide, 560 px. The columns are fixed: each is as wide as the widest text
 // tests/slint/weather.rs checks, and a wider text overlaps its neighbour or runs past the slot.
