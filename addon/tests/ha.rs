@@ -7,6 +7,7 @@ use addon::ha::call::{CallError, Client};
 use addon::ha::forecast::Period;
 use addon::ha::states::{EntityId, States};
 use addon::ha::{Fatal, Home, Weather, run};
+use addon::weather::figures::FigureOption;
 use fake_ha::{Behaviour::*, Fake, Reply};
 use protocol::weather::Condition::{self, ClearNight, PartlyCloudy, Snowy};
 use protocol::{Secret, UtcMillis};
@@ -412,6 +413,12 @@ async fn the_weather_page_is_made_from_what_the_client_has_when_it_is_asked_for(
         states: states_rx.clone(),
         zone: watch::channel(jiff::tz::TimeZone::UTC).1,
         now: || "2026-12-12T15:20:00Z".parse().unwrap(),
+        figures: vec![FigureOption {
+            entity: entity.clone(),
+            attribute: Some("humidity".into()),
+            label: "Humidity".into(),
+            unit: Some("%".into()),
+        }],
     };
     let none = requests::with_weather_page(requests::sample(), source(watch::channel(None).1));
     assert_eq!(
@@ -441,6 +448,8 @@ async fn the_weather_page_is_made_from_what_the_client_has_when_it_is_asked_for(
     );
     assert_eq!(page.freezing, 0);
     assert_eq!(page.days[0].night, Some(ClearNight));
+    let figures: Vec<_> = page.figures.iter().map(|f| (f.label, f.value)).collect();
+    assert_eq!(figures, [("Humidity", "61%")]);
 }
 
 fn client(fake: &Fake) -> (JoinHandle<Fatal>, Client) {

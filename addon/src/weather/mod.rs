@@ -1,5 +1,6 @@
 //! The forecast shaped into days, and the current temperature.
 
+pub mod figures;
 pub mod page;
 
 use jiff::Timestamp;

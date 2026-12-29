@@ -1,5 +1,6 @@
 //! The add-on's tasks, joined: Home Assistant (or a fixed home), the shaping and the device server.
 
+use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use jiff::Timestamp;
@@ -13,6 +14,7 @@ use crate::ha::states::{EntityId, States};
 use crate::ha::{self, Home};
 use crate::server::{self, Server, Timing};
 use crate::update::Offering;
+use crate::weather::figures::FigureOption;
 use crate::widgets::Widgets;
 use crate::{home, requests, shape, showcase, timers};
 
@@ -25,6 +27,8 @@ pub enum Source {
         widgets: Widgets,
         /// The timer list the timers are, if they are not the add-on's own.
         timer_list: Option<EntityId>,
+        /// The figures the weather page shows beside the weather now.
+        weather_figures: Vec<FigureOption>,
     },
     /// No Home Assistant: the home stays as given, and the screen shows the clock if `widgets`
     /// has one. It has no weather, calendars or to-do list to show, and its cookbook is a sample.
@@ -102,16 +106,19 @@ where
         }
     };
     let page = match &source {
-        Source::HomeAssistant { widgets, .. } => {
-            widgets.weather.clone().map(|entity| requests::PageSource {
-                entity,
-                hours: hours_rx,
-                periods: periods_rx.clone(),
-                states: states_rx.clone(),
-                zone: zone_rx.clone(),
-                now: now.clone(),
-            })
-        }
+        Source::HomeAssistant {
+            widgets,
+            weather_figures,
+            ..
+        } => widgets.weather.clone().map(|entity| requests::PageSource {
+            entity,
+            hours: hours_rx,
+            periods: periods_rx.clone(),
+            states: states_rx.clone(),
+            zone: zone_rx.clone(),
+            now: now.clone(),
+            figures: weather_figures.clone(),
+        }),
         Source::Fixed { .. } => None,
     };
     let widgets = match &source {
@@ -191,8 +198,12 @@ where
                 url,
                 token,
                 widgets,
+                weather_figures,
                 ..
             } => {
+                // Without a weather widget nothing opens its page, so nothing needs its entities.
+                let figures = widgets.weather.iter().flat_map(|_| &weather_figures);
+                let figures: BTreeSet<EntityId> = figures.map(|f| f.entity.clone()).collect();
                 let weather = widgets.weather.clone().map(|entity| ha::Weather {
                     entity,
                     out: periods_tx,
@@ -213,7 +224,7 @@ where
                     home_tx,
                     states_tx,
                     // Its state says when the list has changed.
-                    timer_list.into_iter().collect(),
+                    timer_list.into_iter().chain(figures).collect(),
                     weather,
                     calendars,
                     widgets.todo.map(|todo| ha::TodoList {
