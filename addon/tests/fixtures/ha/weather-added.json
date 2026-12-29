@@ -5,7 +5,7 @@
     "a": {
       "weather.example": {
         "s": "partlycloudy",
-        "a": {"temperature": 7.4, "humidity": 61},
+        "a": {"temperature": 7.4, "humidity": 61, "temperature_unit": "°C"},
         "lc": 1797086400.0,
         "lu": 1797086400.0
       }
