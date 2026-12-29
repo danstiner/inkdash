@@ -1,10 +1,40 @@
 //! Rain and snow amounts from the text files of NOAA's National Blend of Models, which hold a
-//! block for each weather station. Reading them only: nothing here makes a request.
+//! block for each weather station.
+//!
+//! The station says where the house is: it is never logged, and neither is where its block is
+//! in a file, which says as much. A request carries only that place, as a range of bytes.
 
 use std::ops::Range;
+use std::sync::Arc;
+use std::time::Duration;
 
+use jiff::Timestamp;
 use jiff::civil::DateTime;
 use jiff::tz::TimeZone;
+use tokio::sync::watch;
+
+use crate::https::{self, Failure};
+
+/// NOAA's open bucket of the model's files.
+const BUCKET: &str = "https://noaa-nbm-grib2-pds.s3.amazonaws.com";
+/// The files of a run, the finest first: hourly, six-hourly, twelve-hourly.
+const FILES: [&str; 3] = ["nbh", "nbs", "nbe"];
+/// The runs read, 00 and 12 UTC: their six-hour steps start on the run.
+const RUN_EVERY_S: i64 = 12 * 3600;
+/// From a run to the fetch of its files, which appeared 36 to 94 minutes after it (eight runs).
+const AFTER_RUN_S: i64 = 100 * 60;
+/// Fetches are spread over this long, so the add-ons do not all ask at once.
+const SPREAD_S: usize = 30 * 60;
+const RETRY: Duration = Duration::from_secs(15 * 60);
+/// What is asked for around where the block was a run before. Between a 12 and a 00 UTC run
+/// every block stayed within it (9,589 stations, three files).
+const SLICE: u64 = 64 * 1024;
+/// A file is read in parts of this size until the block is found: the first time, and when the
+/// block has left its slice. A file is 20 to 30 MB.
+const PART: u64 = 1024 * 1024;
+/// How much two parts share, so that a block, about 3 KB, is whole in one of them.
+const SHARED: u64 = 16 * 1024;
+const WITHIN: Duration = Duration::from_secs(60);
 
 /// What falls in one step.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -123,6 +153,158 @@ pub fn join(files: [Vec<Amount>; 3]) -> Vec<Amount> {
     joined
 }
 
+/// The block of `station` in the file `part` reads, with where it starts. Looks around `near`
+/// first, then through the file from its start. None when the file does not have it.
+fn locate(
+    part: impl Fn(Range<u64>) -> Result<Vec<u8>, Failure>,
+    station: &str,
+    near: Option<u64>,
+) -> Result<Option<(u64, String)>, Failure> {
+    let found = |from: u64, bytes: &[u8]| {
+        let block = find(bytes, station)?;
+        let text = str::from_utf8(&bytes[block.clone()]).ok()?;
+        Some((from + block.start as u64, text.to_owned()))
+    };
+    if let Some(near) = near {
+        let from = near.saturating_sub(SLICE / 2);
+        if let Some(block) = found(from, &part(from..from + SLICE)?) {
+            return Ok(Some(block));
+        }
+    }
+    let mut from = 0;
+    loop {
+        let bytes = part(from..from + PART)?;
+        if let Some(block) = found(from, &bytes) {
+            return Ok(Some(block));
+        }
+        // A short part is the file's end.
+        if (bytes.len() as u64) < PART {
+            return Ok(None);
+        }
+        from += PART - SHARED;
+    }
+}
+
+/// The run whose files a fetch at `now` reads, in UTC seconds: the latest that is old enough
+/// to have them.
+fn run_at(now: Timestamp) -> i64 {
+    (now.as_second() - AFTER_RUN_S).div_euclid(RUN_EVERY_S) * RUN_EVERY_S
+}
+
+/// Why a run was not read.
+#[derive(Debug, PartialEq)]
+enum Unread {
+    /// A request failed: asked again soon.
+    Failed(Failure),
+    /// A file has no block for the station, or one that does not read. Looking again reads the
+    /// file whole, so it waits for the next run.
+    NoBlock,
+}
+
+/// The amounts of the station in `run`'s three files, read with `fetch`. `places` is where its
+/// block was in each file, and is kept as far as the reading got.
+fn read_run(
+    fetch: &impl Fn(&str, Range<u64>) -> Result<Vec<u8>, Failure>,
+    station: &str,
+    run: i64,
+    places: &mut [Option<u64>; 3],
+) -> Result<Vec<Amount>, Unread> {
+    let at = Timestamp::from_second(run).map_err(|_| Unread::NoBlock)?;
+    let at = TimeZone::UTC.to_datetime(at);
+    let mut files: [Vec<Amount>; 3] = Default::default();
+    for (i, file) in FILES.iter().enumerate() {
+        let url = format!(
+            "{BUCKET}/blend.{}/{:02}/text/blend_{file}tx.t{:02}z",
+            at.strftime("%Y%m%d"),
+            at.hour(),
+            at.hour()
+        );
+        let block = locate(|range| fetch(&url, range), station, places[i]);
+        let (place, block) = block.map_err(Unread::Failed)?.ok_or(Unread::NoBlock)?;
+        places[i] = Some(place);
+        files[i] = amounts(&block).ok_or(Unread::NoBlock)?;
+    }
+    Ok(join(files))
+}
+
+/// How long after a fetch at `now` the next one is, when `read` is how this one went. `spread`
+/// is this fetch's share of `SPREAD_S`.
+fn wait(read: Result<(), &Unread>, now: Timestamp, spread: usize) -> Duration {
+    match read {
+        Err(Unread::Failed(_)) => RETRY,
+        Ok(()) | Err(Unread::NoBlock) => {
+            let next = run_at(now) + RUN_EVERY_S + AFTER_RUN_S + spread as i64;
+            Duration::from_secs((next - now.as_second()).max(0) as u64)
+        }
+    }
+}
+
+/// Gives out the amounts of `station`: at start, then after each 00 and 12 UTC run. A fetch
+/// that fails leaves the amounts before it, which the page shows while they reach the hour in
+/// progress.
+pub async fn follow(
+    station: String,
+    now: impl Fn() -> Timestamp,
+    out: watch::Sender<Vec<Amount>>,
+) -> ! {
+    let fetch = |url: &str, range: Range<u64>| {
+        https::fetch(&https::Request {
+            url,
+            bearer: None,
+            json: None,
+            limit: range.end - range.start,
+            range: Some(range),
+            timeout: WITHIN,
+        })
+    };
+    let station = Arc::new(station);
+    let mut places = [None; 3];
+    let mut failures = 0;
+    loop {
+        let (station, run) = (Arc::clone(&station), run_at(now()));
+        let reading = tokio::task::spawn_blocking(move || {
+            let read = read_run(&fetch, &station, run, &mut places);
+            (read, places)
+        });
+        let read = match reading.await {
+            Ok((read, found)) => {
+                places = found;
+                read
+            }
+            Err(_) => Err(Unread::NoBlock),
+        };
+        let hour = run.div_euclid(3600).rem_euclid(24);
+        match &read {
+            Ok(amounts) => {
+                log::info!("noaa: the {hour:02} UTC run has {} steps", amounts.len());
+                failures = 0;
+            }
+            Err(Unread::NoBlock) => {
+                log::error!(
+                    "noaa: the {hour:02} UTC run has no block that reads for the station of \
+                    the option weather_noaa_station; looking again at the next run"
+                );
+            }
+            Err(Unread::Failed(why)) => {
+                failures += 1;
+                // The files of a run may be late: only a third failure in a row is worth a line.
+                if failures == 3 {
+                    log::warn!("noaa: the {hour:02} UTC run is not read: {why}");
+                }
+            }
+        }
+        let wait = wait(
+            read.as_ref().map(|_| ()),
+            now(),
+            crate::hardcover::any(SPREAD_S),
+        );
+        if let Ok(amounts) = read {
+            out.send_replace(amounts);
+        }
+        tokio::time::sleep(wait).await;
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -198,5 +380,65 @@ mod tests {
         let mut late = read(SHORT);
         late.drain(..6);
         assert_eq!(join([read(HOURLY), late, Vec::new()]).len(), 25);
+    }
+
+    /// A file of over a part's size, with the block of KZZZ starting at `place`.
+    fn file(place: usize) -> Vec<u8> {
+        let block = find(HOURLY.as_bytes(), "KZZZ").unwrap();
+        let filler = " KAAA   NBM  NBH GUIDANCE    12/28/2026  0000 UTC\n";
+        let mut file = filler.repeat(place / filler.len() + 1).into_bytes();
+        file.truncate(place - 1);
+        file.push(b'\n');
+        file.extend_from_slice(&HOURLY.as_bytes()[block.start..]);
+        file.extend(filler.repeat(PART as usize / filler.len()).bytes());
+        file
+    }
+
+    #[test]
+    fn a_block_is_looked_for_near_its_last_place_and_then_through_the_file() {
+        // Across the end of the first part.
+        let place = PART as usize - 100;
+        let file = file(place);
+        let asked = std::cell::RefCell::new(Vec::new());
+        let part = |range: Range<u64>| {
+            asked.borrow_mut().push(range.clone());
+            let end = file.len().min(range.end as usize);
+            Ok(file[range.start as usize..end].to_vec())
+        };
+        let found = |station: &str, near| {
+            asked.borrow_mut().clear();
+            let block = locate(part, station, near).unwrap();
+            (
+                block.map(|(place, block)| (place, amounts(&block).unwrap().len())),
+                asked.borrow().len(),
+            )
+        };
+        let here = Some((place as u64, 25));
+        // One slice when it has not moved far.
+        assert_eq!(found("KZZZ", Some(place as u64 + 20_000)), (here, 1));
+        // The slice, then two parts.
+        assert_eq!(found("KZZZ", Some(200_000)), (here, 3));
+        assert_eq!(found("KZZZ", None), (here, 2));
+        // To the file's end, and no further.
+        assert_eq!(found("KZZY", None), (None, 3));
+    }
+
+    #[test]
+    fn a_fetch_reads_the_latest_run_that_is_old_enough_and_a_failure_alone_is_asked_again_soon() {
+        let at = |time: &str| time.parse::<Timestamp>().unwrap();
+        let run = |time: &str| Timestamp::from_second(run_at(at(time))).unwrap();
+        assert_eq!(run("2026-12-28T13:39:00Z"), at("2026-12-28T00:00:00Z"));
+        assert_eq!(run("2026-12-28T13:40:00Z"), at("2026-12-28T12:00:00Z"));
+
+        let now = at("2026-12-28T14:00:00Z");
+        // The 00 UTC run, 100 minutes after it, and this fetch's share of the spread.
+        let next = Duration::from_secs((10 * 60 + 100 + 5) * 60);
+        assert_eq!(wait(Ok(()), now, 300), next);
+        // Looking again for a block that is not there reads the files whole.
+        assert_eq!(wait(Err(&Unread::NoBlock), now, 300), next);
+        assert_eq!(
+            wait(Err(&Unread::Failed(Failure::TimedOut)), now, 300),
+            RETRY
+        );
     }
 }

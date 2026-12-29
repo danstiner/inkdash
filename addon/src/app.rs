@@ -17,7 +17,7 @@ use crate::update::Offering;
 use crate::weather::figures::FigureOption;
 use crate::weather::flags::FlagOption;
 use crate::widgets::Widgets;
-use crate::{home, requests, shape, showcase, timers};
+use crate::{home, noaa, requests, shape, showcase, timers};
 
 /// Where the home's time zone comes from.
 pub enum Source {
@@ -34,6 +34,8 @@ pub enum Source {
         weather_flags: Vec<FlagOption>,
         /// The sensor of the alerts the weather page shows.
         weather_alerts: Option<EntityId>,
+        /// The NOAA station of the weather page's rain and snow amounts.
+        weather_noaa_station: Option<String>,
     },
     /// No Home Assistant: the home stays as given, and the screen shows the clock if `widgets`
     /// has one. It has no weather, calendars or to-do list to show, and its cookbook is a sample.
@@ -110,6 +112,25 @@ where
             None => std::future::pending().await,
         }
     };
+    // Without a weather widget nothing opens its page, so nothing is fetched for it.
+    let station = match &source {
+        Source::HomeAssistant {
+            widgets,
+            weather_noaa_station,
+            ..
+        } => weather_noaa_station
+            .clone()
+            .filter(|_| widgets.weather.is_some()),
+        Source::Fixed { .. } => None,
+    };
+    let (amounts_tx, amounts_rx) = watch::channel(Vec::new());
+    let amounts_now = now.clone();
+    let amounts = async {
+        match station {
+            Some(station) => noaa::follow(station, amounts_now, amounts_tx).await,
+            None => std::future::pending().await,
+        }
+    };
     let page = match &source {
         Source::HomeAssistant {
             widgets,
@@ -127,6 +148,7 @@ where
             figures: weather_figures.clone(),
             flags: weather_flags.clone(),
             alerts: weather_alerts.clone(),
+            amounts: amounts_rx,
         }),
         Source::Fixed { .. } => None,
     };
@@ -261,5 +283,6 @@ where
         () = shaping => "the shaping ended".into(),
         () = following => "the timer list's follower ended".into(),
         () = picking => "the showcase's picking ended".into(),
+        never = amounts => match never {},
     }
 }

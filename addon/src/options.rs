@@ -30,6 +30,9 @@ pub struct Options {
     pub weather_flags: Vec<FlagOption>,
     /// The sensor of the alerts the weather page shows.
     pub weather_alerts_entity: Option<EntityId>,
+    /// The station whose rain and snow amounts the weather page shows. It says where the house
+    /// is: never logged.
+    pub weather_noaa_station: Option<String>,
     /// What fills the screen's slots.
     pub widgets: Widgets,
 }
@@ -45,6 +48,7 @@ impl Options {
         "weather_figures",
         "weather_flags",
         "weather_alerts_entity",
+        "weather_noaa_station",
         "widgets",
     ];
 
@@ -88,6 +92,19 @@ impl Options {
                 "the showcase of the option widgets needs the option hardcover_token".into(),
             );
         }
+        let station = json.get("weather_noaa_station");
+        let station = station.filter(|value| is_set(Some(value))).map(|value| {
+            let id = value.as_str().filter(|id| {
+                (3..=8).contains(&id.len())
+                    && id
+                        .bytes()
+                        .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit())
+            });
+            id.map(str::to_owned).ok_or_else(|| {
+                "the option weather_noaa_station takes a station's id, 3 to 8 capitals and digits"
+                    .to_string()
+            })
+        });
         let alerts = json.get("weather_alerts_entity");
         let alerts = alerts.filter(|value| is_set(Some(value))).map(|value| {
             entity_id(value, "sensor.", || {
@@ -115,6 +132,7 @@ impl Options {
             weather_figures: figures::read_options(json.get("weather_figures"))?,
             weather_flags: flags::read_options(json.get("weather_flags"))?,
             weather_alerts_entity: alerts.transpose()?,
+            weather_noaa_station: station.transpose()?,
             widgets,
         })
     }
@@ -172,6 +190,7 @@ impl std::fmt::Debug for Options {
             .field("weather_figures", &self.weather_figures.len())
             .field("weather_flags", &self.weather_flags.len())
             .field("weather_alerts", &self.weather_alerts_entity.is_some())
+            .field("weather_noaa", &self.weather_noaa_station.is_some())
             .field("widgets", &self.widgets)
             .finish()
     }

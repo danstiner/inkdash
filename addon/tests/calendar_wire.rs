@@ -187,6 +187,7 @@ async fn run(
         weather_figures: Vec::new(),
         weather_flags: Vec::new(),
         weather_alerts: None,
+        weather_noaa_station: None,
     };
     tokio::spawn(app::run(Parts {
         listener,

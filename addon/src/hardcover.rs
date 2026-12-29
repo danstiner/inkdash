@@ -35,6 +35,7 @@ pub fn books(token: &Secret) -> Result<Vec<Book>, String> {
         url: URL,
         bearer: Some(&token),
         json: Some(QUERY),
+        range: None,
         limit: ANSWER_MAX,
         timeout: TIMEOUT,
     };

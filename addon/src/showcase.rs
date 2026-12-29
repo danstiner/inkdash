@@ -101,6 +101,7 @@ pub fn pick(token: &Secret) -> Option<Pick> {
             url: &book.cover,
             bearer: None,
             json: None,
+            range: None,
             limit: COVER_MAX,
             timeout: COVER_WITHIN,
         });

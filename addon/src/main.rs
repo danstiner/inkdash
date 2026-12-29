@@ -204,6 +204,7 @@ fn run() -> Result<(), String> {
                 weather_figures: options.weather_figures,
                 weather_flags: options.weather_flags,
                 weather_alerts: options.weather_alerts_entity,
+                weather_noaa_station: options.weather_noaa_station,
             },
             (None, fixed) => Source::Fixed {
                 home: fixed.unwrap_or_default(),

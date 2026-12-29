@@ -18,6 +18,7 @@ options:
   weather_figures: []
   weather_flags: []
   weather_alerts_entity: ""
+  weather_noaa_station: ""
   widgets:
     - widget: clock
 schema:
@@ -38,6 +39,7 @@ schema:
       entity: str
       attribute: str
   weather_alerts_entity: str?
+  weather_noaa_station: str?
   widgets:
     - widget: list(clock|weather|calendar|actions|timers|todo|showcase)?
       entity: str?

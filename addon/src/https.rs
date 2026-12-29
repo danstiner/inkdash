@@ -4,6 +4,7 @@
 //! failure names no more than the address.
 
 use std::fmt;
+use std::ops::Range;
 use std::time::Duration;
 
 use protocol::Secret;
@@ -19,6 +20,8 @@ pub struct Request<'a> {
     pub bearer: Option<&'a Secret>,
     /// A JSON body makes the request a POST; without one it is a GET.
     pub json: Option<&'a str>,
+    /// The bytes of the file a GET asks for; without it, the whole.
+    pub range: Option<Range<u64>>,
     /// The most bytes of the answer's body that are taken.
     pub limit: u64,
     /// For the whole exchange.
@@ -68,6 +71,9 @@ fn send(request: &Request<'_>, https_only: bool) -> Result<Vec<u8>, Failure> {
             let mut get = agent.get(request.url);
             if let Some(bearer) = &bearer {
                 get = get.header("authorization", bearer);
+            }
+            if let Some(range) = &request.range {
+                get = get.header("range", format!("bytes={}-{}", range.start, range.end - 1));
             }
             get.call()
         }
@@ -141,6 +147,7 @@ mod tests {
             url,
             bearer: Some(&token),
             json: None,
+            range: Some(10..15),
             limit,
             timeout: Duration::from_millis(500),
         };
@@ -155,6 +162,7 @@ mod tests {
         let head = asked.recv().unwrap().to_lowercase();
         assert!(head.contains(&format!("authorization: bearer {TOKEN}")));
         assert!(head.contains("user-agent: inkdash-addon/"), "{head}");
+        assert!(head.contains("range: bytes=10-14\r\n"), "{head}");
 
         let (url, _asked) = serve(ANSWER);
         assert_eq!(get(&url, 4), Err(Failure::TooLarge));
@@ -174,6 +182,7 @@ mod tests {
             url: "http://127.0.0.1:9/",
             bearer: Some(&token),
             json: None,
+            range: None,
             limit: 5,
             timeout: Duration::from_millis(500),
         })

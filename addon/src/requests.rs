@@ -18,6 +18,7 @@ use crate::ha::forecast::Period;
 use crate::ha::hourly::Hour;
 use crate::ha::mealie::Mealie;
 use crate::ha::states::{EntityId, States};
+use crate::noaa::Amount;
 use crate::server::Encoded;
 use crate::showcase::Pick;
 use crate::timers::{self, TimerList};
@@ -164,6 +165,8 @@ pub struct PageSource<N> {
     pub flags: Vec<FlagOption>,
     /// The sensor of the weather alerts, whose state is in `states` too.
     pub alerts: Option<EntityId>,
+    /// What falls, by NOAA; empty without a station.
+    pub amounts: watch::Receiver<Vec<Amount>>,
 }
 
 /// `handler` with the weather page, made when it is asked for. The home has failed the request
@@ -197,7 +200,7 @@ where
                 figures: &figures,
                 flags: &flags,
                 alerts: &alerts,
-                amounts: &[],
+                amounts: &source.amounts.borrow(),
             }),
             _ => None,
         };
