@@ -9,6 +9,7 @@ pub mod devicelog;
 pub mod durations;
 pub mod ha;
 pub mod home;
+pub mod https;
 pub mod locale;
 pub mod offer;
 pub mod options;
