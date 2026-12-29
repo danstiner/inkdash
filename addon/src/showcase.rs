@@ -4,6 +4,8 @@
 use std::sync::Arc;
 use std::time::Duration;
 
+use jiff::Timestamp;
+use jiff::tz::TimeZone;
 use protocol::{Picture, PictureId, Secret, Showcase, ToDevice};
 use tokio::sync::watch;
 
@@ -18,6 +20,8 @@ const COVER_MAX: u64 = 16 * 1024 * 1024;
 const COVER_WITHIN: Duration = Duration::from_secs(30);
 /// The books tried before the slot is left empty: a cover can be missing or unreadable.
 const TRIES: usize = 3;
+/// How long after a pick that failed the next is made.
+const RETRY: Duration = Duration::from_secs(60 * 60);
 
 /// A showcase widget's words and its picture.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -83,7 +87,7 @@ fn stars(half_stars: u8) -> String {
 }
 
 /// A book of the token's user, at random, with its cover made ready. Blocks.
-fn pick(token: &Secret) -> Option<Pick> {
+pub fn pick(token: &Secret) -> Option<Pick> {
     let books = hardcover::books(token)
         .inspect_err(|why| log::warn!("showcase: no books from Hardcover: {why}"))
         .ok()?;
@@ -122,12 +126,35 @@ fn pick(token: &Secret) -> Option<Pick> {
     None
 }
 
-/// Picks a book at start and gives it out. A source that fails leaves the slot empty.
-pub async fn follow(token: Secret, out: watch::Sender<Option<Pick>>) {
-    let picked = tokio::task::spawn_blocking(move || pick(&token));
-    out.send_replace(picked.await.ok().flatten());
-    // The sender stays: the shaping ends when a source's sender is gone.
-    std::future::pending().await
+/// Gives out what `pick`, which may block, picks: at start, and then at each local midnight,
+/// when the screen changes anyway. A pick that fails leaves the one before it and is made again
+/// in an hour; with none before it the slot is empty.
+pub async fn follow(
+    pick: impl Fn() -> Option<Pick> + Send + Sync + 'static,
+    mut zone: watch::Receiver<TimeZone>,
+    now: impl Fn() -> Timestamp,
+    out: watch::Sender<Option<Pick>>,
+) -> ! {
+    let pick = Arc::new(pick);
+    loop {
+        let picking = Arc::clone(&pick);
+        let picked = tokio::task::spawn_blocking(move || picking()).await;
+        let picked = picked
+            .ok()
+            .flatten()
+            .map(|pick| out.send_replace(Some(pick)));
+        // The home's zone is learnt after the start: the midnight is found again when it is.
+        loop {
+            let wait = match picked {
+                Some(_) => crate::home::wait(&zone.borrow_and_update(), now()),
+                None => RETRY,
+            };
+            tokio::select! {
+                () = tokio::time::sleep(wait) => break,
+                Ok(()) = zone.changed() => {}
+            }
+        }
+    }
 }
 
 #[cfg(test)]
@@ -155,5 +182,41 @@ mod tests {
         assert_eq!(undated.note, "");
         assert_ne!(read.id(), undated.id());
         assert_eq!(read.widget().picture, read.id());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_pick_is_made_at_start_and_each_midnight_and_one_that_fails_keeps_the_last() {
+        use std::sync::atomic::{AtomicU8, Ordering::Relaxed};
+        let cover = |pixel| Pick {
+            title: String::new(),
+            caption: String::new(),
+            note: String::new(),
+            picture: Arc::new(Prepared {
+                width: 4,
+                height: 4,
+                pixels: vec![pixel],
+            }),
+        };
+        // The second pick fails.
+        let picks = AtomicU8::new(0);
+        let pick = move || match picks.fetch_add(1, Relaxed) {
+            1 => None,
+            n => Some(cover(n)),
+        };
+        let (_zone, zone) = watch::channel(TimeZone::UTC);
+        let started: Timestamp = "2026-12-28T20:00:00Z".parse().unwrap();
+        let start = tokio::time::Instant::now();
+        let now = move || started + start.elapsed();
+        let (out, mut picked) = watch::channel(None);
+        tokio::spawn(follow(pick, zone, now, out));
+        let mut next = async || {
+            picked.changed().await.unwrap();
+            let pixel = picked.borrow().as_ref().unwrap().picture.pixels[0];
+            (pixel, start.elapsed().as_secs() / 3600)
+        };
+        assert_eq!(next().await, (0, 0));
+        // Midnight is 4 hours on; the pick then fails, and the next is an hour later.
+        assert_eq!(next().await, (2, 5));
+        assert_eq!(next().await, (3, 28));
     }
 }
