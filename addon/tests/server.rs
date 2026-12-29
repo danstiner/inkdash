@@ -6,8 +6,8 @@ use addon::server::{Encoded, Server, Timing, token_matches};
 use futures_util::{SinkExt, StreamExt};
 use protocol::{
     CURRENT, Context, DashState, FromDevice, Hello, LayoutId, Read, RequestKind, RequestResult,
-    Response, Secret, Slots, TimeZone, Timer, TimerState, ToDevice, UtcMillis, UtcSeconds, Version,
-    decode, encode,
+    Response, Secret, ShortName, Slots, TimeZone, Timer, TimerState, ToDevice, UtcMillis,
+    UtcSeconds, Version, decode, encode,
 };
 use tokio::io::{DuplexStream, duplex};
 use tokio::sync::watch;
@@ -491,16 +491,21 @@ async fn a_timer_request_s_state_goes_before_its_response() {
     let r = rig(state(1));
     let mut ws = r.join("a1b2c3").await;
     assert_eq!(binary(&mut ws).await, sent(1));
-    let (key, step, seconds) = (1, 3, 600);
-    let start = RequestKind::StartTimer { key, step, seconds };
+    let start = RequestKind::StartTimer {
+        key: 1,
+        step: 3,
+        seconds: 600,
+        recipe: ShortName::cut("Slow-braised short ribs with red"),
+    };
     request(&mut ws, 1, start).await;
     let with_timer = binary(&mut ws).await;
     let Ok(Read::Message(ToDevice::State(state))) = decode::<ToDevice>(&with_timer) else {
         panic!("not a state");
     };
+    // The step, then as much of the recipe's name as a timer's name holds.
     let timer = Timer {
         id: 1,
-        name: "Step 3",
+        name: "Step 3 \u{b7} Slow-braised short\u{2026}",
         state: TimerState::Running {
             ends: UtcSeconds(600),
         },

@@ -7,7 +7,7 @@ use std::rc::Rc;
 use golden::{Image, eq};
 use protocol::cooking::{Cookbook, Entry, RecipeId};
 use render::{Rect, Surface, Waveform, Zones};
-use slint::ComponentHandle;
+use slint::{ComponentHandle, Model};
 use ui::cookbook_page::view;
 use ui::cookbook_screen::{Shown, room};
 use ui::{CookbookList, View};
@@ -236,11 +236,15 @@ pub fn the_cook_button_waits_for_the_cookbook_and_its_page_follows_its_taps() ->
         id,
         etag: 1,
         name: "Soup",
-        meta: "",
+        yields: 2.0,
+        yield_text: "",
+        times: "",
         ingredients: [Ingredient {
             heading: false,
-            quantity: "1",
-            text: "leek",
+            amount: 1.0,
+            unit: "cup",
+            unit_plural: "cups",
+            text: "stock",
         }]
         .as_slice()
         .into(),
@@ -254,8 +258,47 @@ pub fn the_cook_button_waits_for_the_cookbook_and_its_page_follows_its_taps() ->
     eq(step(&mut navigation, 1), Draw::Opened)?;
     navigation.show(&app, None, &Default::default());
     eq(app.get_view(), View::RecipePage)?;
-    app.global::<ui::Recipe>().invoke_ticked(0);
+    let page = app.global::<ui::Recipe>();
+    page.invoke_ticked(0);
     eq(step(&mut navigation, 1), Draw::Changed)?;
+    // A servings mark scales the amounts, and the fewer mark goes at one serving.
+    let mut served = |more: bool| {
+        if more {
+            page.invoke_more();
+        } else {
+            page.invoke_fewer();
+        }
+        let draw = step(&mut navigation, 1);
+        navigation.show(&app, None, &Default::default());
+        let quantity = page.get_ingredients().row_data(0).unwrap().quantity;
+        (draw, page.get_servings(), quantity, page.get_can_fewer())
+    };
+    let is = |draw, servings: &str, quantity: &str, fewer| {
+        (draw, servings.into(), quantity.into(), fewer)
+    };
+    let changed = Draw::Changed;
+    eq(
+        served(true),
+        is(changed, "3 servings", "1\u{202f}\u{bd} cups", true),
+    )?;
+    // Each mark is a small box with a control's tap box, clear of every other.
+    let controls = ui::controls(&app);
+    let marks = controls.iter().filter(|c| c.drawn.w == 44);
+    let taps: Vec<_> = marks.map(|c| (c.drawn.h, c.tap.w, c.tap.h)).collect();
+    eq(taps, vec![(44, 112, 112); 2])?;
+    let meets = |(i, a): (usize, &render::ControlBox)| {
+        controls[i + 1..].iter().any(|b| a.tap.intersects(&b.tap))
+    };
+    eq(controls.iter().enumerate().any(meets), false)?;
+    served(false);
+    eq(served(false), is(changed, "1 serving", "\u{bd} cup", false))?;
+    // Only the mark for more is left to press.
+    let marks = ui::controls(&app).into_iter().filter(|c| c.drawn.w == 44);
+    eq(marks.count(), 1)?;
+    eq(
+        served(false),
+        is(Draw::Same, "1 serving", "\u{bd} cup", false),
+    )?;
     events.invoke_up();
     eq(step(&mut navigation, 1), Draw::Opened)?;
     navigation.show(&app, None, &Default::default());
@@ -542,11 +585,13 @@ pub fn a_chip_requests_its_timer_and_waits_pressed_until_the_request_ends() -> R
     let RequestKind::StartTimer {
         step: 3,
         seconds: 7200,
+        recipe,
         ..
     } = kind
     else {
         return Err(format!("asked {kind:?}"));
     };
+    eq(recipe.as_str(), "Pasta")?;
     let on = || chips.iter().map(|chip| chip.on).collect::<Vec<_>>();
     eq(&on()[..3], &[false, true, false])?;
 

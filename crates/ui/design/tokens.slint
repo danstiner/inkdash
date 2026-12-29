@@ -335,8 +335,9 @@ export global CookingPlacement {
     out property <length> main-width: Grid.span(8);
     out property <length> side-x: Grid.left(8);
     out property <length> side-width: Grid.span(4);
-    // The time's box ends where Close's tap area starts.
-    out property <length> time-width: PageFrame.close-x(Screen.width) - PageFrame.close-reach-left - self.side-x;
+    // The time's block is half the room from the side column's left to Close, on the panel's
+    // 4-px columns: 236 px, which the widest `H:MM` time in Headline, `20:08`, fills.
+    out property <length> time-block: floor((PageFrame.close-x(Screen.width) - self.side-x) / 8px) * 4px;
     out property <length> main-height: Screen.height - Grid.margin - PageFrame.content-y;
     // The rows a list has room for in the main area: alone, and above its pager.
     out property <int> rows: floor(self.main-height / Size.tap-row);

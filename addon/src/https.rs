@@ -9,7 +9,7 @@ use std::time::Duration;
 use protocol::Secret;
 use ureq::Agent;
 
-/// Named to the service, as Hardcover asks of scripts.
+/// Public services ask a script to name itself.
 const USER_AGENT: &str = concat!("inkdash-addon/", env!("CARGO_PKG_VERSION"));
 const REDIRECTS_MAX: u32 = 3;
 
