@@ -22,6 +22,7 @@ const K_START_TIMER: u64 = 4;
 const K_PAUSE: u64 = 5;
 const K_RESUME: u64 = 6;
 const K_DISMISS: u64 = 7;
+const K_WEATHER_PAGE: u64 = 8;
 /// What `Unknown` is written as. No reader knows it, so it reads back as `Unknown`.
 const K_UNKNOWN: u64 = u16::MAX as u64;
 
@@ -76,6 +77,8 @@ pub enum RequestKind {
     Dismiss {
         id: u16,
     },
+    /// The weather page's data, as it is now.
+    WeatherPage,
     /// The to-do item with this [`Todo::id`](crate::Todo::id) is done, or open again.
     SetTodo {
         id: u32,
@@ -144,11 +147,12 @@ impl<C> Encode<C> for Request {
             RequestKind::Resume { .. } => (K_RESUME, 1),
             RequestKind::Dismiss { .. } => (K_DISMISS, 1),
             RequestKind::SetTodo { .. } => (K_SET_TODO, 2),
+            RequestKind::WeatherPage => (K_WEATHER_PAGE, 0),
             RequestKind::Unknown => (K_UNKNOWN, 0),
         };
         e.array(2 + fields)?.u8(self.seq)?.u64(kind)?;
         match self.kind {
-            RequestKind::Unknown => {}
+            RequestKind::Unknown | RequestKind::WeatherPage => {}
             RequestKind::Cookbook { etag } => {
                 e.encode(etag)?;
             }
@@ -203,6 +207,7 @@ impl<'b, C> Decode<'b, C> for Request {
                 id: f.read(d)?,
                 done: f.read(d)?,
             },
+            K_WEATHER_PAGE => RequestKind::WeatherPage,
             _ => RequestKind::Unknown,
         };
         f.close(d)?;
@@ -323,6 +328,7 @@ mod tests {
                 id: u32::MAX,
                 done: true,
             },
+            RequestKind::WeatherPage,
             RequestKind::Unknown,
         ];
         for kind in kinds {
@@ -341,7 +347,7 @@ mod tests {
         // [1, 0, 4, [seq, kind, ...]]
         let head = [0x84, 0x01, 0x00, 0x04];
         let recipe = [&[0x84, 0x18, 0x34, 0x02, 0x50][..], &[0xAB; 16], &[0xF6]].concat();
-        let cases: [(RequestKind, &[u8]); 8] = [
+        let cases: [(RequestKind, &[u8]); 9] = [
             (
                 RequestKind::Cookbook { etag: Some(7) },
                 &[0x83, 0x18, 0x34, 0x01, 0x07],
@@ -379,6 +385,7 @@ mod tests {
                 RequestKind::SetTodo { id: 3, done: true },
                 &[0x84, 0x18, 0x34, 0x00, 0x03, 0xF5],
             ),
+            (RequestKind::WeatherPage, &[0x82, 0x18, 0x34, 0x08]),
         ];
         for (kind, body) in cases {
             assert_eq!(encoded(kind), [&head[..], body].concat(), "{kind:?}");

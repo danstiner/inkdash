@@ -16,7 +16,7 @@ use crate::{Kept, ink_inside, page, say, show};
 
 /// The sample home's forecast with its first day on `date`, in the sample's clock. The
 /// reading is from 09:00 that day.
-fn forecast(date: i32, days: &[Day], reading: Option<i16>) -> Forecast<'static> {
+fn forecast(date: i32, days: &[Day], reading: Option<i16>) -> Forecast {
     let mut all = [Day::EMPTY; DAYS_MAX];
     all[..days.len()].copy_from_slice(days);
     Forecast {
@@ -26,7 +26,6 @@ fn forecast(date: i32, days: &[Day], reading: Option<i16>) -> Forecast<'static> 
             degrees,
             observed: UtcSeconds(i64::from(date) * 86_400 + 9 * 3600),
         }),
-        page: None,
     }
 }
 
@@ -39,7 +38,7 @@ fn day(condition: Condition, high: i16, low: i16) -> Day {
 }
 
 /// The sample home with `forecast` in the weather's slot, or with none.
-fn home_with(forecast: Option<Forecast<'static>>) -> DashState<'static> {
+fn home_with(forecast: Option<Forecast>) -> DashState<'static> {
     let mut home = ui::dashboard::sample_state();
     let clock = home.slots.iter().next().expect("the sample has a clock");
     let mut slots = vec![clock];
@@ -85,7 +84,7 @@ impl Board {
 }
 
 /// Says `forecast` at 09:41 on its first day.
-fn shown(forecast: Forecast<'static>) -> Board {
+fn shown(forecast: Forecast) -> Board {
     let mut board = board();
     board.say(
         &home_with(Some(forecast)),
@@ -211,7 +210,7 @@ impl Sweep {
 /// One of `cases` as the dashboard drew it at 09:41 on its first day.
 struct Drawn {
     name: &'static str,
-    forecast: Forecast<'static>,
+    forecast: Forecast,
     page: Image,
     slot: Rect,
 }
@@ -226,7 +225,7 @@ impl Drawn {
 /// Forecasts from across what the widget shows, by name: ordinary days with a reading and
 /// without, a narrow figure, the hot end, the widest of everything, and an evening with a
 /// high and a low missing. Each has three rows, and between them the rows have every weekday.
-fn cases() -> Vec<(&'static str, Forecast<'static>)> {
+fn cases() -> Vec<(&'static str, Forecast)> {
     let mut no_reading = summer();
     no_reading.current = None;
     let narrow = forecast(
@@ -260,7 +259,7 @@ fn cases() -> Vec<(&'static str, Forecast<'static>)> {
 }
 
 /// The summer sample: three rows, and a reading.
-fn summer() -> Forecast<'static> {
+fn summer() -> Forecast {
     forecast(
         0,
         &[
@@ -275,7 +274,7 @@ fn summer() -> Forecast<'static> {
 
 /// The widest of everything: a cold figure, with Wed and −40° in the rows (day 5 is a
 /// Tuesday). Today's high and low are the first row's.
-fn cold() -> Forecast<'static> {
+fn cold() -> Forecast {
     forecast(
         5,
         &[
@@ -290,7 +289,7 @@ fn cold() -> Forecast<'static> {
 
 /// The evening feed has dropped today's daytime period: a night icon, no high, and a last
 /// row with a high and no low.
-fn evening() -> Forecast<'static> {
+fn evening() -> Forecast {
     let some = |condition, high, low| Day {
         condition: Some(condition),
         high,
@@ -720,7 +719,7 @@ pub fn after_midnight_the_forecast_s_second_day_is_today() -> Result<(), String>
 }
 
 /// The forecast of a Tuesday, whose rows are Wednesday to Friday, the last the narrowest.
-fn tuesday(days: &[Day]) -> Forecast<'static> {
+fn tuesday(days: &[Day]) -> Forecast {
     forecast(5, days, Some(23))
 }
 

@@ -77,7 +77,6 @@ fn the_weather_view_allocates_nothing() {
             degrees: 23,
             observed: now,
         }),
-        page: None,
     };
     let tz = TimeZone {
         offset_s: 0,
@@ -113,7 +112,6 @@ fn the_weather_widget_keeps_a_view_without_allocating() {
         date: Date(20_800),
         days: [day(high, -2), day(11, -12), day(7, 1), day(104, 86)],
         current: reading(degrees),
-        page: None,
     };
     let tz = TimeZone {
         offset_s: 0,

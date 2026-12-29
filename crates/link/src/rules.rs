@@ -235,12 +235,16 @@ impl Link {
             // ends is that request's: a late one would take the place of a copy the UI shows.
             // It says nothing to the UI: the response that follows it does.
             Ok(Read::Message(
-                data @ (ToDevice::Cookbook(_) | ToDevice::Recipe(_) | ToDevice::Picture(_)),
+                data @ (ToDevice::Cookbook(_)
+                | ToDevice::Recipe(_)
+                | ToDevice::Picture(_)
+                | ToDevice::WeatherPage(_)),
             )) => {
                 let requested = match (self.request_slot.and_then(|s| s.in_flight()), &data) {
                     (Some(RequestKind::Cookbook { .. }), ToDevice::Cookbook(_)) => true,
                     (Some(RequestKind::Recipe { id, .. }), ToDevice::Recipe(r)) => r.id == id,
                     (Some(RequestKind::Picture { id }), ToDevice::Picture(p)) => p.id == id,
+                    (Some(RequestKind::WeatherPage), ToDevice::WeatherPage(_)) => true,
                     _ => false,
                 };
                 match &self.response_data {

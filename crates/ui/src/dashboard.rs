@@ -206,7 +206,6 @@ fn sample_home(showcase: Option<protocol::Showcase<'static>>) -> DashState<'stat
             degrees: 23,
             observed: UtcSeconds(9 * 3600),
         }),
-        page: None,
     };
     let showcase = showcase.map(|showcase| Slot {
         id: overview::MIDDLE_3,
@@ -1076,7 +1075,6 @@ mod tests {
             date: Date(0),
             days: [protocol::weather::Day::EMPTY; protocol::weather::DAYS_MAX],
             current,
-            page: None,
         })
     }
 

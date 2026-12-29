@@ -40,7 +40,7 @@ struct Rig {
     /// The date the clock calls today, as each state arrives.
     dates: Arc<Mutex<Receiver<String>>>,
     /// The forecast in each state's Top 2, or none, as each state arrives.
-    forecasts: Arc<Mutex<Receiver<Option<Forecast<'static>>>>>,
+    forecasts: Arc<Mutex<Receiver<Option<Forecast>>>>,
 }
 
 /// The paused clock, from `start`.
@@ -98,7 +98,7 @@ async fn start_at(zone: &str, at: &str, weather_entity: Option<&str>) -> Rig {
 }
 
 type Dates = Arc<Mutex<Receiver<String>>>;
-type Forecasts = Arc<Mutex<Receiver<Option<Forecast<'static>>>>>;
+type Forecasts = Arc<Mutex<Receiver<Option<Forecast>>>>;
 
 /// A device on its own thread; each new state's date and forecast go to the receivers.
 fn dial(addr: SocketAddr) -> (Dates, Forecasts) {
@@ -126,15 +126,7 @@ fn dial(addr: SocketAddr) -> (Dates, Forecasts) {
                     Widget::Clock(clock) => {
                         let _ = tx.send(clock.today.date.to_string());
                     }
-                    // Its days and reading: a page borrows the link's bytes.
-                    Widget::Weather(f) if slot.id == overview::TOP_2 => {
-                        forecast = Some(Forecast {
-                            date: f.date,
-                            days: f.days,
-                            current: f.current,
-                            page: None,
-                        })
-                    }
+                    Widget::Weather(f) if slot.id == overview::TOP_2 => forecast = Some(f),
                     _ => {}
                 }
             }
@@ -165,7 +157,7 @@ impl Rig {
 
     /// The forecast in the next state. None when no state arrives within `wait`; `Some(None)`
     /// when the state has no weather.
-    async fn next_forecast(&self, wait: Duration) -> Option<Option<Forecast<'static>>> {
+    async fn next_forecast(&self, wait: Duration) -> Option<Option<Forecast>> {
         let forecasts = self.forecasts.clone();
         tokio::task::spawn_blocking(move || forecasts.lock().unwrap().recv_timeout(wait).ok())
             .await
@@ -173,7 +165,7 @@ impl Rig {
     }
 
     /// Waits for the first state that has a forecast, and returns that forecast.
-    async fn first_forecast(&self) -> Forecast<'static> {
+    async fn first_forecast(&self) -> Forecast {
         loop {
             match self.next_forecast(REAL_WAIT).await {
                 Some(Some(forecast)) => return forecast,

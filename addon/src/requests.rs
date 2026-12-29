@@ -51,6 +51,7 @@ pub async fn respond(
         RequestKind::Cookbook { .. }
         | RequestKind::Recipe { .. }
         | RequestKind::Picture { .. }
+        | RequestKind::WeatherPage
         | RequestKind::Unknown => RequestResult::TimedOut,
         // A write may already have reached the home.
         RequestKind::StartTimer { .. }

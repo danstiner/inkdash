@@ -541,7 +541,6 @@ fn a_calendar_in_a_middle_slot_round_trips_in_a_state() {
                 date: DATE,
                 days: forecast,
                 current: None,
-                page: None,
             }),
         },
         Slot {

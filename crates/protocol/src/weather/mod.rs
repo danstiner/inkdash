@@ -1,9 +1,8 @@
-//! The forecast: up to four days, each with a condition and a high and a low, and the data of
-//! the weather page.
+//! The forecast: up to four days, each with a condition and a high and a low. And the weather
+//! page's data, which is asked for.
 
 pub mod page;
 
-use minicbor::data::Type;
 use minicbor::decode::{self, Decoder};
 use minicbor::encode::{self, Encoder, Write};
 use minicbor::{Decode, Encode};
@@ -15,7 +14,7 @@ use crate::time::{Date, UtcSeconds};
 /// Degrees are in the house's unit, as Home Assistant reports them. The device draws `°`
 /// with no unit letter, so it never needs to know the unit.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Encode, Decode)]
-pub struct Forecast<'a> {
+pub struct Forecast {
     /// The house's local date of the first day, which is today when the add-on built the
     /// forecast. The device names each day from it, so it needs no time zone for the past.
     #[n(0)]
@@ -28,9 +27,6 @@ pub struct Forecast<'a> {
     /// only while it is recent.
     #[n(2)]
     pub current: Option<Reading>,
-    /// The weather page's data; left off the wire when the add-on has no hourly forecast.
-    #[b(3)]
-    pub page: Option<page::Packed<'a>>,
 }
 
 /// The most days a forecast carries: today and the three shown.
@@ -43,7 +39,6 @@ pub const DAYS_MAX: usize = 4;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Encode, Decode)]
 pub struct Day {
     #[n(0)]
-    #[cbor(with = "condition")]
     pub condition: Option<Condition>,
     /// Whole degrees.
     #[n(1)]
@@ -111,32 +106,23 @@ impl Condition {
     }
 }
 
-/// A day's condition on the wire: a number, or null for none, which the add-on sends for a
-/// Home Assistant word it does not know. A number this build does not know does not decode,
-/// so an add-on bug shows.
-mod condition {
-    use super::*;
-
-    pub fn encode<C, W: Write>(
-        v: &Option<Condition>,
+/// On the wire a condition is its number, and none is null, which the add-on sends for a Home
+/// Assistant word it does not know. A number this build does not know does not decode, so an
+/// add-on bug shows.
+impl<C> Encode<C> for Condition {
+    fn encode<W: Write>(
+        &self,
         e: &mut Encoder<W>,
         _: &mut C,
     ) -> Result<(), encode::Error<W::Error>> {
-        match v {
-            Some(c) => e.u8(*c as u8)?,
-            None => e.null()?,
-        };
+        e.u8(*self as u8)?;
         Ok(())
     }
+}
 
-    pub fn decode<C>(d: &mut Decoder<'_>, _: &mut C) -> Result<Option<Condition>, decode::Error> {
-        if d.datatype()? == Type::Null {
-            d.null()?;
-            return Ok(None);
-        }
-        Condition::from_number(d.u64()?)
-            .map(Some)
-            .ok_or_else(|| decode::Error::message("unknown condition"))
+impl<'b, C> Decode<'b, C> for Condition {
+    fn decode(d: &mut Decoder<'b>, _: &mut C) -> Result<Self, decode::Error> {
+        Condition::from_number(d.u64()?).ok_or_else(|| decode::Error::message("unknown condition"))
     }
 }
 
