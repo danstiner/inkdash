@@ -519,7 +519,7 @@ impl link::Updates for Updates {
 
 /// How long the UI loop has to draw the update pop-up before the restart: a page's draw may
 /// be under way when it is asked for.
-const RESTART_NOTICE: Duration = Duration::from_secs(5);
+const RESTART_NOTICE: Duration = Duration::from_secs(3);
 
 /// Has the UI loop say that the device restarts for an update, and gives it `RESTART_NOTICE`
 /// to: the panel keeps its image through a restart, and would look alive.
