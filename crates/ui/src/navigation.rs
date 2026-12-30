@@ -5,7 +5,7 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use localepack::Strings;
-use protocol::{DashState, RequestKind, UtcMillis, UtcSeconds};
+use protocol::{DashState, Read, RequestKind, ToDevice, UtcMillis, UtcSeconds, decode};
 use render::Direction;
 use slint::ComponentHandle;
 
@@ -16,7 +16,7 @@ use crate::dashboard::ClockText;
 use crate::recipe_page::Column;
 use crate::{
     App, CookbookList, CookingPlacement, Grid, PageEvents, PageFrame, Recipe, RecipePlacement,
-    View, calendar_page, cooking, cooking_frame, dashboard, slots,
+    View, calendar_page, cooking, cooking_frame, dashboard, slots, weather_page, weather_screen,
 };
 
 /// How long an open page may go untouched before it closes.
@@ -25,8 +25,8 @@ pub const IDLE_CLOSE: Duration = Duration::from_secs(60 * 60);
 /// What a tap asked.
 #[derive(Clone, Copy)]
 enum Ask {
-    /// The calendar page of the widget in this slot.
-    Calendar(usize),
+    /// A widget's page.
+    Open(Open),
     /// The Cook button: the cookbook page.
     Cook,
     /// The cookbook page's pager, forward or not.
@@ -51,6 +51,7 @@ enum Ask {
 enum Open {
     /// The calendar page of the widget in this slot.
     Calendar(usize),
+    Weather,
     /// The cooking page that the rules of [`cooking`] show.
     Cooking,
 }
@@ -70,11 +71,27 @@ pub enum Draw {
     Same,
 }
 
+/// The weather page's copy, and the tap that waits for one.
+struct WeatherPage {
+    shown: weather_screen::Shown,
+    /// The page as the frame that came, in a buffer made at start.
+    frame: Vec<u8>,
+    /// A frame came since the last step.
+    came: bool,
+    /// The hour the copy came in, and the hour one was last asked for, counted from the epoch.
+    hour: Option<i64>,
+    asked: Option<i64>,
+    /// A tap waits for a copy to open the page with: the widget shows pressed.
+    waiting: bool,
+}
+
 /// The page over the dashboard, as one app's taps open and close it. A tap on a calendar
 /// widget opens its slot's page, and a tap on the Cook button the cookbook page, where a tap
-/// on a row opens its recipe, both by the rules of [`cooking`]. The page's Close, Up from a
-/// page with none above it, an hour without a touch, or a slot that no longer holds a calendar
-/// the page may show closes it.
+/// on a row opens its recipe, both by the rules of [`cooking`]. A tap on the weather opens its
+/// page with a copy that came this hour; with none it asks the add-on for one and opens when it
+/// comes, and the open page asks again each hour. The page's Close, Up from a page with none
+/// above it, an hour without a touch, or a state or a copy that no longer holds what the page
+/// may show closes it.
 ///
 /// Whether the page is open belongs to the device alone and is never sent, so a restart shows
 /// the dashboard. The idle hour is counted on the monotonic clock: a step of the wall clock can
@@ -85,6 +102,7 @@ pub struct Navigation {
     /// What a tap asked, left by the app's callbacks for the next step.
     asked: Rc<Cell<Option<Ask>>>,
     calendar: Shown,
+    weather: WeatherPage,
     /// The calendar page's room and line, from the app's tokens.
     size: (u16, u16),
     cooking: CookingPages,
@@ -100,7 +118,7 @@ pub struct Navigation {
 
 impl Navigation {
     /// No page open. Listens to `app`'s `PageEvents` and its cooking pages.
-    /// `response_data_bytes` is the most bytes a cookbook's or a recipe's frame has.
+    /// `response_data_bytes` is the most bytes a frame that answers a request has.
     pub fn new(app: &App, response_data_bytes: usize) -> Navigation {
         let asked = Rc::new(Cell::new(None));
         let ask = |ask: Ask| {
@@ -110,8 +128,10 @@ impl Navigation {
         let events = app.global::<PageEvents>();
         let open = Rc::clone(&asked);
         events.on_open_calendar(move |slot| {
-            open.set(usize::try_from(slot).ok().map(Ask::Calendar));
+            let slot = usize::try_from(slot).ok();
+            open.set(slot.map(|slot| Ask::Open(Open::Calendar(slot))));
         });
+        events.on_open_weather(ask(Ask::Open(Open::Weather)));
         events.on_open_cooking(ask(Ask::Cook));
         events.on_up(ask(Ask::Up));
         events.on_close(ask(Ask::Close));
@@ -143,6 +163,14 @@ impl Navigation {
             open: None,
             asked,
             calendar: Shown::new(),
+            weather: WeatherPage {
+                shown: weather_screen::Shown::new(),
+                frame: Vec::with_capacity(response_data_bytes),
+                came: false,
+                hour: None,
+                asked: None,
+                waiting: false,
+            },
             size: calendar_screen::room_and_line(app),
             placed: cooking.place(),
             cooking,
@@ -195,6 +223,7 @@ impl Navigation {
     fn shut(&mut self) {
         self.open = None;
         self.cooking.view.close();
+        self.weather.waiting = false;
     }
 
     /// The request of `kind` ended: the page that waited for it opens at the next step, or has
@@ -202,7 +231,18 @@ impl Navigation {
     /// lets go. `take` swaps the frame that came for the request, if one came, with the buffer
     /// it is given.
     pub fn ended(&mut self, kind: RequestKind, take: impl FnOnce(&mut Vec<u8>) -> bool) {
-        self.cooking.ended(kind, take);
+        if kind == RequestKind::WeatherPage {
+            self.weather.came = take(&mut self.weather.frame);
+            // With no copy, the tap that waited has failed.
+            self.weather.waiting &= self.weather.came;
+        } else {
+            self.cooking.ended(kind, take);
+        }
+    }
+
+    /// Whether a tap on the weather waits for its page's copy: the widget shows pressed.
+    pub fn weather_waiting(&self) -> bool {
+        self.weather.waiting
     }
 
     /// The frames the cooking pages hold ([`CookingPages::held`]).
@@ -221,7 +261,8 @@ impl Navigation {
     /// the last step: an open page looks again then, and otherwise only when its own time has
     /// come. A tap that opens a cooking page takes its copy from `source`.
     ///
-    /// The calendar page opens only with a clock and a calendar it may show.
+    /// A widget's page opens only with a clock and data it may show; the weather's asks
+    /// `source` for its copy.
     pub fn step(
         &mut self,
         state: Option<&DashState<'_>>,
@@ -232,15 +273,20 @@ impl Navigation {
         source: &mut impl Source,
     ) -> Draw {
         let was = self.open.map(|(open, _)| open);
+        let hour = now.map(|now| now.0.div_euclid(3600));
+        let came = std::mem::take(&mut self.weather.came);
+        if came {
+            self.weather.hour = hour;
+        }
+        let mut opens = None;
         match self.asked.take() {
-            Some(Ask::Calendar(slot)) if was.is_none() => {
-                if self.look(slot, state, now, pack).is_some() {
-                    // A Cook button that waits would open its page over this one.
-                    self.cooking.view.close();
-                    self.open = Some((Open::Calendar(slot), at));
-                    return Draw::Opened;
+            Some(Ask::Open(Open::Weather)) if was.is_none() && self.weather.hour != hour => {
+                self.weather.waiting = source.request(RequestKind::WeatherPage);
+                if self.weather.waiting {
+                    self.weather.asked = hour;
                 }
             }
+            Some(Ask::Open(open)) if was.is_none() => opens = Some(open),
             Some(Ask::Cook) if was.is_none() => self.cooking.tap(source),
             Some(Ask::Close) => self.shut(),
             Some(Ask::Up) => {
@@ -255,12 +301,25 @@ impl Navigation {
                 Ask::Start(index) => self.cooking.start(index, source),
                 Ask::TurnColumn(column, forward) => self.cooking.turn_column(column, forward),
                 Ask::Serve(more) => self.cooking.serve(more),
-                Ask::Calendar(_) | Ask::Cook | Ask::Up | Ask::Close => {}
+                Ask::Open(_) | Ask::Cook | Ask::Up | Ask::Close => {}
             },
             _ => {}
         }
+        // The page the weather waited for has its copy.
+        if came && std::mem::take(&mut self.weather.waiting) && self.open.is_none() {
+            opens = Some(Open::Weather);
+        }
+        if let Some(open) = opens
+            && self.look(open, state, now, pack).is_some()
+        {
+            // A control that waits would open its page over this one.
+            self.shut();
+            self.open = Some((open, at));
+            return Draw::Opened;
+        }
         // The page the Cook button waited for has its copy.
         if self.open.is_none() && self.cooking.view.shown.is_some() {
+            self.weather.waiting = false;
             self.open = Some((Open::Cooking, at));
         }
         if self
@@ -277,11 +336,17 @@ impl Navigation {
             };
         };
         match open {
-            Open::Calendar(slot) => {
-                if !posted && !dashboard::needs_draw(self.due, self.looked, now) {
+            Open::Calendar(_) | Open::Weather => {
+                if open == Open::Weather
+                    && self.weather.asked != hour
+                    && source.request(RequestKind::WeatherPage)
+                {
+                    self.weather.asked = hour;
+                }
+                if !posted && !came && !dashboard::needs_draw(self.due, self.looked, now) {
                     return Draw::Same;
                 }
-                match self.look(slot, state, now, pack) {
+                match self.look(open, state, now, pack) {
                     Some(true) => Draw::Changed,
                     Some(false) => Draw::Same,
                     None => {
@@ -311,24 +376,42 @@ impl Navigation {
         }
     }
 
-    /// Keeps what the page of `slot` shows at `now` and when it next changes. Returns whether
-    /// its texts changed, or none, keeping nothing, when there is no clock or no calendar in
-    /// the slot that the page may show.
+    /// Keeps what the widget's page `open` shows at `now` and when it next changes. Returns
+    /// whether its texts changed, or none, keeping nothing, when there is no clock or no data that
+    /// the page may show.
     fn look(
         &mut self,
-        slot: usize,
+        open: Open,
         state: Option<&DashState<'_>>,
         now: Option<UtcSeconds>,
         pack: Option<Strings<'_>>,
     ) -> Option<bool> {
         let (state, now) = state.zip(now)?;
-        let calendar = slots::calendar(state, slot)?;
         let locale = state.locale.as_ref();
         let zone = &state.context.tz;
-        let (room, line) = self.size;
-        let page = calendar_page::view(Some(&calendar), locale, pack, zone, now, room, line)?;
-        (self.due, self.looked) = (Some(page.changes_at()), Some(now));
-        Some(self.calendar.update(&page, locale))
+        let (due, changed) = match open {
+            Open::Calendar(slot) => {
+                let calendar = slots::calendar(state, slot)?;
+                let (room, line) = self.size;
+                let page =
+                    calendar_page::view(Some(&calendar), locale, pack, zone, now, room, line)?;
+                (page.changes_at(), self.calendar.update(&page, locale))
+            }
+            Open::Weather => {
+                let WeatherPage { frame, shown, .. } = &mut self.weather;
+                let Ok(Read::Message(ToDevice::WeatherPage(page))) = decode::<ToDevice>(frame)
+                else {
+                    return None;
+                };
+                let forecast = slots::weather(state);
+                let page = weather_page::view(&page, forecast.as_ref(), locale, zone, now)?;
+                (page.changes_at, shown.update(&page))
+            }
+            // Asked for a widget's page only.
+            Open::Cooking => return None,
+        };
+        (self.due, self.looked) = (Some(due), Some(now));
+        Some(changed)
     }
 
     /// Makes `app` show the open page as the last step kept it: a cooking page in `pack`'s
@@ -338,6 +421,10 @@ impl Navigation {
             Some((Open::Calendar(_), _)) => {
                 app.set_view(View::CalendarPage);
                 self.calendar.apply(app);
+            }
+            Some((Open::Weather, _)) => {
+                app.set_view(View::WeatherPage);
+                self.weather.shown.apply(app);
             }
             Some((Open::Cooking, _)) => {
                 app.set_view(match self.cooking.view.shown {

@@ -1,8 +1,10 @@
 use std::rc::Rc;
 
-use protocol::UtcSeconds;
 use protocol::calendar::Event as Planned;
 use protocol::cooking::{Cookbook, Entry, Ingredient, Recipe, RecipeId, Step};
+use protocol::weather::page::{Page as WeatherPage, PageDay, Scale};
+use protocol::weather::{DAYS_MAX, Day as WeatherDay, Forecast, Reading};
+use protocol::{Date, UtcSeconds};
 use render::{Direction, Event};
 use slint::{ComponentHandle, ModelRc, VecModel};
 
@@ -13,6 +15,8 @@ use crate::cookbook_page;
 use crate::cookbook_screen;
 use crate::dashboard::{SAMPLE_MINUTE, SAMPLE_ZONE, Sample, sample_calendar};
 use crate::strings::{Key, text};
+use crate::weather_page;
+use crate::weather_screen;
 use crate::{App, ClockText, Cooking, View};
 
 /// The gallery's pages by name. `fit` and the `sized-*` views are test fixtures with no golden,
@@ -24,6 +28,7 @@ pub fn views() -> &'static [(&'static str, View)] {
         ("dashboard", View::Dashboard),
         ("battery-empty", View::BatteryEmpty),
         ("calendar-page", View::CalendarPage),
+        ("weather-page", View::WeatherPage),
         ("cooking", View::Cooking),
         ("cookbook-page", View::CookbookPage),
         ("recipe-page", View::RecipePage),
@@ -39,6 +44,7 @@ const SAMPLE_SINCE: &str = "Since 11:15 pm Thu 1 January";
 pub fn show(app: &App, view: View) {
     match view {
         View::Dashboard | View::CalendarPage => show_with(app, view, &mut Sample::new(app)),
+        View::WeatherPage => show_weather_page(app),
         View::Cooking => show_cooking(app),
         View::CookbookPage => show_cookbook_page(app),
         View::RecipePage => show_recipe(app),
@@ -220,6 +226,68 @@ pub fn show_calendar_page(app: &App, sample: &mut Sample, minute: i64) {
         .expect("the sample calendar is fresh");
     sample.page.update(&page, locale);
     sample.page.apply(app);
+}
+
+/// Gives `with` the weather page's sample, of Thursday 24 December, the widget's forecast that
+/// goes with it, and its time, 09:41.
+pub fn sample_weather_page<R>(
+    with: impl FnOnce(&WeatherPage<'_>, &Forecast, UtcSeconds) -> R,
+) -> R {
+    use protocol::weather::Condition::{self, *};
+    const DATE: Date = Date(20_811);
+    const FIRST: UtcSeconds = UtcSeconds(DATE.0 as i64 * 86_400 + 9 * 3600);
+    // From 09:00 on the first day to the end of the fifth.
+    const HOURS: usize = 111;
+    let day = |day: Condition, night: Condition| PageDay {
+        day: Some(day),
+        night: Some(night),
+        chance: None,
+        total: "",
+        flags: [""; 2],
+    };
+    let page = WeatherPage {
+        first_hour: FIRST,
+        degrees: [48; HOURS][..].into(),
+        conditions: [Rainy as u8; HOURS][..].into(),
+        days: [
+            day(Rainy, Rainy),
+            day(Rainy, Rainy),
+            day(Pouring, Snowy),
+            day(Snowy, Cloudy),
+            day(PartlyCloudy, ClearNight),
+        ],
+        first_step: FIRST,
+        steps: [][..].into(),
+        scale: Scale {
+            caption: "",
+            low: "",
+            high: "",
+        },
+        freezing: 32,
+        figures: [][..].into(),
+        alerts: [][..].into(),
+    };
+    let forecast = Forecast {
+        date: DATE,
+        days: [WeatherDay::EMPTY; DAYS_MAX],
+        current: Some(Reading {
+            degrees: 48,
+            observed: FIRST,
+        }),
+    };
+    with(&page, &forecast, FIRST + 41 * 60)
+}
+
+/// The weather page's sample.
+fn show_weather_page(app: &App) {
+    app.set_view(View::WeatherPage);
+    sample_weather_page(|page, forecast, now| {
+        let page = weather_page::view(page, Some(forecast), None, &SAMPLE_ZONE, now);
+        let page = page.expect("the sample page has hours left");
+        let mut shown = weather_screen::Shown::new();
+        shown.update(&page);
+        shown.apply(app);
+    });
 }
 
 /// The sample page's events, in the order of the wire: all-day ones across the days, three on

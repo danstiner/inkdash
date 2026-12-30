@@ -77,4 +77,6 @@
     // How many a recipe serves, with the count for `{}`: for one, and for any other count.
     ("pack_cook_serving", "{} serving"),
     ("pack_cook_servings", "{} servings"),
+    // The weather page's title.
+    ("weather", "Weather"),
 ]

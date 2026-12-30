@@ -28,6 +28,8 @@ pub mod timers_widget;
 pub mod todo_widget;
 pub mod update_notice;
 pub mod weather;
+pub mod weather_page;
+pub mod weather_screen;
 pub mod weather_widget;
 
 use std::cell::RefCell;

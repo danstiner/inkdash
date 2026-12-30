@@ -1,0 +1,99 @@
+// The weather page: the weather now, and five day columns with their icons. An `if` or a `for`
+// adds about 5 KB to the image, so what a day lacks is drawn empty.
+// `ui::weather_screen::Shown` sets `WeatherPageText`, and `WeatherPagePlacement` says where
+// each part is.
+import { Grid, Palette, Size, Space, Type, WeatherPagePlacement as Placement } from "../design/tokens.slint";
+import { Icon } from "../design/icons.slint";
+import { Page } from "../design/navigation.slint";
+import { BodyRegular, Headline } from "../design/type.slint";
+import { Strings } from "../widgets/strings.slint";
+
+// A day column. An icon is a condition's name, empty for none.
+export struct WeatherPageDay {
+    name: string,
+    day: string,
+    night: string,
+}
+
+export global WeatherPageText {
+    in property <string> now-icon;
+    in property <string> now;
+    in property <[WeatherPageDay]> days;
+}
+
+component DayIcon inherits Rectangle {
+    in property <string> name;
+    width: Placement.day-icon;
+    height: Placement.day-icon-tall;
+    Icon {
+        name: root.name;
+        size: Placement.day-icon;
+        tall: Placement.day-icon-tall;
+    }
+}
+
+// The line between two day columns.
+component Side inherits Rectangle {
+    y: Placement.side-y;
+    width: Size.rule;
+    height: Placement.side-height;
+    background: Palette.track;
+}
+
+component Day inherits Rectangle {
+    in property <WeatherPageDay> day;
+    in property <bool> today;
+    width: Placement.day-width;
+    Side { x: -Size.rule / 2; }
+    Rectangle {
+        y: Placement.today-y;
+        height: root.today ? Placement.today-height : 0;
+        background: Palette.ink;
+    }
+    BodyRegular {
+        x: Space.s;
+        y: Placement.date-y;
+        style: root.today ? Type.body-emphasized : Type.body-regular;
+        text: root.day.name;
+    }
+    DayIcon {
+        x: Placement.day-icon-x;
+        y: Placement.day-icon-y;
+        name: root.day.day;
+    }
+    DayIcon {
+        x: Placement.night-icon-x;
+        y: Placement.day-icon-y;
+        name: root.day.night;
+    }
+}
+
+export component WeatherPage inherits Rectangle {
+    callback closed();
+    Page {
+        width: root.width;
+        height: root.height;
+        title: Strings.weather;
+        closed => { root.closed(); }
+    }
+    Icon {
+        x: Grid.margin;
+        y: Placement.now-icon-y;
+        name: WeatherPageText.now-icon;
+        size: Placement.now-icon;
+        tall: Placement.now-icon-tall;
+        stroke: Placement.now-icon-line;
+    }
+    Headline {
+        x: Placement.now-x;
+        y: Placement.now-y;
+        text: WeatherPageText.now;
+    }
+    // The last column's right side.
+    Side { x: Placement.day-x(WeatherPageText.days.length) - Size.rule / 2; }
+    for day[c] in WeatherPageText.days: Day {
+        x: Placement.day-x(c);
+        day: day;
+        today: c == 0;
+    }
+}
