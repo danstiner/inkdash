@@ -4,20 +4,133 @@
 use std::cell::RefCell;
 use std::time::Instant;
 
-use golden::{eq, golden};
+use golden::{Image, eq, golden};
 use protocol::weather::Forecast;
-use protocol::{DashState, RequestKind, Slot, ToDevice, Widget, encode, overview};
-use ui::View;
+use protocol::weather::page::{PAGE_DAYS, Page, PageDay, Scale};
+use protocol::{
+    DashState, Date, RequestKind, Slot, TimeZone, ToDevice, UtcSeconds, Widget, encode, overview,
+};
+use render::{E1003, Rect, Surface, Zones};
+use slint::ComponentHandle;
 use ui::navigation::{Draw, Navigation};
+use ui::weather_page::{DAY_PX, HOUR_PX, LEFT};
+use ui::weather_screen::Shown;
+use ui::{View, WeatherPagePlacement};
 
 use crate::clock::seen;
 use crate::dashboard::slots;
 use crate::{Kept, centre, page, say, show};
 
+/// The sample's zone.
+const UTC: TimeZone = TimeZone {
+    offset_s: 0,
+    next: None,
+};
+
 pub fn weather_page_golden() -> Result<(), String> {
     let (surface, app) = show(View::WeatherPage);
     ui::gallery::show(&app, View::WeatherPage);
     golden!(page(&surface), "weather-page")
+}
+
+/// Slint does not know what is painted: a changed plot must still reach the panel, by a draw of
+/// the plots alone.
+pub fn a_changed_hour_is_repainted_by_a_partial_draw() -> Result<(), String> {
+    const PLOTS: Rect = Rect::new(96, 606, 1712, 694);
+    let zones = Zones::default();
+    let (surface, app) = Surface::tracking(E1003, || {
+        let app = ui::app();
+        app.set_view(View::WeatherPage);
+        app.show().unwrap();
+        app
+    });
+    let mut shown = Shown::new();
+    ui::gallery::sample_weather_page(|sample, forecast, now| {
+        let view = ui::weather_page::view(sample, Some(forecast), None, &UTC, now);
+        let mut view = view.ok_or("no view")?;
+        shown.update(&view);
+        shown.apply(&app);
+        let before = surface.render(&zones);
+        view.plots.degrees[5].1 -= 3;
+        eq(shown.update(&view), true)?;
+        shown.apply(&app);
+        let drawn = surface.render_changed(&zones);
+        let whole = surface.render(&zones);
+        let changed = Image::of(&whole).changed_from(&Image::of(&before));
+        let changed = changed.ok_or("nothing changed")?;
+        // The two hours beside it at most: a number's edges do not change with the place's white.
+        eq((changed.w <= 3 * HOUR_PX, changed), (true, changed))?;
+        eq(drawn.iter().any(|(area, _)| area.holds(changed)), true)?;
+        for (area, levels) in &drawn {
+            eq((PLOTS.holds(*area), *area), (true, *area))?;
+            eq(*levels == whole.area(*area), true)?;
+        }
+        Ok(())
+    })
+}
+
+/// The update pop-up is over the plots: nothing is painted on it or its shadow.
+pub fn nothing_is_painted_over_the_update_pop_up() -> Result<(), String> {
+    let (surface, app) = show(View::WeatherPage);
+    ui::gallery::show(&app, View::WeatherPage);
+    let closed = page(&surface);
+    ui::update_notice::show(&app, None);
+    let open = page(&surface);
+    let area = open.changed_from(&closed).ok_or("no pop-up")?;
+    surface.set_painter(None);
+    let unpainted = page(&surface);
+    // The box, and the shadow it throws down and to the right.
+    for by in [0, 16] {
+        let part = Rect::new(area.x + by, area.y + by, area.w - 16, area.h - 16);
+        eq(open.crop(part).changed_from(&unpainted.crop(part)), None)?;
+    }
+    Ok(())
+}
+
+/// Texts as long as the wire allows stay out of their neighbours' places. The plots' px are in
+/// `ui::weather_page` and the columns' in the tokens: they are the same columns.
+pub fn the_longest_texts_stay_in_their_places() -> Result<(), String> {
+    let (surface, app) = show(View::WeatherPage);
+    let placement = app.global::<WeatherPagePlacement>();
+    eq(placement.invoke_day_x(0), f32::from(LEFT))?;
+    eq(placement.get_day_width(), f32::from(DAY_PX))?;
+    let first = UtcSeconds(i64::from(Date(20_811).0) * 86_400);
+    let wire = Page {
+        first_hour: first,
+        degrees: [40; 24][..].into(),
+        conditions: [0; 24][..].into(),
+        days: [PageDay {
+            day: None,
+            night: None,
+            chance: Some(100),
+            total: "12.5 inches snow",
+            flags: [""; 2],
+        }; PAGE_DAYS],
+        first_step: first,
+        steps: [][..].into(),
+        scale: Scale {
+            caption: "Millimetres of rain an h",
+            low: "WWWWWWWW",
+            high: "WWWWWWWW",
+        },
+        freezing: 0,
+        figures: [][..].into(),
+        alerts: [][..].into(),
+    };
+    let mut shown = Shown::new();
+    let view = ui::weather_page::view(&wire, None, None, &UTC, first);
+    shown.update(&view.ok_or("no view")?);
+    shown.apply(&app);
+    let image = page(&surface);
+    // Left of the rules' labels, and right of each day's chance and total.
+    let mut gaps = vec![Rect::new(0, 1140, 1, 120)];
+    gaps.extend((1..=PAGE_DAYS as u16).map(|c| Rect::new(LEFT + c * DAY_PX - 12, 1300, 10, 48)));
+    for gap in gaps {
+        if let Some(ink) = image.crop(gap).ink() {
+            return Err(format!("ink in {gap:?}, at {ink:?}"));
+        }
+    }
+    Ok(())
 }
 
 /// The sample home with `forecast` in the weather's slot, and nothing else.

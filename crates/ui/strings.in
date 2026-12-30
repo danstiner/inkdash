@@ -79,4 +79,7 @@
     ("pack_cook_servings", "{} servings"),
     // The weather page's title.
     ("weather", "Weather"),
+    // Its plots' names.
+    ("temperature", "Temperature"),
+    ("precipitation", "Precipitation"),
 ]
