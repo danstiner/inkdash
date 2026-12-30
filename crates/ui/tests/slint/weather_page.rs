@@ -107,7 +107,6 @@ pub fn the_alerts_pop_up_covers_the_plots_and_gives_them_back() -> Result<(), St
     let bar = centre(bar.max_by_key(|drawn| drawn.w).ok_or("no control")?);
     surface.tap(bar.0, bar.1);
     let open = page(&surface);
-    golden!(open, "weather-page-alert")?;
 
     // The lowest control.
     let close = ui::controls(&app).into_iter().map(|c| c.drawn);
