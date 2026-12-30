@@ -1,9 +1,11 @@
 // The weather: today's icon, today's reading over its high and low, and the next three days in
 // rows. `ui::weather_widget::Shown` sets `WeatherText`, and `WeatherPlacement` says where each
 // column is. With nothing shown it draws nothing.
-import { Size, Space, Type, WeatherPlacement } from "../design/tokens.slint";
+import { Palette, Reach, Size, Space, Type, WeatherPlacement } from "../design/tokens.slint";
 import { BodySecondary, Headline } from "../design/type.slint";
 import { Icon } from "../design/icons.slint";
+import { Hit } from "../design/controls.slint";
+import { PageEvents } from "../design/navigation.slint";
 
 // One of the next days. The icon is a condition's name, empty for none.
 export struct WeatherRow {
@@ -15,6 +17,8 @@ export struct WeatherRow {
 
 export global WeatherText {
     in property <bool> shown;
+    // A tap waits for the weather page: the widget shows pressed.
+    in property <bool> opening;
     // Today's condition icon (empty for none), its reading, and its high and low.
     in property <string> icon;
     in property <string> figure;
@@ -31,6 +35,7 @@ export global WeatherText {
 component HighLow inherits Rectangle {
     in property <string> high;
     in property <string> low;
+    in property <color> ink;
     // Where the high ends, from this box's left.
     in property <length> high-end;
     out property <length> high-width: high-text.preferred-width;
@@ -43,27 +48,33 @@ component HighLow inherits Rectangle {
         x: Size.nearest(root.high-end - self.preferred-width);
         y: 0;
         text: root.high;
+        color: root.ink;
     }
     BodySecondary {
         x: root.slash-x;
         y: 0;
         text: root.high == "" ? "" : "/";
+        color: root.ink;
     }
     low-text := BodySecondary {
         x: root.slash-x + WeatherPlacement.slash + WeatherPlacement.slash-to-low;
         y: 0;
         text: root.low;
+        color: root.ink;
     }
 }
 
 // A row's weekday, its condition's icon, and its high and low. The row's box is one line pitch.
 component DayRow inherits Rectangle {
     in property <WeatherRow> day;
+    in property <color> ink;
+    in property <color> icon-ink;
     height: Type.body-secondary.line-pitch;
     weekday := BodySecondary {
         x: WeatherPlacement.weekday-x;
         y: 0;
         text: root.day.weekday;
+        color: root.ink;
     }
     // The icon's middle is on the middle of the weekday's capitals.
     if root.day.icon != "": Icon {
@@ -73,6 +84,7 @@ component DayRow inherits Rectangle {
         size: WeatherPlacement.row-icon-width;
         tall: WeatherPlacement.row-icon-height;
         stroke: WeatherPlacement.icon-line;
+        ink: root.icon-ink;
     }
     // The high is right-aligned in its column.
     HighLow {
@@ -80,15 +92,37 @@ component DayRow inherits Rectangle {
         high-end: WeatherPlacement.high-x + WeatherPlacement.high;
         high: root.day.high;
         low: root.day.low;
+        ink: root.ink;
     }
 }
 
+// One control, which opens the weather page: the whole slot shows the press by turning to ink.
 export component Weather inherits Rectangle {
+    in property <Reach> reach;
     // The middle of today's box: the figure and the high and low under it are centered on it.
     property <length> today-middle: WeatherPlacement.today-x + WeatherPlacement.today / 2;
     if WeatherText.shown: Rectangle {
+        // Pressed until the page it asked for has come.
+        property <bool> pressed: touch.pressed || WeatherText.opening;
+        property <color> ink: self.pressed ? Palette.paper : Palette.ink;
+        property <color> text-ink: self.pressed ? Palette.paper : Palette.secondary;
         width: parent.width;
         height: parent.height;
+        // The sun's rays and the last degree sign reach the slot's edges.
+        Rectangle {
+            x: -Space.xs;
+            y: -Space.xs;
+            width: parent.width + 2 * Space.xs;
+            height: parent.height + 2 * Space.xs;
+            background: parent.pressed ? Palette.ink : Palette.paper;
+        }
+        touch := Hit {
+            reach: root.reach;
+            box-width: root.width;
+            box-height: root.height;
+            enabled: root.visible;
+            clicked => { PageEvents.open-weather(); }
+        }
         if WeatherText.icon != "": Icon {
             x: WeatherPlacement.today-icon-x;
             y: WeatherPlacement.today-icon-y;
@@ -96,11 +130,13 @@ export component Weather inherits Rectangle {
             size: WeatherPlacement.today-icon-width;
             tall: WeatherPlacement.today-icon-height;
             stroke: WeatherPlacement.icon-line;
+            ink: parent.ink;
         }
         Headline {
             x: Size.nearest(root.today-middle - self.preferred-width / 2);
             y: WeatherPlacement.figure-baseline - Type.headline.baseline;
             text: WeatherText.figure;
+            color: parent.ink;
         }
         // Its capitals start a step under the figure's baseline.
         HighLow {
@@ -108,21 +144,28 @@ export component Weather inherits Rectangle {
             high-end: Size.nearest(root.today-middle - self.text-width / 2 + self.high-width);
             high: WeatherText.high;
             low: WeatherText.low;
+            ink: parent.text-ink;
         }
         DayRow {
             y: 0 * Type.body-secondary.line-pitch;
             width: parent.width;
             day: WeatherText.row-1;
+            ink: parent.text-ink;
+            icon-ink: parent.ink;
         }
         DayRow {
             y: 1 * Type.body-secondary.line-pitch;
             width: parent.width;
             day: WeatherText.row-2;
+            ink: parent.text-ink;
+            icon-ink: parent.ink;
         }
         DayRow {
             y: 2 * Type.body-secondary.line-pitch;
             width: parent.width;
             day: WeatherText.row-3;
+            ink: parent.text-ink;
+            icon-ink: parent.ink;
         }
     }
 }
