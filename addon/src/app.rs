@@ -66,6 +66,7 @@ where
     let (zone_tx, zone_rx) = watch::channel(TimeZone::UTC);
     let (state_tx, state_rx) = watch::channel(None);
     let (periods_tx, periods_rx) = watch::channel(None);
+    let (hours_tx, hours_rx) = watch::channel(None);
     let (states_tx, states_rx) = watch::channel(States::default());
     let (answers_tx, answers_rx) = watch::channel(Answers::new());
     let (items_tx, items_rx) = watch::channel(None);
@@ -99,6 +100,19 @@ where
             }
             None => std::future::pending().await,
         }
+    };
+    let page = match &source {
+        Source::HomeAssistant { widgets, .. } => {
+            widgets.weather.clone().map(|entity| requests::PageSource {
+                entity,
+                hours: hours_rx,
+                periods: periods_rx.clone(),
+                states: states_rx.clone(),
+                zone: zone_rx.clone(),
+                now: now.clone(),
+            })
+        }
+        Source::Fixed { .. } => None,
     };
     let widgets = match &source {
         Source::HomeAssistant { widgets, .. } => home::Sources {
@@ -163,7 +177,11 @@ where
         Source::Fixed { .. } => requests::sample(),
         Source::HomeAssistant { .. } => requests::home_assistant(calls_tx, todo_writes),
     };
-    server = server.requests(requests::with_picture(handler, pictures));
+    let mut handler = requests::with_picture(handler, pictures);
+    if let Some(page) = page {
+        handler = requests::with_weather_page(handler, page);
+    }
+    server = server.requests(handler);
     let serving = server::serve(listener, server);
     let wall = now.clone();
     let shaping = home::run(home_rx, zone_tx, state_tx, widgets, now);
@@ -178,6 +196,7 @@ where
                 let weather = widgets.weather.clone().map(|entity| ha::Weather {
                     entity,
                     out: periods_tx,
+                    hours: hours_tx,
                     retry_first: ha::session::FORECAST_RETRY_FIRST,
                 });
                 let followed = widgets.calendar_entities();
