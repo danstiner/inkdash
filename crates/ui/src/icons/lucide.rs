@@ -38,6 +38,12 @@ pub const COOKING_POT: (&str, &str) = (
     "v1 24 24;s2 M2 12L22 12M20 12L20 20C20 21.105 19.105 22 18 22L6 22C4.895 22 4 21.105 4 20L4 12M4 8L20 4M8.86 6.78L8.41 4.97C8.28 4.455 8.359 3.91 8.631 3.454C8.903 2.999 9.345 2.67 9.86 2.54L11.8 2.06C12.316 1.93 12.862 2.011 13.318 2.285C13.774 2.559 14.102 3.004 14.23 3.52L14.68 5.32",
 );
 
+// Lucide's `snowflake`.
+pub const SNOWFLAKE: (&str, &str) = (
+    "snowflake",
+    "v1 24 24;s2 M10 20L8.75 17.5L6 18M10 4L8.75 6.5L6 6M14 20L15.25 17.5L18 18M14 4L15.25 6.5L18 6M17 21L14 15L10 15M17 3L14 9L15.5 12M2 12L8.5 12L10 9M20 10L18.5 12L20 14M22 12L15.5 12L14 15M4 10L5.5 12L4 14M7 21L10 15L8.5 12M7 3L10 9L14 9",
+);
+
 // The weather conditions' icons that are Lucide's own, on the weather icons' 24 x 28 grid: the
 // drawings are moved down to the middle of the taller box.
 

@@ -47,19 +47,24 @@ pub fn view<'a>(
     if today == Day::EMPTY && rows == [None; ROWS] {
         return None;
     }
-    let current = forecast.current.filter(|r| {
-        let (from, until) = reading_shown(r);
-        (from..until).contains(&now)
-    });
     Some(View {
         today: Today {
             condition: today.condition,
-            current: current.map(|r| degrees(Some(r.degrees))),
+            current: current(forecast, now).map(|value| degrees(Some(value))),
             high: degrees(today.high),
             low: degrees(today.low),
         },
         rows,
     })
+}
+
+/// The current reading's degrees while it is shown.
+pub(crate) fn current(forecast: &Forecast, now: UtcSeconds) -> Option<i16> {
+    let reading = forecast.current.filter(|r| {
+        let (from, until) = reading_shown(r);
+        (from..until).contains(&now)
+    });
+    reading.map(|r| r.degrees)
 }
 
 /// When the widget next changes by itself, after `now`: the next local midnight, when its days
@@ -128,6 +133,15 @@ pub struct Degrees<'a> {
     value: Option<i16>,
 }
 
+impl<'a> Degrees<'a> {
+    pub(crate) fn new(locale: &'a Locale<'a>, value: i16) -> Self {
+        Degrees {
+            digits: locale.digits.as_ref(),
+            value: Some(value),
+        }
+    }
+}
+
 impl fmt::Display for Degrees<'_> {
     fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
         let Some(n) = self.value else {
@@ -136,19 +150,28 @@ impl fmt::Display for Degrees<'_> {
         if n < 0 {
             out.write_char('\u{2212}')?;
         }
-        let n = n.unsigned_abs();
-        // At most five digits, most significant first, with no leading zeros and no buffer.
-        for place in [10_000, 1000, 100, 10, 1] {
-            if n >= place || place == 1 {
-                let d = usize::from(n / place % 10);
-                match self.digits {
-                    Some(set) => out.write_str(set[d])?,
-                    None => out.write_char(char::from(b'0' + d as u8))?,
-                }
-            }
-        }
+        write_digits(out, n.unsigned_abs(), self.digits)?;
         out.write_char('°')
     }
+}
+
+/// Writes `n` in `digits`, ASCII for none.
+pub(crate) fn write_digits(
+    out: &mut impl fmt::Write,
+    n: u16,
+    digits: Option<&[&str; 10]>,
+) -> fmt::Result {
+    // At most five digits, most significant first, with no leading zeros and no buffer.
+    for place in [10_000, 1000, 100, 10, 1] {
+        if n >= place || place == 1 {
+            let d = usize::from(n / place % 10);
+            match digits {
+                Some(set) => out.write_str(set[d])?,
+                None => out.write_char(char::from(b'0' + d as u8))?,
+            }
+        }
+    }
+    Ok(())
 }
 
 /// What is written for a missing number.

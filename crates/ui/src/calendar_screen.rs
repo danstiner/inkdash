@@ -183,15 +183,15 @@ struct Row<T> {
 }
 
 /// The rows of one model, kept in the room made at start: the first `len` are shown.
-struct Rows<T, M> {
+pub(crate) struct Rows<T, M> {
     rows: Vec<Row<T>>,
     len: usize,
-    model: Rc<VecModel<M>>,
+    pub(crate) model: Rc<VecModel<M>>,
 }
 
 impl<T: PartialEq + Default, M: Clone + 'static> Rows<T, M> {
     /// Room for `cap` rows, none shown.
-    fn new(cap: usize) -> Self {
+    pub(crate) fn new(cap: usize) -> Self {
         let row = || Row {
             text: String::with_capacity(ROOM),
             fields: T::default(),
@@ -206,7 +206,7 @@ impl<T: PartialEq + Default, M: Clone + 'static> Rows<T, M> {
 
     /// Keeps a row for each of `items`: `write` writes the row's text into `scratch` and
     /// returns its other fields. Returns whether the rows differ from the ones kept.
-    fn keep<I>(
+    pub(crate) fn keep<I>(
         &mut self,
         items: impl IntoIterator<Item = I>,
         scratch: &mut String,
@@ -237,7 +237,7 @@ impl<T: PartialEq + Default, M: Clone + 'static> Rows<T, M> {
 
     /// Makes the model hold the rows kept: a stale row is set where it stays, a new one is
     /// pushed, and the model's rows past the end are removed.
-    fn apply(&mut self, slint: impl Fn(&str, &T) -> M) {
+    pub(crate) fn apply(&mut self, slint: impl Fn(&str, &T) -> M) {
         let given = self.model.row_count();
         for (at, row) in self.rows[..self.len].iter_mut().enumerate() {
             if at >= given {

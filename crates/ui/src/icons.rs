@@ -20,7 +20,7 @@ use slint::{ComponentHandle, Image, Rgba8Pixel, SharedPixelBuffer};
 use zeno::{Cap, Fill, Join, Mask, Point, Scratch, Stroke, Verb};
 
 /// Every icon by name, in the order the gallery shows them.
-pub const ICONS: [(&str, &str); 29] = [
+pub const ICONS: [(&str, &str); 30] = [
     lucide::PLUS,
     lucide::MINUS,
     lucide::BULB,
@@ -40,6 +40,7 @@ pub const ICONS: [(&str, &str); 29] = [
     lucide::CLOUD_OFF,
     lucide::DOWNLOAD,
     lucide::COOKING_POT,
+    lucide::SNOWFLAKE,
     lucide::WEATHER_CLEAR_NIGHT,
     // Ours, a closed cloud in Lucide's style, smaller than its own.
     (
