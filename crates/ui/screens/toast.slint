@@ -1,0 +1,42 @@
+// The toast: one line in a pop-up frame, low on the screen, that says a tap did not do what it
+// asked. It goes over whatever view is showing and takes no touch. `ui::toast` sets `Toast`.
+import { Grid, Screen, Size, Space } from "../design/tokens.slint";
+import { BodyEmphasized, BodyRegular } from "../design/type.slint";
+import { Icon } from "../design/icons.slint";
+import { Popup } from "../design/popup.slint";
+
+export global Toast {
+    in property <bool> shown;
+    // What did not happen, and why: the device's own words, from the pack in use or else English.
+    in property <string> heading;
+    in property <string> detail;
+}
+
+export component ToastNotice inherits Rectangle {
+    width: Screen.width;
+    height: Screen.height;
+    Popup {
+        x: Grid.centred(Screen.width, self.width);
+        y: Size.toast-y;
+        // As wide as its words: the icon, the heading, and the detail a gap after it.
+        width: Grid.wide(heading.x + heading.preferred-width + Space.xl + detail.preferred-width + Space.l);
+        height: Size.toast;
+        Icon {
+            x: Space.l;
+            y: Size.nearest((parent.height - self.height) / 2);
+            name: "weather-exceptional";
+            size: Size.toast-icon;
+            tall: Size.toast-icon-tall;
+        }
+        heading := BodyEmphasized {
+            x: Space.l + Size.toast-icon + Space.m;
+            y: Size.nearest((parent.height - self.height) / 2);
+            text: Toast.heading;
+        }
+        detail := BodyRegular {
+            x: parent.width - Space.l - self.preferred-width;
+            y: heading.y;
+            text: Toast.detail;
+        }
+    }
+}

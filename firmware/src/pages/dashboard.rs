@@ -119,6 +119,8 @@ pub struct Live {
     cook: ui::cooking::View,
     /// Whether the weather widget showed pressed, waiting for its page.
     opening: bool,
+    /// When the toast that is up comes down.
+    toast_until: Option<Instant>,
 }
 
 impl Live {
@@ -152,6 +154,7 @@ impl Live {
             store: Store::open(),
             cook: ui::cooking::View::default(),
             opening: false,
+            toast_until: None,
         }
     }
 
@@ -190,6 +193,10 @@ impl Live {
             battery,
         };
         let at = Instant::now();
+        if self.toast_until.is_some_and(|until| at >= until) {
+            self.toast_until = None;
+            runner.change(ui::toast::hide);
+        }
         let turn = self
             .hold
             .look(io.low_battery(), &seen, fonts::strings(), at);
@@ -201,7 +208,11 @@ impl Live {
                 self.navigation.close();
                 runner.controller().refresh_temperature();
                 let since = self.hold.since();
-                runner.redraw(|app| battery_empty::show(app, fonts::strings(), since));
+                self.toast_until = None;
+                runner.redraw(|app| {
+                    ui::toast::hide(app);
+                    battery_empty::show(app, fonts::strings(), since);
+                });
                 return;
             }
             Turn::Since => {
@@ -233,6 +244,10 @@ impl Live {
                 | self.showcase.ended(ended.kind);
             self.navigation
                 .ended(ended.kind, |into| io.take_response_data(into));
+            if let Some(words) = ui::toast::words(ended.kind, ended.result) {
+                runner.change(|app| ui::toast::show(app, fonts::strings(), &words));
+                self.toast_until = Some(at + ui::toast::SHOWN_FOR);
+            }
         }
         let draw = self.navigation.step(
             state.as_ref(),
@@ -483,8 +498,10 @@ impl Live {
             due.map(|due| dashboard::wait_until(due, now))
         });
         let wait = timers.map_or(wait, |timers| timers.min(wait));
-        let request = net::request_expires_at().map(|ends| ends.saturating_duration_since(at));
-        request.map_or(wait, |request| request.min(wait)).min(IDLE)
+        let ends = [net::request_expires_at(), self.toast_until];
+        let ends = ends.into_iter().flatten().min();
+        let ends = ends.map(|ends| ends.saturating_duration_since(at));
+        ends.map_or(wait, |ends| ends.min(wait)).min(IDLE)
     }
 }
 

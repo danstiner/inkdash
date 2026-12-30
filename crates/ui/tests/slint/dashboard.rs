@@ -333,6 +333,37 @@ pub fn the_same_state_twice_changes_no_row() -> Result<(), String> {
     eq(tracking.render_changed(&Zones::default()).len(), 0)
 }
 
+/// A request that failed shows its toast on the bottom slots' row, in the pop-up frame, and hiding it
+/// leaves the dashboard as it was. A request that was done, or that no tap made, has none.
+pub fn a_failed_request_shows_a_toast_over_the_bottom_slots() -> Result<(), String> {
+    use protocol::{PictureId, RequestKind, RequestResult};
+    let (surface, app) = show(View::Dashboard);
+    ui::dashboard::Sample::new(&app).show(&app, ui::dashboard::SAMPLE_MINUTE);
+    let set = RequestKind::SetTodo { id: 1, done: true };
+    eq(
+        ui::toast::words(set, Some(RequestResult::Done)).is_none(),
+        true,
+    )?;
+    let picture = RequestKind::Picture { id: PictureId(1) };
+    eq(ui::toast::words(picture, None).is_none(), true)?;
+
+    let before = page(&surface);
+    let words = ui::toast::words(set, None).ok_or("no toast")?;
+    ui::toast::show(&app, None, &words);
+    let shown = page(&surface);
+    golden!(shown.crop(Rect::new(0, 1136, 1872, 268)), "toast")?;
+    let changed = shown.changed_from(&before).ok_or("nothing drawn")?;
+    // Centred on the panel's 4-px columns, with the shadow at its right and below it.
+    let (left, right) = (changed.x, 1872 - changed.x - changed.w + 16);
+    // The box's middle is the bottom row's, 1148 + 224 / 2.
+    eq(
+        (changed.y + 56, changed.h, left.abs_diff(right) <= 4),
+        (1260, 112 + 16, true),
+    )?;
+    ui::toast::hide(&app);
+    eq(page(&surface).changed_from(&before), None)
+}
+
 pub fn dashboard_golden() -> Result<(), String> {
     let (surface, app) = show(View::Dashboard);
     ui::dashboard::Sample::new(&app).show(&app, ui::dashboard::SAMPLE_MINUTE);

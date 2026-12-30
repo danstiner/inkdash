@@ -74,6 +74,13 @@
     // the line under it.
     ("pack_updating", "Updating"),
     ("pack_updating_back_soon", "Back in a moment"),
+    // The toast for a tap that did not do what it asked: what did not happen, and why.
+    ("pack_failed_todo", "To-do not changed"),
+    ("pack_failed_timer", "Timer not changed"),
+    ("pack_failed_weather", "Weather not loaded"),
+    ("pack_failed_no_answer", "No answer"),
+    ("pack_failed_refused", "Home Assistant refused"),
+    ("pack_failed_try_again", "Try again"),
     // How many a recipe serves, with the count for `{}`: for one, and for any other count.
     ("pack_cook_serving", "{} serving"),
     ("pack_cook_servings", "{} servings"),

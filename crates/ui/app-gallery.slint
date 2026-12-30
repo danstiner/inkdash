@@ -22,6 +22,7 @@ import { CookingPage } from "gallery/cooking.slint";
 import { CookbookPage } from "screens/cookbook.slint";
 import { RecipePage } from "screens/recipe.slint";
 import { UpdateNotice, Updating } from "screens/update-notice.slint";
+import { Toast, ToastNotice } from "screens/toast.slint";
 import { SizedNavigation, SizedPage } from "gallery/navigation.slint";
 
 export * from "common.slint";
@@ -143,5 +144,6 @@ export component App inherits Window {
         back: root.probe-back;
     }
     // Last, so it is over every view.
+    if Toast.shown: ToastNotice {}
     if Updating.shown: UpdateNotice {}
 }

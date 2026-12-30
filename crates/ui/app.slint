@@ -8,6 +8,7 @@ import { WeatherPage } from "screens/weather.slint";
 import { CookbookPage } from "screens/cookbook.slint";
 import { RecipePage } from "screens/recipe.slint";
 import { UpdateNotice, Updating } from "screens/update-notice.slint";
+import { Toast, ToastNotice } from "screens/toast.slint";
 import { PageEvents } from "design/navigation.slint";
 
 export * from "common.slint";
@@ -52,6 +53,7 @@ export component App inherits Window {
     if view == View.weather-page: WeatherPage { closed => { PageEvents.close(); } }
     if view == View.cookbook-page: CookbookPage { went-up => { PageEvents.up(); } closed => { PageEvents.close(); } }
     if view == View.recipe-page: RecipePage { went-up => { PageEvents.up(); } closed => { PageEvents.close(); } }
-    // Last, so it is over every view.
+    // Last, so they are over every view.
+    if Toast.shown: ToastNotice {}
     if Updating.shown: UpdateNotice {}
 }
