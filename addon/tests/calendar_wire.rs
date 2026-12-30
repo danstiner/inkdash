@@ -184,6 +184,8 @@ async fn run(
         token: Secret::new("invented-supervisor"),
         widgets,
         timer_list: None,
+        weather_figures: Vec::new(),
+        weather_flags: Vec::new(),
     };
     tokio::spawn(app::run(Parts {
         listener,
