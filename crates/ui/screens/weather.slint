@@ -67,8 +67,10 @@ component Flag inherits Rectangle {
     background: Palette.ink;
     words := BodyEmphasized {
         x: Placement.flag-inset;
-        y: 0;
+        // Capitals and digits: their own height is centred, not the line's.
+        y: Size.nearest((root.height + self.font-metrics.cap-height) / 2) - Type.body-emphasized.baseline;
         width: max(root.width - 2 * Placement.flag-inset, 0);
+        horizontal-alignment: center;
         color: Palette.paper;
         text: root.text;
         elide: true;
