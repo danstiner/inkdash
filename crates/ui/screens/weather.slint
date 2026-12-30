@@ -3,7 +3,7 @@
 // An `if` or a `for` adds about 5 KB to the image, so what a day lacks is drawn empty.
 // `ui::weather_screen::Shown` sets `WeatherPageText`, and `WeatherPagePlacement` says where
 // each fixed part is.
-import { Grid, Palette, Size, Space, Type, WeatherPagePlacement as Placement } from "../design/tokens.slint";
+import { Grid, PageFrame, Palette, Size, Space, Type, WeatherPagePlacement as Placement } from "../design/tokens.slint";
 import { Icon } from "../design/icons.slint";
 import { Page } from "../design/navigation.slint";
 import { Body, BodyEmphasized, BodyRegular, BodySecondary, Headline, Label } from "../design/type.slint";
@@ -44,6 +44,11 @@ export struct WeatherPageSnow {
     y: length,
 }
 
+export struct WeatherPageAlert {
+    name: string,
+    times: string,
+}
+
 export global WeatherPageText {
     in property <string> now-icon;
     in property <string> now;
@@ -51,6 +56,10 @@ export global WeatherPageText {
     in property <[WeatherPageDay]> days;
     in property <[WeatherPageMark]> marks;
     in property <[WeatherPageSnow]> snow;
+    in property <[WeatherPageAlert]> alerts;
+    // The first alert's hours over the temperature plot; no width when none is drawn.
+    in property <length> bracket-x;
+    in property <length> bracket-width;
     in property <string> caption;
     // Changes with the plots, for Slint to draw their place again.
     in property <bool> repaint;
@@ -158,6 +167,53 @@ component PlotName inherits Label {
     text: Type.label.caps ? root.name.to-uppercase() : root.name;
 }
 
+// The first alert, and how many more there are.
+component AlertBar inherits Rectangle {
+    property <WeatherPageAlert> alert: WeatherPageText.alerts[0];
+    height: Size.touch;
+    border-width: Size.stroke;
+    border-color: Palette.ink;
+    Icon {
+        x: Space.s;
+        y: (parent.height - self.height) / 2;
+        name: "weather-exceptional";
+        size: Size.condition;
+        tall: Size.icon;
+    }
+    name := BodyEmphasized {
+        x: Space.s + Size.condition + Space.s;
+        y: (parent.height - self.height) / 2;
+        width: min(self.preferred-width, more.x - Space.s - times.preferred-width - Space.s - self.x);
+        text: root.alert.name;
+        elide: true;
+    }
+    times := BodySecondary {
+        x: name.x + name.width + Space.s;
+        y: name.y;
+        text: root.alert.times;
+    }
+    more := Body {
+        x: parent.width - Space.s - self.preferred-width;
+        y: name.y;
+        text: WeatherPageText.alerts.length > 1 ? "+" + (WeatherPageText.alerts.length - 1) : "";
+    }
+}
+
+// Without a width nothing is drawn.
+component Bracket inherits Rectangle {
+    height: Placement.bracket-end;
+    Rectangle { y: 0; height: Size.stroke; background: Palette.ink; }
+    Rectangle { x: 0; width: min(root.width, Size.stroke); background: Palette.ink; }
+    Rectangle { x: parent.width - self.width; width: min(root.width, Size.stroke); background: Palette.ink; }
+    Icon {
+        x: Size.nearest((parent.width - self.width) / 2);
+        y: -self.height;
+        name: root.width > 0 ? "weather-exceptional" : "";
+        size: Placement.bracket-icon;
+        tall: Placement.bracket-icon-tall;
+    }
+}
+
 export component WeatherPage inherits Rectangle {
     callback closed();
     Page {
@@ -165,6 +221,16 @@ export component WeatherPage inherits Rectangle {
         height: root.height;
         title: Strings.weather;
         closed => { root.closed(); }
+    }
+    if WeatherPageText.alerts.length > 0: AlertBar {
+        x: Placement.bar-x;
+        y: PageFrame.middle - self.height / 2;
+        width: Placement.bar-width;
+    }
+    Bracket {
+        x: WeatherPageText.bracket-x;
+        y: Placement.bracket-y;
+        width: WeatherPageText.bracket-width;
     }
     Icon {
         x: Grid.margin;

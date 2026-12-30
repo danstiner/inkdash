@@ -442,7 +442,7 @@ fn the_weather_page_keeps_its_texts_without_allocating() {
     // The first look, the same again, then a day on.
     for (now, changes) in [(at(9), true), (at(9) + 60, false), (at(33), true)] {
         let before = calls();
-        let view = ui::weather_page::view(&page, Some(&forecast), None, &tz, now).unwrap();
+        let view = ui::weather_page::view(&page, Some(&forecast), None, None, &tz, now).unwrap();
         assert_eq!(shown.update(&view), changes);
         assert_eq!(calls(), before);
     }
