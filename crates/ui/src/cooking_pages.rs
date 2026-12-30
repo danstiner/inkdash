@@ -4,7 +4,7 @@
 
 use localepack::Strings;
 use protocol::cooking::{Cookbook, Recipe};
-use protocol::{ETag, Read, RequestKind, ToDevice, decode};
+use protocol::{ETag, PictureId, Read, RequestKind, ToDevice, decode};
 
 use crate::cookbook_page::{self, Room, Row};
 use crate::cookbook_screen::{self, Shown};
@@ -28,6 +28,8 @@ pub struct CookingPages {
     /// What `book` and `recipe` hold, when it is a whole frame: the page it is a copy of, and
     /// its `etag`.
     held: [Option<(Page, ETag)>; 2],
+    /// The photo the held recipe names.
+    photo: Option<PictureId>,
 }
 
 /// A frame that is held, as it came, and its key in the caller's cache.
@@ -53,6 +55,7 @@ impl CookingPages {
             unmeasured: false,
             recipe_page: recipe_page::Page::new(app),
             held: [None; 2],
+            photo: None,
         }
     }
 
@@ -64,9 +67,9 @@ impl CookingPages {
     /// Opens `page` from the cached copy, or from the held one when `source` has none, or has
     /// it wait for one.
     fn open(&mut self, page: Page, source: &mut impl Source) {
-        let (i, frames) = (index(page), [&mut self.book, &mut self.recipe]);
-        source.load(page, frames[i]);
-        self.held[i] = named(frames[i]);
+        let i = index(page);
+        source.load(page, [&mut self.book, &mut self.recipe][i]);
+        self.name(i);
         self.view
             .tap(page, self.etag(page), |kind| source.request(kind));
         if self.view.shown == Some(page) {
@@ -85,6 +88,24 @@ impl CookingPages {
                 frame,
             })
         })
+    }
+
+    /// Notes what the frame at `i` holds, after it changed.
+    fn name(&mut self, i: usize) {
+        let named = named([&self.book, &self.recipe][i]);
+        self.held[i] = named.map(|(page, etag, _)| (page, etag));
+        if i != index(Page::Cookbook) {
+            self.photo = named.and_then(|(.., photo)| photo);
+        }
+    }
+
+    /// The photo the open recipe names.
+    pub fn photo(&self) -> Option<PictureId> {
+        let [_, recipe] = self.held;
+        let (held, _) = recipe?;
+        (self.view.shown == Some(held))
+            .then_some(self.photo)
+            .flatten()
     }
 
     /// The `etag` of the held copy of `page`.
@@ -124,9 +145,9 @@ impl CookingPages {
         let Some(page) = Page::of(kind) else {
             return;
         };
-        let (i, frames) = (index(page), [&mut self.book, &mut self.recipe]);
-        if take(frames[i]) {
-            self.held[i] = named(frames[i]);
+        let i = index(page);
+        if take([&mut self.book, &mut self.recipe][i]) {
+            self.name(i);
             self.renew(page);
         }
         let held = self.etag(page).is_some();
@@ -218,11 +239,13 @@ fn index(page: Page) -> usize {
     usize::from(page != Page::Cookbook)
 }
 
-/// The page `frame` is a copy of, and its `etag`.
-fn named(frame: &[u8]) -> Option<(Page, ETag)> {
+/// The page `frame` is a copy of, its `etag`, and the photo a recipe names.
+fn named(frame: &[u8]) -> Option<(Page, ETag, Option<PictureId>)> {
     match decode::<ToDevice>(frame) {
-        Ok(Read::Message(ToDevice::Cookbook(book))) => Some((Page::Cookbook, book.etag)),
-        Ok(Read::Message(ToDevice::Recipe(recipe))) => Some((Page::Recipe(recipe.id), recipe.etag)),
+        Ok(Read::Message(ToDevice::Cookbook(book))) => Some((Page::Cookbook, book.etag, None)),
+        Ok(Read::Message(ToDevice::Recipe(recipe))) => {
+            Some((Page::Recipe(recipe.id), recipe.etag, recipe.photo))
+        }
         _ => None,
     }
 }

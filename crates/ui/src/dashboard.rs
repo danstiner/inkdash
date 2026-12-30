@@ -438,7 +438,8 @@ impl Sample {
     pub fn new(app: &App) -> Self {
         let home = sample_home(Some(sample_picture()));
         let mut picture = crate::showcase_widget::Shown::new();
-        picture.update(Some(&home), false, |_, _| {}, &mut |_| false);
+        let wanted = crate::showcase_widget::showcase(Some(&home));
+        picture.update(wanted, false, |_, _| {}, &mut |_| false);
         let mut calendars = Calendars::new(app, None);
         calendars.update(
             &sample_seen(&home, SAMPLE_MINUTE),

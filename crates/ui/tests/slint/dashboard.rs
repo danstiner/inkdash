@@ -243,16 +243,14 @@ pub fn a_showcase_s_picture_is_asked_for_and_painted() -> Result<(), String> {
     let state = placed(&[(MIDDLE_3, Widget::Showcase(showcase))]);
     crate::say(&app, &crate::clock::seen(&state, 0), &mut kept);
     let mut shown = ui::showcase_widget::Shown::new();
+    let wanted = ui::showcase_widget::showcase(Some(&state));
     let asked = std::cell::RefCell::new(Vec::new());
     let mut request = |kind| {
         asked.borrow_mut().push(kind);
         true
     };
-    eq(
-        shown.update(Some(&state), true, |_, _| {}, &mut request),
-        false,
-    )?;
-    shown.update(Some(&state), false, |_, _| {}, &mut request);
+    eq(shown.update(wanted, true, |_, _| {}, &mut request), false)?;
+    shown.update(wanted, false, |_, _| {}, &mut request);
     eq(asked.borrow().clone(), vec![RequestKind::Picture { id }])?;
     surface.settle();
 
@@ -266,10 +264,7 @@ pub fn a_showcase_s_picture_is_asked_for_and_painted() -> Result<(), String> {
         pixels: pixels.as_slice().into(),
     });
     shown.ended(RequestKind::Picture { id });
-    eq(
-        shown.update(Some(&state), false, |_, _| {}, &mut request),
-        true,
-    )?;
+    eq(shown.update(wanted, false, |_, _| {}, &mut request), true)?;
     shown.apply(&app);
     // Slint draws the picture's place again, though nothing it draws there has changed.
     let place = Rect::new(slot.x, slot.y, 8, 4);
@@ -286,6 +281,54 @@ pub fn a_showcase_s_picture_is_asked_for_and_painted() -> Result<(), String> {
     )?;
     app.set_view(View::Controls);
     eq(page(&surface).crop(slot).at(0, 3) == 0, false)
+}
+
+/// A recipe's photo is asked for and painted in the recipe page's side column, where the third
+/// middle slot is, in the buffer the dashboard's picture had. That one then comes back from
+/// the cache with no request.
+pub fn a_recipe_s_photo_takes_the_buffer_and_the_cache_gives_the_showcase_s_back()
+-> Result<(), String> {
+    use protocol::{Picture, PictureId, RequestKind};
+    use ui::showcase_widget::{Place, Shown};
+    let (surface, app) = show(View::RecipePage);
+    let slot = slots(&app)[4];
+    let mut shown = Shown::new();
+    let asked = std::cell::RefCell::new(Vec::new());
+    let mut request = |kind| {
+        asked.borrow_mut().push(kind);
+        true
+    };
+    let id = PictureId(21);
+    let photo = Some((id, Place::Recipe));
+    shown.update(photo, false, |_, _| {}, &mut request);
+    eq(asked.borrow().clone(), vec![RequestKind::Picture { id }])?;
+    // Levels 0, 15, 5 and 10, twice a row.
+    let rows = [[0x0f, 0x5a, 0x0f, 0x5a]; 4].concat();
+    let pixels = miniz_oxide::deflate::compress_to_vec_zlib(&rows, 6);
+    ui::showcase_widget::fill(&Picture {
+        id,
+        width: 8,
+        height: 4,
+        pixels: pixels.as_slice().into(),
+    });
+    shown.ended(RequestKind::Picture { id });
+    eq(shown.update(photo, false, |_, _| {}, &mut request), true)?;
+    shown.apply(&app);
+    let drawn = page(&surface).crop(slot);
+    let last_row: Vec<u8> = (0..8).map(|x| drawn.at(x, 3)).collect();
+    eq(last_row, vec![0, 255, 85, 170, 0, 255, 85, 170])?;
+
+    // The dashboard's picture as the cache holds it: its id, width and height, and a row.
+    let cached = [&22u32.to_le_bytes()[..], &[2, 0, 1, 0, 0x0f]].concat();
+    let load = |_, into: &mut Vec<u8>| {
+        into.clear();
+        into.extend_from_slice(&cached);
+    };
+    let cover = Some((PictureId(22), Place::Slot(4)));
+    eq(shown.update(cover, false, load, &mut request), true)?;
+    eq(asked.borrow().len(), 1)?;
+    let held = ui::showcase_widget::held();
+    eq(held.frame().map(|held| held.etag), Some(22))
 }
 
 /// Each slot draws the kind the state puts there; the slots it leaves out are empty.

@@ -516,6 +516,10 @@ fn main() {
                 dashboard::a_showcase_s_picture_is_asked_for_and_painted,
             ),
             Case::new(
+                "a_recipe_s_photo_takes_the_buffer_and_the_cache_gives_the_showcase_s_back",
+                dashboard::a_recipe_s_photo_takes_the_buffer_and_the_cache_gives_the_showcase_s_back,
+            ),
+            Case::new(
                 "the_list_wraps_dates_what_is_overdue_and_pages_what_does_not_fit",
                 todo::the_list_wraps_dates_what_is_overdue_and_pages_what_does_not_fit,
             ),
