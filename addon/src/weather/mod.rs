@@ -1,5 +1,7 @@
 //! The forecast shaped into days, and the current temperature.
 
+pub mod page;
+
 use jiff::Timestamp;
 use jiff::civil::Date;
 use jiff::tz::TimeZone;
@@ -17,8 +19,26 @@ pub fn forecast(
     zone: &TimeZone,
     entity: Option<&State>,
 ) -> weather::Forecast {
+    weather::Forecast {
+        date: protocol::Date(epoch_day(today)),
+        days: pair::<DAYS_MAX>(periods, today, zone).map(|p| p.day()),
+        current: entity.and_then(reading),
+    }
+}
+
+/// The periods of each of `N` local days from `today`.
+fn pair<'p, const N: usize>(
+    periods: &'p [Period],
+    today: Date,
+    zone: &TimeZone,
+) -> [Paired<'p>; N] {
     let first = epoch_day(today);
-    let mut paired: [Paired; DAYS_MAX] = Default::default();
+    let mut paired = [const {
+        Paired {
+            day: None,
+            nights: Vec::new(),
+        }
+    }; N];
     for period in periods {
         // A start out of range: the parser leaves these out, and a period built elsewhere is
         // skipped the same way.
@@ -41,11 +61,7 @@ pub fn forecast(
             pair.nights.push(period);
         }
     }
-    weather::Forecast {
-        date: protocol::Date(first),
-        days: paired.map(|p| p.day()),
-        current: entity.and_then(reading),
-    }
+    paired
 }
 
 /// The temperature in the entity's state, in whole degrees of Home Assistant's unit.
@@ -70,6 +86,13 @@ pub fn reading(entity: &State) -> Option<Reading> {
         degrees: degrees(entity.attributes.get("temperature")?)?,
         observed: UtcSeconds(heard.0.div_euclid(1000)),
     })
+}
+
+/// Where water freezes in the entity's unit of temperature, which its forecasts are in too; the
+/// home's may differ. None when it gives no unit, as while it is unavailable.
+pub fn freezing(entity: &State) -> Option<i16> {
+    let unit = entity.attributes.get("temperature_unit")?.as_str()?;
+    Some(if unit == "°F" { 32 } else { 0 })
 }
 
 /// `forecast` without its reading when that is stale at `now`. A stale reading counts as no
@@ -98,7 +121,6 @@ pub fn temperature_unusable(entity: &State) -> bool {
 const NIGHT_ENDS_AT: i8 = 6;
 
 /// The periods of one local day.
-#[derive(Default)]
 struct Paired<'p> {
     /// The first daytime period.
     day: Option<&'p Period>,
@@ -148,6 +170,7 @@ mod tests {
             start: UtcMillis(zone().to_timestamp(start).unwrap().as_millisecond()),
             daytime,
             temperature: Some(t),
+            chance: None,
             condition,
         }
     }
