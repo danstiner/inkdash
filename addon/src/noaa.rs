@@ -3,8 +3,10 @@
 //!
 //! The station says where the house is: it is never logged, and neither is where its block is
 //! in a file, which says as much. A request carries only that place, as a range of bytes.
+//! Both are kept in the add-on's data folder, beside the options that name the station.
 
 use std::ops::Range;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -201,17 +203,27 @@ enum Unread {
     NoBlock,
 }
 
-/// The amounts of the station in `run`'s three files, read with `fetch`. `places` is where its
-/// block was in each file, and is kept as far as the reading got.
+/// The amounts of the three files' blocks. None when one does not read.
+fn steps(blocks: &[String; 3]) -> Option<Vec<Amount>> {
+    let [hourly, short, extended] = blocks;
+    Some(join([
+        amounts(hourly)?,
+        amounts(short)?,
+        amounts(extended)?,
+    ]))
+}
+
+/// The amounts of the station in `run`'s three files with the blocks they are from, read with
+/// `fetch`. `places` is where its block was in each file, and is kept as far as the reading got.
 fn read_run(
     fetch: &impl Fn(&str, Range<u64>) -> Result<Vec<u8>, Failure>,
     station: &str,
     run: i64,
     places: &mut [Option<u64>; 3],
-) -> Result<Vec<Amount>, Unread> {
+) -> Result<(Vec<Amount>, [String; 3]), Unread> {
     let at = Timestamp::from_second(run).map_err(|_| Unread::NoBlock)?;
     let at = TimeZone::UTC.to_datetime(at);
-    let mut files: [Vec<Amount>; 3] = Default::default();
+    let mut blocks: [String; 3] = Default::default();
     for (i, file) in FILES.iter().enumerate() {
         let url = format!(
             "{BUCKET}/blend.{}/{:02}/text/blend_{file}tx.t{:02}z",
@@ -222,9 +234,42 @@ fn read_run(
         let block = locate(|range| fetch(&url, range), station, places[i]);
         let (place, block) = block.map_err(Unread::Failed)?.ok_or(Unread::NoBlock)?;
         places[i] = Some(place);
-        files[i] = amounts(&block).ok_or(Unread::NoBlock)?;
+        blocks[i] = block;
     }
-    Ok(join(files))
+    Ok((steps(&blocks).ok_or(Unread::NoBlock)?, blocks))
+}
+
+/// Keeps a run's blocks and their places for the next start: a file is 20 to 30 MB, and
+/// without its block's place it is read from its start.
+fn save(
+    file: &Path,
+    station: &str,
+    run: i64,
+    places: &[Option<u64>; 3],
+    blocks: &[String; 3],
+) -> std::io::Result<()> {
+    let kept = serde_json::json!({
+        "station": station,
+        "run": run,
+        "places": places,
+        "blocks": blocks,
+    });
+    std::fs::write(file, kept.to_string())
+}
+
+/// The run, the places and the blocks kept for `station`. None when nothing that reads is
+/// kept, or it is another station's.
+fn saved(file: &Path, station: &str) -> Option<(i64, [Option<u64>; 3], [String; 3])> {
+    let kept = std::fs::read_to_string(file).ok()?;
+    let kept: serde_json::Value = serde_json::from_str(&kept).ok()?;
+    if kept["station"] != station {
+        return None;
+    }
+    Some((
+        kept["run"].as_i64()?,
+        serde_json::from_value(kept["places"].clone()).ok()?,
+        serde_json::from_value(kept["blocks"].clone()).ok()?,
+    ))
 }
 
 /// How long after a fetch at `now` the next one is, when `read` is how this one went. `spread`
@@ -239,11 +284,12 @@ fn wait(read: Result<(), &Unread>, now: Timestamp, spread: usize) -> Duration {
     }
 }
 
-/// Gives out the amounts of `station`: at start, then after each 00 and 12 UTC run. A fetch
-/// that fails leaves the amounts before it, which the page shows while they reach the hour in
-/// progress.
+/// Gives out the amounts of `station`: at start what `file` keeps, then each 00 and 12 UTC run
+/// that it does not. A fetch that fails leaves the amounts before it, which the page shows
+/// while they reach the hour in progress.
 pub async fn follow(
     station: String,
+    file: PathBuf,
     now: impl Fn() -> Timestamp,
     out: watch::Sender<Vec<Amount>>,
 ) -> ! {
@@ -257,13 +303,29 @@ pub async fn follow(
             timeout: WITHIN,
         })
     };
-    let station = Arc::new(station);
+    let (station, file) = (Arc::new(station), Arc::new(file));
     let mut places = [None; 3];
+    if let Some((run, kept, blocks)) = saved(&file, &station) {
+        places = kept;
+        if let Some(amounts) = steps(&blocks) {
+            log::info!("noaa: {} steps are kept from before", amounts.len());
+            out.send_replace(amounts);
+            if run == run_at(now()) {
+                let spread = crate::hardcover::any(SPREAD_S);
+                tokio::time::sleep(wait(Ok(()), now(), spread)).await;
+            }
+        }
+    }
     let mut failures = 0;
     loop {
-        let (station, run) = (Arc::clone(&station), run_at(now()));
+        let (station, file, run) = (Arc::clone(&station), Arc::clone(&file), run_at(now()));
         let reading = tokio::task::spawn_blocking(move || {
-            let read = read_run(&fetch, &station, run, &mut places);
+            let read = read_run(&fetch, &station, run, &mut places).map(|(amounts, blocks)| {
+                if let Err(e) = save(&file, &station, run, &places, &blocks) {
+                    log::warn!("noaa: the run is not kept for the next start: {e}");
+                }
+                amounts
+            });
             (read, places)
         });
         let read = match reading.await {
@@ -421,6 +483,23 @@ mod tests {
         assert_eq!(found("KZZZ", None), (here, 2));
         // To the file's end, and no further.
         assert_eq!(found("KZZY", None), (None, 3));
+    }
+
+    #[test]
+    fn a_kept_run_is_read_back_for_its_station_alone() {
+        let file = std::env::temp_dir().join(format!("addon-noaa-{}", std::process::id()));
+        let block = |text: &str| text[find(text.as_bytes(), "KZZZ").unwrap()].to_owned();
+        let blocks = [block(HOURLY), block(SHORT), block(EXTENDED)];
+        let places = [Some(7), Some(1 << 24), Some(0)];
+        save(&file, "KZZZ", RUN, &places, &blocks).unwrap();
+        let (run, kept, read) = saved(&file, "KZZZ").unwrap();
+        assert_eq!((run, kept), (RUN, places));
+        assert_eq!(steps(&read).unwrap().len(), 42);
+        assert!(saved(&file, "KZZY").is_none());
+        // A write that was cut short.
+        std::fs::write(&file, r#"{"station":"KZZZ","run":1,"places":[1,2"#).unwrap();
+        assert!(saved(&file, "KZZZ").is_none());
+        std::fs::remove_file(&file).unwrap();
     }
 
     #[test]

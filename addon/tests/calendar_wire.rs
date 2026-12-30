@@ -197,6 +197,7 @@ async fn run(
         timing: TIMING,
         offering: None,
         hardcover_token: None,
+        data: Default::default(),
     }));
     let (tx, rx) = channel();
     // One per rig: the tests of this file run at once.

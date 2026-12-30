@@ -1,6 +1,7 @@
 //! The add-on's tasks, joined: Home Assistant (or a fixed home), the shaping and the device server.
 
 use std::collections::BTreeSet;
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use jiff::Timestamp;
@@ -54,6 +55,8 @@ pub struct Parts<N> {
     pub offering: Option<Offering>,
     /// What the showcase's books are asked with; without it a showcase stays empty.
     pub hardcover_token: Option<Secret>,
+    /// The folder for what outlasts a restart.
+    pub data: PathBuf,
 }
 
 /// Runs until a task ends, and says which.
@@ -69,6 +72,7 @@ where
         timing,
         offering,
         hardcover_token,
+        data,
     } = parts;
     let (home_tx, home_rx) = watch::channel(match &source {
         Source::Fixed { home, .. } => home.clone(),
@@ -127,7 +131,9 @@ where
     let amounts_now = now.clone();
     let amounts = async {
         match station {
-            Some(station) => noaa::follow(station, amounts_now, amounts_tx).await,
+            Some(station) => {
+                noaa::follow(station, data.join("noaa.json"), amounts_now, amounts_tx).await
+            }
             None => std::future::pending().await,
         }
     };

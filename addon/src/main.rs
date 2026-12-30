@@ -223,6 +223,7 @@ fn run() -> Result<(), String> {
             },
             offering,
             hardcover_token: options.hardcover_token,
+            data: args.data.clone(),
         }));
         while !stop.load(Ordering::Relaxed) {
             tokio::select! {

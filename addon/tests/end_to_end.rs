@@ -63,6 +63,7 @@ async fn run_with(source: impl FnOnce(&Fake) -> Source, fake: Fake, start: &str)
         timing: TIMING,
         offering: None,
         hardcover_token: None,
+        data: Default::default(),
     }));
     let (dates, forecasts) = dial(addr);
     Rig {
