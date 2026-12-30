@@ -60,6 +60,7 @@ async fn no_line_about_the_reports_holds_the_entity_id() {
     let weather = Weather {
         entity: ENTITY.into(),
         out,
+        hours: watch::channel(None).0,
         retry_first: Duration::from_secs(1),
     };
     let url = fake.url.clone();

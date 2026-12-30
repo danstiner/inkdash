@@ -307,6 +307,34 @@ fn a_refused_forecast_is_asked_again_after_30_s_then_60_s_up_to_10_min() {
 }
 
 #[test]
+fn a_refused_hourly_forecast_is_asked_again_and_leaves_the_twice_daily_one() {
+    let (token, t0) = (Secret::new(TOKEN), Instant::now());
+    let mut s = Session::new(&token, &[], t0)
+        .with_forecast("weather.example")
+        .with_hours("weather.example");
+    feed(&mut s, "auth_required", 0, t0).unwrap();
+    let ok = feed(&mut s, "auth_ok", 0, t0).unwrap();
+    let command: serde_json::Value = serde_json::from_str(&ok.send[4]).unwrap();
+    assert_eq!(command["forecast_type"], "hourly");
+    feed(&mut s, "config_result", 1, t0).unwrap();
+    feed(&mut s, "subscribe_result", 2, t0).unwrap();
+    render(&mut s, "template_error", 3, t0);
+    feed(&mut s, "subscribe_result", 4, t0).unwrap();
+    let refused = feed(&mut s, "forecast_not_found", 5, t0).unwrap();
+    assert_eq!(
+        refused.events,
+        [Event::HoursRefused("invalid_entity_id".into())]
+    );
+    let days = feed(&mut s, "forecast_twice_daily", 4, t0).unwrap();
+    assert!(matches!(days.events[..], [Event::Forecast(_)]));
+    let (at, id) = until_subscribed(&mut s, t0);
+    assert_eq!((at - t0).as_secs(), 30);
+    feed(&mut s, "subscribe_result", id, at).unwrap();
+    let hours = feed(&mut s, "forecast_hourly", id, at).unwrap();
+    assert!(matches!(hours.events[..], [Event::Hours(_)]));
+}
+
+#[test]
 fn an_accepted_forecast_starts_the_waits_again() {
     let (token, t0) = (Secret::new(TOKEN), Instant::now());
     let mut s = with_forecast(&token, t0);
