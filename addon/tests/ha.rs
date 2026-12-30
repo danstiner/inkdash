@@ -204,6 +204,7 @@ fn start_forecast_wanting(
     let weather = Weather {
         entity: "weather.example".into(),
         out,
+        hours: watch::channel(None).0,
         retry_first: Duration::from_secs(1),
     };
     let url = fake.url.clone();
@@ -238,6 +239,7 @@ fn period(
         start: UtcMillis(start),
         daytime,
         temperature,
+        chance: None,
         condition,
     }
 }
@@ -319,10 +321,7 @@ async fn a_refused_subscription_is_tried_again_on_the_same_connection() {
     fake.set_forecast("forecast_not_found");
     let (_task, _home, mut forecast) = start_forecast(&fake);
     let wait = async {
-        while !fake
-            .seen_types()
-            .contains(&"weather/subscribe_forecast".into())
-        {
+        while fake.forecasts_asked("twice_daily") == 0 {
             sleep(Duration::from_millis(10)).await;
         }
     };
@@ -331,12 +330,7 @@ async fn a_refused_subscription_is_tried_again_on_the_same_connection() {
     fake.set_forecast("forecast_twice_daily");
     let got = has_periods(&mut forecast).await;
     assert_eq!(got.len(), 3);
-    let subscriptions = fake
-        .seen_types()
-        .iter()
-        .filter(|t| *t == "weather/subscribe_forecast")
-        .count();
-    assert_eq!(subscriptions, 2);
+    assert_eq!(fake.forecasts_asked("twice_daily"), 2);
     assert_eq!(fake.connects.lock().unwrap().len(), 1);
 }
 
@@ -372,12 +366,81 @@ async fn a_reconnect_subscribes_again_and_serves_the_new_forecast() {
     until_connects(&fake, 2).await;
     let got = periods_are(&mut forecast, |p| p.len() == 1).await;
     assert_eq!(got[0].condition, Some(Snowy));
-    let subscriptions = fake
-        .seen_types()
-        .iter()
-        .filter(|t| *t == "weather/subscribe_forecast")
-        .count();
-    assert_eq!(subscriptions, 2);
+    assert_eq!(fake.forecasts_asked("twice_daily"), 2);
+}
+
+/// The page is made when a device asks, from the hours, the periods and the entity's unit as
+/// the client has them. The fixtures' hours start at 14:00 UTC on 2026-12-12.
+#[tokio::test]
+async fn the_weather_page_is_made_from_what_the_client_has_when_it_is_asked_for() {
+    use addon::requests::{self, PageSource};
+    use protocol::{Read, RequestKind, RequestResult, ToDevice, UtcSeconds, decode};
+
+    let fake = Fake::start(vec![Serve]).await;
+    fake.set_entities("weather-added");
+    let entity: EntityId = "weather.example".into();
+    let (home, _home) = watch::channel(Home::default());
+    let (states, states_rx) = watch::channel(States::default());
+    let (out, periods) = watch::channel(None);
+    let (hours_tx, hours) = watch::channel(None);
+    let weather = Weather {
+        entity: entity.clone(),
+        out,
+        hours: hours_tx,
+        retry_first: Duration::from_secs(1),
+    };
+    let url = fake.url.clone();
+    let calls = addon::ha::call::channel().1;
+    let _task = tokio::spawn(async move {
+        run(
+            &url,
+            Secret::new(TOKEN),
+            home,
+            states,
+            Vec::new(),
+            Some(weather),
+            None,
+            None,
+            calls,
+        )
+        .await
+    });
+    let source = |hours| PageSource {
+        entity: entity.clone(),
+        hours,
+        periods: periods.clone(),
+        states: states_rx.clone(),
+        zone: watch::channel(jiff::tz::TimeZone::UTC).1,
+        now: || "2026-12-12T15:20:00Z".parse().unwrap(),
+    };
+    let none = requests::with_weather_page(requests::sample(), source(watch::channel(None).1));
+    assert_eq!(
+        none(RequestKind::WeatherPage).await,
+        (None, RequestResult::Home)
+    );
+
+    let asked = requests::with_weather_page(requests::sample(), source(hours.clone()));
+    let (mut hours, mut periods, mut states) = (hours, periods.clone(), states_rx.clone());
+    let arrived = async {
+        hours.wait_for(Option::is_some).await.unwrap();
+        periods.wait_for(Option::is_some).await.unwrap();
+        states.wait_for(|s| s.get(&entity).is_some()).await.unwrap();
+    };
+    tokio::time::timeout(WITHIN, arrived).await.unwrap();
+    let (frame, result) = asked(RequestKind::WeatherPage).await;
+    assert_eq!(result, RequestResult::Done);
+    let frame = frame.unwrap();
+    let Ok(Read::Message(ToDevice::WeatherPage(page))) = decode::<ToDevice>(&frame) else {
+        panic!("not a page");
+    };
+    // 15:00, the hour in progress.
+    assert_eq!(page.first_hour, UtcSeconds(1_797_087_600));
+    assert_eq!(
+        page.degrees.iter().collect::<Vec<_>>(),
+        [4, 5, 6, 3, 4, 5, 6]
+    );
+    assert_eq!(page.freezing, 0);
+    assert_eq!(page.days[0].night, Some(ClearNight));
 }
 
 fn client(fake: &Fake) -> (JoinHandle<Fatal>, Client) {
