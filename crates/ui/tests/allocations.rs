@@ -398,6 +398,57 @@ fn the_calendar_page_keeps_its_texts_and_looks_again_without_allocating() {
 }
 
 #[test]
+fn the_weather_page_keeps_its_texts_without_allocating() {
+    use protocol::weather::page::{self, HOURS_MAX, PAGE_DAYS, PageDay, Scale};
+
+    let date = Date(20_811);
+    let at = |hour: i64| UtcSeconds(i64::from(date.0) * 86_400 + hour * 3600);
+    let tz = TimeZone {
+        offset_s: 0,
+        next: None,
+    };
+    let day = PageDay {
+        day: Some(Condition::Rainy),
+        night: Some(Condition::Snowy),
+        chance: None,
+        total: "",
+        flags: [""; 2],
+    };
+    let page = page::Page {
+        first_hour: at(0),
+        degrees: [-30; HOURS_MAX][..].into(),
+        conditions: [0; HOURS_MAX][..].into(),
+        days: [day; PAGE_DAYS],
+        first_step: at(0),
+        steps: [][..].into(),
+        scale: Scale {
+            caption: "",
+            low: "",
+            high: "",
+        },
+        freezing: 0,
+        figures: [][..].into(),
+        alerts: [][..].into(),
+    };
+    let forecast = Forecast {
+        date,
+        days: [Day::EMPTY; 4],
+        current: Some(Reading {
+            degrees: -12,
+            observed: at(9),
+        }),
+    };
+    let mut shown = ui::weather_screen::Shown::new();
+    // The first look, the same again, then a day on.
+    for (now, changes) in [(at(9), true), (at(9) + 60, false), (at(33), true)] {
+        let before = calls();
+        let view = ui::weather_page::view(&page, Some(&forecast), None, None, &tz, now).unwrap();
+        assert_eq!(shown.update(&view), changes);
+        assert_eq!(calls(), before);
+    }
+}
+
+#[test]
 fn opening_a_recipe_and_reading_its_pages_allocates_nothing() {
     use protocol::cooking::{Ingredient, Recipe, RecipeId, Step};
     use protocol::{List, Read, ToDevice, decode, encode};
