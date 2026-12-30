@@ -1,5 +1,7 @@
 //! The forecast shaped into days, and the current temperature.
 
+pub mod figures;
+pub mod flags;
 pub mod page;
 
 use jiff::Timestamp;
@@ -7,9 +9,12 @@ use jiff::civil::Date;
 use jiff::tz::TimeZone;
 use protocol::UtcSeconds;
 use protocol::weather::{self, DAYS_MAX, Day, Reading};
+use serde_json::Value;
 
 use crate::ha::forecast::{Period, degrees};
-use crate::ha::states::State;
+use crate::ha::states::{EntityId, State};
+use crate::text::display;
+use crate::widgets::entity_id;
 
 /// The forecast from `today`: the periods paired into local days, with the entity's reading if
 /// there is one. It reads no clock and keeps nothing, so the same inputs give the same forecast.
@@ -151,6 +156,49 @@ impl Paired<'_> {
 /// Days since 1970-01-01.
 fn epoch_day(date: Date) -> i32 {
     (date - Date::constant(1970, 1, 1)).get_days()
+}
+
+/// The entries of the list that the option `name` holds, each as `read` gives it or with what
+/// is wrong with it. An error names an entry by its position, and never repeats what it holds.
+fn read_list<T>(
+    name: &str,
+    option: Option<&Value>,
+    read: impl Fn(&Value) -> Result<T, String>,
+) -> Result<Vec<T>, String> {
+    let entries = match option {
+        None | Some(Value::Null) => return Ok(Vec::new()),
+        Some(Value::Array(entries)) => entries.iter().enumerate(),
+        Some(_) => return Err(format!("the option {name} must be a list")),
+    };
+    entries
+        .map(|(i, entry)| {
+            read(entry).map_err(|what| format!("the option {name} entry {} {what}", i + 1))
+        })
+        .collect()
+}
+
+/// The entity `id` names, of any domain.
+fn any_entity(id: &Value) -> Result<EntityId, String> {
+    let domain = id.as_str().and_then(|id| id.split_once('.'));
+    let domain = domain.map_or(String::new(), |(domain, _)| format!("{domain}."));
+    entity_id(id, &domain, || "needs an entity".into())
+}
+
+/// The text `entry` has under `key` as the device draws it, on one line. None for a blank one.
+fn text(entry: &Value, key: &str) -> Option<String> {
+    let text = one_line(entry.get(key)?.as_str()?);
+    (!text.trim().is_empty()).then_some(text)
+}
+
+/// The label of `entry`, of at most `most` bytes.
+fn label(entry: &Value, most: usize) -> Result<String, String> {
+    text(entry, "label")
+        .filter(|label| label.len() <= most)
+        .ok_or_else(|| format!("needs a label of 1 to {most} bytes"))
+}
+
+fn one_line(text: &str) -> String {
+    display(&text.replace(char::is_control, " "))
 }
 
 #[cfg(test)]
