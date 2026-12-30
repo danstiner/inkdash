@@ -29,6 +29,9 @@ pub mod toast;
 pub mod todo_widget;
 pub mod update_notice;
 pub mod weather;
+pub mod weather_page;
+mod weather_plots;
+pub mod weather_screen;
 pub mod weather_widget;
 
 use std::cell::RefCell;
@@ -190,7 +193,9 @@ pub fn app_with(pack: Option<localepack::Strings<'_>>) -> App {
             ModelRc::default();
             slots::SLOTS
         ])));
-    render::paint_with(showcase_widget::painter(&app));
+    // Each paints one view: the dashboard's picture, or the weather page's plots.
+    let (mut showcase, mut plots) = (showcase_widget::painter(&app), weather_plots::painter(&app));
+    render::paint_with(Box::new(move || showcase().or_else(&mut plots)));
     app
 }
 

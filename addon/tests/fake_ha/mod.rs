@@ -157,6 +157,15 @@ impl Fake {
         let _ = self.forecasts.send(fixture);
     }
 
+    /// How many times a forecast of this type was subscribed to.
+    pub fn forecasts_asked(&self, forecast_type: &str) -> usize {
+        let seen = self.seen.lock().unwrap();
+        seen.iter()
+            .filter(|m| m["type"] == "weather/subscribe_forecast")
+            .filter(|m| m["forecast_type"] == forecast_type)
+            .count()
+    }
+
     /// Makes this the weather entity's `last_reported` (RFC 3339) from now on.
     pub fn set_reported(&self, at: &str) {
         *self.reported.lock().unwrap() = Some(at.into());
@@ -304,6 +313,11 @@ impl Conn {
                                 // Lets a test see the entities before the drop.
                                 close_at.get_or_insert(Instant::now() + LOSE_AFTER);
                             }
+                            continue;
+                        }
+                        "weather/subscribe_forecast" if request["forecast_type"] == "hourly" => {
+                            send(ws, fixture("subscribe_result", id)).await;
+                            send(ws, fixture("forecast_hourly", id)).await;
                             continue;
                         }
                         "weather/subscribe_forecast" => {

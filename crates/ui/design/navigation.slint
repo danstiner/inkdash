@@ -9,6 +9,7 @@ import { Body, Headline } from "type.slint";
 // What a control asks of the app's pages: Rust opens the page, and closes it.
 export global PageEvents {
     callback open-calendar(slot: int);
+    callback open-weather();
     callback open-cooking();
     callback up();
     callback close();

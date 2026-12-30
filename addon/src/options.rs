@@ -2,6 +2,8 @@ use std::path::Path;
 
 use crate::ha::states::EntityId;
 use crate::offer::Updates;
+use crate::weather::figures::{self, FigureOption};
+use crate::weather::flags::{self, FlagOption};
 use crate::widgets::{Widgets, entity_id};
 
 /// The shortest `device_token` the add-on accepts.
@@ -22,6 +24,12 @@ pub struct Options {
     pub updates: Updates,
     /// Home Assistant's timer list that the timers are. Without it they are the add-on's own.
     pub timer_list: Option<EntityId>,
+    /// The figures the weather page shows beside the weather now.
+    pub weather_figures: Vec<FigureOption>,
+    /// What the weather page flags a day for.
+    pub weather_flags: Vec<FlagOption>,
+    /// The sensor of the alerts the weather page shows.
+    pub weather_alerts_entity: Option<EntityId>,
     /// What fills the screen's slots.
     pub widgets: Widgets,
 }
@@ -34,6 +42,9 @@ impl Options {
         "updates",
         "timers_entity",
         "weather_entity",
+        "weather_figures",
+        "weather_flags",
+        "weather_alerts_entity",
         "widgets",
     ];
 
@@ -77,6 +88,13 @@ impl Options {
                 "the showcase of the option widgets needs the option hardcover_token".into(),
             );
         }
+        let alerts = json.get("weather_alerts_entity");
+        let alerts = alerts.filter(|value| is_set(Some(value))).map(|value| {
+            entity_id(value, "sensor.", || {
+                "the option weather_alerts_entity must be a sensor, such as sensor.nws_alerts"
+                    .into()
+            })
+        });
         let timer_list = json
             .get("timers_entity")
             .filter(|entity| is_set(Some(entity)))
@@ -94,6 +112,9 @@ impl Options {
             log_level: log_level(&json)?,
             updates: updates(&json)?,
             timer_list,
+            weather_figures: figures::read_options(json.get("weather_figures"))?,
+            weather_flags: flags::read_options(json.get("weather_flags"))?,
+            weather_alerts_entity: alerts.transpose()?,
             widgets,
         })
     }
@@ -148,6 +169,9 @@ impl std::fmt::Debug for Options {
             .field("hardcover_token", &self.hardcover_token)
             .field("log_level", &self.log_level)
             .field("updates", &self.updates)
+            .field("weather_figures", &self.weather_figures.len())
+            .field("weather_flags", &self.weather_flags.len())
+            .field("weather_alerts", &self.weather_alerts_entity.is_some())
             .field("widgets", &self.widgets)
             .finish()
     }

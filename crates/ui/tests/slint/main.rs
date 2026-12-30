@@ -27,6 +27,7 @@ mod tokens;
 mod touch;
 mod update_notice;
 mod weather;
+mod weather_page;
 
 use std::cell::RefCell;
 use std::path::Path;
@@ -1126,6 +1127,31 @@ fn main() {
             Case::new(
                 "three_rows_fill_the_slot_and_a_fourth_brings_the_pager",
                 timers::three_rows_fill_the_slot_and_a_fourth_brings_the_pager,
+            ),
+            Case::new("weather_page_golden", weather_page::weather_page_golden),
+            Case::new(
+                "a_changed_hour_is_repainted_by_a_partial_draw",
+                weather_page::a_changed_hour_is_repainted_by_a_partial_draw,
+            ),
+            Case::new(
+                "nothing_is_painted_over_the_update_pop_up",
+                weather_page::nothing_is_painted_over_the_update_pop_up,
+            ),
+            Case::new(
+                "the_alerts_pop_up_covers_the_plots_and_gives_them_back",
+                weather_page::the_alerts_pop_up_covers_the_plots_and_gives_them_back,
+            ),
+            Case::new(
+                "a_pop_up_whose_alert_went_stays_closed",
+                weather_page::a_pop_up_whose_alert_went_stays_closed,
+            ),
+            Case::new(
+                "the_longest_texts_stay_in_their_places",
+                weather_page::the_longest_texts_stay_in_their_places,
+            ),
+            Case::new(
+                "a_tap_on_the_weather_asks_for_its_page_and_opens_it_when_it_comes",
+                weather_page::a_tap_on_the_weather_asks_for_its_page_and_opens_it_when_it_comes,
             ),
             Case::new(
                 "a_cooking_page_has_the_timers_where_the_third_middle_slot_has_them",
