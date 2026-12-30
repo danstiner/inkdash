@@ -2,7 +2,7 @@ use std::rc::Rc;
 
 use protocol::calendar::Event as Planned;
 use protocol::cooking::{Cookbook, Entry, Ingredient, Recipe, RecipeId, Step};
-use protocol::weather::page::{Page as WeatherPage, PageDay, Scale, Step as WeatherStep};
+use protocol::weather::page::{Figure, Page as WeatherPage, PageDay, Scale, Step as WeatherStep};
 use protocol::weather::{DAYS_MAX, Day as WeatherDay, Forecast, Reading};
 use protocol::{Date, UtcSeconds};
 use render::{Direction, Event};
@@ -299,6 +299,15 @@ pub fn sample_weather_page<R>(
         total,
         flags: [""; 2],
     };
+    let figures = [
+        ("Humidity", "82%"),
+        ("Dew point", "43°"),
+        ("Wind", "9 mph SW"),
+        ("UV index", "1"),
+        ("Air quality", "42"),
+        ("Sunset", "16:24"),
+    ]
+    .map(|(label, value)| Figure { label, value });
     let page = WeatherPage {
         first_hour: FIRST,
         degrees: DEGREES[..].into(),
@@ -318,7 +327,7 @@ pub fn sample_weather_page<R>(
             high: "0.08",
         },
         freezing: 32,
-        figures: [][..].into(),
+        figures: figures[..].into(),
         alerts: [][..].into(),
     };
     let forecast = Forecast {

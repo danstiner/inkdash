@@ -6,7 +6,7 @@ use std::time::Instant;
 
 use golden::{Image, eq, golden};
 use protocol::weather::Forecast;
-use protocol::weather::page::{PAGE_DAYS, Page, PageDay, Scale};
+use protocol::weather::page::{Figure, PAGE_DAYS, Page, PageDay, Scale};
 use protocol::{
     DashState, Date, RequestKind, Slot, TimeZone, ToDevice, UtcSeconds, Widget, encode, overview,
 };
@@ -114,7 +114,11 @@ pub fn the_longest_texts_stay_in_their_places() -> Result<(), String> {
             high: "WWWWWWWW",
         },
         freezing: 0,
-        figures: [][..].into(),
+        figures: [Figure {
+            label: "Relative humidit",
+            value: "100 per cent",
+        }; 6][..]
+            .into(),
         alerts: [][..].into(),
     };
     let mut shown = Shown::new();
@@ -122,8 +126,9 @@ pub fn the_longest_texts_stay_in_their_places() -> Result<(), String> {
     shown.update(&view.ok_or("no view")?);
     shown.apply(&app);
     let image = page(&surface);
-    // Left of the rules' labels, and right of each day's chance and total.
+    // Left of the rules' labels, right of each figure, and right of each day's chance and total.
     let mut gaps = vec![Rect::new(0, 1140, 1, 120)];
+    gaps.extend((1..=3).map(|cell| Rect::new(464 + cell * 448 - 12, 201, 10, 96)));
     gaps.extend((1..=PAGE_DAYS as u16).map(|c| Rect::new(LEFT + c * DAY_PX - 12, 1300, 10, 48)));
     for gap in gaps {
         if let Some(ink) = image.crop(gap).ink() {

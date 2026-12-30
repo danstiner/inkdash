@@ -2,10 +2,10 @@
 //! clock. No drawing.
 
 use protocol::weather::page::{
-    HEIGHT_FULL, HEIGHT_OVER, HOURS_MAX, PAGE_DAYS, Page, STEPS_MAX, Scale,
+    FIGURES_MAX, Figure, HEIGHT_FULL, HEIGHT_OVER, HOURS_MAX, PAGE_DAYS, Page, STEPS_MAX, Scale,
 };
 use protocol::weather::{Condition, Forecast};
-use protocol::{Locale, TimeZone, UtcSeconds};
+use protocol::{List, Locale, TimeZone, UtcSeconds};
 
 use crate::weather::{self, Degrees};
 
@@ -39,6 +39,8 @@ pub struct PageView<'a> {
     pub now_icon: Option<Condition>,
     /// The current reading, by the widget's rule.
     pub now_degrees: Option<Degrees<'a>>,
+    /// The figures beside it, as the add-on wrote them.
+    pub figures: List<'a, Figure<'a>, FIGURES_MAX>,
     pub days: [DayView<'a>; DAYS],
     pub plots: Plots,
     pub scale: Scale<'a>,
@@ -196,6 +198,7 @@ pub fn view<'a>(
         now_degrees: forecast
             .and_then(|f| weather::current(f, now))
             .map(|value| Degrees::new(locale, value)),
+        figures: page.figures,
         days,
         plots: Plots {
             dots: dots(drawn),
