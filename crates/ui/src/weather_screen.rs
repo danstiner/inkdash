@@ -171,6 +171,7 @@ impl Shown {
         });
         let snow = page.plots.snowfalls().take(SNOW_MAX);
         changed |= self.snow.keep(snow, scratch, |_, place| place);
+        // Its text, which may have line breaks of its own, is the last part.
         let alerts = page.alerts.iter().flatten();
         changed |= self.alerts.keep(alerts, scratch, |text, alert| {
             let time = |text: &mut String, (minute, weekday)| {
@@ -181,7 +182,7 @@ impl Shown {
             let (before, after) = alert.until.split_once("{}").unwrap_or((alert.until, ""));
             text.push_str(before);
             time(text, alert.ends);
-            text.push_str(after);
+            let _ = write!(text, "{after}{PART}{}", alert.text);
         });
         changed |= self.bracket != page.bracket;
         self.bracket = page.bracket;
@@ -223,12 +224,18 @@ impl Shown {
             }
         });
         self.alerts.apply(|text, ()| {
-            let (name, times) = text.split_once(PART).unwrap_or((text, ""));
+            let mut parts = text.splitn(3, PART).map(Into::into);
+            let mut part = || parts.next().unwrap_or_default();
             WeatherPageAlert {
-                name: name.into(),
-                times: times.into(),
+                name: part(),
+                times: part(),
+                text: part(),
             }
         });
+        // Its alert is over: another that takes its place later must not open by itself.
+        if !text.get_opened() {
+            text.set_open(-1);
+        }
         let (left, right) = self.bracket.unwrap_or_default();
         text.set_bracket_x(f32::from(left));
         text.set_bracket_width(f32::from(right - left));
