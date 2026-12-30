@@ -3,12 +3,15 @@
 //! What a cap leaves out is counted in a `more`, and a text that is cut ends in `…`.
 
 use std::cmp::Reverse;
+use std::time::Duration;
 
 use protocol::cooking::{self as wire, RecipeId};
-use protocol::{ETag, ToDevice, encode};
+use protocol::{ETag, PICTURE_PIXELS_MAX, Picture, PictureId, ToDevice, encode};
 
 use crate::durations;
 use crate::ha::mealie::{self, Listed};
+use crate::https;
+use crate::picture::{self, Fit};
 use crate::text::{boundaries, cut, display, trim};
 
 /// The cookbook's etag and frame. The recipes most recently made come first, then those never
@@ -63,8 +66,8 @@ pub fn cookbook(listed: &[Listed], more: usize) -> (ETag, Vec<u8>) {
     (etag, frame(etag))
 }
 
-/// The etag and frame of the recipe the device asked for as `id`.
-pub fn recipe(id: RecipeId, recipe: &mealie::Recipe) -> (ETag, Vec<u8>) {
+/// The etag and frame of the recipe the device asked for as `id`, with its `photo`.
+pub fn recipe(id: RecipeId, recipe: &mealie::Recipe, photo: Option<PictureId>) -> (ETag, Vec<u8>) {
     let (ingredients, more_ingredients) = ingredients(&recipe.ingredients);
     let (steps, more_steps) = steps(&recipe.steps);
     let name = shown(&recipe.name, wire::TITLE_MAX);
@@ -100,11 +103,59 @@ pub fn recipe(id: RecipeId, recipe: &mealie::Recipe) -> (ETag, Vec<u8>) {
             ingredients: rows.as_slice().into(),
             steps: steps.as_slice().into(),
             more: saturate(more_ingredients + more_steps),
+            photo,
         }))
     };
     // Of the frame with no etag in it yet.
     let etag = crc32fast::hash(&frame(0));
     (etag, frame(etag))
+}
+
+/// The room a recipe's photo has on its page: the right column's width, and the most rows a
+/// picture's message holds at that width.
+const PHOTO_ROOM: (u16, u16) = (552, 712);
+const _: () = assert!(PHOTO_ROOM.0 as usize / 2 * PHOTO_ROOM.1 as usize <= PICTURE_PIXELS_MAX);
+/// The most bytes of a photo as Mealie sends it, and how long that may take: half of what a
+/// request has, so that the photo is made ready in time.
+const PHOTO_MAX: u64 = 16 * 1024 * 1024;
+const PHOTO_WITHIN: Duration = Duration::from_secs(4);
+
+/// Names the photo of the recipe `id` whose image Mealie marks `image`. Another image, or
+/// another room, is another picture.
+pub fn photo_id(id: RecipeId, image: &str) -> PictureId {
+    let mut hash = crc32fast::Hasher::new();
+    hash.update(&id.0);
+    hash.update(image.as_bytes());
+    hash.update(&PHOTO_ROOM.0.to_le_bytes());
+    hash.update(&PHOTO_ROOM.1.to_le_bytes());
+    PictureId(hash.finalize())
+}
+
+/// The message of the photo `id`, of the recipe Mealie at `url` knows as `recipe`: Mealie's
+/// smaller copy of the image, which needs no login. Blocks.
+pub fn photo(url: &str, recipe: &str, id: PictureId) -> Result<Vec<u8>, String> {
+    let fetched = https::fetch_local(&https::Request {
+        url: &format!("{url}/api/media/recipes/{recipe}/images/min-original.webp"),
+        bearer: None,
+        json: None,
+        limit: PHOTO_MAX,
+        timeout: PHOTO_WITHIN,
+    });
+    let bytes = fetched.map_err(|e| e.to_string())?;
+    let photo = picture::prepare(&bytes, PHOTO_ROOM, Fit::Width)?;
+    log::debug!(
+        "cooking: a photo of {} bytes is {} x {}, {} bytes",
+        bytes.len(),
+        photo.width,
+        photo.height,
+        photo.pixels.len()
+    );
+    Ok(encode(&ToDevice::Picture(Picture {
+        id,
+        width: photo.width,
+        height: photo.height,
+        pixels: photo.pixels.as_slice().into(),
+    })))
 }
 
 /// How many the recipe makes, and of what: its yield, else its servings, which have no text.

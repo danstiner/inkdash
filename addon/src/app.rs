@@ -52,6 +52,8 @@ pub struct Parts<N> {
     pub offering: Option<Offering>,
     /// What the showcase's books are asked with; without it a showcase stays empty.
     pub hardcover_token: Option<Secret>,
+    /// Mealie's address, for the recipes' photos; without it a recipe has none.
+    pub mealie_url: Option<String>,
 }
 
 /// Runs until a task ends, and says which.
@@ -67,6 +69,7 @@ where
         timing,
         offering,
         hardcover_token,
+        mealie_url,
     } = parts;
     let (home_tx, home_rx) = watch::channel(match &source {
         Source::Fixed { home, .. } => home.clone(),
@@ -189,11 +192,18 @@ where
             None => std::future::pending().await,
         }
     };
+    let photos = mealie_url.map(|url| (requests::Photos::default(), url));
+    let recipes_photos = photos.as_ref().map(|(photos, _)| photos.clone());
     let handler = match source {
         Source::Fixed { .. } => requests::sample(),
-        Source::HomeAssistant { .. } => requests::home_assistant(calls_tx, todo_writes),
+        Source::HomeAssistant { .. } => {
+            requests::home_assistant(calls_tx, todo_writes, recipes_photos)
+        }
     };
     let mut handler = requests::with_picture(handler, pictures);
+    if let Some((photos, url)) = photos {
+        handler = requests::with_photos(handler, photos, url.into());
+    }
     if let Some(page) = page {
         handler = requests::with_weather_page(handler, page);
     }

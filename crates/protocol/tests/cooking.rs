@@ -4,7 +4,7 @@
 
 use minicbor::Encoder;
 use protocol::cooking::*;
-use protocol::{EncodeError, Error, List, Read, ToDevice, decode, encode, encode_into};
+use protocol::{EncodeError, Error, List, PictureId, Read, ToDevice, decode, encode, encode_into};
 
 const ID: RecipeId = RecipeId([7; 16]);
 
@@ -189,7 +189,7 @@ impl Rc {
     fn raw(&self, s: Style) -> Vec<u8> {
         let mut out = vec![0x84, 1, 0, 7];
         let mut e = Encoder::new(&mut out);
-        s.open(&mut e, 9);
+        s.open(&mut e, 10);
         e.bytes(&[7; 16]).unwrap().u32(u32::MAX).unwrap();
         e.str(&"n".repeat(self.name)).unwrap();
         e.f32(4.0).unwrap();
@@ -218,7 +218,7 @@ impl Rc {
             s.close(&mut e);
         }
         s.end_list(&mut e);
-        e.u16(u16::MAX).unwrap();
+        e.u16(u16::MAX).unwrap().u32(u32::MAX).unwrap();
         s.close(&mut e);
         out
     }
@@ -258,6 +258,7 @@ impl Rc {
             ingredients: List::from(&ingredients[..]),
             steps: List::from(&steps[..]),
             more: u16::MAX,
+            photo: Some(PictureId(u32::MAX)),
         })
     }
 }
@@ -330,10 +331,11 @@ fn a_small_recipe_is_these_bytes_and_reads_back() {
         ingredients: List::from(&ingredients[..]),
         steps: List::from(&steps[..]),
         more: 0,
+        photo: Some(PictureId(3)),
     };
     let message = ToDevice::Recipe(recipe);
     let expected = [
-        &[0x84, 1, 0, 7, 0x89, 0x50][..],
+        &[0x84, 1, 0, 7, 0x8a, 0x50][..],
         &[7; 16],
         &[2, 0x64],
         b"Soup",
@@ -345,7 +347,8 @@ fn a_small_recipe_is_these_bytes_and_reads_back() {
         b"onions",
         &[0x81, 0x84, 0xf4, 0xf4, 0x65],
         b"Chop.",
-        &[0x81, 0x19, 0x01, 0x2c, 0],
+        // No more, and the photo.
+        &[0x81, 0x19, 0x01, 0x2c, 0, 3],
     ]
     .concat();
     assert_eq!(encode(&message), expected);
@@ -368,7 +371,7 @@ fn the_largest_cookbook_is_this_many_bytes_and_reads_back() {
 #[test]
 fn the_largest_recipe_is_this_many_bytes_and_reads_back() {
     let bytes = Rc::largest().with(|r| write(&ToDevice::Recipe(*r)).unwrap());
-    assert_eq!(bytes.len(), 28_653);
+    assert_eq!(bytes.len(), 28_658);
     assert!(bytes.len() <= 28 * 1024);
     assert_eq!(bytes, Rc::largest().raw(Style::default()));
     let ToDevice::Recipe(r) = read(&bytes).unwrap() else {
@@ -533,6 +536,7 @@ fn a_heading_step_that_continues_or_has_timers_is_refused() {
             ingredients: List::from(&[][..]),
             steps: List::from(steps),
             more: 0,
+            photo: None,
         }))
     };
     let shown = [

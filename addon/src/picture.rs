@@ -18,6 +18,16 @@ pub struct Prepared {
     pub pixels: Vec<u8>,
 }
 
+/// How a picture takes its room.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Fit {
+    /// As large as fits, with its shape kept.
+    Whole,
+    /// As wide as the room, whose width is a multiple of 4, and the foot of one too tall for
+    /// it cut off.
+    Width,
+}
+
 /// The largest size of a `width` by `height` shape inside `room`, down to multiples of 4 as
 /// the panel's columns are.
 fn fitted((width, height): (u32, u32), room: (u16, u16)) -> (u32, u32) {
@@ -31,9 +41,8 @@ fn fitted((width, height): (u32, u32), room: (u16, u16)) -> (u32, u32) {
     ((w as u32 / 4 * 4).max(4), (h as u32 / 4 * 4).max(4))
 }
 
-/// Makes a JPEG, PNG or WebP picture ready, as large as fits in `room` with its shape kept.
-/// Transparency is paper.
-pub fn prepare(encoded: &[u8], room: (u16, u16)) -> Result<Prepared, String> {
+/// Makes a JPEG, PNG or WebP picture ready for `room`. Transparency is paper.
+pub fn prepare(encoded: &[u8], room: (u16, u16), fit: Fit) -> Result<Prepared, String> {
     let failed = |e: image::ImageError| e.to_string();
     let mut reader = image::ImageReader::new(Cursor::new(encoded))
         .with_guessed_format()
@@ -53,7 +62,19 @@ pub fn prepare(encoded: &[u8], room: (u16, u16)) -> Result<Prepared, String> {
     } else {
         decoded.into_luma8()
     };
-    let (width, height) = fitted(grey.dimensions(), room);
+    let mut grey = grey;
+    let (width, height) = match fit {
+        Fit::Whole => fitted(grey.dimensions(), room),
+        Fit::Width => {
+            let (w, h) = (u64::from(grey.width().max(1)), u64::from(grey.height()));
+            let (room_w, room_h) = (u64::from(room.0), u64::from(room.1));
+            let height = ((h * room_w / w).min(room_h) / 4 * 4).max(4);
+            // The rows of the source that scale to that height.
+            let rows = (height * w).div_ceil(room_w).clamp(1, h.max(1)) as u32;
+            grey = imageops::crop_imm(&grey, 0, 0, grey.width(), rows).to_image();
+            (u32::from(room.0), height as u32)
+        }
+    };
     let scaled = imageops::resize(&grey, width, height, FilterType::Lanczos3);
     let pixels = miniz_oxide::deflate::compress_to_vec_zlib(&packed(&scaled, width as usize), 9);
     if pixels.len() > PICTURE_PIXELS_MAX {
@@ -109,7 +130,7 @@ mod tests {
         source
             .write_to(&mut Cursor::new(&mut png), image::ImageFormat::Png)
             .unwrap();
-        let made = prepare(&png, (504, 756)).unwrap();
+        let made = prepare(&png, (504, 756), Fit::Whole).unwrap();
         assert_eq!((made.width, made.height), (376, 756));
         let rows = miniz_oxide::inflate::decompress_to_vec_zlib(&made.pixels).unwrap();
         assert_eq!(rows.len(), 376 / 2 * 756);
@@ -130,6 +151,6 @@ mod tests {
                 tone(row)
             );
         }
-        assert!(prepare(b"not a picture", (504, 756)).is_err());
+        assert!(prepare(b"not a picture", (504, 756), Fit::Whole).is_err());
     }
 }

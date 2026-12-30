@@ -45,6 +45,9 @@ pub struct Recipe {
     /// The time spent cooking.
     pub perform_time_seconds: Option<u64>,
     pub total_time_seconds: Option<u64>,
+    /// Mealie's mark for the recipe's image, which changes when the image does. None for a
+    /// recipe with no image.
+    pub image: Option<String>,
     pub ingredients: Vec<Ingredient>,
     pub steps: Vec<Step>,
 }
@@ -115,6 +118,7 @@ impl Mealie {
             prep_time_seconds: recipe["prep_time_seconds"].as_u64(),
             perform_time_seconds: recipe["perform_time_seconds"].as_u64(),
             total_time_seconds: recipe["total_time_seconds"].as_u64(),
+            image: optional(recipe, "image"),
             ingredients: ingredients.iter().map(ingredient).collect(),
             steps: steps.iter().map(step).collect::<Result<_, _>>()?,
         })

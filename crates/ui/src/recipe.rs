@@ -344,6 +344,7 @@ mod tests {
             ingredients: List::from(ingredients),
             steps: List::from(steps),
             more: 0,
+            photo: None,
         }
     }
 

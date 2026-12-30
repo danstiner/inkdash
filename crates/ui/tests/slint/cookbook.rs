@@ -250,6 +250,7 @@ pub fn the_cook_button_waits_for_the_cookbook_and_its_page_follows_its_taps() ->
         .into(),
         steps: [].as_slice().into(),
         more: 0,
+        photo: None,
     }));
     navigation.ended(recipe, |into| {
         std::mem::swap(into, &mut came);

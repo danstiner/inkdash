@@ -22,6 +22,8 @@ pub struct Options {
     pub log_level: log::LevelFilter,
     /// What the add-on hands the device.
     pub updates: Updates,
+    /// Mealie's address, for the recipes' photos: no trailing slash.
+    pub mealie_url: Option<String>,
     /// Home Assistant's timer list that the timers are. Without it they are the add-on's own.
     pub timer_list: Option<EntityId>,
     /// The figures the weather page shows beside the weather now.
@@ -40,6 +42,7 @@ impl Options {
         "hardcover_token",
         "log_level",
         "updates",
+        "mealie_url",
         "timers_entity",
         "weather_entity",
         "weather_figures",
@@ -88,6 +91,18 @@ impl Options {
                 "the showcase of the option widgets needs the option hardcover_token".into(),
             );
         }
+        let mealie_url = json
+            .get("mealie_url")
+            .and_then(|v| v.as_str())
+            .map(|url| url.trim_end_matches('/'))
+            .filter(|url| !url.is_empty());
+        if mealie_url.is_some_and(|url| !url.starts_with("http://") && !url.starts_with("https://"))
+        {
+            return Err(
+                "the option mealie_url takes Mealie's address, such as http://192.168.1.20:9000"
+                    .into(),
+            );
+        }
         let alerts = json.get("weather_alerts_entity");
         let alerts = alerts.filter(|value| is_set(Some(value))).map(|value| {
             entity_id(value, "sensor.", || {
@@ -111,6 +126,7 @@ impl Options {
             hardcover_token,
             log_level: log_level(&json)?,
             updates: updates(&json)?,
+            mealie_url: mealie_url.map(Into::into),
             timer_list,
             weather_figures: figures::read_options(json.get("weather_figures"))?,
             weather_flags: flags::read_options(json.get("weather_flags"))?,
@@ -169,6 +185,7 @@ impl std::fmt::Debug for Options {
             .field("hardcover_token", &self.hardcover_token)
             .field("log_level", &self.log_level)
             .field("updates", &self.updates)
+            .field("mealie_url", &self.mealie_url)
             .field("weather_figures", &self.weather_figures.len())
             .field("weather_flags", &self.weather_flags.len())
             .field("weather_alerts", &self.weather_alerts_entity.is_some())

@@ -1,13 +1,17 @@
 //! A device's requests: what handles one, and by when its response goes.
 
+use std::collections::HashMap;
 use std::future::Future;
 use std::pin::Pin;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
 use protocol::cooking::{Cookbook, Entry, RecipeId};
-use protocol::{ETag, Request, RequestKind, RequestResult, Response, ToDevice, UtcSeconds, encode};
+use protocol::{
+    ETag, PictureId, Request, RequestKind, RequestResult, Response, ToDevice, UtcSeconds, encode,
+};
 use serde_json::json;
 use tokio::sync::watch;
 use tokio::time::{Instant, timeout_at};
@@ -149,6 +153,35 @@ pub fn with_picture(handler: Handler, pick: watch::Receiver<Option<Pick>>) -> Ha
     })
 }
 
+/// `handler` with the recipes' photos: one of `photos` that is asked for is read from the
+/// Mealie at `url` and made ready then.
+pub fn with_photos(handler: Handler, photos: Photos, url: Arc<str>) -> Handler {
+    Box::new(move |kind| {
+        let recipe = match kind {
+            RequestKind::Picture { id } => {
+                let photos = photos.lock().unwrap_or_else(|e| e.into_inner());
+                photos.get(&id).cloned().map(|recipe| (id, recipe))
+            }
+            _ => None,
+        };
+        let Some((id, recipe)) = recipe else {
+            return handler(kind);
+        };
+        let url = url.clone();
+        Box::pin(async move {
+            let read = tokio::task::spawn_blocking(move || cooking::photo(&url, &recipe, id));
+            match read.await {
+                Ok(Ok(frame)) => (Some(frame), RequestResult::Done),
+                Ok(Err(why)) => {
+                    log::warn!("cooking: no photo: {why}");
+                    (None, RequestResult::Home)
+                }
+                Err(_) => (None, RequestResult::Home),
+            }
+        })
+    })
+}
+
 /// What the weather page is made from: the weather entity, its two forecasts, and the entity
 /// states that hold its unit.
 pub struct PageSource<N> {
@@ -217,12 +250,18 @@ pub struct TodoWrites {
     pub state: watch::Receiver<Encoded>,
 }
 
+/// The photos of the recipes sent: each one's id, and its recipe's id as Mealie writes it. A
+/// device asks for a recipe before it asks for the photo the recipe names.
+pub type Photos = Arc<Mutex<HashMap<PictureId, String>>>;
+
 /// A Home Assistant home's handler: its cookbook and recipes are the Mealie integration's, and
-/// a to-do item is set on `todo`, the list the to-do widget shows.
-pub fn home_assistant(client: Client, todo: Option<TodoWrites>) -> Handler {
+/// a to-do item is set on `todo`, the list the to-do widget shows. With `photos`, a recipe
+/// names its photo, which [`with_photos`] sends.
+pub fn home_assistant(client: Client, todo: Option<TodoWrites>, photos: Option<Photos>) -> Handler {
     Box::new(move |kind| {
         let client = client.clone();
         let todo = todo.clone();
+        let photos = photos.clone();
         Box::pin(async move {
             let held = match (kind, todo) {
                 (RequestKind::Cookbook { etag } | RequestKind::Recipe { etag, .. }, _) => etag,
@@ -236,8 +275,15 @@ pub fn home_assistant(client: Client, todo: Option<TodoWrites>) -> Handler {
                     return Ok(None);
                 };
                 Ok(Some(if let RequestKind::Recipe { id, .. } = kind {
-                    let recipe = mealie.recipe(&cooking::hyphenated(id)).await?;
-                    cooking::recipe(id, &recipe)
+                    let name = cooking::hyphenated(id);
+                    let recipe = mealie.recipe(&name).await?;
+                    let photo = photos.zip(recipe.image.as_deref()).map(|(photos, image)| {
+                        let photo = cooking::photo_id(id, image);
+                        let mut photos = photos.lock().unwrap_or_else(|e| e.into_inner());
+                        photos.insert(photo, name);
+                        photo
+                    });
+                    cooking::recipe(id, &recipe, photo)
                 } else {
                     let (listed, more) = mealie.recipes().await?;
                     cooking::cookbook(&listed, more)
