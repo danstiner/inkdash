@@ -5,7 +5,7 @@ use jiff::tz::TimeZone;
 use jiff::{Timestamp, ToSpan};
 use protocol::weather::Condition;
 use protocol::weather::page::{
-    FLAGS_MAX, HEIGHT_FULL, HOURS_MAX, NO_CONDITION, PAGE_DAYS, Page, PageDay, Scale, Step,
+    FLAGS_MAX, Figure, HEIGHT_FULL, HOURS_MAX, NO_CONDITION, PAGE_DAYS, Page, PageDay, Scale, Step,
 };
 use protocol::{ToDevice, UtcSeconds};
 
@@ -20,6 +20,8 @@ pub struct Inputs<'a> {
     pub now: Timestamp,
     /// Where water freezes in Home Assistant's unit.
     pub freezing: i16,
+    /// Each figure's label and value.
+    pub figures: &'a [(&'a str, String)],
 }
 
 const HOUR_MS: i64 = 3_600_000;
@@ -70,6 +72,11 @@ pub fn build(inputs: &Inputs<'_>) -> Option<Vec<u8>> {
             })
         })
         .collect();
+    let figures: Vec<Figure<'_>> = inputs
+        .figures
+        .iter()
+        .map(|(label, value)| Figure { label, value })
+        .collect();
     let days: [Paired<'_>; PAGE_DAYS] = pair(inputs.periods, today, inputs.zone);
     let first = UtcSeconds(first.div_euclid(1000));
     let page = Page {
@@ -85,7 +92,7 @@ pub fn build(inputs: &Inputs<'_>) -> Option<Vec<u8>> {
             high: "100%",
         },
         freezing: inputs.freezing,
-        figures: [].as_slice().into(),
+        figures: figures.as_slice().into(),
         alerts: [].as_slice().into(),
     };
     Some(protocol::encode(&ToDevice::WeatherPage(page)))
@@ -166,6 +173,7 @@ mod tests {
             zone: &zone(),
             now: at(now),
             freezing: 32,
+            figures: &[],
         });
         with(built.as_deref().map(|frame| match protocol::decode(frame) {
             Ok(protocol::Read::Message(ToDevice::WeatherPage(page))) => page,

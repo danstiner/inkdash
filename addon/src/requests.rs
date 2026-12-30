@@ -22,6 +22,7 @@ use crate::server::Encoded;
 use crate::showcase::Pick;
 use crate::timers::{self, TimerList};
 use crate::todo;
+use crate::weather::figures::{self, FigureOption};
 use crate::weather::{self, page};
 
 /// Handles a request of any kind; one it has nothing for is `Unknown`. It gives a read's
@@ -155,6 +156,8 @@ pub struct PageSource<N> {
     pub states: watch::Receiver<States>,
     pub zone: watch::Receiver<TimeZone>,
     pub now: N,
+    /// The figures beside the weather now, whose entities' states are in `states` too.
+    pub figures: Vec<FigureOption>,
 }
 
 /// `handler` with the weather page, made when it is asked for. The home has failed the request
@@ -169,13 +172,19 @@ where
         }
         let states = source.states.borrow();
         let freezing = states.get(&source.entity).and_then(weather::freezing);
+        let zone = source.zone.borrow();
+        let figures = source.figures.iter();
+        let figures: Vec<_> = figures
+            .map(|f| (f.label.as_str(), figures::value(f, &states, &zone)))
+            .collect();
         let frame = match (&*source.hours.borrow(), &*source.periods.borrow(), freezing) {
             (Some(hours), Some(periods), Some(freezing)) => page::build(&page::Inputs {
                 hours,
                 periods,
-                zone: &source.zone.borrow(),
+                zone: &zone,
                 now: (source.now)(),
                 freezing,
+                figures: &figures,
             }),
             _ => None,
         };

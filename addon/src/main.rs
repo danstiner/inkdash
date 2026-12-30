@@ -201,6 +201,7 @@ fn run() -> Result<(), String> {
                 token,
                 widgets: options.widgets,
                 timer_list: options.timer_list,
+                weather_figures: options.weather_figures,
             },
             (None, fixed) => Source::Fixed {
                 home: fixed.unwrap_or_default(),

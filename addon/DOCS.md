@@ -69,6 +69,27 @@ With a `weather` widget, the add-on reads that entity's forecast and temperature
 
 The add-on also follows the entity's hourly forecast. A screen that asks for the weather page is sent one made then: the hours from now to the end of the fifth day, with their temperature, condition and chance of precipitation, and the five days. An entity with no hourly forecast has no weather page, and the log says so.
 
+The page has room for up to six figures beside the weather now, which the option `weather_figures` lists. Each takes an `entity`, a `label` of at most 16 bytes and, if wanted, an `attribute` to show in place of the entity's state and a `unit` to follow a number:
+
+```yaml
+weather_figures:
+  - entity: weather.home
+    attribute: humidity
+    label: Humidity
+    unit: "%"
+  - entity: weather.home
+    attribute: dew_point
+    label: Dew point
+    unit: "°"
+  - entity: sensor.wind
+    label: Wind
+  - entity: sun.sun
+    attribute: next_setting
+    label: Sunset
+```
+
+A number is rounded to a whole one, which suits temperatures, humidity and wind but not rain in inches; a template sensor whose state is text, such as "0.04 in", is shown as it is, cut to 12 bytes. A time is shown as hours and minutes in the home's time zone. An entity with no value shows a dash. The figures are read when the page is asked for.
+
 The temperature is dated by the later of the entity's last update and its last report, which Home Assistant moves each time the weather integration reports, even when nothing changed. The add-on reads it every 30 minutes. A temperature that stays the same is sent again before the screen would stop showing it.
 
 The temperature is left out at the first hourly check after the last report the add-on read is over two hours old, which can be up to about three hours after the integration last reported. From then the screen shows no temperature.
