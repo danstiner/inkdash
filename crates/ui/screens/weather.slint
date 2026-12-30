@@ -6,7 +6,7 @@
 import { Grid, Palette, Size, Space, Type, WeatherPagePlacement as Placement } from "../design/tokens.slint";
 import { Icon } from "../design/icons.slint";
 import { Page } from "../design/navigation.slint";
-import { Body, BodyRegular, BodySecondary, Headline, Label } from "../design/type.slint";
+import { Body, BodyEmphasized, BodyRegular, BodySecondary, Headline, Label } from "../design/type.slint";
 import { Strings } from "../widgets/strings.slint";
 
 // One of the figures beside the weather now.
@@ -20,6 +20,8 @@ export struct WeatherPageDay {
     name: string,
     day: string,
     night: string,
+    flag-1: string,
+    flag-2: string,
     chance: string,
     // The chance is worth reading: it is ink, not grey.
     likely: bool,
@@ -52,6 +54,27 @@ export global WeatherPageText {
     in property <string> caption;
     // Changes with the plots, for Slint to draw their place again.
     in property <bool> repaint;
+}
+
+// A day's flag: a few words in a black box.
+component Flag inherits Rectangle {
+    in property <string> text;
+    // As wide as it may be.
+    in property <length> room;
+    // One without words is not drawn.
+    width: root.text == "" ? 0 : min(root.room, Grid.wide(words.preferred-width + 2 * Placement.flag-inset));
+    height: Placement.flag-height;
+    background: Palette.ink;
+    words := BodyEmphasized {
+        x: Placement.flag-inset;
+        // Capitals and digits: their own height is centred, not the line's.
+        y: Size.nearest((root.height + self.font-metrics.cap-height) / 2) - Type.body-emphasized.baseline;
+        width: max(root.width - 2 * Placement.flag-inset, 0);
+        horizontal-alignment: center;
+        color: Palette.paper;
+        text: root.text;
+        elide: true;
+    }
 }
 
 component DayIcon inherits Rectangle {
@@ -98,6 +121,18 @@ component Day inherits Rectangle {
         x: Placement.night-icon-x;
         y: Placement.day-icon-y;
         name: root.day.night;
+    }
+    first := Flag {
+        room: root.width - 2 * Space.s;
+        x: Space.s;
+        y: Placement.flag-y;
+        text: root.day.flag-1;
+    }
+    Flag {
+        room: root.width - self.x - Space.s;
+        x: first.x + first.width + Space.xs;
+        y: Placement.flag-y;
+        text: root.day.flag-2;
     }
     HorizontalLayout {
         y: Placement.chance-y;
