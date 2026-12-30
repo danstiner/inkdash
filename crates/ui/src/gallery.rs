@@ -2,7 +2,9 @@ use std::rc::Rc;
 
 use protocol::calendar::Event as Planned;
 use protocol::cooking::{Cookbook, Entry, Ingredient, Recipe, RecipeId, Step};
-use protocol::weather::page::{Figure, Page as WeatherPage, PageDay, Scale, Step as WeatherStep};
+use protocol::weather::page::{
+    Alert, Figure, Page as WeatherPage, PageDay, Scale, Step as WeatherStep,
+};
 use protocol::weather::{DAYS_MAX, Day as WeatherDay, Forecast, Reading};
 use protocol::{Date, UtcSeconds};
 use render::{Direction, Event};
@@ -308,17 +310,37 @@ pub fn sample_weather_page<R>(
         ("Sunset", "16:24"),
     ]
     .map(|(label, value)| Figure { label, value });
+    let at = |day: i64, hour: i64| UtcSeconds((i64::from(DATE.0) + day) * 86_400 + hour * 3600);
+    let alerts = [
+        Alert {
+            name: "Winter storm watch",
+            starts: at(2, 16),
+            ends: at(3, 12),
+            // As long as the wire allows.
+            text: "Heavy snow possible above 500 feet. Total snow accumulations of 2 to 5 inches, with up to 9 inches on the highest hills. Winds could gust as high as 45 mph and bring down branches that are heavy with snow.\n\
+From Saturday afternoon through Sunday noon. The snow is likely to be heaviest between midnight and 06:00 on Sunday.\n\
+Travel could be very difficult. Wet roads may freeze overnight, and bridges and passes freeze first. Power may be out for some hours in places. Plan to be home before dark on Saturday, and keep a torch, blankets, food and water in the car if you must drive on Sunday.",
+        },
+        Alert {
+            name: "Wind advisory",
+            starts: at(1, 18),
+            ends: at(2, 6),
+            text: "South winds of 20 to 30 mph, with gusts up to 50 mph.",
+        },
+    ];
+    let mut days = [
+        day(Rainy, Rainy, 90, "0.6 in"),
+        day(Rainy, Rainy, 60, "0.2 in"),
+        day(Pouring, Snowy, 90, "1.4 in"),
+        day(Snowy, Cloudy, 70, "2 in snow"),
+        day(PartlyCloudy, ClearNight, 20, ""),
+    ];
+    days[4].flags[0] = "AQI 112";
     let page = WeatherPage {
         first_hour: FIRST,
         degrees: DEGREES[..].into(),
         conditions: [Rainy as u8; DEGREES.len()][..].into(),
-        days: [
-            day(Rainy, Rainy, 90, "0.6 in"),
-            day(Rainy, Rainy, 60, "0.2 in"),
-            day(Pouring, Snowy, 90, "1.4 in"),
-            day(Snowy, Cloudy, 70, "2 in snow"),
-            day(PartlyCloudy, ClearNight, 20, ""),
-        ],
+        days,
         first_step: FIRST,
         steps: steps[..].into(),
         scale: Scale {
@@ -328,7 +350,7 @@ pub fn sample_weather_page<R>(
         },
         freezing: 32,
         figures: figures[..].into(),
-        alerts: [][..].into(),
+        alerts: alerts[..].into(),
     };
     let forecast = Forecast {
         date: DATE,
@@ -345,7 +367,7 @@ pub fn sample_weather_page<R>(
 fn show_weather_page(app: &App) {
     app.set_view(View::WeatherPage);
     sample_weather_page(|page, forecast, now| {
-        let page = weather_page::view(page, Some(forecast), None, &SAMPLE_ZONE, now);
+        let page = weather_page::view(page, Some(forecast), None, None, &SAMPLE_ZONE, now);
         let page = page.expect("the sample page has hours left");
         let mut shown = weather_screen::Shown::new();
         shown.update(&page);
