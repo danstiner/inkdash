@@ -1,8 +1,10 @@
 use std::rc::Rc;
 
-use protocol::UtcSeconds;
 use protocol::calendar::Event as Planned;
 use protocol::cooking::{Cookbook, Entry, Ingredient, Recipe, RecipeId, Step};
+use protocol::weather::page::{Figure, Page as WeatherPage, PageDay, Scale, Step as WeatherStep};
+use protocol::weather::{DAYS_MAX, Day as WeatherDay, Forecast, Reading};
+use protocol::{Date, UtcSeconds};
 use render::{Direction, Event};
 use slint::{ComponentHandle, ModelRc, VecModel};
 
@@ -13,6 +15,8 @@ use crate::cookbook_page;
 use crate::cookbook_screen;
 use crate::dashboard::{SAMPLE_MINUTE, SAMPLE_ZONE, Sample, sample_calendar};
 use crate::strings::{Key, text};
+use crate::weather_page;
+use crate::weather_screen;
 use crate::{App, ClockText, Cooking, View};
 
 /// The gallery's pages by name. `fit` and the `sized-*` views are test fixtures with no golden,
@@ -24,6 +28,7 @@ pub fn views() -> &'static [(&'static str, View)] {
         ("dashboard", View::Dashboard),
         ("battery-empty", View::BatteryEmpty),
         ("calendar-page", View::CalendarPage),
+        ("weather-page", View::WeatherPage),
         ("cooking", View::Cooking),
         ("cookbook-page", View::CookbookPage),
         ("recipe-page", View::RecipePage),
@@ -39,6 +44,7 @@ const SAMPLE_SINCE: &str = "Since 11:15 pm Thu 1 January";
 pub fn show(app: &App, view: View) {
     match view {
         View::Dashboard | View::CalendarPage => show_with(app, view, &mut Sample::new(app)),
+        View::WeatherPage => show_weather_page(app),
         View::Cooking => show_cooking(app),
         View::CookbookPage => show_cookbook_page(app),
         View::RecipePage => show_recipe(app),
@@ -220,6 +226,131 @@ pub fn show_calendar_page(app: &App, sample: &mut Sample, minute: i64) {
         .expect("the sample calendar is fresh");
     sample.page.update(&page, locale);
     sample.page.apply(app);
+}
+
+/// Gives `with` the weather page's sample, of Thursday 24 December, the widget's forecast that
+/// goes with it, and its time, 09:41.
+pub fn sample_weather_page<R>(
+    with: impl FnOnce(&WeatherPage<'_>, &Forecast, UtcSeconds) -> R,
+) -> R {
+    use protocol::weather::Condition::{self, *};
+    const DATE: Date = Date(20_811);
+    const FIRST: UtcSeconds = UtcSeconds(DATE.0 as i64 * 86_400 + 9 * 3600);
+    // From 09:00 on the first day to the end of the fifth.
+    const DEGREES: [i16; 111] = [
+        47, 47, 48, 48, 49, 49, 49, 49, 49, 49, 49, 48, 48, 47, 46, //
+        44, 42, 41, 40, 40, 39, 39, 40, 41, 42, 43, 45, 46, 48, 48, 49, 49, 48, 48, 47, 46, 45, 44,
+        42, //
+        39, 37, 36, 35, 35, 34, 34, 35, 36, 37, 38, 40, 41, 43, 43, 44, 44, 43, 43, 42, 41, 40, 39,
+        38, //
+        36, 34, 33, 33, 33, 32, 32, 33, 33, 34, 35, 37, 38, 39, 39, 40, 40, 40, 39, 39, 38, 37, 36,
+        35, //
+        34, 32, 31, 31, 31, 30, 30, 31, 31, 32, 33, 35, 36, 37, 37, 38, 38, 38, 37, 37, 36, 35, 35,
+        34,
+    ];
+    // Each run of like steps: how many, their hours, height, shade and whether they are snow.
+    const STEPS: [(usize, u8, u8, u8, bool); 28] = [
+        (1, 1, 102, 9, false),
+        (1, 1, 179, 9, false),
+        (2, 1, 230, 9, false),
+        (1, 1, 179, 9, false),
+        (1, 1, 128, 9, false),
+        (1, 1, 102, 6, false),
+        (1, 1, 77, 6, false),
+        (1, 1, 51, 3, false),
+        (3, 1, 26, 0, false),
+        (2, 1, 51, 3, false),
+        (2, 1, 51, 6, false),
+        (2, 1, 51, 3, false),
+        (1, 1, 26, 3, false),
+        (4, 1, 26, 0, false),
+        (1, 1, 26, 3, false),
+        (1, 1, 51, 3, false),
+        (1, 6, 26, 6, false),
+        (1, 6, 26, 3, false),
+        (1, 6, 51, 6, false),
+        (1, 6, 77, 6, false),
+        // Six hours over the plot's top, then six that fill it.
+        (1, 6, 255, 9, false),
+        (1, 6, 254, 9, false),
+        (1, 6, 153, 9, true),
+        (1, 6, 128, 6, true),
+        (1, 6, 77, 3, true),
+        (1, 6, 26, 0, false),
+        (2, 6, 9, 0, false),
+        (2, 12, 9, 0, false),
+    ];
+    let steps: Vec<WeatherStep> = STEPS
+        .into_iter()
+        .flat_map(|(count, hours, height, shade, snow)| {
+            let step = WeatherStep {
+                hours,
+                height,
+                shade,
+                snow,
+            };
+            std::iter::repeat_n(step, count)
+        })
+        .collect();
+    let day = |day: Condition, night: Condition, chance, total| PageDay {
+        day: Some(day),
+        night: Some(night),
+        chance: Some(chance),
+        total,
+        flags: [""; 2],
+    };
+    let figures = [
+        ("Humidity", "82%"),
+        ("Dew point", "43°"),
+        ("Wind", "9 mph SW"),
+        ("UV index", "1"),
+        ("Air quality", "42"),
+        ("Sunset", "16:24"),
+    ]
+    .map(|(label, value)| Figure { label, value });
+    let page = WeatherPage {
+        first_hour: FIRST,
+        degrees: DEGREES[..].into(),
+        conditions: [Rainy as u8; DEGREES.len()][..].into(),
+        days: [
+            day(Rainy, Rainy, 90, "0.6 in"),
+            day(Rainy, Rainy, 60, "0.2 in"),
+            day(Pouring, Snowy, 90, "1.4 in"),
+            day(Snowy, Cloudy, 70, "2 in snow"),
+            day(PartlyCloudy, ClearNight, 20, ""),
+        ],
+        first_step: FIRST,
+        steps: steps[..].into(),
+        scale: Scale {
+            caption: "Inches per hour",
+            low: "0.04",
+            high: "0.08",
+        },
+        freezing: 32,
+        figures: figures[..].into(),
+        alerts: [][..].into(),
+    };
+    let forecast = Forecast {
+        date: DATE,
+        days: [WeatherDay::EMPTY; DAYS_MAX],
+        current: Some(Reading {
+            degrees: 48,
+            observed: FIRST,
+        }),
+    };
+    with(&page, &forecast, FIRST + 41 * 60)
+}
+
+/// The weather page's sample.
+fn show_weather_page(app: &App) {
+    app.set_view(View::WeatherPage);
+    sample_weather_page(|page, forecast, now| {
+        let page = weather_page::view(page, Some(forecast), None, &SAMPLE_ZONE, now);
+        let page = page.expect("the sample page has hours left");
+        let mut shown = weather_screen::Shown::new();
+        shown.update(&page);
+        shown.apply(app);
+    });
 }
 
 /// The sample page's events, in the order of the wire: all-day ones across the days, three on

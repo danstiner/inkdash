@@ -117,6 +117,8 @@ pub struct Live {
     store: Option<Store>,
     /// What the Cook button on the panel shows.
     cook: ui::cooking::View,
+    /// Whether the weather widget showed pressed, waiting for its page.
+    opening: bool,
 }
 
 impl Live {
@@ -149,6 +151,7 @@ impl Live {
             showcase: ui::showcase_widget::Shown::new(),
             store: Store::open(),
             cook: ui::cooking::View::default(),
+            opening: false,
         }
     }
 
@@ -268,7 +271,7 @@ impl Live {
                     timers.apply(app);
                 };
                 if draw == Draw::Opened {
-                    // Once per open: the calendar page shows what is held now, and a changed
+                    // Once per open: a widget's page shows what is held now, and a changed
                     // state redraws it. A cooking page shows none of the state.
                     if cook.shown.is_none() {
                         net::ask_refresh();
@@ -285,7 +288,8 @@ impl Live {
             offline != self.offline || updating != self.updating || battery != self.battery;
         let timed = self.stated
             && dashboard::needs_draw(self.due, self.looked, now.map(UtcMillis::seconds));
-        let cooked = cook != self.cook;
+        let opening = self.navigation.weather_waiting();
+        let cooked = cook != self.cook || opening != self.opening;
         if !posted && !timed && !marked && !cooked && !turned && !restoring {
             return;
         }
@@ -377,6 +381,7 @@ impl Live {
         self.updating = updating;
         self.battery = battery;
         self.cook = cook;
+        self.opening = opening;
         let device = runner.controller();
         device.refresh_temperature();
         let (widest, shown, calendars) = (&mut self.widest, &mut self.weather, &mut self.calendars);
@@ -393,6 +398,7 @@ impl Live {
             rows.apply(app);
             showcase.apply(app);
             ui::cooking_frame::show(app, fonts::strings(), &cook);
+            ui::weather_widget::show_opening(app, opening);
         };
         if restoring {
             crate::redraw(runner, draw);
