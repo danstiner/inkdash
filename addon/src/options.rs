@@ -3,6 +3,7 @@ use std::path::Path;
 use crate::ha::states::EntityId;
 use crate::offer::Updates;
 use crate::weather::figures::{self, FigureOption};
+use crate::weather::flags::{self, FlagOption};
 use crate::widgets::{Widgets, entity_id};
 
 /// The shortest `device_token` the add-on accepts.
@@ -25,6 +26,8 @@ pub struct Options {
     pub timer_list: Option<EntityId>,
     /// The figures the weather page shows beside the weather now.
     pub weather_figures: Vec<FigureOption>,
+    /// What the weather page flags a day for.
+    pub weather_flags: Vec<FlagOption>,
     /// What fills the screen's slots.
     pub widgets: Widgets,
 }
@@ -38,6 +41,7 @@ impl Options {
         "timers_entity",
         "weather_entity",
         "weather_figures",
+        "weather_flags",
         "widgets",
     ];
 
@@ -99,6 +103,7 @@ impl Options {
             updates: updates(&json)?,
             timer_list,
             weather_figures: figures::read_options(json.get("weather_figures"))?,
+            weather_flags: flags::read_options(json.get("weather_flags"))?,
             widgets,
         })
     }
@@ -154,6 +159,7 @@ impl std::fmt::Debug for Options {
             .field("log_level", &self.log_level)
             .field("updates", &self.updates)
             .field("weather_figures", &self.weather_figures.len())
+            .field("weather_flags", &self.weather_flags.len())
             .field("widgets", &self.widgets)
             .finish()
     }

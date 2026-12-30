@@ -16,6 +16,7 @@ options:
   updates: packs
   timers_entity: ""
   weather_figures: []
+  weather_flags: []
   widgets:
     - widget: clock
 schema:
@@ -30,6 +31,11 @@ schema:
       attribute: str?
       label: str
       unit: str?
+  weather_flags:
+    - label: str
+      threshold: int
+      entity: str
+      attribute: str
   widgets:
     - widget: list(clock|weather|calendar|actions|timers|todo|showcase)?
       entity: str?

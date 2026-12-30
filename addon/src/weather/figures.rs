@@ -6,9 +6,9 @@ use protocol::weather::page::{FIGURES_MAX, LABEL_MAX, VALUE_MAX};
 use protocol::write_time;
 use serde_json::Value;
 
+use super::{any_entity, label, one_line, read_list, text};
 use crate::ha::states::{EntityId, States};
-use crate::text::{cut, display};
-use crate::widgets::entity_id;
+use crate::text::cut;
 
 /// A figure as the option `weather_figures` sets it.
 #[derive(Clone, PartialEq, Eq)]
@@ -21,45 +21,22 @@ pub struct FigureOption {
     pub unit: Option<String>,
 }
 
-/// The figures the option lists. An error names an entry by its position, and never repeats
-/// what it holds.
+/// The figures the option lists.
 pub fn read_options(option: Option<&Value>) -> Result<Vec<FigureOption>, String> {
-    let refused = |what: &str| format!("the option weather_figures {what}");
-    let entries = match option {
-        None | Some(Value::Null) => return Ok(Vec::new()),
-        Some(entries) => entries
-            .as_array()
-            .ok_or_else(|| refused("must be a list"))?,
-    };
-    if entries.len() > FIGURES_MAX {
-        return Err(refused(&format!("takes at most {FIGURES_MAX} entries")));
-    }
-    let entries = entries.iter().enumerate();
-    entries
-        .map(|(i, entry)| {
-            let at = |what: &str| refused(&format!("entry {} {what}", i + 1));
-            let text = |key: &str| {
-                let text = entry.get(key).and_then(Value::as_str).map(one_line);
-                text.filter(|text| !text.trim().is_empty())
-            };
-            let id = entry.get("entity").unwrap_or(&Value::Null);
-            let domain = id.as_str().and_then(|id| id.split_once('.'));
-            let domain = domain.map_or(String::new(), |(domain, _)| format!("{domain}."));
-            Ok(FigureOption {
-                entity: entity_id(id, &domain, || at("needs an entity"))?,
-                attribute: text("attribute"),
-                label: text("label")
-                    .filter(|label| label.len() <= LABEL_MAX)
-                    .ok_or_else(|| at(&format!("needs a label of 1 to {LABEL_MAX} bytes")))?,
-                unit: text("unit"),
-            })
+    let figures = read_list("weather_figures", option, |entry| {
+        Ok(FigureOption {
+            entity: any_entity(entry.get("entity").unwrap_or(&Value::Null))?,
+            attribute: text(entry, "attribute"),
+            label: label(entry, LABEL_MAX)?,
+            unit: text(entry, "unit"),
         })
-        .collect()
-}
-
-/// `text` as the device draws it, on one line.
-fn one_line(text: &str) -> String {
-    display(&text.replace(char::is_control, " "))
+    })?;
+    if figures.len() > FIGURES_MAX {
+        return Err(format!(
+            "the option weather_figures takes at most {FIGURES_MAX} entries"
+        ));
+    }
+    Ok(figures)
 }
 
 /// The value of `option` as it is shown: a dash for one there is none of.

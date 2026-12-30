@@ -5,7 +5,7 @@ use jiff::tz::TimeZone;
 use jiff::{Timestamp, ToSpan};
 use protocol::weather::Condition;
 use protocol::weather::page::{
-    FLAGS_MAX, Figure, HEIGHT_FULL, HOURS_MAX, NO_CONDITION, PAGE_DAYS, Page, PageDay, Scale, Step,
+    Figure, HEIGHT_FULL, HOURS_MAX, NO_CONDITION, PAGE_DAYS, Page, PageDay, Scale, Step,
 };
 use protocol::{ToDevice, UtcSeconds};
 
@@ -22,6 +22,8 @@ pub struct Inputs<'a> {
     pub freezing: i16,
     /// Each figure's label and value.
     pub figures: &'a [(&'a str, String)],
+    /// Each day's flags, from today.
+    pub flags: &'a [Vec<String>; PAGE_DAYS],
 }
 
 const HOUR_MS: i64 = 3_600_000;
@@ -83,7 +85,7 @@ pub fn build(inputs: &Inputs<'_>) -> Option<Vec<u8>> {
         first_hour: first,
         degrees: degrees.as_slice().into(),
         conditions: conditions.as_slice().into(),
-        days: days.map(|d| day(&d, now)),
+        days: std::array::from_fn(|i| day(&days[i], &inputs.flags[i], now)),
         first_step: first,
         steps: steps.as_slice().into(),
         scale: Scale {
@@ -99,7 +101,7 @@ pub fn build(inputs: &Inputs<'_>) -> Option<Vec<u8>> {
 }
 
 /// A day column. A daytime that is over gives neither its icon nor its chance.
-fn day(paired: &Paired<'_>, now: i64) -> PageDay<'static> {
+fn day<'a>(paired: &Paired<'_>, flags: &'a [String], now: i64) -> PageDay<'a> {
     let nights = &paired.nights;
     let daytime = paired.day.filter(|day| {
         let ends = nights
@@ -116,7 +118,7 @@ fn day(paired: &Paired<'_>, now: i64) -> PageDay<'static> {
             .filter_map(|p| p.chance)
             .max(),
         total: "",
-        flags: [""; FLAGS_MAX],
+        flags: std::array::from_fn(|i| flags.get(i).map_or("", String::as_str)),
     }
 }
 
@@ -174,6 +176,8 @@ mod tests {
             now: at(now),
             freezing: 32,
             figures: &[],
+            // Tomorrow has one.
+            flags: &[vec![], vec!["UV 9".into()], vec![], vec![], vec![]],
         });
         with(built.as_deref().map(|frame| match protocol::decode(frame) {
             Ok(protocol::Read::Message(ToDevice::WeatherPage(page))) => page,
@@ -256,6 +260,10 @@ mod tests {
             days("2026-11-26T18:00")[..2],
             [(None, Some(Cloudy), Some(30)), friday]
         );
+        let flags = built(&hours("2026-11-26T06:00", 40), &periods, NOW, |page| {
+            page.unwrap().days.map(|d| d.flags.join(","))
+        });
+        assert_eq!(flags, [",", "UV 9,", ",", ",", ","]);
     }
 
     #[test]

@@ -419,6 +419,7 @@ async fn the_weather_page_is_made_from_what_the_client_has_when_it_is_asked_for(
             label: "Humidity".into(),
             unit: Some("%".into()),
         }],
+        flags: Vec::new(),
     };
     let none = requests::with_weather_page(requests::sample(), source(watch::channel(None).1));
     assert_eq!(
