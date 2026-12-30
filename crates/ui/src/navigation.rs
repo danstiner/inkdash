@@ -256,6 +256,11 @@ impl Navigation {
         self.cooking.view
     }
 
+    /// The photo the open recipe names.
+    pub fn photo(&self) -> Option<protocol::PictureId> {
+        self.cooking.photo()
+    }
+
     /// Serves what a tap asked since the last step and says what to draw at `now` (`at` on the
     /// monotonic clock), for `state` as `pack` words it. `posted` says the state is new since
     /// the last step: an open page looks again then, and otherwise only when its own time has

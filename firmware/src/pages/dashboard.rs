@@ -263,27 +263,48 @@ impl Live {
             && self
                 .timers
                 .update(&seen, true, fonts::strings(), &mut net::request);
+        // And a recipe's page its photo, or none: asked for once the recipe's own request has
+        // ended, for that one is made first.
+        let photo = cook.shown.is_some() && {
+            let wanted = self
+                .navigation
+                .photo()
+                .map(|id| (id, ui::showcase_widget::Place::Recipe));
+            let store = &mut self.store;
+            let load = |key, into: &mut Vec<u8>| {
+                if let Some(store) = store {
+                    store.load(key, into);
+                }
+            };
+            self.showcase.update(wanted, false, load, &mut net::request)
+        };
         match draw {
             Draw::Dashboard => {}
             Draw::Closed => {
                 log::debug!("page: closed");
                 restoring = true;
             }
-            Draw::Same if rows => {
-                let (timers, t) = (&mut self.timers, Instant::now());
-                runner.change(|app| timers.apply(app));
-                log::debug!("page: timers render {} ms", t.elapsed().as_millis());
+            Draw::Same if rows || photo => {
+                let (timers, showcase) = (&mut self.timers, &mut self.showcase);
+                let t = Instant::now();
+                runner.change(|app| {
+                    timers.apply(app);
+                    showcase.apply(app);
+                });
+                log::debug!("page: side render {} ms", t.elapsed().as_millis());
                 return;
             }
             Draw::Same => return,
             Draw::Opened | Draw::Changed => {
                 let (navigation, timers) = (&mut self.navigation, &mut self.timers);
+                let showcase = &mut self.showcase;
                 let t = Instant::now();
                 runner.controller().refresh_temperature();
                 let clock = dashboard::clock_text(&seen, &mut self.widest);
                 let show = |app: &ui::App| {
                     navigation.show(app, fonts::strings(), &clock);
                     timers.apply(app);
+                    showcase.apply(app);
                 };
                 if draw == Draw::Opened {
                     // Once per open: a widget's page shows what is held now, and a changed
@@ -337,7 +358,7 @@ impl Live {
         );
         let store = &mut self.store;
         let picture = self.showcase.update(
-            state.as_ref(),
+            ui::showcase_widget::showcase(state.as_ref()),
             posted,
             |key, into| {
                 if let Some(store) = store {

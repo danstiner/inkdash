@@ -1,12 +1,15 @@
-//! The showcase widget's picture. It is kept once, as its rows, in the one buffer made at
-//! start: the link's thread inflates it there as it is heard, the cache holds the same bytes,
-//! and they are painted over the lines Slint has drawn. Slint keeps a picture at 3 bytes a
-//! pixel, six times this.
+//! The picture on the screen: the showcase widget's, or the open recipe's photo. It is kept
+//! once, as its rows, in the one buffer made at start: the link's thread inflates it there as
+//! it is heard, the cache holds the same bytes, and they are painted over the lines Slint has
+//! drawn. Slint keeps a picture at 3 bytes a pixel, six times this. The dashboard's picture
+//! and a recipe's are never on the screen together, so the one that is wanted takes the buffer
+//! and the other comes back from the cache.
 
 use std::sync::{LazyLock, Mutex, MutexGuard};
 
 use miniz_oxide::inflate::TINFLStatus;
 use miniz_oxide::inflate::core::{DecompressorOxide, decompress, inflate_flags};
+use protocol::overview::MIDDLE_3;
 use protocol::{DashState, PICTURE_PIXELS_MAX, PictureId, RequestKind};
 use render::{Grey, Painter};
 use slint::ComponentHandle;
@@ -124,14 +127,18 @@ fn key(id: PictureId) -> u64 {
 /// letter over it is one of these too, and takes the picture's pixel: a speck at worst.
 const PLACE: std::ops::RangeInclusive<u8> = 253..=254;
 
-/// Paints the held picture over the lines of `app`'s dashboard, where `Shown::apply` last put
-/// it. The picture is held for the whole of a draw.
+/// Paints the held picture over the lines of `app`'s dashboard or recipe page, where
+/// `Shown::apply` last put it. The picture is held for the whole of a draw.
 pub(crate) fn painter(app: &App) -> Painter {
     let app = app.as_weak();
     Box::new(move || {
         let app = app.upgrade()?;
         let painted = app.global::<ShowcaseText>().get_painted();
-        if !painted.shown || app.get_view() != View::Dashboard {
+        let on = match painted.recipe {
+            true => View::RecipePage,
+            false => View::Dashboard,
+        };
+        if !painted.shown || app.get_view() != on {
             return None;
         }
         let picture = picture();
@@ -168,15 +175,30 @@ pub(crate) fn painter(app: &App) -> Painter {
     })
 }
 
-/// Which picture the dashboard's showcase shows, and how it is come by.
+/// Where a picture is painted.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Place {
+    /// At the top left of a slot of the dashboard.
+    Slot(usize),
+    /// In the recipe page's side column, where the dashboard's third middle slot is.
+    Recipe,
+}
+
+/// The picture `state`'s showcase names, and its slot.
+pub fn showcase(state: Option<&DashState<'_>>) -> Option<(PictureId, Place)> {
+    let (slot, showcase) = state.and_then(slots::showcase)?;
+    Some((showcase.picture, Place::Slot(slot)))
+}
+
+/// Which picture the screen shows, and how it is come by.
 #[derive(Default)]
 pub struct Shown {
-    /// The picture the state names and held, and its slot.
-    showing: Option<(PictureId, usize)>,
+    /// The picture that is wanted and held, and its place.
+    showing: Option<(PictureId, Place)>,
     /// The picture the cache was read for and, when it had none, how the add-on was asked.
     sought: Option<(PictureId, Asked)>,
     /// What the app was last told to paint.
-    painted: Option<(PictureId, usize)>,
+    painted: Option<(PictureId, Place)>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -184,7 +206,8 @@ enum Asked {
     /// Not yet: another request was in the way.
     No,
     Waiting,
-    /// It ended with no picture. A new state asks again.
+    /// It ended with no picture. A new state asks again, and so does wanting it again after
+    /// another.
     Failed,
 }
 
@@ -197,20 +220,17 @@ impl Shown {
         Shown::default()
     }
 
-    /// Looks for the picture `state` names: in the cache, which `load` reads by key into the
-    /// buffer it is given, and then at the add-on, by `request`, which says whether it could
-    /// be made. `posted` says the state is new. Returns whether the picture to paint is
-    /// another.
+    /// Looks for the picture that is `wanted`, [`showcase`]'s or the open recipe's photo: in
+    /// the cache, which `load` reads by key into the buffer it is given, and then at the
+    /// add-on, by `request`, which says whether it could be made. `posted` says the state is
+    /// new. Returns whether the picture to paint is another.
     pub fn update(
         &mut self,
-        state: Option<&DashState<'_>>,
+        wanted: Option<(PictureId, Place)>,
         posted: bool,
         load: impl FnOnce(u64, &mut Vec<u8>),
         request: &mut impl FnMut(RequestKind) -> bool,
     ) -> bool {
-        let wanted = state
-            .and_then(slots::showcase)
-            .map(|(slot, showcase)| (showcase.picture, slot));
         let mut picture = picture();
         let held = |picture: &Picture| picture.named().map(|(id, ..)| id);
         if let Some((id, _)) = wanted.filter(|(id, _)| held(&picture) != Some(*id)) {
@@ -247,20 +267,33 @@ impl Shown {
     }
 
     /// Tells the app which picture to paint and where, if it has not been told: none while
-    /// the one the state names is not held.
+    /// the one that is wanted is not held.
     pub fn apply(&mut self, app: &App) {
         if self.painted == self.showing {
             return;
         }
         self.painted = self.showing;
-        let place = self.showing.map(|(id, slot)| (id, slots::rect(app, slot)));
+        let held = picture().named();
+        let painted = self
+            .showing
+            .zip(held)
+            .map(|((id, place), (_, width, height))| {
+                let at = match place {
+                    Place::Slot(slot) => slots::rect(app, slot),
+                    Place::Recipe => slots::rect(app, usize::from(MIDDLE_3.0)),
+                };
+                Painted {
+                    shown: true,
+                    id: id.0 as i32,
+                    x: f32::from(at.x),
+                    y: f32::from(at.y),
+                    width: f32::from(width),
+                    height: f32::from(height),
+                    recipe: place == Place::Recipe,
+                }
+            });
         let say = app.global::<ShowcaseText>();
-        say.set_painted(Painted {
-            shown: place.is_some(),
-            id: place.map_or(0, |(id, _)| id.0 as i32),
-            x: place.map_or(0.0, |(_, at)| f32::from(at.x)),
-            y: place.map_or(0.0, |(_, at)| f32::from(at.y)),
-        });
+        say.set_painted(painted.unwrap_or_default());
         say.set_repaint(!say.get_repaint());
     }
 }
