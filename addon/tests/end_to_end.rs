@@ -90,6 +90,9 @@ async fn start_at(zone: &str, at: &str, weather_entity: Option<&str>) -> Rig {
                 ..Widgets::default()
             },
             timer_list: None,
+            weather_figures: Vec::new(),
+            weather_flags: Vec::new(),
+            weather_alerts: None,
         },
         fake,
         at,
@@ -395,6 +398,9 @@ async fn start_after_a_restart(before_value: Option<&str>) -> Rig {
                 ..Widgets::default()
             },
             timer_list: None,
+            weather_figures: Vec::new(),
+            weather_flags: Vec::new(),
+            weather_alerts: None,
         },
         fake,
         "2026-12-12T17:40:00Z",

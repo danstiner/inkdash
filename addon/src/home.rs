@@ -894,6 +894,7 @@ mod tests {
             start: protocol::UtcMillis(at(start).as_millisecond()),
             daytime,
             temperature: Some(high),
+            chance: None,
             condition: Some(protocol::weather::Condition::Cloudy),
         }
     }

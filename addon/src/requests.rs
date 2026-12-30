@@ -4,6 +4,8 @@ use std::future::Future;
 use std::pin::Pin;
 use std::time::Duration;
 
+use jiff::Timestamp;
+use jiff::tz::TimeZone;
 use protocol::cooking::{Cookbook, Entry, RecipeId};
 use protocol::{ETag, Request, RequestKind, RequestResult, Response, ToDevice, UtcSeconds, encode};
 use serde_json::json;
@@ -12,12 +14,18 @@ use tokio::time::{Instant, timeout_at};
 
 use crate::cooking;
 use crate::ha::call::{CallError, Client};
+use crate::ha::forecast::Period;
+use crate::ha::hourly::Hour;
 use crate::ha::mealie::Mealie;
-use crate::ha::states::EntityId;
+use crate::ha::states::{EntityId, States};
 use crate::server::Encoded;
 use crate::showcase::Pick;
 use crate::timers::{self, TimerList};
 use crate::todo;
+use crate::weather::alerts;
+use crate::weather::figures::{self, FigureOption};
+use crate::weather::flags::{self, FlagOption};
+use crate::weather::{self, page};
 
 /// Handles a request of any kind; one it has nothing for is `Unknown`. It gives a read's
 /// encoded cookbook or recipe, to write before the response, and the result. The frame is
@@ -136,6 +144,65 @@ pub fn with_picture(handler: Handler, pick: watch::Receiver<Option<Pick>>) -> Ha
         let result = match frame {
             Some(_) => RequestResult::Done,
             None => RequestResult::Changed,
+        };
+        Box::pin(async move { (frame, result) })
+    })
+}
+
+/// What the weather page is made from: the weather entity, its two forecasts, and the entity
+/// states that hold its unit.
+pub struct PageSource<N> {
+    pub entity: EntityId,
+    pub hours: watch::Receiver<Option<Vec<Hour>>>,
+    pub periods: watch::Receiver<Option<Vec<Period>>>,
+    pub states: watch::Receiver<States>,
+    pub zone: watch::Receiver<TimeZone>,
+    pub now: N,
+    /// The figures beside the weather now, whose entities' states are in `states` too.
+    pub figures: Vec<FigureOption>,
+    /// What a day is flagged for, from entities whose states are in `states` too.
+    pub flags: Vec<FlagOption>,
+    /// The sensor of the weather alerts, whose state is in `states` too.
+    pub alerts: Option<EntityId>,
+}
+
+/// `handler` with the weather page, made when it is asked for. The home has failed the request
+/// while it has no hourly forecast, no forecast of days, or no unit for them.
+pub fn with_weather_page<N>(handler: Handler, source: PageSource<N>) -> Handler
+where
+    N: Fn() -> Timestamp + Send + Sync + 'static,
+{
+    Box::new(move |kind| {
+        if kind != RequestKind::WeatherPage {
+            return handler(kind);
+        }
+        let states = source.states.borrow();
+        let freezing = states.get(&source.entity).and_then(weather::freezing);
+        let zone = source.zone.borrow();
+        let figures = source.figures.iter();
+        let figures: Vec<_> = figures
+            .map(|f| (f.label.as_str(), figures::value(f, &states, &zone)))
+            .collect();
+        let now = (source.now)();
+        let flags = flags::flags(&source.flags, &states, zone.to_datetime(now).date());
+        let sensor = source.alerts.as_ref().and_then(|id| states.get(id));
+        let alerts = sensor.map_or_else(Vec::new, |sensor| alerts::alerts(sensor, now));
+        let frame = match (&*source.hours.borrow(), &*source.periods.borrow(), freezing) {
+            (Some(hours), Some(periods), Some(freezing)) => page::build(&page::Inputs {
+                hours,
+                periods,
+                zone: &zone,
+                now,
+                freezing,
+                figures: &figures,
+                flags: &flags,
+                alerts: &alerts,
+            }),
+            _ => None,
+        };
+        let result = match frame {
+            Some(_) => RequestResult::Done,
+            None => RequestResult::Home,
         };
         Box::pin(async move { (frame, result) })
     })

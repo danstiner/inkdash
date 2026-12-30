@@ -67,6 +67,65 @@ The add-on signs in to Home Assistant with the token the Supervisor gives it, an
 
 With a `weather` widget, the add-on reads that entity's forecast and temperature and sends today and the next three days. Once an hour it compares them with what the screen was last sent, and sends them again if a day of the forecast or the whole degree of the temperature changed.
 
+The add-on also follows the entity's hourly forecast. A screen that asks for the weather page is sent one made then: the hours from now to the end of the fifth day, with their temperature, condition and chance of precipitation, and the five days. An entity with no hourly forecast has no weather page, and the log says so.
+
+With the option `weather_alerts_entity` the page also shows the alerts of the National Weather Service: set it to the alerts sensor of the [NWS Alerts](https://github.com/finity69x2/nws_alerts) integration. The page shows up to three alerts that are not over, the most severe first, each with the what, when and impacts parts of its text. A new alert is read when the page is opened; it does not reach the screen by itself.
+
+The page has room for up to six figures beside the weather now, which the option `weather_figures` lists. Each takes an `entity`, a `label` of at most 16 bytes and, if wanted, an `attribute` to show in place of the entity's state and a `unit` to follow a number:
+
+```yaml
+weather_figures:
+  - entity: weather.home
+    attribute: humidity
+    label: Humidity
+    unit: "%"
+  - entity: weather.home
+    attribute: dew_point
+    label: Dew point
+    unit: "°"
+  - entity: sensor.wind
+    label: Wind
+  - entity: sun.sun
+    attribute: next_setting
+    label: Sunset
+```
+
+A number is rounded to a whole one, which suits temperatures, humidity and wind but not rain in inches; a template sensor whose state is text, such as "0.04 in", is shown as it is, cut to 12 bytes. A time is shown as hours and minutes in the home's time zone. An entity with no value shows a dash. The figures are read when the page is asked for.
+
+A day on the page can carry a flag, such as "AQI 112", when a figure for that day is high. The option `weather_flags` lists them: a `label` of at most 7 bytes, a `threshold`, an `entity` and the `attribute` of it that lists the figures. The entity's attribute `time` lists their days or hours, in the home's time. A day has the flag when its highest figure, rounded, is at or over the threshold. A day has room for two flags, the first two in the option's order.
+
+```yaml
+weather_flags:
+  - label: UV
+    threshold: 8
+    entity: sensor.uv_forecast
+    attribute: uv_index_max
+  - label: AQI
+    threshold: 101
+    entity: sensor.aqi_forecast
+    attribute: us_aqi
+```
+
+UV 8 is where the index is called very high, and 101 where the United States' air quality index is first called unhealthy, for sensitive groups. Home Assistant can read such figures from Open-Meteo, which is free for a home and asks for no key. This goes in its `configuration.yaml`, with the home's latitude and longitude:
+
+```yaml
+rest:
+  - resource: https://api.open-meteo.com/v1/forecast?latitude=0&longitude=0&daily=uv_index_max&timezone=auto&forecast_days=5
+    scan_interval: 3600
+    sensor:
+      - name: UV forecast
+        value_template: "{{ value_json.daily.uv_index_max[0] }}"
+        json_attributes_path: "$.daily"
+        json_attributes: [time, uv_index_max]
+  - resource: https://air-quality-api.open-meteo.com/v1/air-quality?latitude=0&longitude=0&hourly=us_aqi&timezone=auto&forecast_days=5
+    scan_interval: 3600
+    sensor:
+      - name: AQI forecast
+        value_template: "{{ value_json.hourly.us_aqi[0] }}"
+        json_attributes_path: "$.hourly"
+        json_attributes: [time, us_aqi]
+```
+
 The temperature is dated by the later of the entity's last update and its last report, which Home Assistant moves each time the weather integration reports, even when nothing changed. The add-on reads it every 30 minutes. A temperature that stays the same is sent again before the screen would stop showing it.
 
 The temperature is left out at the first hourly check after the last report the add-on read is over two hours old, which can be up to about three hours after the integration last reported. From then the screen shows no temperature.

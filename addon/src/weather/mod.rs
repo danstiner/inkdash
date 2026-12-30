@@ -1,13 +1,21 @@
 //! The forecast shaped into days, and the current temperature.
 
+pub mod alerts;
+pub mod figures;
+pub mod flags;
+pub mod page;
+
 use jiff::Timestamp;
 use jiff::civil::Date;
 use jiff::tz::TimeZone;
 use protocol::UtcSeconds;
 use protocol::weather::{self, DAYS_MAX, Day, Reading};
+use serde_json::Value;
 
 use crate::ha::forecast::{Period, degrees};
-use crate::ha::states::State;
+use crate::ha::states::{EntityId, State};
+use crate::text::display;
+use crate::widgets::entity_id;
 
 /// The forecast from `today`: the periods paired into local days, with the entity's reading if
 /// there is one. It reads no clock and keeps nothing, so the same inputs give the same forecast.
@@ -17,8 +25,26 @@ pub fn forecast(
     zone: &TimeZone,
     entity: Option<&State>,
 ) -> weather::Forecast {
+    weather::Forecast {
+        date: protocol::Date(epoch_day(today)),
+        days: pair::<DAYS_MAX>(periods, today, zone).map(|p| p.day()),
+        current: entity.and_then(reading),
+    }
+}
+
+/// The periods of each of `N` local days from `today`.
+fn pair<'p, const N: usize>(
+    periods: &'p [Period],
+    today: Date,
+    zone: &TimeZone,
+) -> [Paired<'p>; N] {
     let first = epoch_day(today);
-    let mut paired: [Paired; DAYS_MAX] = Default::default();
+    let mut paired = [const {
+        Paired {
+            day: None,
+            nights: Vec::new(),
+        }
+    }; N];
     for period in periods {
         // A start out of range: the parser leaves these out, and a period built elsewhere is
         // skipped the same way.
@@ -41,11 +67,7 @@ pub fn forecast(
             pair.nights.push(period);
         }
     }
-    weather::Forecast {
-        date: protocol::Date(first),
-        days: paired.map(|p| p.day()),
-        current: entity.and_then(reading),
-    }
+    paired
 }
 
 /// The temperature in the entity's state, in whole degrees of Home Assistant's unit.
@@ -70,6 +92,13 @@ pub fn reading(entity: &State) -> Option<Reading> {
         degrees: degrees(entity.attributes.get("temperature")?)?,
         observed: UtcSeconds(heard.0.div_euclid(1000)),
     })
+}
+
+/// Where water freezes in the entity's unit of temperature, which its forecasts are in too; the
+/// home's may differ. None when it gives no unit, as while it is unavailable.
+pub fn freezing(entity: &State) -> Option<i16> {
+    let unit = entity.attributes.get("temperature_unit")?.as_str()?;
+    Some(if unit == "°F" { 32 } else { 0 })
 }
 
 /// `forecast` without its reading when that is stale at `now`. A stale reading counts as no
@@ -98,7 +127,6 @@ pub fn temperature_unusable(entity: &State) -> bool {
 const NIGHT_ENDS_AT: i8 = 6;
 
 /// The periods of one local day.
-#[derive(Default)]
 struct Paired<'p> {
     /// The first daytime period.
     day: Option<&'p Period>,
@@ -131,6 +159,49 @@ fn epoch_day(date: Date) -> i32 {
     (date - Date::constant(1970, 1, 1)).get_days()
 }
 
+/// The entries of the list that the option `name` holds, each as `read` gives it or with what
+/// is wrong with it. An error names an entry by its position, and never repeats what it holds.
+fn read_list<T>(
+    name: &str,
+    option: Option<&Value>,
+    read: impl Fn(&Value) -> Result<T, String>,
+) -> Result<Vec<T>, String> {
+    let entries = match option {
+        None | Some(Value::Null) => return Ok(Vec::new()),
+        Some(Value::Array(entries)) => entries.iter().enumerate(),
+        Some(_) => return Err(format!("the option {name} must be a list")),
+    };
+    entries
+        .map(|(i, entry)| {
+            read(entry).map_err(|what| format!("the option {name} entry {} {what}", i + 1))
+        })
+        .collect()
+}
+
+/// The entity `id` names, of any domain.
+fn any_entity(id: &Value) -> Result<EntityId, String> {
+    let domain = id.as_str().and_then(|id| id.split_once('.'));
+    let domain = domain.map_or(String::new(), |(domain, _)| format!("{domain}."));
+    entity_id(id, &domain, || "needs an entity".into())
+}
+
+/// The text `entry` has under `key` as the device draws it, on one line. None for a blank one.
+fn text(entry: &Value, key: &str) -> Option<String> {
+    let text = one_line(entry.get(key)?.as_str()?);
+    (!text.trim().is_empty()).then_some(text)
+}
+
+/// The label of `entry`, of at most `most` bytes.
+fn label(entry: &Value, most: usize) -> Result<String, String> {
+    text(entry, "label")
+        .filter(|label| label.len() <= most)
+        .ok_or_else(|| format!("needs a label of 1 to {most} bytes"))
+}
+
+fn one_line(text: &str) -> String {
+    display(&text.replace(char::is_control, " "))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -148,6 +219,7 @@ mod tests {
             start: UtcMillis(zone().to_timestamp(start).unwrap().as_millisecond()),
             daytime,
             temperature: Some(t),
+            chance: None,
             condition,
         }
     }
