@@ -477,6 +477,7 @@ fn opening_a_recipe_and_reading_its_pages_allocates_nothing() {
         ingredients: List::from(&ingredients[..]),
         steps: List::from(&steps[..]),
         more: 0,
+        photo: None,
     });
     // The recipe is read in place from its bytes, as the device reads it.
     let bytes = encode(&sent);

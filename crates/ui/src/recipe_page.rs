@@ -408,6 +408,7 @@ mod tests {
                 ingredients: [].as_slice().into(),
                 steps: [].as_slice().into(),
                 more: 0,
+                photo: None,
             };
             let (mut servings, mut rest) = (String::new(), String::new());
             write_line(&recipe, made, marks, None, &mut servings, &mut rest);

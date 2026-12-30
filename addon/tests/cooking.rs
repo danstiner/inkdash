@@ -23,7 +23,7 @@ fn handler(fake: &Fake) -> (JoinHandle<Fatal>, Handler) {
 
 fn handler_with(fake: &Fake, todo: Option<TodoWrites>) -> (JoinHandle<Fatal>, Handler) {
     let (task, client) = client(fake);
-    (task, requests::home_assistant(client, todo))
+    (task, requests::home_assistant(client, todo, None))
 }
 
 /// A client whose Home Assistant is `fake`, with one loaded Mealie entry.
@@ -224,6 +224,59 @@ async fn a_recipe_is_read_by_its_id_and_shaped_for_the_page() {
         etag: Some(recipe.etag),
     };
     assert_eq!(handler(held).await, (None, RequestResult::Done));
+}
+
+#[tokio::test]
+async fn a_recipe_names_its_photo_which_is_read_from_mealie_when_asked_for() {
+    use std::io::{Cursor, Read as _, Write as _};
+
+    let fake = Fake::start(vec![Serve]).await;
+    let recipe = json!({
+        "recipe_id": id(9), "name": "Soup", "image": "aB3x", "ingredients": [], "instructions": [],
+    });
+    reply(&fake, "mealie.get_recipe", json!({ "recipe": recipe }));
+    // A Mealie that answers one request, with a picture twice as tall as it is wide.
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let mealie = std::thread::spawn(move || {
+        let mut png = Vec::new();
+        image::GrayImage::new(100, 200)
+            .write_to(&mut Cursor::new(&mut png), image::ImageFormat::Png)
+            .unwrap();
+        let (mut stream, _) = listener.accept().unwrap();
+        let mut asked = [0; 1024];
+        let n = stream.read(&mut asked).unwrap();
+        let head = format!("HTTP/1.1 200 OK\r\ncontent-length: {}\r\n\r\n", png.len());
+        stream.write_all(head.as_bytes()).unwrap();
+        stream.write_all(&png).unwrap();
+        String::from_utf8_lossy(&asked[..n]).into_owned()
+    });
+    let (_task, client) = client(&fake);
+    let photos = requests::Photos::default();
+    let handler = requests::home_assistant(client, None, Some(photos.clone()));
+    let handler = requests::with_photos(handler, photos, url.into());
+
+    let request = RequestKind::Recipe {
+        id: RecipeId([9; 16]),
+        etag: None,
+    };
+    let frame = handler(request).await.0.unwrap();
+    let Ok(Read::Message(ToDevice::Recipe(recipe))) = decode::<ToDevice>(&frame) else {
+        panic!("not a recipe");
+    };
+    let id = recipe.photo.expect("the recipe names a photo");
+
+    let (frame, result) = handler(RequestKind::Picture { id }).await;
+    assert_eq!(result, RequestResult::Done);
+    let frame = frame.unwrap();
+    let Ok(Read::Message(ToDevice::Picture(picture))) = decode::<ToDevice>(&frame) else {
+        panic!("not a picture");
+    };
+    // As wide as the page's column, its foot cut to the rows a message holds.
+    assert_eq!((picture.id, picture.width, picture.height), (id, 552, 712));
+    let asked = mealie.join().unwrap();
+    let path = "/api/media/recipes/09090909-0909-0909-0909-090909090909/images/min-original.webp";
+    assert!(asked.starts_with(&format!("GET {path} ")), "{asked}");
 }
 
 #[tokio::test]

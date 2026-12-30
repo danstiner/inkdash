@@ -11,7 +11,7 @@ use tokio::sync::watch;
 
 use crate::hardcover::{self, Book};
 use crate::https;
-use crate::picture::{self, Prepared};
+use crate::picture::{self, Fit, Prepared};
 
 /// The room a book's cover has in a middle slot, over one row of words.
 const COVER_ROOM: (u16, u16) = (504, 756);
@@ -106,7 +106,7 @@ pub fn pick(token: &Secret) -> Option<Pick> {
         });
         let cover = fetched
             .map_err(|e| e.to_string())
-            .and_then(|bytes| picture::prepare(&bytes, COVER_ROOM));
+            .and_then(|bytes| picture::prepare(&bytes, COVER_ROOM, Fit::Whole));
         match cover {
             Ok(cover) => {
                 log::info!(

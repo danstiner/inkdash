@@ -1,4 +1,5 @@
-//! Requests to public HTTPS services. Nothing else in the add-on knows about TLS.
+//! Requests to public HTTPS services, and to a service in the home. Nothing else in the add-on
+//! knows about TLS.
 //!
 //! A call blocks: run it on a blocking thread. Headers and bodies are never logged, and a
 //! failure names no more than the address.
@@ -49,6 +50,11 @@ impl fmt::Display for Failure {
 /// The body of the answer to `request`, which must be to an `https://` address.
 pub fn fetch(request: &Request<'_>) -> Result<Vec<u8>, Failure> {
     send(request, true)
+}
+
+/// As [`fetch`], of a service in the home, whose address may be an `http://` one.
+pub fn fetch_local(request: &Request<'_>) -> Result<Vec<u8>, Failure> {
+    send(request, false)
 }
 
 fn send(request: &Request<'_>, https_only: bool) -> Result<Vec<u8>, Failure> {

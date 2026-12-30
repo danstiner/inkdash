@@ -11,6 +11,7 @@ use minicbor::{Decode, Encode};
 
 use crate::ETag;
 use crate::list::{List, record, within};
+use crate::showcase::PictureId;
 
 /// A recipe's id: the 16 bytes of its UUID. The add-on leaves out, and counts, a recipe whose id
 /// is no UUID.
@@ -96,6 +97,8 @@ pub struct Recipe<'a> {
     pub steps: List<'a, Step<'a>, STEPS_MAX>,
     /// The ingredients and steps left out by the caps.
     pub more: u16,
+    /// Its photo, for the device to ask for once it shows the recipe.
+    pub photo: Option<PictureId>,
 }
 
 /// An ingredient row, or a heading over those after it:
@@ -157,7 +160,7 @@ record!(Entry, "entry is short", [id, name, categories], [name: NAME_MAX]);
 record!(
     Recipe,
     "recipe is short",
-    [id, etag, name, yields, yield_text, times, ingredients, steps, more],
+    [id, etag, name, yields, yield_text, times, ingredients, steps, more, photo],
     [name: TITLE_MAX, yield_text: YIELD_MAX, times: TITLE_MAX]
 );
 record!(

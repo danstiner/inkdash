@@ -46,6 +46,7 @@ pub fn recipe(ingredients: usize, steps: usize) -> Recipe<'static> {
         ingredients: leak(rows.collect()).into(),
         steps: leak(parts.collect()).into(),
         more: 0,
+        photo: None,
     }
 }
 

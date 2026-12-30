@@ -156,6 +156,7 @@ pub fn sample_recipe<R>(with: impl FnOnce(&Recipe<'_>) -> R) -> R {
         ingredients: ingredients.as_slice().into(),
         steps: steps.as_slice().into(),
         more: 0,
+        photo: None,
     };
     with(&recipe)
 }
