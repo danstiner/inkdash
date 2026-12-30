@@ -14,6 +14,12 @@ use crate::{App, WeatherRow, WeatherText, icons};
 /// A locale whose digits or weekdays are longer grows a buffer once.
 const ROOM: usize = 16;
 
+/// Shows the widget pressed while a tap waits for the weather page
+/// ([`Navigation::weather_waiting`](crate::navigation::Navigation::weather_waiting)).
+pub fn show_opening(app: &App, opening: bool) {
+    app.global::<WeatherText>().set_opening(opening);
+}
+
 /// What the widget shows now.
 pub struct Shown {
     on: bool,
@@ -130,14 +136,14 @@ fn view_rows<'a, 'v>(
 }
 
 /// A text kept.
-struct Text {
-    text: String,
+pub(crate) struct Text {
+    pub(crate) text: String,
     /// The app has not been given this text yet.
     stale: bool,
 }
 
 impl Text {
-    fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Text {
             text: String::with_capacity(ROOM),
             stale: false,
@@ -145,7 +151,7 @@ impl Text {
     }
 
     /// Keeps `new` if it differs from the text kept. Returns whether it did.
-    fn keep(&mut self, new: &str) -> bool {
+    pub(crate) fn keep(&mut self, new: &str) -> bool {
         if self.text == new {
             return false;
         }
@@ -157,7 +163,11 @@ impl Text {
 
     /// Keeps what `value` writes, nothing for none, as `keep` does. It is written to
     /// `scratch` first.
-    fn keep_written(&mut self, value: Option<impl Display>, scratch: &mut String) -> bool {
+    pub(crate) fn keep_written(
+        &mut self,
+        value: Option<impl Display>,
+        scratch: &mut String,
+    ) -> bool {
         scratch.clear();
         if let Some(value) = value {
             let _ = write!(scratch, "{value}");
@@ -168,13 +178,13 @@ impl Text {
 
 /// A condition kept, drawn as an icon.
 #[derive(Default)]
-struct Icon {
+pub(crate) struct Icon {
     condition: Option<Condition>,
     stale: bool,
 }
 
 impl Icon {
-    fn keep(&mut self, new: Option<Condition>) -> bool {
+    pub(crate) fn keep(&mut self, new: Option<Condition>) -> bool {
         if self.condition == new {
             return false;
         }
@@ -184,7 +194,7 @@ impl Icon {
     }
 
     /// The icon's name; empty for none.
-    fn name(&self) -> &'static str {
+    pub(crate) fn name(&self) -> &'static str {
         self.condition.map_or("", icons::weather)
     }
 }
