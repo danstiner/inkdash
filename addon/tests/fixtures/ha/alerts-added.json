@@ -1,0 +1,25 @@
+{
+  "id": 0,
+  "type": "event",
+  "event": {
+    "a": {
+      "sensor.example_alerts": {
+        "s": "1",
+        "a": {
+          "Alerts": [
+            {
+              "Event": "Invented Watch",
+              "Severity": "Severe",
+              "Onset": "2026-12-12T18:00:00-05:00",
+              "Ends": null,
+              "Expires": "2026-12-13T06:00:00-05:00",
+              "Description": "* WHAT...Something may\nhappen.\n\n* WHERE...Nowhere."
+            }
+          ]
+        },
+        "lc": 1797086400.0,
+        "lu": 1797086400.0
+      }
+    }
+  }
+}

@@ -420,6 +420,7 @@ async fn the_weather_page_is_made_from_what_the_client_has_when_it_is_asked_for(
             unit: Some("%".into()),
         }],
         flags: Vec::new(),
+        alerts: Some("sensor.example_alerts".into()),
     };
     let none = requests::with_weather_page(requests::sample(), source(watch::channel(None).1));
     assert_eq!(
@@ -451,6 +452,23 @@ async fn the_weather_page_is_made_from_what_the_client_has_when_it_is_asked_for(
     assert_eq!(page.days[0].night, Some(ClearNight));
     let figures: Vec<_> = page.figures.iter().map(|f| (f.label, f.value)).collect();
     assert_eq!(figures, [("Humidity", "61%")]);
+    assert_eq!(page.alerts.len(), 0);
+
+    // An alert that arrives later is on the next page asked for.
+    fake.push_entities("alerts-added");
+    let alerts: EntityId = "sensor.example_alerts".into();
+    let arrived = states.wait_for(|s| s.get(&alerts).is_some());
+    tokio::time::timeout(WITHIN, arrived)
+        .await
+        .unwrap()
+        .unwrap();
+    let (frame, _) = asked(RequestKind::WeatherPage).await;
+    let frame = frame.unwrap();
+    let Ok(Read::Message(ToDevice::WeatherPage(page))) = decode::<ToDevice>(&frame) else {
+        panic!("not a page");
+    };
+    let alerts: Vec<_> = page.alerts.iter().map(|a| (a.name, a.text)).collect();
+    assert_eq!(alerts, [("Invented Watch", "Something may happen.")]);
 }
 
 fn client(fake: &Fake) -> (JoinHandle<Fatal>, Client) {
