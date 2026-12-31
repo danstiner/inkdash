@@ -129,6 +129,7 @@ mod tests {
             hours: Hours {
                 degrees: [day as i16; 25],
                 sky: [0; 24],
+                wind: [0; 24],
             },
         });
         let days = |now: &str| {

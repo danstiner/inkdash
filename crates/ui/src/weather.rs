@@ -434,6 +434,7 @@ mod tests {
         let hours = |degrees| Hours {
             degrees,
             sky: [0; 24],
+            wind: [0; 24],
         };
         let fahrenheit = Locale {
             temperature_scale: TemperatureScale::Fahrenheit,

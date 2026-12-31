@@ -195,6 +195,7 @@ mod tests {
                 hours: (i < with_hours).then(|| Hours {
                     degrees: std::array::from_fn(|mark| (10 * i + mark) as i16),
                     sky: [0; 24],
+                    wind: [0; 24],
                 }),
                 chance: Some(10 * i as u8),
                 total: "",

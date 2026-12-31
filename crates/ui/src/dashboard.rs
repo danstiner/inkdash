@@ -213,6 +213,7 @@ fn sample_home(showcase: Option<protocol::Showcase<'static>>) -> DashState<'stat
                 19, 19, 18, 18,
             ],
             sky,
+            wind: [0; 24],
         }),
         date: Date(0),
         days: [
