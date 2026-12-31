@@ -170,7 +170,7 @@ impl<'a> PageView<'a> {
 #[cfg(test)]
 mod tests {
     use protocol::weather::Hours;
-    use protocol::weather::page::{Alert, PageDay, Scale};
+    use protocol::weather::page::{Alert, PageDay};
     use protocol::{Date, TimeZone};
 
     use super::*;
@@ -191,23 +191,11 @@ mod tests {
         Page {
             date: TODAY,
             now: None,
-            first_hour: UtcSeconds(0),
-            degrees: [][..].into(),
-            conditions: [][..].into(),
-            first_step: UtcSeconds(0),
-            steps: [][..].into(),
-            scale: Scale {
-                caption: "",
-                low: "",
-                high: "",
-            },
             days: std::array::from_fn(|i| PageDay {
                 hours: (i < with_hours).then(|| Hours {
                     degrees: std::array::from_fn(|mark| (10 * i + mark) as i16),
                     sky: [0; 24],
                 }),
-                day: None,
-                night: None,
                 chance: Some(10 * i as u8),
                 total: "",
                 flags: [""; 2],

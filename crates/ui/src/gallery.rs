@@ -2,7 +2,7 @@ use std::rc::Rc;
 
 use protocol::calendar::Event as Planned;
 use protocol::cooking::{Cookbook, Entry, Ingredient, Recipe, RecipeId, Step};
-use protocol::weather::page::{Alert, Figure, Page as WeatherPage, PageDay, Scale};
+use protocol::weather::page::{Alert, Figure, Page as WeatherPage, PageDay};
 use protocol::weather::{DAYS_MAX, Day as WeatherDay, Forecast, Hours, Reading, Sky};
 use protocol::{Date, Locale, TemperatureScale, UtcSeconds};
 use render::{Direction, Event};
@@ -291,8 +291,6 @@ pub fn sample_weather_page<R>(
             degrees: std::array::from_fn(|mark| DEGREES[24 * i + mark]),
             sky: std::array::from_fn(|hour| sky[24 * i + hour]),
         }),
-        day: None,
-        night: None,
         chance: Some(chance),
         total,
         flags: [""; 2],
@@ -335,17 +333,7 @@ Travel could be very difficult. Wet roads may freeze overnight, and bridges and 
     let page = WeatherPage {
         date: DATE,
         now: Some(Rainy),
-        first_hour: UtcSeconds(0),
-        degrees: [][..].into(),
-        conditions: [][..].into(),
         days,
-        first_step: UtcSeconds(0),
-        steps: [][..].into(),
-        scale: Scale {
-            caption: "",
-            low: "",
-            high: "",
-        },
         figures: figures[..].into(),
         alerts: alerts[..].into(),
     };

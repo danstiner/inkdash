@@ -7,7 +7,7 @@ use std::time::Instant;
 use golden::{Image, eq, golden};
 use protocol::weather::Forecast;
 use protocol::weather::Hours;
-use protocol::weather::page::{Alert, Figure, PAGE_DAYS, Page, PageDay, Scale};
+use protocol::weather::page::{Alert, Figure, PAGE_DAYS, Page, PageDay};
 use protocol::{
     DashState, Date, RequestKind, Slot, TimeZone, ToDevice, UtcSeconds, Widget, encode, overview,
 };
@@ -177,27 +177,15 @@ pub fn the_longest_texts_stay_in_their_places() -> Result<(), String> {
     let wire = Page {
         date: Date(20_811),
         now: None,
-        first_hour: first,
-        degrees: [][..].into(),
-        conditions: [][..].into(),
         days: [PageDay {
             hours: Some(Hours {
                 degrees,
                 sky: [0; 24],
             }),
-            day: None,
-            night: None,
             chance: Some(100),
             total: "12.5 inches snow",
             flags: ["AQI 112 high", "Wind 40 mph!"],
         }; PAGE_DAYS],
-        first_step: first,
-        steps: [][..].into(),
-        scale: Scale {
-            caption: "",
-            low: "",
-            high: "",
-        },
         figures: [Figure {
             label: "Relative humidit",
             value: "100 per cent",

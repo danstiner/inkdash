@@ -414,7 +414,7 @@ fn the_calendar_page_keeps_its_texts_and_looks_again_without_allocating() {
 
 #[test]
 fn the_weather_page_keeps_its_texts_without_allocating() {
-    use protocol::weather::page::{self, PAGE_DAYS, PageDay, Scale};
+    use protocol::weather::page::{self, PAGE_DAYS, PageDay};
 
     let date = Date(20_811);
     let at = |hour: i64| UtcSeconds(i64::from(date.0) * 86_400 + hour * 3600);
@@ -427,8 +427,6 @@ fn the_weather_page_keeps_its_texts_without_allocating() {
             degrees: std::array::from_fn(|mark| mark as i16 - 30),
             sky: [0; 24],
         }),
-        day: None,
-        night: None,
         chance: None,
         total: "",
         flags: [""; 2],
@@ -436,17 +434,7 @@ fn the_weather_page_keeps_its_texts_without_allocating() {
     let page = page::Page {
         date,
         now: Some(Condition::Rainy),
-        first_hour: UtcSeconds(0),
-        degrees: [][..].into(),
-        conditions: [][..].into(),
         days: [day; PAGE_DAYS],
-        first_step: UtcSeconds(0),
-        steps: [][..].into(),
-        scale: Scale {
-            caption: "",
-            low: "",
-            high: "",
-        },
         figures: [][..].into(),
         alerts: [][..].into(),
     };
