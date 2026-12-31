@@ -189,14 +189,38 @@ pub fn write_count(n: f32, out: &mut String) {
     }
 }
 
+/// The amount a cook measures nearest a scaled `amount`, within about a tenth of it:
+/// - under ten, a whole number and a quarter, a third or a half, and never under an eighth;
+/// - under a hundred, a whole number;
+/// - from there a multiple of 5, then of 50 from a thousand, and so on.
+fn measured(amount: f32) -> f32 {
+    if amount < 10.0 {
+        let whole = amount.floor();
+        let least = if whole == 0.0 { 0.125 } else { 0.0 };
+        let parts = [least, 0.25, 1.0 / 3.0, 0.5, 2.0 / 3.0, 0.75, 1.0];
+        let off = |part: &f32| (amount - whole - part).abs();
+        let nearest = parts.iter().min_by(|a, b| off(a).total_cmp(&off(b)));
+        return whole + nearest.copied().unwrap_or(least);
+    }
+    let mut step = if amount < 100.0 { 1.0 } else { 5.0 };
+    while amount >= step * 200.0 {
+        step *= 10.0;
+    }
+    (amount / step).round() * step
+}
+
 /// Writes an ingredient's quantity: its amount `scale` times over, then its unit, the plural
-/// after more than one.
+/// after more than one. The recipe's own amount is written as it is, and a scaled one as a cook
+/// would measure it.
 pub fn write_quantity(i: &Ingredient<'_>, scale: f32, out: &mut String) {
     // Mealie's 0.333 is a third: taken as one before it is scaled, or four times over it is
     // 1.332 and no fraction.
     let whole = i.amount.floor();
     let part = fraction(i.amount - whole).map_or(i.amount - whole, |(exact, _)| exact);
-    let amount = (whole + part) * scale;
+    let mut amount = whole + part;
+    if amount > 0.0 && scale != 1.0 {
+        amount = measured(amount * scale);
+    }
     if amount > 0.0 {
         write_count(amount, out);
     }
@@ -480,5 +504,18 @@ mod tests {
         assert_eq!(scaled(0.333, 4.0, "cup", "cups"), "1\u{202f}⅓ cups");
         // Three quarters for four where the recipe serves three: one, not over one.
         assert_eq!(scaled(0.75, 4.0 / 3.0, "cup", "cups"), "1 cup");
+        // A scaled amount is one a cook measures; the recipe's own is left as it is written.
+        assert_eq!(quantity(1125.0, "ml", ""), "1125 ml");
+        for (amount, scale, written) in [
+            (750.0, 1.5, "1150"),
+            (250.0, 7.0 / 6.0, "290"),
+            (25.0, 1.5, "38"),
+            (2.5, 5.0 / 6.0, "2"),
+            (1.5, 7.0 / 6.0, "1\u{202f}\u{be}"),
+            (1.0, 5.0 / 6.0, "\u{be}"),
+            (0.25, 0.25, "⅛"),
+        ] {
+            assert_eq!(scaled(amount, scale, "", ""), written, "{amount} x {scale}");
+        }
     }
 }
