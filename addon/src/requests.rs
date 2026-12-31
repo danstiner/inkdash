@@ -18,7 +18,7 @@ use tokio::time::{Instant, timeout_at};
 
 use crate::cooking;
 use crate::ha::call::{CallError, Client};
-use crate::ha::forecast::Period;
+use crate::ha::forecast::{self, Period};
 use crate::ha::hourly::Hour;
 use crate::ha::mealie::Mealie;
 use crate::ha::states::{EntityId, States};
@@ -28,6 +28,7 @@ use crate::timers::{self, TimerList};
 use crate::weather::alerts;
 use crate::weather::figures::{self, FigureOption};
 use crate::weather::flags::{self, FlagOption};
+use crate::weather::hill::Day;
 use crate::weather::page;
 use crate::{switches, todo};
 
@@ -183,10 +184,11 @@ pub fn with_photos(handler: Handler, photos: Photos, url: Arc<str>) -> Handler {
     })
 }
 
-/// What the weather page is made from: the weather entity, its two forecasts, and the entity
-/// states that hold its unit.
+/// What the weather page is made from: the weather entity, whose state is in `states`, its two
+/// forecasts, and the days' hours when they are read.
 pub struct PageSource<N> {
     pub entity: EntityId,
+    pub days: Option<watch::Receiver<Vec<Day>>>,
     pub hours: watch::Receiver<Option<Vec<Hour>>>,
     pub periods: watch::Receiver<Option<Vec<Period>>>,
     pub states: watch::Receiver<States>,
@@ -220,8 +222,12 @@ where
         let flags = flags::flags(&source.flags, &states, zone.to_datetime(now).date());
         let sensor = source.alerts.as_ref().and_then(|id| states.get(id));
         let alerts = sensor.map_or_else(Vec::new, |sensor| alerts::alerts(sensor, now));
+        let entity = states.get(&source.entity);
+        let days = source.days.as_ref().map(|days| days.borrow());
         let frame = match (&*source.hours.borrow(), &*source.periods.borrow()) {
             (Some(hours), Some(periods)) => page::build(&page::Inputs {
+                condition: entity.and_then(|entity| forecast::condition(&entity.state)),
+                days: days.as_ref().map_or(&[], |days| days.as_slice()),
                 hours,
                 periods,
                 zone: &zone,

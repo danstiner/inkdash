@@ -1,4 +1,5 @@
-//! The weather page's data, shaped from the hourly and the twice-daily forecast.
+//! The weather page's data, shaped from the hourly and the twice-daily forecast and, when they
+//! are read, the days' hours.
 
 use jiff::civil::Time;
 use jiff::tz::TimeZone;
@@ -10,11 +11,16 @@ use protocol::weather::page::{
 use protocol::{Date, ToDevice, UtcSeconds};
 
 use super::alerts::AlertBuilt;
+use super::hill::Day;
 use super::{Paired, pair};
 use crate::ha::forecast::Period;
 use crate::ha::hourly::Hour;
 
 pub struct Inputs<'a> {
+    /// The condition now, as the weather entity's state has it.
+    pub condition: Option<Condition>,
+    /// The hours of the days that have them, each on its date; none unless they are read.
+    pub days: &'a [Day],
     pub hours: &'a [Hour],
     pub periods: &'a [Period],
     pub zone: &'a TimeZone,
@@ -80,6 +86,7 @@ pub fn build(inputs: &Inputs<'_>) -> Option<Vec<u8>> {
         .map(|(label, value)| Figure { label, value })
         .collect();
     let days: [Paired<'_>; PAGE_DAYS] = pair(inputs.periods, today, inputs.zone);
+    let date = Date(super::epoch_day(today));
     let first = UtcSeconds(first.div_euclid(1000));
     let alerts = inputs.alerts.iter().map(|alert| Alert {
         name: &alert.name,
@@ -89,12 +96,19 @@ pub fn build(inputs: &Inputs<'_>) -> Option<Vec<u8>> {
     });
     let alerts: Vec<Alert<'_>> = alerts.collect();
     let page = Page {
-        date: Date(super::epoch_day(today)),
-        now: None,
+        date,
+        now: inputs.condition,
         first_hour: first,
         degrees: degrees.as_slice().into(),
         conditions: conditions.as_slice().into(),
-        days: std::array::from_fn(|i| day(&days[i], &inputs.flags[i], now)),
+        days: std::array::from_fn(|i| {
+            let date = Date(date.0 + i as i32);
+            let hours = inputs.days.iter().find(|day| day.date == date);
+            PageDay {
+                hours: hours.map(|day| day.hours),
+                ..day(&days[i], &inputs.flags[i], now)
+            }
+        }),
         first_step: first,
         steps: steps.as_slice().into(),
         scale: Scale {
@@ -171,6 +185,17 @@ mod tests {
         }
     }
 
+    /// A day's hours, all at `degrees`.
+    fn day_hours(date: i32, degrees: i16) -> Day {
+        Day {
+            date: Date(date),
+            hours: protocol::weather::Hours {
+                degrees: [degrees; 25],
+                sky: [0; 24],
+            },
+        }
+    }
+
     /// What `build` gives at the local time `now`, handed to `with` read out.
     fn built<R>(
         hours: &[Hour],
@@ -179,6 +204,9 @@ mod tests {
         with: impl FnOnce(Option<Page<'_>>) -> R,
     ) -> R {
         let built = build(&Inputs {
+            condition: Some(Fog),
+            // Tomorrow's hours, and those of a day the page does not hold.
+            days: &[day_hours(20_784, 7), day_hours(20_790, 9)],
             hours,
             periods,
             zone: &zone(),
@@ -192,6 +220,16 @@ mod tests {
             Ok(protocol::Read::Message(ToDevice::WeatherPage(page))) => page,
             other => panic!("not a page: {other:?}"),
         }))
+    }
+
+    #[test]
+    fn a_day_has_the_hours_of_its_date_and_the_page_the_condition_now() {
+        built(&hours("2026-11-26T09:00", 6), &[], NOW, |page| {
+            let page = page.unwrap();
+            assert_eq!((page.date, page.now), (Date(20_783), Some(Fog)));
+            let degrees = page.days.map(|day| day.hours.map(|hours| hours.degrees[0]));
+            assert_eq!(degrees, [None, Some(7), None, None, None]);
+        });
     }
 
     #[test]

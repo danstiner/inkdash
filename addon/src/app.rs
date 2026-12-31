@@ -154,6 +154,7 @@ where
             ..
         } => widgets.weather.clone().map(|entity| requests::PageSource {
             entity,
+            days: hill_rx.clone(),
             hours: hours_rx,
             periods: periods_rx.clone(),
             states: states_rx.clone(),
