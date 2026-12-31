@@ -32,6 +32,7 @@ pub struct Strip {
     /// The marks of the first `hours` hours: one more than them.
     degrees: [i16; HOURS_MAX + 1],
     sky: [u8; HOURS_MAX],
+    wind: [u8; HOURS_MAX],
     hours: usize,
     unit: TemperatureScale,
 }
@@ -41,6 +42,7 @@ impl Strip {
         Strip {
             degrees: [0; HOURS_MAX + 1],
             sky: [0; HOURS_MAX],
+            wind: [0; HOURS_MAX],
             hours: 0,
             unit,
         }
@@ -52,6 +54,7 @@ impl Strip {
             return;
         };
         sky.copy_from_slice(&day.sky);
+        self.wind[self.hours..self.hours + DAY_HOURS].copy_from_slice(&day.wind);
         self.degrees[self.hours..self.hours + HOUR_MARKS].copy_from_slice(&day.degrees);
         self.hours += DAY_HOURS;
     }
@@ -61,8 +64,8 @@ impl Strip {
     }
 
     /// The rows a strip of up to `hours` is in Slint, where the painter reads it: whether its
-    /// degrees are Fahrenheit, its count of hours, their marks' degrees and each hour's sky.
-    /// They are made at start and written in place.
+    /// degrees are Fahrenheit, its count of hours, their marks' degrees and each hour's sky
+    /// with its wind in the byte over it. They are made at start and written in place.
     fn rows(hours: usize) -> ModelRc<i32> {
         ModelRc::new(VecModel::from(vec![0; 2 + hours + 1 + hours]))
     }
@@ -73,7 +76,9 @@ impl Strip {
             self.hours as i32,
         ];
         let degrees = self.degrees[..=self.hours].iter().map(|d| i32::from(*d));
-        let sky = self.sky[..self.hours].iter().map(|sky| i32::from(*sky));
+        let wind = &self.wind[..self.hours];
+        let sky = self.sky[..self.hours].iter().zip(wind);
+        let sky = sky.map(|(sky, wind)| i32::from(*sky) | i32::from(*wind) << 8);
         for (row, value) in head.into_iter().chain(degrees).chain(sky).enumerate() {
             rows.set_row_data(row, value);
         }
@@ -90,7 +95,8 @@ impl Strip {
             self.degrees[mark] = row(2 + mark) as i16;
         }
         for hour in 0..self.hours {
-            self.sky[hour] = row(2 + self.hours + 1 + hour) as u8;
+            let [sky, wind, ..] = row(2 + self.hours + 1 + hour).to_le_bytes();
+            (self.sky[hour], self.wind[hour]) = (sky, wind);
         }
     }
 }
@@ -183,8 +189,8 @@ fn painter(
             } = &mut *brush.borrow_mut();
             *shaped = Some(version);
             strip.read(&rows);
-            let (marks, sky) = (&strip.degrees[..=strip.hours], &strip.sky[..strip.hours]);
-            hill.set(marks, sky, strip.unit);
+            let (marks, hours) = (&strip.degrees[..=strip.hours], ..strip.hours);
+            hill.set(marks, &strip.sky[hours], &strip.wind[hours], strip.unit);
         }
         let brush = brush.clone();
         Some(Box::new(move |y, x, line| {
