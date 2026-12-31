@@ -28,7 +28,7 @@ use crate::timers::{self, TimerList};
 use crate::weather::alerts;
 use crate::weather::figures::{self, FigureOption};
 use crate::weather::flags::{self, FlagOption};
-use crate::weather::{self, page};
+use crate::weather::page;
 use crate::{switches, todo};
 
 /// Handles a request of any kind; one it has nothing for is `Unknown`. It gives a read's
@@ -211,7 +211,6 @@ where
             return handler(kind);
         }
         let states = source.states.borrow();
-        let freezing = states.get(&source.entity).and_then(weather::freezing);
         let zone = source.zone.borrow();
         let figures = source.figures.iter();
         let figures: Vec<_> = figures
@@ -221,13 +220,12 @@ where
         let flags = flags::flags(&source.flags, &states, zone.to_datetime(now).date());
         let sensor = source.alerts.as_ref().and_then(|id| states.get(id));
         let alerts = sensor.map_or_else(Vec::new, |sensor| alerts::alerts(sensor, now));
-        let frame = match (&*source.hours.borrow(), &*source.periods.borrow(), freezing) {
-            (Some(hours), Some(periods), Some(freezing)) => page::build(&page::Inputs {
+        let frame = match (&*source.hours.borrow(), &*source.periods.borrow()) {
+            (Some(hours), Some(periods)) => page::build(&page::Inputs {
                 hours,
                 periods,
                 zone: &zone,
                 now,
-                freezing,
                 figures: &figures,
                 flags: &flags,
                 alerts: &alerts,

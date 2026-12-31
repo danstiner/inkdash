@@ -426,7 +426,6 @@ fn the_weather_page_keeps_its_texts_without_allocating() {
             low: "",
             high: "",
         },
-        freezing: 0,
         figures: [][..].into(),
         alerts: [][..].into(),
     };

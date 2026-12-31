@@ -449,7 +449,6 @@ async fn the_weather_page_is_made_from_what_the_client_has_when_it_is_asked_for(
         page.degrees.iter().collect::<Vec<_>>(),
         [4, 5, 6, 3, 4, 5, 6]
     );
-    assert_eq!(page.freezing, 0);
     assert_eq!(page.days[0].night, Some(ClearNight));
     let figures: Vec<_> = page.figures.iter().map(|f| (f.label, f.value)).collect();
     assert_eq!(figures, [("Humidity", "61%")]);

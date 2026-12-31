@@ -65,6 +65,7 @@ fn sign_in_sends_the_token_then_reads_the_config_with_rising_ids() {
     let config_read = Event::Config {
         time_zone: "Europe/Berlin".into(),
         language: Some("de".into()),
+        temperature_scale: protocol::TemperatureScale::Fahrenheit,
     };
     assert_eq!(config.events, [config_read]);
 }
