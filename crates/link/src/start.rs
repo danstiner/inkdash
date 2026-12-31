@@ -20,15 +20,20 @@ pub struct Facts {
     /// charger is charging; see [`plugged_in`]. An unknown charger is not plugged in. A boot
     /// that reads no battery and needs none says true: the update boot, a bench check-in.
     pub plugged_in: bool,
+    /// The UI says the device is in use: a restart now would lose something of the person's.
+    /// The firmware says so while a page is open, whose state is the device's alone, a recipe's
+    /// crossed-off rows say; a page closes itself after an idle hour, so that waits no longer.
+    pub in_use: bool,
 }
 
 /// Whether the device may start pulling the offer it holds. A pending app holds back both
 /// kinds of image: an app, and a language pack whose update restarts the device. So does a device
 /// that is not plugged in: an update restarts it and writes flash for a while, so it starts only
 /// when the latest reading says it is plugged in. A charger that has not been read, or cannot
-/// be, waits too. Once a pull has started it runs to the end, even if unplugged.
+/// be, waits too. And so does a device in use. Once a pull has started it runs to the end, even
+/// if unplugged.
 pub fn may_start(facts: Facts) -> bool {
-    !facts.pending && facts.plugged_in
+    !facts.pending && facts.plugged_in && !facts.in_use
 }
 
 /// Watches whether the device is plugged in and says when that changes, which is when the device
@@ -69,6 +74,7 @@ mod tests {
     const GO: Facts = Facts {
         pending: false,
         plugged_in: true,
+        in_use: false,
     };
 
     #[test]
@@ -92,6 +98,11 @@ mod tests {
         }));
     }
 
+    #[test]
+    fn a_device_in_use_waits() {
+        assert!(!may_start(Facts { in_use: true, ..GO }));
+    }
+
     fn reading(charger: Option<Charger>) -> Option<Battery> {
         Some(Battery {
             percent: Some(50),
@@ -111,8 +122,8 @@ mod tests {
     fn facts(watch: &mut PlugWatcher, reading: Option<Battery>) -> Facts {
         watch.changed(reading);
         Facts {
-            pending: false,
             plugged_in: watch.plugged_in(),
+            ..GO
         }
     }
 
@@ -163,15 +174,15 @@ mod tests {
         assert!(!watch.changed(unplugged));
         assert!(!watch.changed(unplugged));
         assert!(!may_start(Facts {
-            pending: false,
             plugged_in: watch.plugged_in(),
+            ..GO
         }));
         // Plugging in changes it once; the device asks again and starts.
         assert!(watch.changed(plugged));
         assert!(!watch.changed(plugged));
         assert!(may_start(Facts {
-            pending: false,
             plugged_in: watch.plugged_in(),
+            ..GO
         }));
         // Unplugging, and a charger that cannot be read, change it back.
         assert!(watch.changed(unplugged));

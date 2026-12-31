@@ -145,6 +145,7 @@ fn pulling_allocates_nothing_per_chunk() {
         Facts {
             pending: false,
             plugged_in: true,
+            in_use: false,
         },
         &pace,
         &mut |_| {},

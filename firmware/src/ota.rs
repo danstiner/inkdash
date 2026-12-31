@@ -66,6 +66,7 @@ pub fn facts_changed() {
 pub fn take_facts_changed() -> bool {
     FACTS_CHANGED.swap(false, Ordering::AcqRel)
 }
+
 /// Seconds after boot, plus one, when attempts to reach the add-on began failing; 0 for none.
 static FAILING_SINCE: AtomicU32 = AtomicU32::new(0);
 
@@ -455,11 +456,12 @@ impl link::Updates for Updates {
         // Only a check-in boot of a bench build asks, and it has its own rule.
         #[cfg(feature = "bench")]
         return crate::bench_boot::facts(pending);
-        // An update starts only while the device is plugged in.
+        // An update starts only while the device is plugged in and not in use.
         #[cfg(not(feature = "bench"))]
         Facts {
             pending,
             plugged_in: self.handle.plugged_in(),
+            in_use: self.handle.in_use(),
         }
     }
 
