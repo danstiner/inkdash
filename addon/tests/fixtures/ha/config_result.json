@@ -9,6 +9,7 @@
     "unit_system": {"length": "km", "temperature": "°C"},
     "location_name": "Example Home",
     "time_zone": "Europe/Berlin",
+    "language": "de",
     "components": ["sun", "weather"],
     "config_dir": "/config",
     "version": "2026.1.0",
