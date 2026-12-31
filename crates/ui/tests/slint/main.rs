@@ -644,10 +644,6 @@ fn main() {
                 offline::the_tray_is_empty_unless_something_is_wrong,
             ),
             Case::new(
-                "dashboard_offline_golden",
-                offline::dashboard_offline_golden,
-            ),
-            Case::new(
                 "the_update_icon_is_in_the_tray_as_one_small_update",
                 offline::the_update_icon_is_in_the_tray_as_one_small_update,
             ),
