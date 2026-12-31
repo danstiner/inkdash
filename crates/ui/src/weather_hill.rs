@@ -3,6 +3,7 @@
 
 use std::cell::RefCell;
 
+use protocol::TemperatureScale;
 use protocol::weather::Hours;
 use render::{Grey, Painter};
 use slint::ComponentHandle;
@@ -17,7 +18,8 @@ const PLACE: [Grey; 2] = [Grey(254); 2];
 const HOURS: usize = 24;
 
 struct Held {
-    today: Option<Hours>,
+    /// Today's hours and the unit they are in.
+    today: Option<(Hours, TemperatureScale)>,
     /// The hill is not of `today` yet: the painter shapes it at its next line.
     stale: bool,
     /// The painter's hill and a row of it: none before a painter is made.
@@ -37,12 +39,12 @@ thread_local! {
 
 /// Has the painter paint `today` from now on. Returns whether it differs from the last; Slint
 /// draws the hill's place again only when `WeatherText.hill-repaint` changes.
-pub(crate) fn hold(today: Option<&Hours>) -> bool {
+pub(crate) fn hold(today: Option<(Hours, TemperatureScale)>) -> bool {
     HELD.with_borrow_mut(|held| {
-        if held.today.as_ref() == today {
+        if held.today == today {
             return false;
         }
-        (held.today, held.stale) = (today.copied(), true);
+        (held.today, held.stale) = (today, true);
         true
     })
 }
@@ -77,8 +79,9 @@ pub(crate) fn painter(app: &App) -> Painter {
                 let Some((hill, own)) = &mut held.hill else {
                     return;
                 };
-                if let (true, Some(today)) = (std::mem::take(&mut held.stale), &held.today) {
-                    hill.set(&today.degrees, &today.sky, today.freezing);
+                if let (true, Some((today, unit))) = (std::mem::take(&mut held.stale), &held.today)
+                {
+                    hill.set(&today.degrees, &today.sky, *unit);
                 }
                 // The part of the line in the hill. Slint's lines and the hill's left are on the
                 // panel's 4-px grid, so it is whole pairs.
