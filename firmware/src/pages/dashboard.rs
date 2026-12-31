@@ -262,7 +262,8 @@ impl Live {
             posted,
             &mut Copies(&mut self.store),
         );
-        ota::set_page_open(!matches!(draw, Draw::Dashboard | Draw::Closed));
+        // An open page holds what a restart would lose.
+        io.set_in_use(!matches!(draw, Draw::Dashboard | Draw::Closed));
         let cook = self.navigation.cooking();
         // A cooking page has the timers in its side column, whatever the layout.
         let rows = cook.shown.is_some()

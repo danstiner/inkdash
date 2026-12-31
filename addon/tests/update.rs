@@ -212,7 +212,7 @@ impl Device {
             Facts {
                 pending: false,
                 plugged_in: true,
-                page_open: false,
+                in_use: false,
             },
             &Pace::default(),
             &mut |_| {},
@@ -520,7 +520,7 @@ async fn a_device_that_waits_pulls_the_standing_offer_later() {
             Facts {
                 pending: false,
                 plugged_in: true,
-                page_open: false,
+                in_use: false,
             },
             &Pace::default(),
             &mut |_| {},
@@ -646,7 +646,7 @@ impl link::Updates for Updating {
         Facts {
             pending: false,
             plugged_in: true,
-            page_open: false,
+            in_use: false,
         }
     }
 

@@ -20,20 +20,20 @@ pub struct Facts {
     /// charger is charging; see [`plugged_in`]. An unknown charger is not plugged in. A boot
     /// that reads no battery and needs none says true: the update boot, a bench check-in.
     pub plugged_in: bool,
-    /// A page is open over the dashboard. What it holds is the device's alone, a recipe's
-    /// crossed-off rows say, and a restart loses it. A page closes itself after an idle hour,
-    /// so this waits no longer than that.
-    pub page_open: bool,
+    /// The UI says the device is in use: a restart now would lose something of the person's.
+    /// The firmware says so while a page is open, whose state is the device's alone, a recipe's
+    /// crossed-off rows say; a page closes itself after an idle hour, so that waits no longer.
+    pub in_use: bool,
 }
 
 /// Whether the device may start pulling the offer it holds. A pending app holds back both
 /// kinds of image: an app, and a language pack whose update restarts the device. So does a device
 /// that is not plugged in: an update restarts it and writes flash for a while, so it starts only
 /// when the latest reading says it is plugged in. A charger that has not been read, or cannot
-/// be, waits too. And so does an open page. Once a pull has started it runs to the end, even if
-/// unplugged.
+/// be, waits too. And so does a device in use. Once a pull has started it runs to the end, even
+/// if unplugged.
 pub fn may_start(facts: Facts) -> bool {
-    !facts.pending && facts.plugged_in && !facts.page_open
+    !facts.pending && facts.plugged_in && !facts.in_use
 }
 
 /// Watches whether the device is plugged in and says when that changes, which is when the device
@@ -74,7 +74,7 @@ mod tests {
     const GO: Facts = Facts {
         pending: false,
         plugged_in: true,
-        page_open: false,
+        in_use: false,
     };
 
     #[test]
@@ -99,11 +99,8 @@ mod tests {
     }
 
     #[test]
-    fn an_open_page_waits() {
-        assert!(!may_start(Facts {
-            page_open: true,
-            ..GO
-        }));
+    fn a_device_in_use_waits() {
+        assert!(!may_start(Facts { in_use: true, ..GO }));
     }
 
     fn reading(charger: Option<Charger>) -> Option<Battery> {

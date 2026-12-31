@@ -256,7 +256,7 @@ impl Updates for Taking {
         Facts {
             pending: false,
             plugged_in: true,
-            page_open: false,
+            in_use: false,
         }
     }
 

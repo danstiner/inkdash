@@ -552,7 +552,7 @@ impl Updates for Rig {
         Facts {
             pending: self.pending,
             plugged_in: true,
-            page_open: false,
+            in_use: false,
         }
     }
 

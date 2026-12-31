@@ -83,7 +83,7 @@ impl Updates for Idle {
         Facts {
             pending: true,
             plugged_in: false,
-            page_open: false,
+            in_use: false,
         }
     }
 
