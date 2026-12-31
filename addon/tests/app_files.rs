@@ -92,6 +92,10 @@ fn the_widgets_schema_is_a_list_of_entries_that_may_be_empty() {
             "- str?",
             "buttons:",
             &format!("- list({})?", BUTTON_NAMES.join("|")),
+            "switches:",
+            "- entity: str",
+            "name: str?",
+            "icon: list(bulb|vacuum)?",
         ]
     );
     // The default is the clock alone, and a user's list replaces it whole.

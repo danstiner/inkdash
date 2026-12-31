@@ -23,7 +23,7 @@ fn handler(fake: &Fake) -> (JoinHandle<Fatal>, Handler) {
 
 fn handler_with(fake: &Fake, todo: Option<TodoWrites>) -> (JoinHandle<Fatal>, Handler) {
     let (task, client) = client(fake);
-    (task, requests::home_assistant(client, todo, None))
+    (task, requests::home_assistant(client, todo, None, None))
 }
 
 /// A client whose Home Assistant is `fake`, with one loaded Mealie entry.
@@ -253,7 +253,7 @@ async fn a_recipe_names_its_photo_which_is_read_from_mealie_when_asked_for() {
     });
     let (_task, client) = client(&fake);
     let photos = requests::Photos::default();
-    let handler = requests::home_assistant(client, None, Some(photos.clone()));
+    let handler = requests::home_assistant(client, None, None, Some(photos.clone()));
     let handler = requests::with_photos(handler, photos, url.into());
 
     let request = RequestKind::Recipe {
@@ -324,6 +324,92 @@ async fn a_to_do_request_updates_the_item_and_is_done_once_the_state_follows() {
     assert!(waited.await.is_err(), "done before the state followed");
     state_tx.send(Some([0u8][..].into())).unwrap();
     assert_eq!(request.await.unwrap().1, RequestResult::Done);
+}
+
+/// A switch's state as Home Assistant sends it, for an invented entity.
+fn switched(states: &watch::Sender<addon::ha::states::States>, entity: &str, state: &str) {
+    let event = json!({"a": {entity: {"s": state, "a": {"friendly_name": "Invented"}, "lc": 0.0}}});
+    states.send_modify(|s| drop(s.apply(&event)));
+}
+
+#[tokio::test]
+async fn a_switch_request_calls_its_service_and_is_done_once_the_state_follows() {
+    use addon::switches::{self, Writes};
+    use addon::widgets::Widgets;
+    use protocol::Action;
+    let fake = Fake::start(vec![Serve]).await;
+    let widgets = json!([{}, {}, {}, {}, {}, {}, {"widget": "actions", "switches": [
+        {"entity": "light.invented"},
+        {"entity": "vacuum.invented", "name": "Ron"},
+    ]}]);
+    let widgets = Widgets::read(Some(&widgets)).unwrap();
+    let options: std::sync::Arc<[_]> = widgets.switches().into();
+    let (states_tx, states) = watch::channel(Default::default());
+    let (shown_tx, mut shown) = watch::channel(Vec::new());
+    let (state_tx, state) = watch::channel(None);
+    let _following = tokio::spawn(switches::follow(options.clone(), states, shown_tx));
+    let writes = Writes {
+        options,
+        shown: shown.clone(),
+        state,
+    };
+    let (_task, client) = client(&fake);
+    let handler = requests::home_assistant(client, None, Some(writes), None);
+    // The widget's switches as a state would have them: each one's id and whether it is on.
+    let buttons = |shown: &switches::Followed| {
+        let shown = shown.borrow().clone();
+        let widgets = switches::actions(&widgets.fixed, &shown);
+        let switches = widgets[0].1.iter().map(|action| match action {
+            Action::Switch(switch) => (switch.id, switch.on),
+            other => panic!("not a switch: {other:?}"),
+        });
+        switches.collect::<Vec<_>>()
+    };
+    switched(&states_tx, "light.invented", "on");
+    switched(&states_tx, "vacuum.invented", "docked");
+    shown.wait_for(|shown| shown.len() == 2).await.unwrap();
+    let [(light, true), (vacuum, false)] = buttons(&shown)[..] else {
+        panic!("not a light that is on and a vacuum that is not");
+    };
+
+    // A switch already as asked, and one that is none of the widgets', make no call.
+    let set = |id, on| handler(RequestKind::SetSwitch { id, on });
+    assert_eq!(set(light, true).await.1, RequestResult::Done);
+    assert_eq!(set(7, true).await.1, RequestResult::Changed);
+
+    let mut request = tokio::spawn(set(vacuum, true));
+    let call = loop {
+        let seen = fake.seen.lock().unwrap().clone();
+        if let Some(call) = seen.iter().find(|m| m["type"] == "call_service") {
+            break call.clone();
+        }
+        tokio::task::yield_now().await;
+    };
+    assert_eq!(call["domain"], "vacuum");
+    assert_eq!(call["service"], "start");
+    assert_eq!(
+        call["service_data"],
+        json!({"entity_id": "vacuum.invented"})
+    );
+    let waited = tokio::time::timeout(std::time::Duration::from_millis(100), &mut request);
+    assert!(waited.await.is_err(), "done before the state followed");
+    // The vacuum says it cleans, and the state made from that is written.
+    switched(&states_tx, "vacuum.invented", "cleaning");
+    shown.changed().await.unwrap();
+    assert_eq!(buttons(&shown)[1], (vacuum, true));
+    state_tx.send(Some([0u8][..].into())).unwrap();
+    assert_eq!(request.await.unwrap().1, RequestResult::Done);
+
+    // A switch stays as it was while its entity is unavailable, and when Home Assistant goes
+    // away and its states with it.
+    switched(&states_tx, "vacuum.invented", "unavailable");
+    switched(&states_tx, "light.invented", "off");
+    shown.changed().await.unwrap();
+    assert_eq!(buttons(&shown), [(light, false), (vacuum, true)]);
+    states_tx.send_modify(|s| s.clear());
+    switched(&states_tx, "light.invented", "on");
+    shown.changed().await.unwrap();
+    assert_eq!(buttons(&shown), [(light, true), (vacuum, true)]);
 }
 
 #[tokio::test]

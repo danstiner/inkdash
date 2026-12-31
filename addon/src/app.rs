@@ -16,8 +16,8 @@ use crate::server::{self, Server, Timing};
 use crate::update::Offering;
 use crate::weather::figures::FigureOption;
 use crate::weather::flags::FlagOption;
-use crate::widgets::Widgets;
-use crate::{home, requests, shape, showcase, timers};
+use crate::widgets::{SwitchOption, Widgets};
+use crate::{home, requests, shape, showcase, switches, timers};
 
 /// Where the home's time zone comes from.
 pub enum Source {
@@ -93,6 +93,19 @@ where
         }
         Source::Fixed { .. } => None,
     };
+    // The actions widgets' switches, what they show and their follower: none without one.
+    let switch_options: Arc<[SwitchOption]> = match &source {
+        Source::HomeAssistant { widgets, .. } => widgets.switches().into(),
+        Source::Fixed { .. } => Arc::new([]),
+    };
+    let (shown_tx, shown_rx) = watch::channel(Vec::new());
+    let shown_rx = (!switch_options.is_empty()).then_some(shown_rx);
+    let switch_writes = shown_rx.clone().map(|shown| switches::Writes {
+        options: switch_options.clone(),
+        shown,
+        state: state_rx.clone(),
+    });
+    let switching = switches::follow(switch_options.clone(), states_rx.clone(), shown_tx);
     let (pick_tx, pick_rx) = watch::channel(None);
     let pictures = pick_rx.clone();
     let showcase = match &source {
@@ -151,6 +164,7 @@ where
                 items: items_rx,
             }),
             showcase,
+            switches: shown_rx,
         },
         Source::Fixed { widgets, .. } => home::Sources {
             clock: widgets.clock,
@@ -197,7 +211,7 @@ where
     let handler = match source {
         Source::Fixed { .. } => requests::sample(),
         Source::HomeAssistant { .. } => {
-            requests::home_assistant(calls_tx, todo_writes, recipes_photos)
+            requests::home_assistant(calls_tx, todo_writes, switch_writes, recipes_photos)
         }
     };
     let mut handler = requests::with_picture(handler, pictures);
@@ -247,8 +261,12 @@ where
                     token,
                     home_tx,
                     states_tx,
-                    // Its state says when the list has changed.
-                    timer_list.into_iter().chain(figures).collect(),
+                    // The timer list's state says when the list has changed.
+                    timer_list
+                        .into_iter()
+                        .chain(figures)
+                        .chain(switch_options.iter().map(|s| s.entity.clone()))
+                        .collect(),
                     weather,
                     calendars,
                     widgets.todo.map(|todo| ha::TodoList {
@@ -270,6 +288,7 @@ where
         never = serving => match never {},
         () = shaping => "the shaping ended".into(),
         () = following => "the timer list's follower ended".into(),
+        () = switching => "the switches' follower ended".into(),
         () = picking => "the showcase's picking ended".into(),
     }
 }
