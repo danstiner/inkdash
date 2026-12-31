@@ -195,6 +195,7 @@ fn sample_home(showcase: Option<protocol::Showcase<'static>>) -> DashState<'stat
         low: Some(low),
     };
     let forecast = Forecast {
+        today: None,
         date: Date(0),
         days: [
             forecast_day(Condition::PartlyCloudy, 27, 16),
@@ -1073,6 +1074,7 @@ mod tests {
 
     fn forecast(current: Option<protocol::weather::Reading>) -> Widget<'static> {
         Widget::Weather(Forecast {
+            today: None,
             date: Date(0),
             days: [protocol::weather::Day::EMPTY; protocol::weather::DAYS_MAX],
             current,

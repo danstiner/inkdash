@@ -145,12 +145,12 @@ fn state_examples() {
     assert_eq!(include_bytes!("fixtures/state-v1-locale.cbor").len(), 164);
 }
 
-/// Four full days and a current reading: the widest numbers and times. A state may
-/// fragment, so this is held to no frame limit. Ordinary days, with small degrees,
-/// take 4 bytes each.
+/// Four full days, a current reading and today's hours: the widest numbers and times. A state
+/// may fragment, so this is held to no frame limit. Ordinary days, with small degrees, take
+/// 4 bytes each, and ordinary hours 2 bytes a mark at most.
 #[test]
 fn full_forecast() {
-    use protocol::weather::{Condition, DAYS_MAX, Day, Forecast, Reading};
+    use protocol::weather::{Condition, DAYS_MAX, Day, Forecast, Hours, Reading};
     use protocol::{Date, UtcSeconds};
     let days = [Day {
         condition: Some(Condition::WindyVariant),
@@ -158,6 +158,11 @@ fn full_forecast() {
         low: Some(i16::MIN),
     }; DAYS_MAX];
     let forecast = Forecast {
+        today: Some(Hours {
+            degrees: [i16::MIN; 25],
+            sky: [u8::MAX; 24],
+            freezing: i16::MIN,
+        }),
         date: Date(i32::MIN),
         days,
         current: Some(Reading {
@@ -168,5 +173,5 @@ fn full_forecast() {
     let n = minicbor::to_vec(protocol::Widget::Weather(forecast))
         .unwrap()
         .len();
-    assert_eq!(n, 54);
+    assert_eq!(n, 161);
 }

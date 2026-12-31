@@ -538,6 +538,7 @@ fn a_calendar_in_a_middle_slot_round_trips_in_a_state() {
         Slot {
             id: overview::TOP_2,
             widget: Widget::Weather(Forecast {
+                today: None,
                 date: DATE,
                 days: forecast,
                 current: None,
