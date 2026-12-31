@@ -66,6 +66,7 @@ fn the_weather_view_allocates_nothing() {
     let date = Date(20_800);
     let now = UtcSeconds(i64::from(date.0) * 86_400 + 12 * 3600);
     let forecast = Forecast {
+        today: None,
         date,
         days: [
             day(Some(Condition::Sunny), Some(-3), Some(-12)),
@@ -109,6 +110,7 @@ fn the_weather_widget_keeps_a_view_without_allocating() {
         })
     };
     let forecast = |degrees, high| Forecast {
+        today: None,
         date: Date(20_800),
         days: [day(high, -2), day(11, -12), day(7, 1), day(104, 86)],
         current: reading(degrees),
@@ -430,6 +432,7 @@ fn the_weather_page_keeps_its_texts_without_allocating() {
         alerts: [][..].into(),
     };
     let forecast = Forecast {
+        today: None,
         date,
         days: [Day::EMPTY; 4],
         current: Some(Reading {

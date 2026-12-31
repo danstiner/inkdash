@@ -353,6 +353,7 @@ Travel could be very difficult. Wet roads may freeze overnight, and bridges and 
         alerts: alerts[..].into(),
     };
     let forecast = Forecast {
+        today: None,
         date: DATE,
         days: [WeatherDay::EMPTY; DAYS_MAX],
         current: Some(Reading {

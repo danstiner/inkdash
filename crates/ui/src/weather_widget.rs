@@ -251,6 +251,7 @@ mod tests {
             *d = day(n as i16);
         }
         Forecast {
+            today: None,
             date: Date(0),
             days,
             current: reading,
