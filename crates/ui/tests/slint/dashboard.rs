@@ -341,7 +341,7 @@ pub fn a_showcase_s_picture_is_asked_for_and_painted() -> Result<(), String> {
 }
 
 /// A recipe's photo is asked for and painted in the recipe page's side column, where the third
-/// middle slot is and under any timers, in the buffer the dashboard's picture had. That one then comes back from
+/// middle slot is and under any timer's row, in the buffer the dashboard's picture had. That one then comes back from
 /// the cache with no request.
 pub fn a_recipe_s_photo_takes_the_buffer_and_the_cache_gives_the_showcase_s_back()
 -> Result<(), String> {
@@ -359,28 +359,29 @@ pub fn a_recipe_s_photo_takes_the_buffer_and_the_cache_gives_the_showcase_s_back
     let photo = Some((id, Place::Recipe));
     shown.update(photo, false, |_, _| {}, &mut request);
     eq(asked.borrow().clone(), vec![RequestKind::Picture { id }])?;
-    // Levels 0, 15, 5 and 10, twice a row.
-    let rows = [[0x0f, 0x5a, 0x0f, 0x5a]; 4].concat();
+    // Levels 0, 15, 5 and 10, twice a row: taller than a timer's row.
+    let rows = [[0x0f, 0x5a, 0x0f, 0x5a]; 260].concat();
     let pixels = miniz_oxide::deflate::compress_to_vec_zlib(&rows, 6);
     ui::showcase_widget::fill(&Picture {
         id,
         width: 8,
-        height: 4,
+        height: 260,
         pixels: pixels.as_slice().into(),
     });
     shown.ended(RequestKind::Picture { id });
     eq(shown.update(photo, false, |_, _| {}, &mut request), true)?;
     shown.apply(&app);
-    let drawn = page(&surface).crop(slot);
-    let last_row: Vec<u8> = (0..8).map(|x| drawn.at(x, 3)).collect();
-    eq(last_row, vec![0, 255, 85, 170, 0, 255, 85, 170])?;
-    // A timer keeps its place, and the photo is under its row: 256 px and a gap of 16.
+    let row = |y| {
+        let drawn = page(&surface).crop(slot);
+        (0..8).map(|x| drawn.at(x, y)).collect::<Vec<u8>>()
+    };
+    let painted = vec![0, 255, 85, 170, 0, 255, 85, 170];
+    eq((row(0), row(259)), (painted.clone(), painted.clone()))?;
+    // A timer's row covers the photo and moves none of it.
     let timers = slint::VecModel::from(vec![ui::TimerRow::default()]);
     app.global::<ui::TimerRows>()
         .set_rows(slint::ModelRc::new(timers));
-    let drawn = page(&surface).crop(slot);
-    let last_row: Vec<u8> = (0..8).map(|x| drawn.at(x, 272 + 3)).collect();
-    eq(last_row, vec![0, 255, 85, 170, 0, 255, 85, 170])?;
+    eq((row(0), row(259)), (vec![255; 8], painted))?;
     app.global::<ui::TimerRows>().set_rows(Default::default());
 
     // The dashboard's picture as the cache holds it: its id, width and height, and a row.
