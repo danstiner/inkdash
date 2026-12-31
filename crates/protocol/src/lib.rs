@@ -23,7 +23,7 @@ mod update;
 pub mod weather;
 mod wire;
 
-pub use action::{ACTIONS_MAX, Action, Actions};
+pub use action::{ACTIONS_MAX, Action, Actions, SWITCH_NAME_MAX, Switch, SwitchIcon};
 pub use build::{BUILD_MAX, Build};
 pub use list::{Item, List};
 pub use locale::{ClockFormat, HourFormat, Locale, Period, Periods, TimeFormat, write_time};

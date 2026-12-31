@@ -44,7 +44,7 @@ pub struct FixedWidget {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Fixed {
     /// Its buttons, left to right: at least one, each once.
-    Actions(Vec<Action>),
+    Actions(Vec<Action<'static>>),
     /// The timers every state carries.
     Timers,
 }

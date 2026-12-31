@@ -88,6 +88,8 @@ pub struct Live {
     /// The calendar widgets' lines, the ones on the panel.
     calendars: Calendars,
     todos: Todos,
+    /// The actions widget's switch that waits for its request.
+    switches: ui::actions_widget::Shown,
     /// The timers widget's rows, the ones on the panel.
     timers: ui::timers_widget::Shown,
     /// The clock's text, as it is on the panel.
@@ -129,6 +131,7 @@ impl Live {
         let weather = Shown::new();
         let calendars = Calendars::new(runner.next(), fonts::strings());
         let todos = Todos::new(runner.next(), fonts::strings());
+        let switches = ui::actions_widget::Shown::new(runner.next());
         let navigation = Navigation::new(runner.next(), RESPONSE_DATA_BYTES);
         let timers = ui::timers_widget::Shown::new(runner.next());
         Live {
@@ -139,6 +142,7 @@ impl Live {
             weather,
             calendars,
             todos,
+            switches,
             timers,
             drawn: ClockText::default(),
             layout: Layout::FRESH,
@@ -183,7 +187,7 @@ impl Live {
         let updating = io.updating();
         let battery = io.mark();
         // Before any return: a tap this poll does not serve is not kept for a later one.
-        let mut turned = self.todos.asked() | self.timers.asked();
+        let mut turned = self.todos.asked() | self.timers.asked() | self.switches.asked();
         let state = self.held.state();
         let seen = Seen {
             state: state.as_ref(),
@@ -240,6 +244,7 @@ impl Live {
         if let Some(ended) = net::take_ended() {
             log::info!("request {:?} ended: {:?}", ended.kind, ended.result);
             turned |= self.todos.ended(ended.kind)
+                | self.switches.ended(ended.kind)
                 | self.timers.ended(ended.kind)
                 | self.showcase.ended(ended.kind);
             self.navigation
@@ -350,6 +355,7 @@ impl Live {
             &|title, due| runner.next().todo_lines(title, due),
             &mut net::request,
         );
+        let switched = self.switches.update(&mut net::request);
         let timers = self.timers.update(
             &seen,
             layout.has_timers(),
@@ -374,6 +380,7 @@ impl Live {
             && !relaid
             && !calendar
             && !todo
+            && !switched
             && !timers
             && !picture
             && !restoring
@@ -421,7 +428,7 @@ impl Live {
         let device = runner.controller();
         device.refresh_temperature();
         let (widest, shown, calendars) = (&mut self.widest, &mut self.weather, &mut self.calendars);
-        let todos = &mut self.todos;
+        let (todos, switches) = (&mut self.todos, &self.switches);
         let rows = &mut self.timers;
         let showcase = &mut self.showcase;
         let t = Instant::now();
@@ -431,6 +438,7 @@ impl Live {
             }
             dashboard::show(app, &seen, widest, shown, calendars);
             todos.apply(app);
+            switches.apply(app);
             rows.apply(app);
             showcase.apply(app);
             ui::cooking_frame::show(app, fonts::strings(), &cook);

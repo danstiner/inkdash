@@ -492,6 +492,10 @@ fn main() {
             ),
             Case::new("dashboard_golden", dashboard::dashboard_golden),
             Case::new(
+                "a_tapped_switch_shows_the_state_asked_for_until_its_request_ends",
+                dashboard::a_tapped_switch_shows_the_state_asked_for_until_its_request_ends,
+            ),
+            Case::new(
                 "a_failed_request_shows_a_toast_over_the_bottom_slots",
                 dashboard::a_failed_request_shows_a_toast_over_the_bottom_slots,
             ),
