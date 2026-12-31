@@ -32,7 +32,6 @@ pub mod update_notice;
 pub mod weather;
 mod weather_hill;
 pub mod weather_page;
-mod weather_plots;
 pub mod weather_screen;
 pub mod weather_widget;
 
@@ -195,15 +194,16 @@ pub fn app_with(pack: Option<localepack::Strings<'_>>) -> App {
             ModelRc::default();
             slots::SLOTS
         ])));
-    // The dashboard has the picture and the hill, and the weather page its plots.
-    let (mut showcase, mut plots) = (showcase_widget::painter(&app), weather_plots::painter(&app));
-    let mut hill = weather_hill::painter(&app);
+    // The dashboard has the picture and the day's hill, and the weather page its days'.
+    let mut showcase = showcase_widget::painter(&app);
+    let mut hill = weather_hill::widget_painter(&app);
+    let mut days = weather_hill::page_painter(&app);
     render::paint_with(Box::new(move || match (showcase(), hill()) {
         (Some(mut picture), Some(mut hill)) => Some(Box::new(move |y, x, line| {
             picture(y, x, line);
             hill(y, x, line);
         })),
-        (picture, hill) => picture.or(hill).or_else(&mut plots),
+        (picture, hill) => picture.or(hill).or_else(&mut days),
     }));
     app
 }

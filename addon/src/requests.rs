@@ -18,8 +18,7 @@ use tokio::time::{Instant, timeout_at};
 
 use crate::cooking;
 use crate::ha::call::{CallError, Client};
-use crate::ha::forecast::Period;
-use crate::ha::hourly::Hour;
+use crate::ha::forecast::{self, Period};
 use crate::ha::mealie::Mealie;
 use crate::ha::states::{EntityId, States};
 use crate::server::Encoded;
@@ -29,7 +28,8 @@ use crate::todo;
 use crate::weather::alerts;
 use crate::weather::figures::{self, FigureOption};
 use crate::weather::flags::{self, FlagOption};
-use crate::weather::{self, page};
+use crate::weather::hill::Day;
+use crate::weather::page;
 
 /// Handles a request of any kind; one it has nothing for is `Unknown`. It gives a read's
 /// encoded cookbook or recipe, to write before the response, and the result. The frame is
@@ -182,11 +182,11 @@ pub fn with_photos(handler: Handler, photos: Photos, url: Arc<str>) -> Handler {
     })
 }
 
-/// What the weather page is made from: the weather entity, its two forecasts, and the entity
-/// states that hold its unit.
+/// What the weather page is made from: the weather entity, whose state is in `states`, its
+/// forecast of days, and the days' hours when they are read.
 pub struct PageSource<N> {
     pub entity: EntityId,
-    pub hours: watch::Receiver<Option<Vec<Hour>>>,
+    pub hours: Option<watch::Receiver<Vec<Day>>>,
     pub periods: watch::Receiver<Option<Vec<Period>>>,
     pub states: watch::Receiver<States>,
     pub zone: watch::Receiver<TimeZone>,
@@ -200,7 +200,7 @@ pub struct PageSource<N> {
 }
 
 /// `handler` with the weather page, made when it is asked for. The home has failed the request
-/// while it has no hourly forecast, no forecast of days, or no unit for them.
+/// while it has no forecast of days.
 pub fn with_weather_page<N>(handler: Handler, source: PageSource<N>) -> Handler
 where
     N: Fn() -> Timestamp + Send + Sync + 'static,
@@ -210,7 +210,7 @@ where
             return handler(kind);
         }
         let states = source.states.borrow();
-        let freezing = states.get(&source.entity).and_then(weather::freezing);
+        let entity = states.get(&source.entity);
         let zone = source.zone.borrow();
         let figures = source.figures.iter();
         let figures: Vec<_> = figures
@@ -220,19 +220,19 @@ where
         let flags = flags::flags(&source.flags, &states, zone.to_datetime(now).date());
         let sensor = source.alerts.as_ref().and_then(|id| states.get(id));
         let alerts = sensor.map_or_else(Vec::new, |sensor| alerts::alerts(sensor, now));
-        let frame = match (&*source.hours.borrow(), &*source.periods.borrow(), freezing) {
-            (Some(hours), Some(periods), Some(freezing)) => page::build(&page::Inputs {
-                hours,
+        let hours = source.hours.as_ref().map(|hours| hours.borrow());
+        let frame = source.periods.borrow().as_ref().map(|periods| {
+            page::build(&page::Inputs {
+                condition: entity.and_then(|entity| forecast::condition(&entity.state)),
+                hours: hours.as_ref().map_or(&[], |hours| hours.as_slice()),
                 periods,
                 zone: &zone,
                 now,
-                freezing,
                 figures: &figures,
                 flags: &flags,
                 alerts: &alerts,
-            }),
-            _ => None,
-        };
+            })
+        });
         let result = match frame {
             Some(_) => RequestResult::Done,
             None => RequestResult::Home,

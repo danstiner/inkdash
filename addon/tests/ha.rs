@@ -370,12 +370,12 @@ async fn a_reconnect_subscribes_again_and_serves_the_new_forecast() {
     assert_eq!(fake.forecasts_asked("twice_daily"), 2);
 }
 
-/// The page is made when a device asks, from the hours, the periods and the entity's unit as
-/// the client has them. The fixtures' hours start at 14:00 UTC on 2026-12-12.
+/// The page is made when a device asks, from the periods and the entity's state as the client
+/// has them.
 #[tokio::test]
 async fn the_weather_page_is_made_from_what_the_client_has_when_it_is_asked_for() {
     use addon::requests::{self, PageSource};
-    use protocol::{Read, RequestKind, RequestResult, ToDevice, UtcSeconds, decode};
+    use protocol::{Date, Read, RequestKind, RequestResult, ToDevice, decode};
 
     let fake = Fake::start(vec![Serve]).await;
     fake.set_entities("weather-added");
@@ -383,7 +383,7 @@ async fn the_weather_page_is_made_from_what_the_client_has_when_it_is_asked_for(
     let (home, _home) = watch::channel(Home::default());
     let (states, states_rx) = watch::channel(States::default());
     let (out, periods) = watch::channel(None);
-    let (hours_tx, hours) = watch::channel(None);
+    let (hours_tx, _hours) = watch::channel(None);
     let weather = Weather {
         entity: entity.clone(),
         out,
@@ -406,10 +406,10 @@ async fn the_weather_page_is_made_from_what_the_client_has_when_it_is_asked_for(
         )
         .await
     });
-    let source = |hours| PageSource {
+    let source = |periods| PageSource {
         entity: entity.clone(),
-        hours,
-        periods: periods.clone(),
+        hours: None,
+        periods,
         states: states_rx.clone(),
         zone: watch::channel(jiff::tz::TimeZone::UTC).1,
         now: || "2026-12-12T15:20:00Z".parse().unwrap(),
@@ -428,10 +428,9 @@ async fn the_weather_page_is_made_from_what_the_client_has_when_it_is_asked_for(
         (None, RequestResult::Home)
     );
 
-    let asked = requests::with_weather_page(requests::sample(), source(hours.clone()));
-    let (mut hours, mut periods, mut states) = (hours, periods.clone(), states_rx.clone());
+    let asked = requests::with_weather_page(requests::sample(), source(periods.clone()));
+    let (mut periods, mut states) = (periods.clone(), states_rx.clone());
     let arrived = async {
-        hours.wait_for(Option::is_some).await.unwrap();
         periods.wait_for(Option::is_some).await.unwrap();
         states.wait_for(|s| s.get(&entity).is_some()).await.unwrap();
     };
@@ -442,14 +441,8 @@ async fn the_weather_page_is_made_from_what_the_client_has_when_it_is_asked_for(
     let Ok(Read::Message(ToDevice::WeatherPage(page))) = decode::<ToDevice>(&frame) else {
         panic!("not a page");
     };
-    // 15:00, the hour in progress.
-    assert_eq!(page.first_hour, UtcSeconds(1_797_087_600));
-    assert_eq!(
-        page.degrees.iter().collect::<Vec<_>>(),
-        [4, 5, 6, 3, 4, 5, 6]
-    );
-    assert_eq!(page.freezing, 0);
-    assert_eq!(page.days[0].night, Some(ClearNight));
+    // 2026-12-12, and the entity's state.
+    assert_eq!((page.date, page.now), (Date(20_799), Some(PartlyCloudy)));
     let figures: Vec<_> = page.figures.iter().map(|f| (f.label, f.value)).collect();
     assert_eq!(figures, [("Humidity", "61%")]);
     assert_eq!(page.alerts.len(), 0);

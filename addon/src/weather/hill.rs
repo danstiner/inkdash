@@ -1,11 +1,13 @@
-//! The hours of today and tomorrow for the widget's hill, from Open-Meteo: one model's series
+//! The hours of the days from today, for the widget's hill and the weather page's, from
+//! Open-Meteo: one model's series
 //! for a whole local day, the hours gone and the hours to come alike.
 
 use std::time::Duration;
 
-use jiff::Timestamp;
 use jiff::tz::TimeZone;
+use jiff::{Timestamp, ToSpan};
 use protocol::Date;
+use protocol::weather::page::PAGE_DAYS;
 use protocol::weather::{HOUR_MARKS, Hours, Sky};
 use serde_json::Value;
 use tokio::sync::watch;
@@ -31,8 +33,8 @@ const RETRY: Duration = Duration::from_secs(5 * 60);
 /// A chance under this draws nothing in an hour where nothing is expected to fall.
 const CHANCE_SHOWN: u64 = 30;
 
-/// Keeps `out` at the hours of today and tomorrow, so that the day's end has the next day's
-/// already. They are read from `base` once Home Assistant has said where the home is and its
+/// Keeps `out` at the hours of the weather page's days, from today: the day's end has the next
+/// day's already. They are read from `base` once Home Assistant has said where the home is and its
 /// zone, and `entity` has said its unit; then when one of those changes, every `REFRESH`, and
 /// at each local midnight. A read that fails leaves the hours as they are.
 pub async fn follow(
@@ -89,7 +91,7 @@ pub async fn follow(
     }
 }
 
-/// Reads the hours of the local day at `now` and of the day after. It blocks.
+/// Reads the hours of the local day at `now` and of the days after it. It blocks.
 ///
 /// The place is sent to a twentieth of a degree, a few kilometres: the model's cells are no
 /// finer. The height goes with it, to ten metres, since a coarse place may sit on a hill or on
@@ -111,11 +113,11 @@ fn read(
     } else {
         "celsius"
     };
-    // Three days from the last UTC midnight and one before it hold two local days in any zone.
+    // Six days from the last UTC midnight and one before it hold five local days in any zone.
     let url = format!(
         "{base}?latitude={latitude:.2}&longitude={longitude:.2}{elevation}\
         &hourly=temperature_2m,precipitation,snowfall,precipitation_probability\
-        &temperature_unit={unit}&timeformat=unixtime&past_days=1&forecast_days=3"
+        &temperature_unit={unit}&timeformat=unixtime&past_days=1&forecast_days=6"
     );
     let answer = https::fetch(&https::Request {
         url: &url,
@@ -147,11 +149,11 @@ fn read(
     (!days.is_empty()).then_some(days)
 }
 
-/// The local day at `now` and the day after, each if `answer` has any of its hours.
+/// The local day at `now` and the days after it, each if `answer` has any of its hours.
 fn days(answer: &Value, freezing: i16, zone: &TimeZone, now: Timestamp) -> Vec<Day> {
     let today = zone.to_datetime(now).date();
-    let dates = [Some(today), today.tomorrow().ok()];
-    let days = dates.into_iter().flatten().filter_map(|date| {
+    let dates = today.series(1.day()).take(PAGE_DAYS);
+    let days = dates.filter_map(|date| {
         Some(Day {
             date: Date(super::epoch_day(date)),
             hours: hours(&answer["hourly"], freezing, zone, date, now)?,
@@ -268,7 +270,7 @@ mod tests {
         let days = days(&answer, 32, &zone, now);
         assert_eq!(
             days.iter().map(|d| d.date.0).collect::<Vec<_>>(),
-            [20_000, 20_001]
+            [20_000, 20_001, 20_002]
         );
         let today = days[0].hours;
         assert_eq!(

@@ -75,7 +75,7 @@ impl Shown {
         let levels = hill.map(|h| (h.high_level, h.low_level));
         changed |= self.hill_levels != levels;
         self.hill_levels = levels;
-        if weather_hill::hold(hill.map(|h| &h.hours)) {
+        if weather_hill::hold_widget(hill.map(|h| &h.hours)) {
             (self.repaint, changed) = (true, true);
         }
         // The hill is the widget alone: nothing else has a text.

@@ -1146,8 +1146,8 @@ fn main() {
                 weather_page::nothing_is_painted_over_the_update_pop_up,
             ),
             Case::new(
-                "the_alerts_pop_up_covers_the_plots_and_gives_them_back",
-                weather_page::the_alerts_pop_up_covers_the_plots_and_gives_them_back,
+                "the_alerts_pop_up_covers_the_hill_and_gives_it_back",
+                weather_page::the_alerts_pop_up_covers_the_hill_and_gives_it_back,
             ),
             Case::new(
                 "a_pop_up_whose_alert_went_stays_closed",
