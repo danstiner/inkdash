@@ -19,8 +19,6 @@ pub struct Inputs<'a> {
     pub periods: &'a [Period],
     pub zone: &'a TimeZone,
     pub now: Timestamp,
-    /// Where water freezes in Home Assistant's unit.
-    pub freezing: i16,
     /// Each figure's label and value.
     pub figures: &'a [(&'a str, String)],
     /// Each day's flags, from today.
@@ -102,7 +100,6 @@ pub fn build(inputs: &Inputs<'_>) -> Option<Vec<u8>> {
             low: "50%",
             high: "100%",
         },
-        freezing: inputs.freezing,
         figures: figures.as_slice().into(),
         alerts: alerts.as_slice().into(),
     };
@@ -183,7 +180,6 @@ mod tests {
             periods,
             zone: &zone(),
             now: at(now),
-            freezing: 32,
             figures: &[],
             // Tomorrow has one.
             flags: &[vec![], vec!["UV 9".into()], vec![], vec![], vec![]],

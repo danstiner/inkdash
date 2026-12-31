@@ -47,6 +47,7 @@ const EASTERN_ARABIC: [&str; 10] = ["۰", "۱", "۲", "۳", "۴", "۵", "۶", "�
 
 fn english() -> Locale<'static> {
     Locale {
+        temperature_scale: protocol::TemperatureScale::Celsius,
         time: TimeFormat {
             pattern: "{h}:{mm} {p}",
             with_weekday: "{E} {h}:{mm} {p}",
@@ -62,6 +63,7 @@ fn english() -> Locale<'static> {
 
 fn korean() -> Locale<'static> {
     Locale {
+        temperature_scale: protocol::TemperatureScale::Celsius,
         time: TimeFormat {
             pattern: "{p} {h}:{mm}",
             with_weekday: "({E}) {p} {h}:{mm}",
@@ -77,6 +79,7 @@ fn korean() -> Locale<'static> {
 
 fn taiwan() -> Locale<'static> {
     Locale {
+        temperature_scale: protocol::TemperatureScale::Celsius,
         time: TimeFormat {
             pattern: "{p}{h}:{mm}",
             with_weekday: "{E}{p}{h}:{mm}",
@@ -92,6 +95,7 @@ fn taiwan() -> Locale<'static> {
 
 fn persian() -> Locale<'static> {
     Locale {
+        temperature_scale: protocol::TemperatureScale::Celsius,
         time: TimeFormat {
             pattern: "{H}:{mm}",
             with_weekday: "{E}، {H}:{mm}",
@@ -278,7 +282,7 @@ fn locales_round_trip() {
 fn a_later_minor_may_add_to_a_locale_a_time_format_and_a_period() {
     let mut out = Vec::new();
     let mut e = Encoder::new(&mut out);
-    e.array(6).unwrap(); // locale
+    e.array(7).unwrap(); // locale
     e.array(5).unwrap(); // time format
     e.str("{h}:{mm} {p}")
         .unwrap()
@@ -303,9 +307,14 @@ fn a_later_minor_may_add_to_a_locale_a_time_format_and_a_period() {
     e.null().unwrap(); // digits
     e.null().unwrap(); // weekdays in a time
     e.null().unwrap(); // long weekdays
+    e.u8(1).unwrap(); // Fahrenheit
     e.str("locale extra").unwrap();
     let l: Locale = minicbor::decode(&out).unwrap();
-    assert_eq!(l, english());
+    let fahrenheit = Locale {
+        temperature_scale: protocol::TemperatureScale::Fahrenheit,
+        ..english()
+    };
+    assert_eq!(l, fahrenheit);
 }
 
 #[test]

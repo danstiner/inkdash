@@ -5,7 +5,9 @@ use std::time::Duration;
 
 use protocol::calendar::{Calendar, Event, Events, When};
 use protocol::weather::Forecast;
-use protocol::{Action, Clock, DashState, Date, Day, TimeZone, UtcMillis, UtcSeconds, Widget};
+use protocol::{
+    Action, Clock, DashState, Date, Day, SwitchIcon, TimeZone, UtcMillis, UtcSeconds, Widget,
+};
 
 use slint::{ComponentHandle, Model, ModelRc, VecModel};
 
@@ -14,7 +16,7 @@ use crate::clock::{self, Widest};
 use crate::slots::{self, Layout};
 use crate::weather::{self, View};
 use crate::weather_widget::Shown;
-use crate::{ActionKind, App, WidgetKind, todo_widget};
+use crate::{ActionButton, ActionKind, App, WidgetKind, todo_widget};
 
 const MINUTE_S: i64 = 60;
 
@@ -358,20 +360,41 @@ fn set_actions(app: &App, layout: &Layout, state: Option<&DashState<'_>>) {
             (WidgetKind::Actions, Some(state)) => slots::actions(state, slot),
             _ => None,
         };
-        let kinds = || {
-            listed
-                .iter()
-                .flat_map(|l| l.iter())
-                .filter_map(|a| match a {
-                    Action::Cook => Some(ActionKind::Cook),
-                    Action::Unknown => None,
-                })
+        let buttons = || listed.iter().flat_map(slots::buttons);
+        let icon = |icon| match icon {
+            SwitchIcon::Bulb => "bulb",
+            SwitchIcon::Vacuum => "vacuum",
+            SwitchIcon::Unknown => "",
         };
-        if !by_slot
-            .row_data(slot)
-            .is_some_and(|row| row.iter().eq(kinds()))
-        {
-            by_slot.set_row_data(slot, ModelRc::new(kinds().collect::<VecModel<_>>()));
+        // An id is the same 32 bits either side: Slint has no unsigned number.
+        let drawn = |(row, action): (ActionButton, Action<'_>)| match action {
+            Action::Switch(switch) => {
+                row.kind == ActionKind::Switch
+                    && row.id == switch.id as i32
+                    && row.icon == icon(switch.icon)
+                    && row.name == switch.name
+                    && row.on == switch.on
+            }
+            _ => row.kind == ActionKind::Cook,
+        };
+        let same = by_slot.row_data(slot).is_some_and(|row| {
+            row.row_count() == buttons().count() && row.iter().zip(buttons()).all(drawn)
+        });
+        if !same {
+            let made = buttons().map(|action| match action {
+                Action::Switch(switch) => ActionButton {
+                    kind: ActionKind::Switch,
+                    id: switch.id as i32,
+                    icon: icon(switch.icon).into(),
+                    name: switch.name.into(),
+                    on: switch.on,
+                },
+                _ => ActionButton {
+                    kind: ActionKind::Cook,
+                    ..Default::default()
+                },
+            });
+            by_slot.set_row_data(slot, ModelRc::new(made.collect::<VecModel<_>>()));
         }
     }
 }
@@ -666,6 +689,7 @@ mod tests {
             },
         ];
         Locale {
+            temperature_scale: protocol::TemperatureScale::Celsius,
             time: TimeFormat {
                 pattern: "{h}:{mm} {p}",
                 with_weekday: "{E} {h}:{mm} {p}",

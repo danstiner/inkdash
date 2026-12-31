@@ -568,6 +568,7 @@ mod tests {
         const PERIODS: [Period; 0] = [];
         let other = encode(&ToDevice::State(DashState {
             locale: Some(Locale {
+                temperature_scale: protocol::TemperatureScale::Celsius,
                 time: TimeFormat {
                     pattern: "{HH}:{mm}",
                     with_weekday: "{E} {HH}:{mm}",

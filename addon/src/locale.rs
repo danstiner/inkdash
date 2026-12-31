@@ -126,6 +126,7 @@ impl LocaleText {
         debug_assert!(periods.is_ok());
         let periods = periods.unwrap_or(Periods::EMPTY);
         Locale {
+            temperature_scale: protocol::TemperatureScale::Celsius,
             time: TimeFormat {
                 pattern: &self.pattern,
                 with_weekday: &self.with_weekday,

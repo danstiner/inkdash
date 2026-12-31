@@ -183,7 +183,6 @@ pub fn the_longest_texts_stay_in_their_places() -> Result<(), String> {
             low: "WWWWWWWW",
             high: "WWWWWWWW",
         },
-        freezing: 0,
         figures: [Figure {
             label: "Relative humidit",
             value: "100 per cent",

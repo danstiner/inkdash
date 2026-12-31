@@ -22,6 +22,7 @@ pub mod server;
 pub mod shape;
 pub mod showcase;
 mod standalone_titlecase;
+pub mod switches;
 pub mod text;
 pub mod timers;
 pub mod todo;

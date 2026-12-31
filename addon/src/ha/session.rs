@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
-use protocol::{Secret, UtcMillis};
+use protocol::{Secret, TemperatureScale, UtcMillis};
 use serde_json::{Value, json};
 
 use super::calendar::{self, Window};
@@ -64,7 +64,13 @@ pub enum Event {
         id: u64,
         outcome: Result<Value, String>,
     },
-    TimeZone(String),
+    /// The config's time zone, its language as a BCP-47 tag when it names one, and its unit
+    /// system's temperature scale.
+    Config {
+        time_zone: String,
+        language: Option<String>,
+        temperature_scale: TemperatureScale,
+    },
     /// The `event` of a `subscribe_entities` message.
     Entities(Value),
     /// A read of the time the weather entity's integration last reported is over: the time a
@@ -891,7 +897,18 @@ impl<'a> Session<'a> {
             let Some(zone) = message["result"]["time_zone"].as_str() else {
                 return broken("the config has no time_zone");
             };
-            step.events.push(Event::TimeZone(zone.into()));
+            let language = message["result"]["language"].as_str().map(String::from);
+            // Home Assistant's unit systems have these two and no other.
+            let unit = message["result"]["unit_system"]["temperature"].as_str();
+            let temperature_scale = match unit {
+                Some("°F") => TemperatureScale::Fahrenheit,
+                _ => TemperatureScale::Celsius,
+            };
+            step.events.push(Event::Config {
+                time_zone: zone.into(),
+                language,
+                temperature_scale,
+            });
             self.follow_zone(zone, now, step);
         }
         Ok(())

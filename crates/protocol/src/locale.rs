@@ -287,7 +287,32 @@ mod separator {
     }
 }
 
-/// How the house writes times and weekdays. Sent with full states only.
+/// The unit the house's temperatures are in.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Encode, Decode)]
+#[cbor(index_only)]
+pub enum TemperatureScale {
+    #[default]
+    #[n(0)]
+    Celsius,
+    #[n(1)]
+    Fahrenheit,
+}
+
+impl TemperatureScale {
+    fn is_celsius(&self) -> bool {
+        *self == TemperatureScale::Celsius
+    }
+
+    /// Where water freezes, in degrees.
+    pub const fn freezing(self) -> i16 {
+        match self {
+            TemperatureScale::Celsius => 0,
+            TemperatureScale::Fahrenheit => 32,
+        }
+    }
+}
+
+/// How the house writes times, weekdays and temperatures. Sent with full states only.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Encode, Decode)]
 pub struct Locale<'a> {
     #[b(0)]
@@ -307,6 +332,10 @@ pub struct Locale<'a> {
     /// that does not send them: the short ones stand in.
     #[b(4)]
     pub weekdays_long: Option<[&'a str; 7]>,
+    /// Celsius is not written, and is what an add-on that does not send a scale means.
+    #[n(5)]
+    #[cbor(skip_if = "TemperatureScale::is_celsius")]
+    pub temperature_scale: TemperatureScale,
 }
 
 impl Locale<'static> {
@@ -331,6 +360,7 @@ impl Locale<'static> {
             "Saturday",
             "Sunday",
         ]),
+        temperature_scale: TemperatureScale::Celsius,
     };
 }
 
