@@ -161,7 +161,6 @@ fn full_forecast() {
         today: Some(Hours {
             degrees: [i16::MIN; 25],
             sky: [u8::MAX; 24],
-            freezing: i16::MIN,
         }),
         date: Date(i32::MIN),
         days,
@@ -173,5 +172,5 @@ fn full_forecast() {
     let n = minicbor::to_vec(protocol::Widget::Weather(forecast))
         .unwrap()
         .len();
-    assert_eq!(n, 161);
+    assert_eq!(n, 158);
 }

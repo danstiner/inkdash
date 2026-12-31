@@ -144,15 +144,15 @@ pub struct IngredientRow<'a> {
 }
 
 const FRACTIONS: [(f32, &str); 9] = [
-    (1.0 / 8.0, " 1/8"),
+    (1.0 / 8.0, "\u{202f}\u{215b}"),
     (1.0 / 4.0, "\u{202f}\u{bc}"),
-    (1.0 / 3.0, " 1/3"),
-    (3.0 / 8.0, " 3/8"),
+    (1.0 / 3.0, "\u{202f}\u{2153}"),
+    (3.0 / 8.0, "\u{202f}\u{215c}"),
     (1.0 / 2.0, "\u{202f}\u{bd}"),
-    (5.0 / 8.0, " 5/8"),
-    (2.0 / 3.0, " 2/3"),
+    (5.0 / 8.0, "\u{202f}\u{215d}"),
+    (2.0 / 3.0, "\u{202f}\u{2154}"),
     (3.0 / 4.0, "\u{202f}\u{be}"),
-    (7.0 / 8.0, " 7/8"),
+    (7.0 / 8.0, "\u{202f}\u{215e}"),
 ];
 
 /// The fraction `part` is, to a thousandth, and how it is written.
@@ -161,10 +161,9 @@ fn fraction(part: f32) -> Option<(f32, &'static str)> {
     FRACTIONS.iter().find(near).copied()
 }
 
-/// Writes a count as a cook writes it: `2 ½`, `1 1/3`, `1.25`. Only the quarters and the half
-/// have a glyph in the device's fonts, set a narrow no-break space (U+202F) off a whole number;
-/// thirds and eighths are written out. A fraction is matched to a thousandth, as Mealie stores
-/// a third.
+/// Writes a count as a cook writes it: `2 ½`, `1 ⅓`, `1.25`. A quarter, a third or an eighth is
+/// its fraction's glyph, set a narrow no-break space (U+202F) off a whole number. A fraction is
+/// matched to a thousandth, as Mealie stores a third.
 pub fn write_count(n: f32, out: &mut String) {
     let (whole, part) = (n.floor(), n - n.floor());
     if !(1e-3..1.0 - 1e-3).contains(&part) {
@@ -445,9 +444,9 @@ mod tests {
             (0.5, "\u{bd}"),
             (2.5, "2\u{202f}\u{bd}"),
             (1.25, "1\u{202f}\u{bc}"),
-            (0.333, "1/3"),
-            (1.3333333, "1 1/3"),
-            (0.125, "1/8"),
+            (0.333, "⅓"),
+            (1.3333333, "1\u{202f}⅓"),
+            (0.125, "⅛"),
             (0.2, "0.2"),
             (2.675, "2.675"),
             // A third of a cup, three times over.
@@ -478,7 +477,7 @@ mod tests {
         assert_eq!(quantity(3.0, "", ""), "3");
         assert_eq!(quantity(0.0, "pinch", ""), "pinch");
         // For six where the recipe serves four, and for one.
-        assert_eq!(scaled(0.333, 4.0, "cup", "cups"), "1 1/3 cups");
+        assert_eq!(scaled(0.333, 4.0, "cup", "cups"), "1\u{202f}⅓ cups");
         // Three quarters for four where the recipe serves three: one, not over one.
         assert_eq!(scaled(0.75, 4.0 / 3.0, "cup", "cups"), "1 cup");
     }

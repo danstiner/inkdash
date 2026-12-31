@@ -240,6 +240,7 @@ async fn a_fixed_home_needs_no_home_assistant() {
             home: Home {
                 connected: true,
                 time_zone: Some("Asia/Kolkata".into()),
+                ..Home::default()
             },
             widgets: Widgets::default(),
         },

@@ -20,7 +20,7 @@ use slint::{ComponentHandle, Image, Rgba8Pixel, SharedPixelBuffer};
 use zeno::{Cap, Fill, Join, Mask, Point, Scratch, Stroke, Verb};
 
 /// Every icon by name, in the order the gallery shows them.
-pub const ICONS: [(&str, &str); 30] = [
+pub const ICONS: [(&str, &str); 31] = [
     lucide::PLUS,
     lucide::MINUS,
     lucide::BULB,
@@ -40,6 +40,11 @@ pub const ICONS: [(&str, &str); 30] = [
     lucide::CLOUD_OFF,
     lucide::DOWNLOAD,
     lucide::COOKING_POT,
+    // Ours: a robot vacuum from above, its bumper's line and its button.
+    (
+        "vacuum",
+        "v1 24 24;s2 M21 12C21 16.97 16.97 21 12 21C7.03 21 3 16.97 3 12C3 7.03 7.03 3 12 3C16.97 3 21 7.03 21 12ZM3.51 9L20.49 9M14 15C14 16.105 13.105 17 12 17C10.895 17 10 16.105 10 15C10 13.895 10.895 13 12 13C13.105 13 14 13.895 14 15Z",
+    ),
     lucide::SNOWFLAKE,
     lucide::WEATHER_CLEAR_NIGHT,
     // Ours, a closed cloud in Lucide's style, smaller than its own. It is where the cloud of rain

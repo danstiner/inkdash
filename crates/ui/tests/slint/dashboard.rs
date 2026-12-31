@@ -173,9 +173,63 @@ pub fn a_bottom_slot_draws_the_buttons_the_state_lists() -> Result<(), String> {
     eq(ui::controls(&app).len(), 0)
 }
 
-/// A showcase with no title: nothing where its picture goes, the caption from the slot's left
-/// edge and the note ending at the picture's right edge. With a title the row stands under the
-/// title's lines, of which there are at most two.
+/// A tapped switch asks for its other state, and shows it and takes no press until the request
+/// ends: then it shows the state's own again, which the add-on has changed or has not.
+pub fn a_tapped_switch_shows_the_state_asked_for_until_its_request_ends() -> Result<(), String> {
+    use protocol::overview::BOTTOM_2;
+    use protocol::{Action, RequestKind, Switch, SwitchIcon, Widget};
+    const SWITCH: Action = Action::Switch(Switch {
+        id: 7,
+        icon: SwitchIcon::Bulb,
+        on: false,
+        name: "Backyard",
+    });
+    // The switch is the second button drawn: the kind not known has none.
+    const LISTED: [Action; 3] = [Action::Cook, Action::Unknown, SWITCH];
+    let state = placed(&[(BOTTOM_2, Widget::Actions(LISTED[..].into()))]);
+    let (surface, app) = show(View::Dashboard);
+    let mut kept = crate::Kept::new(&app);
+    let mut switches = ui::actions_widget::Shown::new(&app);
+    let seen = crate::clock::seen(&state, 0);
+    crate::say(&app, &seen, &mut kept);
+    let requested = std::cell::RefCell::new(Vec::new());
+    let look = |switches: &mut ui::actions_widget::Shown| {
+        let asked = switches.asked();
+        switches.update(&mut |kind| {
+            requested.borrow_mut().push(kind);
+            true
+        });
+        switches.apply(&app);
+        asked
+    };
+    look(&mut switches);
+    let button = ui::controls(&app)[1];
+    // Inside the circle, over its icon: ink when the switch shows on. And the controls there are.
+    let shows = || {
+        let drawn = button.drawn;
+        let at = (u32::from(drawn.x + drawn.w / 2), u32::from(drawn.y + 22));
+        let on = page(&surface).at(at.0, at.1) == 0;
+        (on, ui::controls(&app).len())
+    };
+    eq(shows(), (false, 2))?;
+
+    let middle = button.tap;
+    let (x, y) = (middle.x + middle.w / 2, middle.y + middle.h / 2);
+    surface.press(x, y);
+    surface.release(x, y);
+    eq(look(&mut switches), true)?;
+    let on = RequestKind::SetSwitch { id: 7, on: true };
+    eq(requested.borrow().clone(), vec![on])?;
+    eq(shows(), (true, 1))?;
+
+    eq(switches.ended(on), true)?;
+    look(&mut switches);
+    eq(shows(), (false, 2))
+}
+
+/// A showcase with no title: nothing where its picture goes, at the slot's right, the caption
+/// from the picture's left edge and the note ending at its right edge. With a title the row
+/// stands under the title's lines, of which there are at most two.
 pub fn a_showcase_s_words_stand_under_its_picture() -> Result<(), String> {
     use protocol::overview::MIDDLE_3;
     use protocol::{PictureId, Showcase, Widget};
@@ -204,7 +258,9 @@ pub fn a_showcase_s_words_stand_under_its_picture() -> Result<(), String> {
     );
     eq(book.crop(Rect::new(0, 0, slot.w, 756 + 16)).ink(), None)?;
     let row = book.ink().ok_or("a book draws no words")?;
-    if row.x > 8 || !(496..=504).contains(&row.right()) || row.bottom() > slot.h {
+    let left = slot.w - 504;
+    let sides = (left..=left + 8).contains(&row.x) && (slot.w - 8..=slot.w).contains(&row.right());
+    if !sides || row.bottom() > slot.h {
         return Err(format!("the book's row is drawn at {row:?}"));
     }
     // The picture leaves three rows. The row under a title of one line ends a line above the
@@ -221,8 +277,8 @@ pub fn a_showcase_s_words_stand_under_its_picture() -> Result<(), String> {
     eq(under(long).is_some(), true)
 }
 
-/// A picture that is not held is asked for once, and painted pixel for pixel in its slot once
-/// the link has filled it in, where it is also held for the cache. Another view paints none.
+/// A picture that is not held is asked for once, and painted pixel for pixel at its slot's right
+/// once the link has filled it in, where it is also held for the cache. Another view paints none.
 pub fn a_showcase_s_picture_is_asked_for_and_painted() -> Result<(), String> {
     use protocol::overview::MIDDLE_3;
     use protocol::{Picture, PictureId, RequestKind, Showcase, Widget};
@@ -267,24 +323,25 @@ pub fn a_showcase_s_picture_is_asked_for_and_painted() -> Result<(), String> {
     eq(shown.update(wanted, false, |_, _| {}, &mut request), true)?;
     shown.apply(&app);
     // Slint draws the picture's place again, though nothing it draws there has changed.
-    let place = Rect::new(slot.x, slot.y, 8, 4);
+    let place = Rect::new(slot.x + slot.w - 8, slot.y, 8, 4);
+    let (left, right) = (u32::from(slot.w) - 8, u32::from(slot.w));
     let again = surface.render_changed(&Zones::default());
     eq(again.iter().any(|(area, _)| area.holds(place)), true)?;
     let drawn = page(&surface).crop(slot);
-    let last_row: Vec<u8> = (0..8).map(|x| drawn.at(x, 3)).collect();
+    let last_row: Vec<u8> = (left..right).map(|x| drawn.at(x, 3)).collect();
     eq(last_row, vec![0, 255, 85, 170, 0, 255, 85, 170])?;
-    eq((drawn.at(8, 3), drawn.at(0, 4)), (255, 255))?;
+    eq((drawn.at(left - 1, 3), drawn.at(left, 4)), (255, 255))?;
     let held = ui::showcase_widget::held();
     eq(
         held.frame().map(|held| (held.etag, held.frame.len())),
         Some((7, 24)),
     )?;
     app.set_view(View::Controls);
-    eq(page(&surface).crop(slot).at(0, 3) == 0, false)
+    eq(page(&surface).crop(slot).at(left, 3) == 0, false)
 }
 
 /// A recipe's photo is asked for and painted in the recipe page's side column, where the third
-/// middle slot is, in the buffer the dashboard's picture had. That one then comes back from
+/// middle slot is and under any timer's row, in the buffer the dashboard's picture had. That one then comes back from
 /// the cache with no request.
 pub fn a_recipe_s_photo_takes_the_buffer_and_the_cache_gives_the_showcase_s_back()
 -> Result<(), String> {
@@ -302,21 +359,30 @@ pub fn a_recipe_s_photo_takes_the_buffer_and_the_cache_gives_the_showcase_s_back
     let photo = Some((id, Place::Recipe));
     shown.update(photo, false, |_, _| {}, &mut request);
     eq(asked.borrow().clone(), vec![RequestKind::Picture { id }])?;
-    // Levels 0, 15, 5 and 10, twice a row.
-    let rows = [[0x0f, 0x5a, 0x0f, 0x5a]; 4].concat();
+    // Levels 0, 15, 5 and 10, twice a row: taller than a timer's row.
+    let rows = [[0x0f, 0x5a, 0x0f, 0x5a]; 260].concat();
     let pixels = miniz_oxide::deflate::compress_to_vec_zlib(&rows, 6);
     ui::showcase_widget::fill(&Picture {
         id,
         width: 8,
-        height: 4,
+        height: 260,
         pixels: pixels.as_slice().into(),
     });
     shown.ended(RequestKind::Picture { id });
     eq(shown.update(photo, false, |_, _| {}, &mut request), true)?;
     shown.apply(&app);
-    let drawn = page(&surface).crop(slot);
-    let last_row: Vec<u8> = (0..8).map(|x| drawn.at(x, 3)).collect();
-    eq(last_row, vec![0, 255, 85, 170, 0, 255, 85, 170])?;
+    let row = |y| {
+        let drawn = page(&surface).crop(slot);
+        (0..8).map(|x| drawn.at(x, y)).collect::<Vec<u8>>()
+    };
+    let painted = vec![0, 255, 85, 170, 0, 255, 85, 170];
+    eq((row(0), row(259)), (painted.clone(), painted.clone()))?;
+    // A timer's row covers the photo and moves none of it.
+    let timers = slint::VecModel::from(vec![ui::TimerRow::default()]);
+    app.global::<ui::TimerRows>()
+        .set_rows(slint::ModelRc::new(timers));
+    eq((row(0), row(259)), (vec![255; 8], painted))?;
+    app.global::<ui::TimerRows>().set_rows(Default::default());
 
     // The dashboard's picture as the cache holds it: its id, width and height, and a row.
     let cached = [&22u32.to_le_bytes()[..], &[2, 0, 1, 0, 0x0f]].concat();

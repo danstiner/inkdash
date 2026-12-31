@@ -1,5 +1,6 @@
 // The actions widget for a bottom slot: round buttons under a label. `ui::cooking_frame::show`
-// sets `Cooking`.
+// sets `Cooking`, `ui::dashboard::show` the buttons and `ui::actions_widget` the switch that
+// waits.
 import { Size, Space, Type } from "../design/tokens.slint";
 import { CircleButton } from "../design/controls.slint";
 import { PageEvents } from "../design/navigation.slint";
@@ -16,17 +17,28 @@ export global Cooking {
 }
 
 // One variant per button the device can draw.
-export enum ActionKind { cook }
+export enum ActionKind { cook, switch }
+
+// A switch has what names it in a request, its icon's name, its own name and whether it is on.
+// Cook has none of them.
+export struct ActionButton { kind: ActionKind, id: int, icon: string, name: string, on: bool }
 
 export global ActionButtons {
     // Each slot's buttons, left to right, by the slot's number.
-    in property <[[ActionKind]]> by-slot;
+    in property <[[ActionButton]]> by-slot;
+    // A switch's request has not ended: the switch with this id shows the state asked for and
+    // takes no press, wherever a newer state has put it.
+    in property <bool> pending;
+    in property <int> pending-id;
+    in property <bool> pending-on;
+    // A switch was tapped: its id and the state it was not drawn in.
+    callback switched(int, bool);
 }
 
 // A failure takes the label's place: the slot has no row to spare.
 export component Actions inherits Rectangle {
     in property <int> slot;
-    property <[ActionKind]> buttons: ActionButtons.by-slot[root.slot];
+    property <[ActionButton]> buttons: ActionButtons.by-slot[root.slot];
     // Three fill the slot: the first circle starts where the label does and the third ends as
     // far from the other edge.
     property <length> pitch: (root.width - 2 * Space.xs - Size.circle) / 2;
@@ -42,8 +54,9 @@ export component Actions inherits Rectangle {
         width: root.width - 2 * Space.xs;
         word: Cooking.failure;
     }
-    // Cook is the only kind, so its icon, word and page are written out.
-    for kind[index] in root.buttons: Rectangle {
+    for button[index] in root.buttons: Rectangle {
+        property <bool> cook: button.kind == ActionKind.cook;
+        property <bool> waits: !self.cook && ActionButtons.pending && ActionButtons.pending-id == button.id;
         // A button's tap box, the same wherever it stands: a pitch wide with the circle in its
         // middle, so half the way to a neighbour, and down to the foot of its word. The first
         // starts left of the slot and the third ends right of it, by less than the slot's reach.
@@ -57,22 +70,29 @@ export component Actions inherits Rectangle {
             y: 0;
             width: Size.control;
             height: Size.control;
-            icon: "cooking-pot";
-            on: Cooking.pending;
-            pending: Cooking.pending;
+            icon: parent.cook ? "cooking-pot" : button.icon;
+            on: parent.cook ? Cooking.pending : parent.waits ? ActionButtons.pending-on : button.on;
+            pending: parent.cook ? Cooking.pending : parent.waits;
             reach: {
                 left: self.x,
                 right: parent.width - self.x - self.width,
                 bottom: parent.height - self.height,
             };
-            tapped => { PageEvents.open-cooking(); }
+            tapped => {
+                if parent.cook {
+                    PageEvents.open-cooking();
+                } else {
+                    ActionButtons.switched(button.id, !button.on);
+                }
+            }
         }
         Body {
             x: 0;
             y: Size.control;
             width: parent.width;
-            text: Strings.cook;
+            text: parent.cook ? Strings.cook : button.name;
             horizontal-alignment: center;
+            elide: !parent.cook;
         }
     }
 }

@@ -15,7 +15,7 @@ use std::time::Duration;
 
 use futures_util::{SinkExt, StreamExt};
 use jiff::Timestamp;
-use protocol::Secret;
+use protocol::{Secret, TemperatureScale};
 use serde_json::Value;
 use tokio::sync::{Notify, mpsc, oneshot, watch};
 use tokio::time::error::Elapsed;
@@ -37,6 +37,9 @@ pub const DEFAULT_URL: &str = "ws://supervisor/core/websocket";
 pub struct Home {
     pub connected: bool,
     pub time_zone: Option<String>,
+    /// The house's language, as a BCP-47 tag.
+    pub language: Option<String>,
+    pub temperature_scale: TemperatureScale,
 }
 
 /// A weather entity whose twice-daily forecast periods are kept in `out`: those of the latest
@@ -361,9 +364,16 @@ fn publish(
                 log::info!("signed in to Home Assistant");
                 home.send_modify(|h| h.connected = true);
             }
-            Event::TimeZone(zone) => {
+            Event::Config {
+                time_zone,
+                language,
+                temperature_scale,
+            } => {
                 read_config = true;
-                home.send_modify(|h| h.time_zone = Some(zone));
+                home.send_modify(|h| {
+                    (h.time_zone, h.language) = (Some(time_zone), language);
+                    h.temperature_scale = temperature_scale;
+                });
             }
             Event::Reported(at) => {
                 if let Some(weather) = weather {

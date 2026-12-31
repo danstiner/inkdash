@@ -101,6 +101,7 @@ async fn sign_in_then_the_config_gives_the_time_zone() {
     let (_task, mut home) = start(&fake);
     zone_is(&mut home, "Europe/Berlin").await;
     assert!(home.borrow().connected);
+    assert_eq!(home.borrow().language.as_deref(), Some("de"));
     // The zone comes with the answer to the second message; the third may still be on its way.
     let third = async {
         while fake.seen.lock().unwrap().len() < 3 {
@@ -448,7 +449,6 @@ async fn the_weather_page_is_made_from_what_the_client_has_when_it_is_asked_for(
         page.degrees.iter().collect::<Vec<_>>(),
         [4, 5, 6, 3, 4, 5, 6]
     );
-    assert_eq!(page.freezing, 0);
     assert_eq!(page.days[0].night, Some(ClearNight));
     let figures: Vec<_> = page.figures.iter().map(|f| (f.label, f.value)).collect();
     assert_eq!(figures, [("Humidity", "61%")]);

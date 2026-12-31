@@ -74,7 +74,8 @@ export component Timers inherits Rectangle {
             property <color> paper: row.finished ? Palette.ink : Palette.paper;
             // What the number and the lower line stand on.
             property <length> baseline: Space.xl + Type.display.baseline;
-            background: row.finished ? Palette.ink : transparent;
+            // Paper, not nothing: on a recipe's page the row is over the photo.
+            background: row.finished ? Palette.ink : Palette.paper;
             Label {
                 x: Space.s;
                 y: Space.s;
