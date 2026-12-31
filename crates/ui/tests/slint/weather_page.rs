@@ -202,11 +202,12 @@ pub fn the_longest_texts_stay_in_their_places() -> Result<(), String> {
     // Before the alert bar's outline, right of each figure, right of each day's words over the
     // hill, and right of its chance and total under it.
     let mut gaps = vec![Rect::new(1674, 58, 12, 60)];
-    gaps.extend((1..=3).map(|cell| Rect::new(464 + cell * 448 - 12, 201, 10, 96)));
-    let under = app.global::<WeatherPagePlacement>().get_strip_y() as u16 + 152;
+    let (figures, today) = (placement.get_figures_y(), placement.get_today_y());
+    gaps.extend((1..=3).map(|cell| Rect::new(464 + cell * 448 - 12, figures as u16, 10, 96)));
+    let under = placement.get_strip_y() as u16 + 152;
     for column in 1..=PAGE_DAYS as u16 {
         let side = LEFT + column * DAY_PX;
-        gaps.push(Rect::new(side - 30, 390, 28, 128));
+        gaps.push(Rect::new(side - 30, today as u16, 28, 128));
         gaps.push(Rect::new(side - 12, under + 16, 10, 48));
     }
     for gap in gaps {
