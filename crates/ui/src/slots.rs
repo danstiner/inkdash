@@ -3,7 +3,7 @@
 
 use protocol::calendar::Calendar;
 use protocol::weather::Forecast;
-use protocol::{Actions, Clock, DashState, LayoutId, Showcase, TodoList, Widget};
+use protocol::{Action, Actions, Clock, DashState, LayoutId, Showcase, TodoList, Widget};
 
 use render::Rect;
 use slint::ComponentHandle;
@@ -133,6 +133,11 @@ pub fn actions<'a>(state: &DashState<'a>, slot: usize) -> Option<Actions<'a>> {
         Widget::Actions(buttons) => Some(buttons),
         _ => None,
     }
+}
+
+/// The buttons of `actions` that this build draws, left to right.
+pub fn buttons<'a>(actions: &Actions<'a>) -> impl Iterator<Item = Action<'a>> + use<'a> {
+    actions.iter().filter(|a| *a != Action::Unknown)
 }
 
 /// The to-do list in the first slot that holds one and can draw it: the screen shows one list.

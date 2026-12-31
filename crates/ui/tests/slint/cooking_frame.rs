@@ -4,7 +4,7 @@
 use golden::eq;
 use render::{Rect, Surface, Update, Waveform, Zones};
 use slint::{ComponentHandle, ModelRc};
-use ui::{ActionButtons, ActionKind, ClockText, Cooking, View, WidgetKind};
+use ui::{ActionButton, ActionButtons, ActionKind, ClockText, Cooking, View, WidgetKind};
 
 use crate::looks::pipeline;
 use crate::{ink_in, ink_inside, page, show, sized};
@@ -89,7 +89,11 @@ fn actions(buttons: usize) -> (Surface, ui::App) {
 /// Gives slot `slot` its buttons, and the slots before it none.
 fn set_buttons(app: &ui::App, slot: usize, buttons: usize) {
     let mut slots = vec![ModelRc::default(); slot];
-    slots.push(ModelRc::from(vec![ActionKind::Cook; buttons].as_slice()));
+    let cook = ActionButton {
+        kind: ActionKind::Cook,
+        ..Default::default()
+    };
+    slots.push(ModelRc::from(vec![cook; buttons].as_slice()));
     app.global::<ActionButtons>()
         .set_by_slot(ModelRc::from(slots.as_slice()));
 }

@@ -27,6 +27,7 @@ pub fn words(kind: RequestKind, result: Option<RequestResult>) -> Option<Words> 
     let heading = match kind {
         _ if result == Some(RequestResult::Done) => return None,
         SetTodo { .. } => Key::PackFailedTodo,
+        SetSwitch { .. } => Key::PackFailedSwitch,
         StartTimer { .. } | Pause { .. } | Resume { .. } | Dismiss { .. } => Key::PackFailedTimer,
         WeatherPage => Key::PackFailedWeather,
         Cookbook { .. } | Recipe { .. } | Picture { .. } | Unknown => return None,

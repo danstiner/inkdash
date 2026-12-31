@@ -1,6 +1,7 @@
 use protocol::{
-    Action, Context, DashState, LayoutId, Read, Slot, Slots, TIMER_NAME_MAX, TimeZone, Timer,
-    TimerState, ToDevice, UtcMillis, UtcSeconds, Widget, decode, encode, overview,
+    Action, Context, DashState, LayoutId, Read, SWITCH_NAME_MAX, Slot, Slots, Switch, SwitchIcon,
+    TIMER_NAME_MAX, TimeZone, Timer, TimerState, ToDevice, UtcMillis, UtcSeconds, Widget, decode,
+    encode, overview,
 };
 
 const RUNNING: Timer = Timer {
@@ -132,4 +133,34 @@ fn an_actions_widget_reads_past_a_button_it_does_not_know() {
         0x82, 0x04, 0x84, 0x81, 0x00, 0x81, 0x00, 0x81, 0x00, 0x81, 0x00,
     ];
     assert!(minicbor::decode::<Widget>(&four).is_err());
+}
+
+#[test]
+fn a_switch_is_these_bytes_and_its_name_is_bounded() {
+    let switch = |name| {
+        Action::Switch(Switch {
+            id: 7,
+            icon: SwitchIcon::Vacuum,
+            on: true,
+            name,
+        })
+    };
+    let bytes = minicbor::to_vec(switch("Ron")).unwrap();
+    assert_eq!(
+        bytes,
+        [0x85, 0x01, 0x07, 0x01, 0xf5, 0x63, b'R', b'o', b'n']
+    );
+    assert_eq!(minicbor::decode::<Action>(&bytes).unwrap(), switch("Ron"));
+    // A later build's icon is none this one draws.
+    let later = [0x85, 0x01, 0x07, 0x09, 0xf4, 0x60];
+    let Action::Switch(read) = minicbor::decode::<Action>(&later).unwrap() else {
+        panic!("not a switch");
+    };
+    assert_eq!(read.icon, SwitchIcon::Unknown);
+    let long = "a".repeat(SWITCH_NAME_MAX + 1);
+    assert!(minicbor::to_vec(switch(&long)).is_err());
+    let mut bytes = minicbor::to_vec(switch(&long[1..])).unwrap();
+    bytes[4] += 1;
+    bytes.push(b'a');
+    assert!(minicbor::decode::<Action>(&bytes).is_err());
 }
