@@ -214,6 +214,7 @@ fn run(addon: &mut Addon, target: &mut Memory, size: usize) -> Pulled {
         Facts {
             pending: false,
             plugged_in: true,
+            in_use: false,
         },
         &Pace::default(),
         &mut |_| {},
@@ -236,6 +237,7 @@ fn a_pending_app_does_not_start_a_pull_of_an_app_or_a_pack() {
             Facts {
                 pending: true,
                 plugged_in: true,
+                in_use: false,
             },
             &Pace::default(),
             &mut |_| {},
@@ -499,6 +501,7 @@ fn other_frames_do_not_extend_the_wait() {
         Facts {
             pending: false,
             plugged_in: true,
+            in_use: false,
         },
         &Pace::default(),
         &mut |_| heard += 1,
@@ -534,6 +537,7 @@ fn frames_between_chunks_go_to_the_caller() {
         Facts {
             pending: false,
             plugged_in: true,
+            in_use: false,
         },
         &Pace::default(),
         &mut |f| seen.push(f.to_vec()),
@@ -610,6 +614,7 @@ fn a_chunk_that_does_not_decode_fails_at_once() {
             Facts {
                 pending: false,
                 plugged_in: true,
+                in_use: false,
             },
             &Pace::default(),
             &mut |_| heard += 1,
@@ -796,6 +801,7 @@ fn facts() -> Facts {
     Facts {
         pending: false,
         plugged_in: true,
+        in_use: false,
     }
 }
 

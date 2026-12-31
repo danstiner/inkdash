@@ -65,6 +65,8 @@ struct Shared {
     /// Whether the link thread is about to restart the device for an update: the UI loop shows
     /// the update pop-up.
     restarting: AtomicBool,
+    /// Whether the UI says the device is in use: an update waits.
+    in_use: AtomicBool,
     stats: Stats,
 }
 
@@ -129,6 +131,11 @@ impl Handle {
         link::plugged_in(self.battery())
     }
 
+    /// Whether the device is in use, as the UI loop last said.
+    pub fn in_use(&self) -> bool {
+        self.shared.in_use.load(Ordering::Acquire)
+    }
+
     /// Says whether the add-on is out of reach, and wakes the UI loop if that changed.
     pub fn set_offline(&self, offline: bool) {
         if self.shared.offline.swap(offline, Ordering::AcqRel) != offline {
@@ -178,6 +185,7 @@ pub fn pair() -> (Io, Worker) {
         offline: AtomicBool::new(false),
         updating: AtomicBool::new(false),
         restarting: AtomicBool::new(false),
+        in_use: AtomicBool::new(false),
         stats: Stats::default(),
     });
     (
@@ -219,6 +227,11 @@ impl Io {
     /// Whether an update is under way, as the link thread last said.
     pub fn updating(&self) -> bool {
         self.shared.updating.load(Ordering::Acquire)
+    }
+
+    /// Says whether the device is in use, so that an update's restart waits.
+    pub fn set_in_use(&self, in_use: bool) {
+        self.shared.in_use.store(in_use, Ordering::Release);
     }
 
     /// Whether the link thread is about to restart the device for an update.
