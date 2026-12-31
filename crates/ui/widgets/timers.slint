@@ -25,6 +25,7 @@ export global TimerRows {
     in property <[TimerRow]> rows;
     // The page asked for, from 1: kept here, as the dashboard goes while a page is open.
     in-out property <int> page: 1;
+    out property <int> per-page: 3;
     // A tap on the row's pause or resume mark, and on its dismiss mark.
     callback toggled(row: int);
     callback dismissed(row: int);
@@ -60,7 +61,7 @@ component Mark inherits Rectangle {
 
 export component Timers inherits Rectangle {
     in property <Reach> reach;
-    property <int> per-page: 3;
+    property <int> per-page: TimerRows.per-page;
     property <int> pages: max(1, Math.ceil(TimerRows.rows.length / self.per-page));
     // The last page when the timers no longer reach the one asked for.
     property <int> page: min(TimerRows.page, self.pages);

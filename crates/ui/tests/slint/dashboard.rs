@@ -341,7 +341,7 @@ pub fn a_showcase_s_picture_is_asked_for_and_painted() -> Result<(), String> {
 }
 
 /// A recipe's photo is asked for and painted in the recipe page's side column, where the third
-/// middle slot is, in the buffer the dashboard's picture had. That one then comes back from
+/// middle slot is and under any timers, in the buffer the dashboard's picture had. That one then comes back from
 /// the cache with no request.
 pub fn a_recipe_s_photo_takes_the_buffer_and_the_cache_gives_the_showcase_s_back()
 -> Result<(), String> {
@@ -374,6 +374,14 @@ pub fn a_recipe_s_photo_takes_the_buffer_and_the_cache_gives_the_showcase_s_back
     let drawn = page(&surface).crop(slot);
     let last_row: Vec<u8> = (0..8).map(|x| drawn.at(x, 3)).collect();
     eq(last_row, vec![0, 255, 85, 170, 0, 255, 85, 170])?;
+    // A timer keeps its place, and the photo is under its row: 256 px and a gap of 16.
+    let timers = slint::VecModel::from(vec![ui::TimerRow::default()]);
+    app.global::<ui::TimerRows>()
+        .set_rows(slint::ModelRc::new(timers));
+    let drawn = page(&surface).crop(slot);
+    let last_row: Vec<u8> = (0..8).map(|x| drawn.at(x, 272 + 3)).collect();
+    eq(last_row, vec![0, 255, 85, 170, 0, 255, 85, 170])?;
+    app.global::<ui::TimerRows>().set_rows(Default::default());
 
     // The dashboard's picture as the cache holds it: its id, width and height, and a row.
     let cached = [&22u32.to_le_bytes()[..], &[2, 0, 1, 0, 0x0f]].concat();

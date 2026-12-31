@@ -11,6 +11,12 @@ import { OfflineMark } from "../widgets/status.slint";
 import { ShowcaseText } from "../widgets/showcase.slint";
 import { TimerRows, Timers } from "../widgets/timers.slint";
 
+// Where the open recipe's photo starts: under the timers' rows, which stay where the dashboard
+// has them, and a gap when there are any. `showcase_widget::painter` reads it.
+export global RecipePhoto {
+    out property <length> y: Grid.middle-y + TimerRows.rows.length * Size.timer-row + min(TimerRows.rows.length, 1) * Space.s;
+}
+
 export component CookingFrame inherits Rectangle {
     in property <string> title;
     // A page with a line under its title has it in Title, from the top margin.
@@ -89,13 +95,13 @@ export component CookingFrame inherits Rectangle {
         tapped => { root.closed(); }
     }
     // The open recipe's photo: its place, in the greys the painter fills
-    // (`showcase_widget::PLACE`), from the corner of the dashboard's third middle slot. The
-    // timers have the column while there are any.
-    if ShowcaseText.painted.shown && ShowcaseText.painted.recipe && TimerRows.rows.length == 0: Rectangle {
+    // (`showcase_widget::PLACE`), in the column of the dashboard's third middle slot, cut at
+    // the column's end. A full page of timers has the column.
+    if ShowcaseText.painted.shown && ShowcaseText.painted.recipe && TimerRows.rows.length < TimerRows.per-page: Rectangle {
         x: Placement.side-x;
-        y: Grid.middle-y;
+        y: RecipePhoto.y;
         width: min(ShowcaseText.painted.width, Placement.side-width);
-        height: min(ShowcaseText.painted.height, Grid.middle-height);
+        height: min(ShowcaseText.painted.height, Grid.middle-y + Grid.middle-height - self.y);
         background: ShowcaseText.repaint ? #fefefe : #fdfdfd;
     }
     // Where the dashboard's third middle slot is, so a timers widget there stays in place

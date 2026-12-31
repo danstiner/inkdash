@@ -15,7 +15,7 @@ use render::{Grey, Painter};
 use slint::ComponentHandle;
 
 use crate::cooking_pages::Held;
-use crate::{App, Painted, ShowcaseText, View, slots};
+use crate::{App, Painted, RecipePhoto, ShowcaseText, View, slots};
 
 /// Before the rows: the picture's id, then its width and height, little-endian.
 const HEADER: usize = 8;
@@ -145,7 +145,12 @@ pub(crate) fn painter(app: &App) -> Painter {
         let (_, width, height) = picture
             .named()
             .filter(|(id, ..)| id.0 as i32 == painted.id)?;
-        let (left, top) = (usize::from(painted.x as u16), painted.y as u16);
+        // A recipe's photo is under the page's timers.
+        let top = match painted.recipe {
+            true => app.global::<RecipePhoto>().get_y(),
+            false => painted.y,
+        };
+        let (left, top) = (usize::from(painted.x as u16), top as u16);
         Some(Box::new(move |y, x, greys| {
             let Some(row) = y.checked_sub(top).filter(|row| *row < height) else {
                 return;
