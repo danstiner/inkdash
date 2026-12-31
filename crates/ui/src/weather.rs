@@ -299,6 +299,7 @@ mod tests {
         let mut all = [Day::EMPTY; DAYS_MAX];
         all[..days.len()].copy_from_slice(days);
         Forecast {
+            today: None,
             date,
             days: all,
             current,

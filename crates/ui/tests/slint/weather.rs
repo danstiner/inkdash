@@ -20,6 +20,7 @@ fn forecast(date: i32, days: &[Day], reading: Option<i16>) -> Forecast {
     let mut all = [Day::EMPTY; DAYS_MAX];
     all[..days.len()].copy_from_slice(days);
     Forecast {
+        today: None,
         date: Date(date),
         days: all,
         current: reading.map(|degrees| Reading {

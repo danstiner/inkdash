@@ -26,6 +26,7 @@ pub fn forecast(
     entity: Option<&State>,
 ) -> weather::Forecast {
     weather::Forecast {
+        today: None,
         date: protocol::Date(epoch_day(today)),
         days: pair::<DAYS_MAX>(periods, today, zone).map(|p| p.day()),
         current: entity.and_then(reading),

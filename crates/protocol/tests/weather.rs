@@ -4,7 +4,7 @@ use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
 
 use minicbor::Encoder;
-use protocol::weather::{Condition, DAYS_MAX, Day, Forecast, Reading};
+use protocol::weather::{Condition, DAYS_MAX, Day, Forecast, Hours, Reading, Sky};
 use protocol::{
     Context, DashState, Date, LayoutId, Read, Slot, Slots, TimeZone, ToDevice, UtcMillis,
     UtcSeconds, Widget, decode, encode, overview,
@@ -65,6 +65,7 @@ fn forecast(days: &[Day]) -> Forecast {
     let mut all = [Day::EMPTY; DAYS_MAX];
     all[..days.len()].copy_from_slice(days);
     Forecast {
+        today: None,
         date: DATE,
         days: all,
         current: None,
@@ -120,8 +121,20 @@ fn reading() -> Reading {
 #[test]
 fn a_forecast_round_trips_with_and_without_a_reading() {
     let days = two_days();
-    for current in [None, Some(reading())] {
+    let hours = Hours {
+        degrees: std::array::from_fn(|hour| hour as i16 - 12),
+        sky: [Sky::CLEAR; 24],
+    };
+    // The hours alone leave a gap where the reading is.
+    let cases = [
+        (None, None),
+        (Some(reading()), None),
+        (None, Some(hours)),
+        (Some(reading()), Some(hours)),
+    ];
+    for (current, today) in cases {
         let sent = state(Widget::Weather(Forecast {
+            today,
             current,
             ..forecast(&days)
         }));

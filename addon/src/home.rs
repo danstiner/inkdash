@@ -928,6 +928,7 @@ mod tests {
         let mut days = [Day::EMPTY; 4];
         days[0].high = Some(high);
         Forecast {
+            today: None,
             date: Date(20_000),
             days,
             current: degrees.map(|degrees| Reading {
