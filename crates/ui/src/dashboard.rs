@@ -196,8 +196,24 @@ fn sample_home(showcase: Option<protocol::Showcase<'static>>) -> DashState<'stat
         high: Some(high),
         low: Some(low),
     };
+    // A mild day in Celsius: clear until a shower comes through in the late afternoon.
+    let mut sky = [protocol::weather::Sky::CLEAR; 24];
+    for (hour, intensity, shade) in [(16, 1, 4), (17, 2, 7), (18, 3, 8), (19, 2, 6), (20, 1, 3)] {
+        sky[hour] = protocol::weather::Sky {
+            snow: false,
+            intensity,
+            shade,
+        }
+        .pack();
+    }
     let forecast = Forecast {
-        today: None,
+        today: Some(protocol::weather::Hours {
+            degrees: [
+                18, 18, 17, 17, 16, 16, 17, 18, 20, 22, 23, 25, 26, 27, 27, 26, 24, 22, 21, 20, 20,
+                19, 19, 18, 18,
+            ],
+            sky,
+        }),
         date: Date(0),
         days: [
             forecast_day(Condition::PartlyCloudy, 27, 16),

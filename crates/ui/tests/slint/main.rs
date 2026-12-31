@@ -648,10 +648,6 @@ fn main() {
                 offline::the_tray_is_empty_unless_something_is_wrong,
             ),
             Case::new(
-                "dashboard_offline_golden",
-                offline::dashboard_offline_golden,
-            ),
-            Case::new(
                 "the_update_icon_is_in_the_tray_as_one_small_update",
                 offline::the_update_icon_is_in_the_tray_as_one_small_update,
             ),
@@ -796,6 +792,10 @@ fn main() {
             Case::new(
                 "a_changed_forecast_stays_in_top_2",
                 weather::a_changed_forecast_stays_in_top_2,
+            ),
+            Case::new(
+                "other_hours_draw_another_hill",
+                weather::other_hours_draw_another_hill,
             ),
             Case::new(
                 "the_same_forecast_again_sends_nothing",

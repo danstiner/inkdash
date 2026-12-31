@@ -17,6 +17,7 @@ pub mod empty_day;
 pub mod fonts;
 #[cfg(feature = "gallery")]
 pub mod gallery;
+mod hill;
 pub mod icons;
 pub mod navigation;
 pub mod recipe;
@@ -30,6 +31,7 @@ pub mod toast;
 pub mod todo_widget;
 pub mod update_notice;
 pub mod weather;
+mod weather_hill;
 pub mod weather_page;
 mod weather_plots;
 pub mod weather_screen;
@@ -194,9 +196,16 @@ pub fn app_with(pack: Option<localepack::Strings<'_>>) -> App {
             ModelRc::default();
             slots::SLOTS
         ])));
-    // Each paints one view: the dashboard's picture, or the weather page's plots.
+    // The dashboard has the picture and the hill, and the weather page its plots.
     let (mut showcase, mut plots) = (showcase_widget::painter(&app), weather_plots::painter(&app));
-    render::paint_with(Box::new(move || showcase().or_else(&mut plots)));
+    let mut hill = weather_hill::painter(&app);
+    render::paint_with(Box::new(move || match (showcase(), hill()) {
+        (Some(mut picture), Some(mut hill)) => Some(Box::new(move |y, x, line| {
+            picture(y, x, line);
+            hill(y, x, line);
+        })),
+        (picture, hill) => picture.or(hill).or_else(&mut plots),
+    }));
     app
 }
 

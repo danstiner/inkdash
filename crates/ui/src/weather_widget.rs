@@ -4,11 +4,12 @@
 
 use std::fmt::{Display, Write as _};
 
-use protocol::weather::Condition;
+use protocol::TemperatureScale;
+use protocol::weather::{Condition, Hours};
 use slint::ComponentHandle;
 
 use crate::weather::{ROWS, View};
-use crate::{App, WeatherRow, WeatherText, icons};
+use crate::{App, WeatherRow, WeatherText, icons, weather_hill};
 
 /// The bytes made at start for each text: any ASCII number text fits, and a short weekday.
 /// A locale whose digits or weekdays are longer grows a buffer once.
@@ -28,6 +29,13 @@ pub struct Shown {
     high: Text,
     low: Text,
     rows: [Day; ROWS],
+    /// The hill's labels and their levels; without a hill the labels are empty.
+    hill_high: Text,
+    hill_low: Text,
+    hill_levels: Option<(u16, u16)>,
+    /// The hill's hours and their unit, and whether they have yet to reach the app's painter.
+    hours: Option<(Hours, TemperatureScale)>,
+    repaint: bool,
     /// Where each number is written before it is compared with the one kept.
     scratch: String,
     /// What was kept has not reached the app yet.
@@ -43,6 +51,11 @@ impl Shown {
             high: Text::new(),
             low: Text::new(),
             rows: [Day::new(), Day::new(), Day::new()],
+            hill_high: Text::new(),
+            hill_low: Text::new(),
+            hill_levels: None,
+            hours: None,
+            repaint: false,
             scratch: String::with_capacity(ROOM),
             dirty: false,
         }
@@ -55,6 +68,23 @@ impl Shown {
         let mut scratch = std::mem::take(&mut self.scratch);
         let mut changed = self.on != view.is_some();
         self.on = view.is_some();
+        let hill = view.and_then(|v| v.hill.as_ref());
+        changed |= self
+            .hill_high
+            .keep_written(hill.and_then(|h| h.high), &mut scratch);
+        changed |= self
+            .hill_low
+            .keep_written(hill.map(|h| h.low), &mut scratch);
+        let levels = hill.map(|h| (h.high_level, h.low_level));
+        changed |= self.hill_levels != levels;
+        self.hill_levels = levels;
+        let hours = hill.map(|h| (h.hours, h.unit));
+        if self.hours != hours {
+            self.hours = hours;
+            (self.repaint, changed) = (true, true);
+        }
+        // The hill is the widget alone: nothing else has a text.
+        let view = view.filter(|_| hill.is_none());
         let today = view.map(|v| &v.today);
         changed |= self.today_icon.keep(today.and_then(|t| t.condition));
         // With no reading there is no figure.
@@ -81,6 +111,21 @@ impl Shown {
         }
         let set = app.global::<WeatherText>();
         set.set_shown(self.on);
+        set.set_hill(self.hill_levels.is_some());
+        if std::mem::take(&mut self.repaint)
+            && let Some((hours, unit)) = &self.hours
+        {
+            weather_hill::hold(app, hours, *unit);
+        }
+        let (high, low) = self.hill_levels.unwrap_or_default();
+        set.set_hill_high_y(f32::from(high));
+        set.set_hill_low_y(f32::from(low));
+        if self.hill_high.stale {
+            set.set_hill_high(self.hill_high.text.as_str().into());
+        }
+        if self.hill_low.stale {
+            set.set_hill_low(self.hill_low.text.as_str().into());
+        }
         if self.today_icon.stale {
             set.set_icon(self.today_icon.name().into());
         }
@@ -109,7 +154,11 @@ impl Shown {
     /// Everything kept has reached the app.
     fn settle(&mut self) {
         self.today_icon.stale = false;
-        for text in [&mut self.figure, &mut self.high, &mut self.low] {
+        let hill = [&mut self.hill_high, &mut self.hill_low];
+        for text in [&mut self.figure, &mut self.high, &mut self.low]
+            .into_iter()
+            .chain(hill)
+        {
             text.stale = false;
         }
         for row in &mut self.rows {

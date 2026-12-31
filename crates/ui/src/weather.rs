@@ -2,10 +2,13 @@
 
 use std::fmt::{self, Write as _};
 
-use protocol::weather::{CURRENT_SHOWN_FOR_S, CURRENT_SKEW_S, Condition, Day, Forecast, Reading};
-use protocol::{Locale, TimeZone, UtcSeconds};
+use protocol::weather::{
+    CURRENT_SHOWN_FOR_S, CURRENT_SKEW_S, Condition, Day, Forecast, Hours, Reading,
+};
+use protocol::{Locale, TemperatureScale, TimeZone, UtcSeconds};
 
 use crate::days;
+use crate::hill::Scale;
 
 /// What the widget says at `now`, or `None` when there is nothing it may show: the forecast
 /// is stale, or none of its days with anything in them is today or one of the next three.
@@ -44,10 +47,27 @@ pub fn view<'a>(
         })
     });
     let today = day(0).map_or(Day::EMPTY, |(day, _)| *day);
-    if today == Day::EMPTY && rows == [None; ROWS] {
+    // The hours are the forecast's first day's.
+    let hill = forecast.today.filter(|_| shift == 0).map(|hours| {
+        let (low, high) = (hours.degrees.iter().min(), hours.degrees.iter().max());
+        let (low, high) = (*low.unwrap_or(&0), *high.unwrap_or(&0));
+        let scale = Scale::of(low, high, locale.temperature_scale);
+        let low_level = scale.level(f32::from(low)) as u16;
+        Hill {
+            hours,
+            unit: locale.temperature_scale,
+            high: (high != low).then(|| degrees(Some(high))),
+            low: degrees(Some(low)),
+            high_level: (scale.level(f32::from(high)) as u16)
+                .min(low_level.saturating_sub(LABELS_APART)),
+            low_level,
+        }
+    });
+    if today == Day::EMPTY && rows == [None; ROWS] && hill.is_none() {
         return None;
     }
     Some(View {
+        hill,
         today: Today {
             condition: today.condition,
             current: current(forecast, now).map(|value| degrees(Some(value))),
@@ -92,6 +112,8 @@ pub fn changes_at(forecast: &Forecast, tz: &TimeZone, now: UtcSeconds) -> Option
 /// demand, so building the view allocates nothing.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct View<'a> {
+    /// Today's hours, when the forecast has them: the widget is then the hill alone.
+    pub hill: Option<Hill<'a>>,
     pub today: Today<'a>,
     /// The days after today, by date: the first is tomorrow. A day the forecast lacks, or
     /// has nothing for, is `None`, and the widget draws no row for it.
@@ -100,6 +122,23 @@ pub struct View<'a> {
 
 /// The next days shown after today.
 pub const ROWS: usize = 3;
+
+/// Today's hours as a hill, and its highest and lowest hour, which stand beside it at their
+/// levels: px down the hill's box.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Hill<'a> {
+    pub hours: Hours,
+    /// The unit the hours are in, which says where the hill's cuts are.
+    pub unit: TemperatureScale,
+    /// None when every hour is the same: the low alone says it.
+    pub high: Option<Degrees<'a>>,
+    pub low: Degrees<'a>,
+    pub high_level: u16,
+    pub low_level: u16,
+}
+
+/// The least px between the two labels' levels, so the labels of a still day are a line apart.
+const LABELS_APART: u16 = 38;
 
 /// Today's figure and its high and low. With no day for today in the forecast, no icon, no
 /// figure and dashes for the high and low.
@@ -388,6 +427,37 @@ mod tests {
         assert_eq!(v.rows[0].unwrap().high.to_string(), "10°");
         // Not shown until the day comes into range: the 13th is three days after the 10th.
         assert_eq!(view_at(&forecast(dec(13), &days(4), None), &EST, now), None);
+    }
+
+    #[test]
+    fn the_hill_is_of_the_forecasts_first_day_with_its_labels_a_line_apart() {
+        let hours = |degrees| Hours {
+            degrees,
+            sky: [0; 24],
+        };
+        let fahrenheit = Locale {
+            temperature_scale: TemperatureScale::Fahrenheit,
+            ..Locale::FALLBACK
+        };
+        let view = |f: &Forecast, now| view(f, Some(&fahrenheit), &EST, now).unwrap();
+        let mut drizzle = [51; 25];
+        drizzle[14] = 52;
+        let days = [day(Some(Condition::Rainy), Some(52), Some(51)); 2];
+        let mut f = forecast(dec(30), &days, None);
+        f.today = Some(hours(drizzle));
+        let hill = view(&f, utc(2026, 12, 30, 17, 0)).hill;
+        let hill = hill.expect("the day's hours are its hill");
+        assert_eq!(hill.high.unwrap().to_string(), "52\u{b0}");
+        assert_eq!(hill.low.to_string(), "51\u{b0}");
+        // A degree apart is 6 px on the scale.
+        assert_eq!(hill.low_level - hill.high_level, LABELS_APART);
+
+        // A still day has one label, and the day after has no hours: the rows come back.
+        f.today = Some(hours([50; 25]));
+        let still = view(&f, utc(2026, 12, 30, 17, 0)).hill;
+        assert_eq!(still.unwrap().high, None);
+        let tomorrow = view(&f, utc(2026, 12, 31, 17, 0));
+        assert_eq!(tomorrow.hill, None);
     }
 
     #[test]

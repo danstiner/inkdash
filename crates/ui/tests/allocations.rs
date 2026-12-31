@@ -9,7 +9,7 @@ use std::cell::Cell;
 use std::fmt::Write;
 
 use protocol::calendar::{Calendar, DAYS_MAX, Event, Events, When};
-use protocol::weather::{Condition, Day, Forecast, Reading};
+use protocol::weather::{Condition, Day, Forecast, Hours, Reading};
 use protocol::{DashState, Date, Locale, TimeZone, Timer, TimerState, Timers, UtcSeconds};
 use ui::calendar::{Line, changes_at};
 use ui::weather::view;
@@ -139,6 +139,19 @@ fn the_weather_widget_keeps_a_view_without_allocating() {
     let before = calls();
     assert!(shown.update(Some(&v)));
     assert_eq!(calls(), before);
+
+    // Today's hours, which are the hill and its two labels, and other hours.
+    for degrees in [-12, 104] {
+        let today = Some(Hours {
+            degrees: std::array::from_fn(|hour| degrees + hour as i16),
+            sky: [0; 24],
+        });
+        let hours = Forecast { today, ..first };
+        let v = view(&hours, Some(&locale), &tz, now).unwrap();
+        let before = calls();
+        assert!(shown.update(Some(&v)));
+        assert_eq!(calls(), before);
+    }
 }
 
 /// A calendar of `days` days from `date`, with the counts its events give in `zone`.
