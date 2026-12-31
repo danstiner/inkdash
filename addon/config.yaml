@@ -11,24 +11,22 @@ ports:
   8766/tcp: 8766
 options:
   device_token: ""
-  hardcover_token: ""
   log_level: info
   updates: packs
-  mealie_url: ""
-  open_meteo: false
   timers_entity: ""
   weather_figures: []
   weather_flags: []
   weather_alerts_entity: ""
+  sources:
+    open_meteo: false
+    hardcover_token: ""
+    mealie_url: ""
   widgets:
     - widget: clock
 schema:
   device_token: password
-  hardcover_token: password?
   log_level: list(debug|info|warning|error)
   updates: list(off|packs|all)
-  mealie_url: str?
-  open_meteo: bool
   timers_entity: str?
   weather_entity: str?
   weather_figures:
@@ -42,6 +40,10 @@ schema:
       entity: str
       attribute: str
   weather_alerts_entity: str?
+  sources:
+    open_meteo: bool?
+    hardcover_token: password?
+    mealie_url: str?
   widgets:
     - widget: list(clock|weather|calendar|actions|timers|todo|showcase)?
       entity: str?

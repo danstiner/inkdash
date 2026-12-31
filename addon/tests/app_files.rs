@@ -47,24 +47,39 @@ fn the_schema_lists_what_options_reads() {
         .filter(|name| *name != "weather_entity")
         .collect();
     assert_eq!(keys(&text, "options", 2), current);
-    // A call outside the home is made only when asked for.
-    assert!(block(&text, "options").contains(&"open_meteo: false".to_string()));
     assert_eq!(
-        &block(&text, "schema")[..4],
+        &block(&text, "schema")[..3],
         [
             "device_token: password",
-            "hardcover_token: password?",
             "log_level: list(debug|info|warning|error)",
             "updates: list(off|packs|all)",
         ]
     );
     assert_eq!(
-        &block(&text, "options")[..4],
+        &block(&text, "options")[..3],
+        [r#"device_token: """#, "log_level: info", "updates: packs"]
+    );
+    // What the add-on asks outside Home Assistant: each is optional in the schema, since a saved
+    // `sources` replaces the default whole, and by default each is off.
+    let from = |key| {
+        let lines = block(&text, key);
+        let at = lines.iter().position(|l| l == "sources:").unwrap();
+        lines[at + 1..=at + 3].to_vec()
+    };
+    assert_eq!(
+        from("schema"),
         [
-            r#"device_token: """#,
+            "open_meteo: bool?",
+            "hardcover_token: password?",
+            "mealie_url: str?"
+        ]
+    );
+    assert_eq!(
+        from("options"),
+        [
+            "open_meteo: false",
             r#"hardcover_token: """#,
-            "log_level: info",
-            "updates: packs"
+            r#"mealie_url: """#
         ]
     );
     assert!(block(&text, "schema").contains(&"weather_entity: str?".to_string()));
