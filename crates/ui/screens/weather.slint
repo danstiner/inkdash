@@ -1,5 +1,5 @@
-// The weather page: the weather now, five day columns with their icons, and the texts of the
-// temperature and precipitation plots, whose lines and bars are painted by `ui::weather_plots`.
+// The weather page: the weather now, and five day columns over and under the hill of their
+// hours, which `ui::weather_hill` paints.
 // An `if` or a `for` adds about 5 KB to the image, so what a day lacks is drawn empty.
 // `ui::weather_screen::Shown` sets `WeatherPageText`, and `WeatherPagePlacement` says where
 // each fixed part is.
@@ -8,7 +8,7 @@ import { Icon } from "../design/icons.slint";
 import { Hit, TextButton } from "../design/controls.slint";
 import { Page, Pager } from "../design/navigation.slint";
 import { Popup } from "../design/popup.slint";
-import { Body, BodyEmphasized, BodyRegular, BodySecondary, BodySerif, Headline, Label, Title } from "../design/type.slint";
+import { Body, BodyEmphasized, BodyRegular, BodySecondary, BodySerif, Headline, Title } from "../design/type.slint";
 import { Strings } from "../widgets/strings.slint";
 
 // One of the figures beside the weather now.
@@ -17,33 +17,17 @@ export struct WeatherPageFigure {
     value: string,
 }
 
-// A day column. An icon is a condition's name; what there is none of is empty.
+// A day column. What there is none of is empty.
 export struct WeatherPageDay {
     name: string,
-    day: string,
-    night: string,
+    high: string,
+    low: string,
     flag-1: string,
     flag-2: string,
     chance: string,
     // The chance is worth reading: it is ink, not grey.
     likely: bool,
     total: string,
-}
-
-// A dot's number, centred on `x`, or a rule's label. Its box's top is at `y`.
-export struct WeatherPageMark {
-    text: string,
-    x: length,
-    y: length,
-    // A day's high, or where water freezes.
-    strong: bool,
-    rule: bool,
-}
-
-// A snowflake over the bar whose top's middle is here.
-export struct WeatherPageSnow {
-    x: length,
-    y: length,
 }
 
 export struct WeatherPageAlert {
@@ -57,19 +41,20 @@ export global WeatherPageText {
     in property <string> now;
     in property <[WeatherPageFigure]> figures;
     in property <[WeatherPageDay]> days;
-    in property <[WeatherPageMark]> marks;
-    in property <[WeatherPageSnow]> snow;
     in property <[WeatherPageAlert]> alerts;
-    // The first alert's hours over the temperature plot; no width when none is drawn.
+    // The first alert's hours over the hill; no width when none is drawn.
     in property <length> bracket-x;
     in property <length> bracket-width;
     // The alert whose pop-up is open, or -1. The page's controls set it, and an alert that is
     // gone has no pop-up.
     in-out property <int> open: -1;
     out property <bool> opened: self.open >= 0 && self.open < self.alerts.length;
-    in property <string> caption;
-    // Changes with the plots, for Slint to draw their place again.
-    in property <bool> repaint;
+    // The painter's: the hill's hours, and a count that changes with them, for Slint to draw its
+    // place again.
+    in property <[int]> strip-hours;
+    in property <int> strip-version;
+    // The painter's: how tall its hill is.
+    in property <length> strip-height;
 }
 
 // A day's flag: a few words in a black box.
@@ -93,65 +78,55 @@ component Flag inherits Rectangle {
     }
 }
 
-component DayIcon inherits Rectangle {
-    in property <string> name;
-    width: Placement.day-icon;
-    height: Placement.day-icon-tall;
-    Icon {
-        name: root.name;
-        size: Placement.day-icon;
-        tall: Placement.day-icon-tall;
-    }
-}
-
-// The line between two day columns: beside the days' words, and under the plots. Beside the
-// plots it is painted.
-component Side inherits Rectangle {
-    width: Size.rule;
-    Rectangle { y: Placement.side-y; height: Placement.side-height; background: Palette.track; }
-    Rectangle { y: Placement.low-side-y; height: Placement.low-side-height; background: Palette.track; }
-}
-
+// A day's words over the hill end `day-gap` short of the next day's, and the hill has no gap.
 component Day inherits Rectangle {
     in property <WeatherPageDay> day;
     in property <bool> today;
+    property <length> words: root.width - Placement.day-gap;
     width: Placement.day-width;
-    Side { x: -Size.rule / 2; }
     Rectangle {
+        x: 0;
         y: Placement.today-y;
+        width: root.words;
         height: root.today ? Placement.today-height : 0;
         background: Palette.ink;
     }
     BodyRegular {
-        x: Space.s;
+        x: 0;
         y: Placement.date-y;
         style: root.today ? Type.body-emphasized : Type.body-regular;
         text: root.day.name;
     }
-    DayIcon {
-        x: Placement.day-icon-x;
-        y: Placement.day-icon-y;
-        name: root.day.day;
+    // The high, a slash and the low, ending at the words' right.
+    low := BodyRegular {
+        x: root.words - self.preferred-width;
+        y: Placement.date-y;
+        text: root.day.low;
     }
-    DayIcon {
-        x: Placement.night-icon-x;
-        y: Placement.day-icon-y;
-        name: root.day.night;
+    slash := BodyRegular {
+        x: low.x - Placement.slash-gap - self.preferred-width;
+        y: Placement.date-y;
+        text: root.day.high == "" ? "" : "/";
+    }
+    Body {
+        x: slash.x - Placement.slash-gap - self.preferred-width;
+        y: Placement.date-y;
+        text: root.day.high;
     }
     first := Flag {
-        room: root.width - 2 * Space.s;
-        x: Space.s;
+        room: root.words;
+        x: 0;
         y: Placement.flag-y;
         text: root.day.flag-1;
     }
     Flag {
-        room: root.width - self.x - Space.s;
+        room: root.words - self.x;
         x: first.x + first.width + Space.xs;
         y: Placement.flag-y;
         text: root.day.flag-2;
     }
     HorizontalLayout {
-        y: Placement.chance-y;
+        y: Placement.strip-y + WeatherPageText.strip-height + Placement.chance-gap;
         width: parent.width;
         alignment: center;
         spacing: root.day.total == "" ? 0 : Space.m;
@@ -166,12 +141,6 @@ component Day inherits Rectangle {
             elide: true;
         }
     }
-}
-
-component PlotName inherits Label {
-    in property <string> name;
-    x: Grid.margin;
-    text: Type.label.caps ? root.name.to-uppercase() : root.name;
 }
 
 // The first alert, and how many more there are. A tap opens its pop-up.
@@ -339,53 +308,20 @@ export component WeatherPage inherits Rectangle {
             elide: true;
         }
     }
-    // The plots' place, in a white of its own (`ui::weather_plots::PLACE`): the painter replaces
-    // only that, so what is drawn after this stays over the plots. It reads `repaint` to be drawn
-    // again when that changes. A second white would change the edges of every number too.
+    // The hill's place, in a white of its own (`ui::weather_hill::PLACE`): the painter replaces
+    // only that, so what is drawn after this stays over the hill. It reads `strip-version` to be
+    // drawn again when that changes.
     Rectangle {
-        x: Placement.plots-x;
-        y: Placement.plots-y;
-        width: Placement.plots-width;
-        height: Placement.plots-height;
-        background: WeatherPageText.repaint ? #fefefe : #fefefe;
+        x: Placement.day-x(0);
+        y: Placement.strip-y;
+        width: Placement.day-x(WeatherPageText.days.length) - self.x;
+        height: WeatherPageText.strip-height;
+        background: WeatherPageText.strip-version >= 0 ? #fefefe : #fefefe;
     }
-    // The last column's right side.
-    Side { x: Placement.day-x(WeatherPageText.days.length) - Size.rule / 2; }
     for day[c] in WeatherPageText.days: Day {
         x: Placement.day-x(c);
         day: day;
         today: c == 0;
-    }
-    temperature := PlotName {
-        y: Placement.temperature-y;
-        name: Strings.temperature;
-    }
-    PlotName {
-        y: Placement.precipitation-y;
-        name: Strings.precipitation;
-    }
-    BodySecondary {
-        x: Placement.day-x(1) + Space.s;
-        y: Placement.caption-y;
-        color: Palette.muted;
-        text: WeatherPageText.caption;
-    }
-    for mark in WeatherPageText.marks: Body {
-        x: mark.rule ? 0 : Placement.number-x(mark.x);
-        // A number that would reach under the plot's name is lower.
-        y: !mark.rule && self.x < temperature.x + temperature.preferred-width + Space.s ? max(mark.y, Placement.number-under-name) : mark.y;
-        width: mark.rule ? Placement.labels-right : Placement.number-width;
-        horizontal-alignment: mark.rule ? right : center;
-        elide: mark.rule;
-        style: mark.strong ? Type.body : Type.body-secondary;
-        color: mark.strong ? Palette.ink : mark.rule ? Palette.muted : Palette.secondary;
-        text: mark.text;
-    }
-    for flake in WeatherPageText.snow: Icon {
-        x: flake.x - self.width / 2;
-        y: flake.y - Placement.snow-rise;
-        name: "snowflake";
-        size: Placement.snow;
     }
     // Last, so it is over the page.
     if WeatherPageText.opened: AlertPopup {}

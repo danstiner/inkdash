@@ -86,7 +86,7 @@
     ("pack_cook_servings", "{} servings"),
     // The weather page's title.
     ("weather", "Weather"),
-    // Its plots' names.
+    // Retired: the names of the plots it had.
     ("temperature", "Temperature"),
     ("precipitation", "Precipitation"),
     // A weather alert's pop-up: who issued it, and its button.
