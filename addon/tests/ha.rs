@@ -101,6 +101,7 @@ async fn sign_in_then_the_config_gives_the_time_zone() {
     let (_task, mut home) = start(&fake);
     zone_is(&mut home, "Europe/Berlin").await;
     assert!(home.borrow().connected);
+    assert_eq!(home.borrow().language.as_deref(), Some("de"));
     // The zone comes with the answer to the second message; the third may still be on its way.
     let third = async {
         while fake.seen.lock().unwrap().len() < 3 {

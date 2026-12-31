@@ -64,7 +64,11 @@ pub enum Event {
         id: u64,
         outcome: Result<Value, String>,
     },
-    TimeZone(String),
+    /// The config's time zone, and its language as a BCP-47 tag when it names one.
+    Config {
+        time_zone: String,
+        language: Option<String>,
+    },
     /// The `event` of a `subscribe_entities` message.
     Entities(Value),
     /// A read of the time the weather entity's integration last reported is over: the time a
@@ -891,7 +895,11 @@ impl<'a> Session<'a> {
             let Some(zone) = message["result"]["time_zone"].as_str() else {
                 return broken("the config has no time_zone");
             };
-            step.events.push(Event::TimeZone(zone.into()));
+            let language = message["result"]["language"].as_str().map(String::from);
+            step.events.push(Event::Config {
+                time_zone: zone.into(),
+                language,
+            });
             self.follow_zone(zone, now, step);
         }
         Ok(())

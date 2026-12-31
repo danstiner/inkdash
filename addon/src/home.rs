@@ -15,6 +15,7 @@ use crate::ha::calendar::{self as ha_calendar, Answer, Answers};
 use crate::ha::forecast::Period;
 use crate::ha::session::ANSWER_WITHIN;
 use crate::ha::states::{EntityId, States};
+use crate::locale::LocaleText;
 use crate::server::Encoded;
 use crate::shape::{self, ClockLabels};
 use crate::showcase::Pick;
@@ -65,6 +66,9 @@ pub async fn run(
         mut switches,
     } = widgets;
     let mut seen: Option<String> = None;
+    // The house's language, and how it writes times: none for a language ICU cannot write.
+    let mut spoken: Option<String> = None;
+    let mut locale: Option<LocaleText> = None;
     let mut due: Option<Instant> = None;
     let mut reshape = false;
     // The first state waits for the weather: the deadlines, and whether it is waiting now.
@@ -99,7 +103,26 @@ pub async fn run(
     let mut check_calendars = false;
     let mut push_at: Option<Instant> = None;
     loop {
-        let name = home.borrow_and_update().time_zone.clone();
+        let (name, language) = {
+            let home = home.borrow_and_update();
+            (home.time_zone.clone(), home.language.clone())
+        };
+        if language != spoken {
+            spoken = language;
+            // Home Assistant writes a region with either mark.
+            let tag = spoken.as_deref().map(|tag| tag.replace('_', "-"));
+            locale = tag.as_deref().and_then(LocaleText::for_language);
+            if spoken.is_some() && locale.is_none() {
+                log::warn!(
+                    "Home Assistant's language is not one ICU can write times in; \
+                     the device writes them its built-in way"
+                );
+            }
+            // Before the first state the zone calls for it, and an unknown zone for none.
+            if sent_at.is_some() {
+                (reshape, rebuilding) = (true, true);
+            }
+        }
         if name != seen {
             seen = name;
             if let Some(name) = &seen {
@@ -137,7 +160,7 @@ pub async fn run(
         if std::mem::take(&mut resend) && due.is_some() && !rebuilding {
             let (zone, at) = (zone.borrow().clone(), now());
             state.send_replace(shaped(
-                &zone,
+                (&zone, locale.as_ref()),
                 at,
                 clock,
                 sent_weather,
@@ -176,7 +199,7 @@ pub async fn run(
                 };
                 log_calendar_days(&zone, at, &shaped_calendars, &mut last_days);
                 state.send_replace(shaped(
-                    &zone,
+                    (&zone, locale.as_ref()),
                     at,
                     clock,
                     latest,
@@ -231,7 +254,7 @@ pub async fn run(
                         push_at = None;
                     }
                     state.send_replace(shaped(
-                        &zone,
+                        (&zone, locale.as_ref()),
                         at,
                         clock,
                         Some(latest),
@@ -257,7 +280,7 @@ pub async fn run(
                 if Instant::now() >= ready {
                     log_calendar_days(&zone, at, &changed, &mut last_days);
                     state.send_replace(shaped(
-                        &zone,
+                        (&zone, locale.as_ref()),
                         at,
                         clock,
                         sent_weather,
@@ -603,7 +626,7 @@ fn same(a: &Placed, b: &Placed) -> bool {
 /// its slot, and the to-do list and the showcase in theirs. A widget with no calendar is left
 /// out, and so are a list not read yet and a showcase with nothing picked.
 fn shaped(
-    zone: &TimeZone,
+    (zone, locale): (&TimeZone, Option<&LocaleText>),
     now: Timestamp,
     clock: bool,
     weather: Option<Forecast>,
@@ -640,7 +663,7 @@ fn shaped(
     let actions = actions
         .iter()
         .map(|(slot, buttons)| (*slot, Widget::Actions(buttons.as_slice().into())));
-    let state = shape::state(
+    let mut state = shape::state(
         shape::context(zone, now),
         clock.then(|| labels.clock()),
         weather,
@@ -651,6 +674,7 @@ fn shaped(
             .map(|((slot, list), todos)| (*slot, list.list(todos))),
         pick.as_ref().map(|(slot, pick)| (*slot, pick.widget())),
     );
+    state.locale = locale.map(LocaleText::locale);
     Some(protocol::encode(&ToDevice::State(state)).into())
 }
 
@@ -713,7 +737,8 @@ pub fn wait(zone: &TimeZone, now: Timestamp) -> Duration {
         .max(LEAST_WAIT)
 }
 
-/// The home as a file holds it, for a run without Home Assistant: `{"time_zone": "<name>"}`.
+/// The home as a file holds it, for a run without Home Assistant: `{"time_zone": "<name>"}`, and
+/// a `language` tag if times are to be written its way.
 pub fn read(text: &str) -> Result<Home, String> {
     let json: serde_json::Value =
         serde_json::from_str(text).map_err(|_| "the home file is not valid JSON".to_string())?;
@@ -721,9 +746,11 @@ pub fn read(text: &str) -> Result<Home, String> {
         .get("time_zone")
         .and_then(|v| v.as_str())
         .ok_or("the home file has no time_zone")?;
+    let language = json.get("language").and_then(|v| v.as_str());
     Ok(Home {
         connected: true,
         time_zone: Some(zone.into()),
+        language: language.map(String::from),
     })
 }
 
@@ -755,7 +782,7 @@ const PUSH_EVERY: Duration = Duration::from_secs(30);
 mod tests {
     use super::*;
     use protocol::weather::{Day, Reading};
-    use protocol::{Date, UtcSeconds, overview};
+    use protocol::{Date, HourFormat, Read, UtcSeconds, overview};
     use std::sync::Arc;
     use std::sync::atomic::{AtomicUsize, Ordering};
     use tokio::time::sleep;
@@ -805,10 +832,48 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
+    async fn a_state_writes_times_as_the_houses_language_does() {
+        let speaking = |language: Option<&str>| Home {
+            connected: true,
+            time_zone: Some("Europe/Berlin".into()),
+            language: language.map(String::from),
+        };
+        let (home_tx, home_rx) = watch::channel(speaking(None));
+        let (zone_tx, _zone_rx) = watch::channel(TimeZone::UTC);
+        let (state_tx, state_rx) = watch::channel(None);
+        let now = || at("2025-12-09T03:00:00Z");
+        let task = tokio::spawn(run(home_rx, zone_tx, state_tx, Sources::clock_only(), now));
+        // The hours' format and Monday, none when the state has no locale.
+        let written = || {
+            let state = state_rx.borrow().clone().expect("a state");
+            let Ok(Read::Message(ToDevice::State(state))) = protocol::decode(&state) else {
+                panic!("not a state");
+            };
+            state
+                .locale
+                .map(|l| (l.time.clock.hours, l.weekdays[0].to_string()))
+        };
+        sleep(Duration::from_secs(1)).await;
+        assert_eq!(written(), None);
+        // Home Assistant writes a region either way.
+        for (language, expected) in [
+            ("de", Some((HourFormat::HH, "Mo".to_string()))),
+            ("en_US", Some((HourFormat::h, "Mon".to_string()))),
+            ("xx", None),
+        ] {
+            home_tx.send_replace(speaking(Some(language)));
+            sleep(Duration::from_secs(1)).await;
+            assert_eq!(written(), expected, "{language}");
+        }
+        task.abort();
+    }
+
+    #[tokio::test(start_paused = true)]
     async fn an_unknown_zone_after_a_known_one_changes_nothing() {
         let known = |name: &str| Home {
             connected: true,
             time_zone: Some(name.into()),
+            ..Home::default()
         };
         let (home_tx, home_rx) = watch::channel(known("America/New_York"));
         let (zone_tx, zone_rx) = watch::channel(TimeZone::UTC);
@@ -907,6 +972,7 @@ mod tests {
         Home {
             connected: true,
             time_zone: Some("America/New_York".into()),
+            ..Home::default()
         }
     }
 
@@ -1048,7 +1114,7 @@ mod tests {
         let zone = TimeZone::get("America/New_York").unwrap();
         let entity = states(7.4, 0);
         let expected = shaped(
-            &zone,
+            (&zone, None),
             at(START),
             true,
             Some(shape::forecast(
@@ -1089,6 +1155,7 @@ mod tests {
         rig.home.send_replace(Home {
             connected: true,
             time_zone: Some("America/Chicago".into()),
+            ..Home::default()
         });
         sleep(Duration::from_secs(1)).await;
         assert!(rig.changed());
@@ -1360,6 +1427,7 @@ mod tests {
         rig.home.send_replace(Home {
             connected: true,
             time_zone: Some("America/Chicago".into()),
+            ..Home::default()
         });
         sleep(Duration::from_secs(1)).await;
         assert!(rig.changed());
@@ -1418,6 +1486,7 @@ mod tests {
         Home {
             connected: true,
             time_zone: Some("Europe/Berlin".into()),
+            ..Home::default()
         }
     }
 

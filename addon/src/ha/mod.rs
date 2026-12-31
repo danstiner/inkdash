@@ -37,6 +37,8 @@ pub const DEFAULT_URL: &str = "ws://supervisor/core/websocket";
 pub struct Home {
     pub connected: bool,
     pub time_zone: Option<String>,
+    /// The house's language, as a BCP-47 tag.
+    pub language: Option<String>,
 }
 
 /// A weather entity whose twice-daily forecast periods are kept in `out`: those of the latest
@@ -361,9 +363,12 @@ fn publish(
                 log::info!("signed in to Home Assistant");
                 home.send_modify(|h| h.connected = true);
             }
-            Event::TimeZone(zone) => {
+            Event::Config {
+                time_zone,
+                language,
+            } => {
                 read_config = true;
-                home.send_modify(|h| h.time_zone = Some(zone));
+                home.send_modify(|h| (h.time_zone, h.language) = (Some(time_zone), language));
             }
             Event::Reported(at) => {
                 if let Some(weather) = weather {
