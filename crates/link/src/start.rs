@@ -22,7 +22,8 @@ pub struct Facts {
     pub plugged_in: bool,
     /// The UI says the device is in use: a restart now would lose something of the person's.
     /// The firmware says so while a page is open, whose state is the device's alone, a recipe's
-    /// crossed-off rows say; a page closes itself after an idle hour, so that waits no longer.
+    /// crossed-off rows say; a page closes itself once idle for three hours, so that waits no
+    /// longer.
     pub in_use: bool,
 }
 
