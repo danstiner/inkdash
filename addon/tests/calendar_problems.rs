@@ -74,6 +74,7 @@ async fn a_calendar_two_widgets_show_is_one_problem() {
     ];
     let (_answers, answers) = watch::channel(answers);
     let (_home, home) = watch::channel(Home {
+        place: None,
         connected: true,
         time_zone: Some("Europe/Berlin".into()),
     });

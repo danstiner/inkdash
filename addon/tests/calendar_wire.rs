@@ -197,6 +197,7 @@ async fn run(
         offering: None,
         hardcover_token: None,
         mealie_url: None,
+        open_meteo: None,
     }));
     let (tx, rx) = channel();
     // One per rig: the tests of this file run at once.

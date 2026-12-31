@@ -2,6 +2,7 @@ mod fixtures;
 
 use std::time::{Duration, Instant};
 
+use addon::ha::Place;
 use addon::ha::session::{Backoff, Event, Fail, Session, Step};
 use fixtures::fixture;
 use protocol::Secret;
@@ -62,7 +63,13 @@ fn sign_in_sends_the_token_then_reads_the_config_with_rising_ids() {
         ]
     );
     let config = feed(&mut s, "config_result", 1, t0).unwrap();
-    assert_eq!(config.events, [Event::TimeZone("Europe/Berlin".into())]);
+    let zone = "Europe/Berlin".into();
+    let place = Some(Place {
+        latitude: 52.5,
+        longitude: 13.4,
+        elevation: Some(34.0),
+    });
+    assert_eq!(config.events, [Event::Config { zone, place }]);
 }
 
 #[test]

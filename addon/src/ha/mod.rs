@@ -37,6 +37,22 @@ pub const DEFAULT_URL: &str = "ws://supervisor/core/websocket";
 pub struct Home {
     pub connected: bool,
     pub time_zone: Option<String>,
+    pub place: Option<Place>,
+}
+
+/// Where the home is, as Home Assistant's config has it: degrees, and metres above the sea.
+/// It is never logged, so it has no words of its own.
+#[derive(Clone, Copy, PartialEq)]
+pub struct Place {
+    pub latitude: f64,
+    pub longitude: f64,
+    pub elevation: Option<f64>,
+}
+
+impl std::fmt::Debug for Place {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Place")
+    }
 }
 
 /// A weather entity whose twice-daily forecast periods are kept in `out`: those of the latest
@@ -361,9 +377,9 @@ fn publish(
                 log::info!("signed in to Home Assistant");
                 home.send_modify(|h| h.connected = true);
             }
-            Event::TimeZone(zone) => {
+            Event::Config { zone, place } => {
                 read_config = true;
-                home.send_modify(|h| h.time_zone = Some(zone));
+                home.send_modify(|h| (h.time_zone, h.place) = (Some(zone), place));
             }
             Event::Reported(at) => {
                 if let Some(weather) = weather {

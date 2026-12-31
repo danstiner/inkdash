@@ -8,6 +8,7 @@ use jiff::tz::TimeZone;
 use protocol::{Secret, UtcMillis};
 use serde_json::{Value, json};
 
+use super::Place;
 use super::calendar::{self, Window};
 use super::states::{self, EntityId};
 
@@ -64,7 +65,11 @@ pub enum Event {
         id: u64,
         outcome: Result<Value, String>,
     },
-    TimeZone(String),
+    /// The config's time zone, and its place when it has one.
+    Config {
+        zone: String,
+        place: Option<Place>,
+    },
     /// The `event` of a `subscribe_entities` message.
     Entities(Value),
     /// A read of the time the weather entity's integration last reported is over: the time a
@@ -891,7 +896,17 @@ impl<'a> Session<'a> {
             let Some(zone) = message["result"]["time_zone"].as_str() else {
                 return broken("the config has no time_zone");
             };
-            step.events.push(Event::TimeZone(zone.into()));
+            let number = |name: &str| message["result"][name].as_f64();
+            let place = number("latitude").zip(number("longitude"));
+            let place = place.map(|(latitude, longitude)| Place {
+                latitude,
+                longitude,
+                elevation: number("elevation"),
+            });
+            step.events.push(Event::Config {
+                zone: zone.into(),
+                place,
+            });
             self.follow_zone(zone, now, step);
         }
         Ok(())

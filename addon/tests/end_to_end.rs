@@ -64,6 +64,7 @@ async fn run_with(source: impl FnOnce(&Fake) -> Source, fake: Fake, start: &str)
         offering: None,
         hardcover_token: None,
         mealie_url: None,
+        open_meteo: None,
     }));
     let (dates, forecasts) = dial(addr);
     Rig {
@@ -238,6 +239,7 @@ async fn a_fixed_home_needs_no_home_assistant() {
     let rig = run_with(
         |_| Source::Fixed {
             home: Home {
+                place: None,
                 connected: true,
                 time_zone: Some("Asia/Kolkata".into()),
             },
