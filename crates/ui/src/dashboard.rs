@@ -688,6 +688,7 @@ mod tests {
             },
         ];
         Locale {
+            temperature_scale: protocol::TemperatureScale::Celsius,
             time: TimeFormat {
                 pattern: "{h}:{mm} {p}",
                 with_weekday: "{E} {h}:{mm} {p}",

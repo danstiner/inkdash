@@ -6,7 +6,7 @@
     "latitude": 52.5,
     "longitude": 13.4,
     "elevation": 34,
-    "unit_system": {"length": "km", "temperature": "°C"},
+    "unit_system": {"length": "km", "temperature": "°F"},
     "location_name": "Example Home",
     "time_zone": "Europe/Berlin",
     "language": "de",
