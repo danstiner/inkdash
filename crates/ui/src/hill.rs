@@ -42,7 +42,8 @@ const LEAN_WIND: f32 = 2.0;
 const WIND_MOST: u8 = 50;
 /// Snow shows the wind sooner than rain, whose slant at a breeze is too small to see in
 /// flakes: by this many km/h it has this much more slant, and every third column of its squares
-/// is lined up along the slant and fuller, by the first of these shares, the rest thinner.
+/// is lined up along the slant. `FULLER` is how much fuller such a column is then, after how
+/// much the others are (thinner).
 const BLOWN: f32 = 11.0;
 const BLOWN_SLANT: f32 = 0.45;
 const LINED: usize = 3;
@@ -139,7 +140,7 @@ struct Line {
     grey: u8,
 }
 
-/// One of the foot's marks: its hour's column, how far its top leans from its foot, where its
+/// One of the foot's marks: its hour's column, how far its top is left of its foot, where its
 /// bend starts, and how many times sooner the ink thins to paper at each px across it.
 struct Mark {
     x: f32,
@@ -163,7 +164,8 @@ pub struct Hill {
     /// What falls in each hour: [`Sky`] packed.
     sky: Vec<u8>,
     /// Whether each square's flake can be over an hour of snow, from `DRIFT` squares left of
-    /// the box on: empty when no hour has snow. Painting the others is most of a hill's time.
+    /// the box on: empty when no hour has snow. Visiting every square on every row was most of
+    /// a snowy hill's time.
     snowy: Vec<bool>,
     /// How far each hour's wind leans a line of rain over the box's height.
     lean: Vec<f32>,
