@@ -46,9 +46,6 @@ pub struct Hours {
     #[n(1)]
     #[cbor(with = "minicbor::bytes")]
     pub sky: [u8; HOUR_MARKS - 1],
-    /// Where water freezes in the house's unit: 32 or 0.
-    #[n(2)]
-    pub freezing: i16,
 }
 
 /// What falls in an hour. A byte on the wire: 1 for rain or 2 for snow in the low two bits,
