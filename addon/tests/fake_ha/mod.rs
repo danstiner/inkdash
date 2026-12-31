@@ -315,11 +315,6 @@ impl Conn {
                             }
                             continue;
                         }
-                        "weather/subscribe_forecast" if request["forecast_type"] == "hourly" => {
-                            send(ws, fixture("subscribe_result", id)).await;
-                            send(ws, fixture("forecast_hourly", id)).await;
-                            continue;
-                        }
                         "weather/subscribe_forecast" => {
                             let name = *self.forecast.lock().unwrap();
                             if name == "forecast_not_found" {

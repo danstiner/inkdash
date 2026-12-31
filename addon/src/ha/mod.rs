@@ -3,7 +3,6 @@
 pub mod calendar;
 pub mod call;
 pub mod forecast;
-pub mod hourly;
 pub mod mealie;
 pub mod session;
 pub mod states;
@@ -27,7 +26,6 @@ use crate::weather::temperature_unusable;
 use calendar::{Answer, Answers};
 use call::{Call, CallError};
 use forecast::Period;
-use hourly::Hour;
 use session::{Backoff, Event, Fail, Session};
 use states::{EntityId, States};
 
@@ -60,8 +58,6 @@ impl std::fmt::Debug for Place {
 pub struct Weather {
     pub entity: EntityId,
     pub out: watch::Sender<Option<Vec<Period>>>,
-    /// The hours of the latest hourly forecast, none as `out` is.
-    pub hours: watch::Sender<Option<Vec<Hour>>>,
     /// The first wait before a refused subscription is tried again; it doubles up to 10 minutes.
     pub retry_first: Duration,
 }
@@ -132,10 +128,8 @@ pub async fn run(
         states.send_modify(|s| s.clear());
         // The forecast's return after a reconnect is news again.
         said.last = None;
-        said.hours = None;
         if let Some(weather) = &weather {
             no_forecast(weather);
-            no_hours(weather);
         }
         if let Some(calendars) = &calendars {
             calendars
@@ -220,7 +214,6 @@ async fn converse(
     if let Some(weather) = weather {
         session = session
             .with_forecast(&weather.entity)
-            .with_hours(&weather.entity)
             .with_forecast_retry(weather.retry_first);
     }
     if let Some(calendars) = calendars {
@@ -312,8 +305,6 @@ struct Out<'a> {
 #[derive(Default)]
 struct Said {
     last: Option<Status>,
-    /// As `last`, for the hourly forecast.
-    hours: Option<Status>,
     unknown_condition: bool,
     skipped_periods: bool,
     bad_temperature: bool,
@@ -395,24 +386,6 @@ fn publish(
             Event::Forecast(items) => {
                 if let Some(weather) = weather {
                     forecast_arrived(&items, weather, said);
-                }
-            }
-            Event::Hours(items) => {
-                if let Some(weather) = weather {
-                    hours_arrived(&items, weather, said);
-                }
-            }
-            Event::HoursRefused(code) => {
-                if let Some(weather) = weather {
-                    no_hours(weather);
-                }
-                let now = Some(Status::Refused(code.clone()));
-                if said.hours != now {
-                    log::warn!(
-                        "Home Assistant refused the hourly forecast subscription ({code}): \
-                         no weather page; trying again later"
-                    );
-                    said.hours = now;
                 }
             }
             Event::ForecastRefused(code) => {
@@ -532,29 +505,6 @@ fn publish(
 /// own staleness rule hides it.
 fn no_forecast(weather: &Weather) {
     weather.out.send_if_modified(|p| p.take().is_some());
-}
-
-/// As `no_forecast`, for the hours.
-fn no_hours(weather: &Weather) {
-    weather.hours.send_if_modified(|h| h.take().is_some());
-}
-
-fn hours_arrived(items: &serde_json::Value, weather: &Weather, said: &mut Said) {
-    let hours = hourly::parse(items);
-    let now = if hours.is_empty() {
-        Status::Null
-    } else {
-        Status::Have
-    };
-    if said.hours.as_ref() != Some(&now) {
-        log::info!("the hourly forecast has {} hours", hours.len());
-        said.hours = Some(now);
-    }
-    if hours.is_empty() {
-        no_hours(weather);
-    } else {
-        weather.hours.send_replace(Some(hours));
-    }
 }
 
 fn forecast_arrived(items: &serde_json::Value, weather: &Weather, said: &mut Said) {
@@ -683,7 +633,6 @@ mod tests {
         let weather = Weather {
             entity: "weather.example".into(),
             out: periods,
-            hours: watch::channel(None).0,
             retry_first: Duration::from_secs(1),
         };
         let out = Out {

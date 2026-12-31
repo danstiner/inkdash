@@ -205,7 +205,6 @@ fn start_forecast_wanting(
     let weather = Weather {
         entity: "weather.example".into(),
         out,
-        hours: watch::channel(None).0,
         retry_first: Duration::from_secs(1),
     };
     let url = fake.url.clone();
@@ -383,11 +382,9 @@ async fn the_weather_page_is_made_from_what_the_client_has_when_it_is_asked_for(
     let (home, _home) = watch::channel(Home::default());
     let (states, states_rx) = watch::channel(States::default());
     let (out, periods) = watch::channel(None);
-    let (hours_tx, _hours) = watch::channel(None);
     let weather = Weather {
         entity: entity.clone(),
         out,
-        hours: hours_tx,
         retry_first: Duration::from_secs(1),
     };
     let url = fake.url.clone();
