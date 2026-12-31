@@ -369,6 +369,7 @@ pub(crate) mod tests {
         steps: &'a [Step],
     ) -> Page<'a> {
         let day = |day| PageDay {
+            hours: None,
             day: Some(day),
             night: None,
             chance: None,
@@ -376,6 +377,8 @@ pub(crate) mod tests {
             flags: [""; 2],
         };
         Page {
+            date: Date(0),
+            now: None,
             first_hour: first,
             degrees: degrees.into(),
             conditions: conditions.into(),

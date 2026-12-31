@@ -166,10 +166,13 @@ pub fn the_longest_texts_stay_in_their_places() -> Result<(), String> {
         text: "",
     }; 3];
     let wire = Page {
+        date: Date(20_811),
+        now: None,
         first_hour: first,
         degrees: [40; 24][..].into(),
         conditions: [0; 24][..].into(),
         days: [PageDay {
+            hours: None,
             day: None,
             night: None,
             chance: Some(100),

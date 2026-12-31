@@ -296,6 +296,7 @@ pub fn sample_weather_page<R>(
         })
         .collect();
     let day = |day: Condition, night: Condition, chance, total| PageDay {
+        hours: None,
         day: Some(day),
         night: Some(night),
         chance: Some(chance),
@@ -338,6 +339,8 @@ Travel could be very difficult. Wet roads may freeze overnight, and bridges and 
     ];
     days[4].flags[0] = "AQI 112";
     let page = WeatherPage {
+        date: DATE,
+        now: None,
         first_hour: FIRST,
         degrees: DEGREES[..].into(),
         conditions: [Rainy as u8; DEGREES.len()][..].into(),
