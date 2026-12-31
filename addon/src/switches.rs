@@ -32,11 +32,14 @@ fn id(entity: &str) -> u32 {
 }
 
 impl Shown {
-    /// A light or a switch is on when it says so, and a vacuum while it cleans. Without a name
-    /// of the option's the button has the entity's own.
+    /// A light or a switch is on when it says so, and a vacuum while it cleans. The button has
+    /// the entity's own name.
     fn of(option: &SwitchOption, state: &State) -> Shown {
-        let own = || state.attributes.get("friendly_name")?.as_str();
-        let name = option.name.as_deref().or_else(own).unwrap_or_default();
+        let name = state
+            .attributes
+            .get("friendly_name")
+            .and_then(|n| n.as_str());
+        let name = name.unwrap_or_default();
         Shown {
             id: id(&option.entity),
             icon: option.icon,

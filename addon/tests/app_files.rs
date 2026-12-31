@@ -93,11 +93,16 @@ fn the_widgets_schema_is_a_list_of_entries_that_may_be_empty() {
             "buttons:",
             &format!("- list({})?", BUTTON_NAMES.join("|")),
             "switches:",
-            "- entity: str",
-            "name: str?",
-            "icon: list(bulb|vacuum)?",
+            "- str?",
         ]
     );
+    // A list an entry leaves out is refused too, unless its items are optional strings: a list
+    // of maps is required of every widget, and stopped the add-on at its start.
+    let entry = block(&text, "schema");
+    let entry = entry.iter().skip_while(|l| *l != "widgets:").skip(1);
+    for line in entry.filter(|l| !l.ends_with(':')) {
+        assert!(line.ends_with('?'), "{line} is required of every widget");
+    }
     // The default is the clock alone, and a user's list replaces it whole.
     assert_eq!(
         block(&text, "options")
