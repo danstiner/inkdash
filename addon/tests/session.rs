@@ -63,13 +63,17 @@ fn sign_in_sends_the_token_then_reads_the_config_with_rising_ids() {
         ]
     );
     let config = feed(&mut s, "config_result", 1, t0).unwrap();
-    let zone = "Europe/Berlin".into();
-    let place = Some(Place {
-        latitude: 52.5,
-        longitude: 13.4,
-        elevation: Some(34.0),
-    });
-    assert_eq!(config.events, [Event::Config { zone, place }]);
+    let config_read = Event::Config {
+        time_zone: "Europe/Berlin".into(),
+        language: Some("de".into()),
+        temperature_scale: protocol::TemperatureScale::Fahrenheit,
+        place: Some(Place {
+            latitude: 52.5,
+            longitude: 13.4,
+            elevation: Some(34.0),
+        }),
+    };
+    assert_eq!(config.events, [config_read]);
 }
 
 #[test]

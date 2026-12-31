@@ -2,10 +2,12 @@
 //! the place `widgets/weather.slint` leaves for it.
 
 use std::cell::RefCell;
+use std::rc::Rc;
 
-use protocol::weather::Hours;
+use protocol::TemperatureScale;
+use protocol::weather::{HOUR_MARKS, Hours};
 use render::{Grey, Painter};
-use slint::ComponentHandle;
+use slint::{ComponentHandle, Model, ModelRc, VecModel};
 
 use crate::hill::{Hill, TALL};
 use crate::{App, View, WeatherPlacement, WeatherText, WidgetKind, slots};
@@ -14,57 +16,75 @@ use crate::{App, View, WeatherPlacement, WeatherText, WidgetKind, slots};
 /// on the panel. Another pair has something over the hill and is left. One pixel is not enough:
 /// the faintest edge of a letter can be of that grey too.
 const PLACE: [Grey; 2] = [Grey(254); 2];
-const HOURS: usize = 24;
+const HOURS: usize = HOUR_MARKS - 1;
+/// The rows of `WeatherText.hill-hours`: the degrees at the hour marks, each hour's sky, and
+/// whether the degrees are Fahrenheit.
+const ROWS: usize = HOUR_MARKS + HOURS + 1;
 
-struct Held {
-    today: Option<Hours>,
-    /// The hill is not of `today` yet: the painter shapes it at its next line.
-    stale: bool,
-    /// The painter's hill and a row of it: none before a painter is made.
-    hill: Option<(Hill, Vec<Grey>)>,
+/// Has `app`'s painter paint `today`, whose degrees are in `unit`, from now on. The rows were
+/// made at start and are written in place.
+pub(crate) fn hold(app: &App, today: &Hours, unit: TemperatureScale) {
+    let text = app.global::<WeatherText>();
+    let rows = text.get_hill_hours();
+    let degrees = today.degrees.iter().map(|degrees| i32::from(*degrees));
+    let sky = today.sky.iter().map(|sky| i32::from(*sky));
+    let fahrenheit = i32::from(unit == TemperatureScale::Fahrenheit);
+    for (row, value) in degrees.chain(sky).chain([fahrenheit]).enumerate() {
+        rows.set_row_data(row, value);
+    }
+    text.set_hill_version(text.get_hill_version().wrapping_add(1));
 }
 
-thread_local! {
-    /// What this thread's app shows as its weather widget's hill.
-    static HELD: RefCell<Held> = const {
-        RefCell::new(Held {
-            today: None,
-            stale: false,
-            hill: None,
-        })
-    };
+/// The painter's hill, a row of it, and the `hill-version` it was shaped at.
+struct Brush {
+    hill: Hill,
+    own: Vec<Grey>,
+    version: Option<i32>,
 }
 
-/// Has the painter paint `today` from now on. Returns whether it differs from the last; Slint
-/// draws the hill's place again only when `WeatherText.hill-repaint` changes.
-pub(crate) fn hold(today: Option<&Hours>) -> bool {
-    HELD.with_borrow_mut(|held| {
-        if held.today.as_ref() == today {
-            return false;
-        }
-        (held.today, held.stale) = (today.copied(), true);
-        true
-    })
+impl Brush {
+    /// Shapes the hill of `rows`.
+    fn shape(&mut self, rows: &ModelRc<i32>) {
+        let row = |row| rows.row_data(row).unwrap_or(0);
+        let degrees: [i16; HOUR_MARKS] = std::array::from_fn(|mark| row(mark) as i16);
+        let sky: [u8; HOURS] = std::array::from_fn(|hour| row(HOUR_MARKS + hour) as u8);
+        let unit = match row(ROWS - 1) {
+            0 => TemperatureScale::Celsius,
+            _ => TemperatureScale::Fahrenheit,
+        };
+        self.hill.set(&degrees, &sky, unit);
+    }
 }
 
-/// Paints the hill held, where `app`'s dashboard has its place: against the right side of the
+/// Paints `app`'s hill where its dashboard has the hill's place: against the right side of the
 /// weather's slot.
 pub(crate) fn painter(app: &App) -> Painter {
     let width = app.global::<WeatherPlacement>().get_hill_width() as usize;
-    app.global::<WeatherText>().set_hill_height(TALL as f32);
+    let text = app.global::<WeatherText>();
+    text.set_hill_height(TALL as f32);
+    text.set_hill_hours(ModelRc::new(VecModel::from(vec![0; ROWS])));
     let slot = (0..slots::SLOTS).find(|slot| slots::can_draw(*slot, WidgetKind::Weather));
     let slot = slots::rect(app, slot.expect("a slot draws the weather"));
     let (left, top) = (usize::from(slot.x + slot.w) - width, slot.y);
-    HELD.with_borrow_mut(|held| {
-        held.hill = Some((Hill::new(HOURS, width / HOURS), vec![Grey(255); width]));
-        held.stale = true;
-    });
+    let brush = Rc::new(RefCell::new(Brush {
+        hill: Hill::new(HOURS, width / HOURS),
+        own: vec![Grey(255); width],
+        version: None,
+    }));
     let app = app.as_weak();
     Box::new(move || {
         let app = app.upgrade()?;
-        if app.get_view() != View::Dashboard || !app.global::<WeatherText>().get_hill() {
+        let text = app.global::<WeatherText>();
+        if app.get_view() != View::Dashboard || !text.get_hill() {
             return None;
         }
+        let version = Some(text.get_hill_version());
+        if brush.borrow().version != version {
+            let mut brush = brush.borrow_mut();
+            brush.version = version;
+            brush.shape(&text.get_hill_hours());
+        }
+        let brush = brush.clone();
         Some(Box::new(move |y, x, line| {
             let Some(row) = y
                 .checked_sub(top)
@@ -73,29 +93,22 @@ pub(crate) fn painter(app: &App) -> Painter {
             else {
                 return;
             };
-            HELD.with_borrow_mut(|held| {
-                let Some((hill, own)) = &mut held.hill else {
-                    return;
-                };
-                if let (true, Some(today)) = (std::mem::take(&mut held.stale), &held.today) {
-                    hill.set(&today.degrees, &today.sky, today.freezing);
+            let Brush { hill, own, .. } = &mut *brush.borrow_mut();
+            // The part of the line in the hill. Slint's lines and the hill's left are on the
+            // panel's 4-px grid, so it is whole pairs.
+            let x = usize::from(x);
+            let (from, to) = (left.max(x), (left + hill.width()).min(x + line.len()));
+            if from >= to {
+                return;
+            }
+            hill.paint_row(row, own);
+            let own = own[from - left..to - left].as_chunks::<2>().0;
+            let pairs = line[from - x..to - x].as_chunks_mut::<2>().0;
+            for (pair, own) in pairs.iter_mut().zip(own) {
+                if *pair == PLACE {
+                    *pair = *own;
                 }
-                // The part of the line in the hill. Slint's lines and the hill's left are on the
-                // panel's 4-px grid, so it is whole pairs.
-                let x = usize::from(x);
-                let (from, to) = (left.max(x), (left + hill.width()).min(x + line.len()));
-                if from >= to {
-                    return;
-                }
-                hill.paint_row(row, own);
-                let own = own[from - left..to - left].as_chunks::<2>().0;
-                let pairs = line[from - x..to - x].as_chunks_mut::<2>().0;
-                for (pair, own) in pairs.iter_mut().zip(own) {
-                    if *pair == PLACE {
-                        *pair = *own;
-                    }
-                }
-            });
+            }
         }))
     })
 }

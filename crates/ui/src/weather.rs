@@ -5,7 +5,7 @@ use std::fmt::{self, Write as _};
 use protocol::weather::{
     CURRENT_SHOWN_FOR_S, CURRENT_SKEW_S, Condition, Day, Forecast, Hours, Reading,
 };
-use protocol::{Locale, TimeZone, UtcSeconds};
+use protocol::{Locale, TemperatureScale, TimeZone, UtcSeconds};
 
 use crate::days;
 use crate::hill::Scale;
@@ -51,10 +51,11 @@ pub fn view<'a>(
     let hill = forecast.today.filter(|_| shift == 0).map(|hours| {
         let (low, high) = (hours.degrees.iter().min(), hours.degrees.iter().max());
         let (low, high) = (*low.unwrap_or(&0), *high.unwrap_or(&0));
-        let scale = Scale::of(low, high, hours.freezing);
+        let scale = Scale::of(low, high, locale.temperature_scale);
         let low_level = scale.level(f32::from(low)) as u16;
         Hill {
             hours,
+            unit: locale.temperature_scale,
             high: (high != low).then(|| degrees(Some(high))),
             low: degrees(Some(low)),
             high_level: (scale.level(f32::from(high)) as u16)
@@ -127,6 +128,8 @@ pub const ROWS: usize = 3;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Hill<'a> {
     pub hours: Hours,
+    /// The unit the hours are in, which says where the hill's cuts are.
+    pub unit: TemperatureScale,
     /// None when every hour is the same: the low alone says it.
     pub high: Option<Degrees<'a>>,
     pub low: Degrees<'a>,
@@ -431,14 +434,18 @@ mod tests {
         let hours = |degrees| Hours {
             degrees,
             sky: [0; 24],
-            freezing: 32,
         };
+        let fahrenheit = Locale {
+            temperature_scale: TemperatureScale::Fahrenheit,
+            ..Locale::FALLBACK
+        };
+        let view = |f: &Forecast, now| view(f, Some(&fahrenheit), &EST, now).unwrap();
         let mut drizzle = [51; 25];
         drizzle[14] = 52;
         let days = [day(Some(Condition::Rainy), Some(52), Some(51)); 2];
         let mut f = forecast(dec(30), &days, None);
         f.today = Some(hours(drizzle));
-        let hill = view(&f, None, &EST, utc(2026, 12, 30, 17, 0)).unwrap().hill;
+        let hill = view(&f, utc(2026, 12, 30, 17, 0)).hill;
         let hill = hill.expect("the day's hours are its hill");
         assert_eq!(hill.high.unwrap().to_string(), "52\u{b0}");
         assert_eq!(hill.low.to_string(), "51\u{b0}");
@@ -447,9 +454,9 @@ mod tests {
 
         // A still day has one label, and the day after has no hours: the rows come back.
         f.today = Some(hours([50; 25]));
-        let still = view(&f, None, &EST, utc(2026, 12, 30, 17, 0)).unwrap().hill;
+        let still = view(&f, utc(2026, 12, 30, 17, 0)).hill;
         assert_eq!(still.unwrap().high, None);
-        let tomorrow = view(&f, None, &EST, utc(2026, 12, 31, 17, 0)).unwrap();
+        let tomorrow = view(&f, utc(2026, 12, 31, 17, 0));
         assert_eq!(tomorrow.hill, None);
     }
 

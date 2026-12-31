@@ -16,7 +16,6 @@ use crate::ha::forecast::Period;
 use crate::ha::states::State;
 use crate::text::display;
 use crate::weather;
-use crate::widgets::{Fixed, FixedWidget};
 
 /// The clock's labels for today and tomorrow. It owns the text that [`Clock`] borrows.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -198,14 +197,14 @@ pub fn calendar_days(zone: &TimeZone, now: Timestamp) -> usize {
 }
 
 /// The state to send: the overview layout, with the clock in the top row's wide slot, the weather
-/// in the slot beside it, and the calendars, the actions widgets, the to-do list and the
-/// showcase in their slots, each where it is given.
+/// in the slot beside it, and the calendars, the timers and actions widgets (`fixed`), the to-do
+/// list and the showcase in their slots, each where it is given.
 pub fn state<'a>(
     context: Context,
     clock: Option<Clock<'a>>,
     weather: Option<Forecast>,
     calendars: Vec<(SlotId, Calendar<'a>)>,
-    fixed: &'a [FixedWidget],
+    fixed: Vec<(SlotId, Widget<'a>)>,
     todo: Option<(SlotId, TodoList<'a>)>,
     showcase: Option<(SlotId, Showcase<'a>)>,
 ) -> DashState<'a> {
@@ -222,13 +221,7 @@ pub fn state<'a>(
         id,
         widget: Widget::Calendar(calendar),
     }));
-    slots.extend(fixed.iter().map(|w| Slot {
-        id: w.slot,
-        widget: match &w.kind {
-            Fixed::Actions(buttons) => Widget::Actions(buttons.as_slice().into()),
-            Fixed::Timers => Widget::Timers,
-        },
-    }));
+    slots.extend(fixed.into_iter().map(|(id, widget)| Slot { id, widget }));
     slots.extend(todo.map(|(id, list)| Slot {
         id,
         widget: Widget::Todo(list),
@@ -268,7 +261,6 @@ pub fn next_change(zone: &TimeZone, now: Timestamp) -> Timestamp {
 
 #[cfg(test)]
 mod tests {
-    use protocol::Action;
 
     use super::*;
 
@@ -296,7 +288,7 @@ mod tests {
             Some(l.clock()),
             None,
             Vec::new(),
-            &[],
+            Vec::new(),
             None,
             None,
         );
@@ -316,7 +308,7 @@ mod tests {
             Some(l.clock()),
             Some(f),
             Vec::new(),
-            &[],
+            Vec::new(),
             None,
             None,
         );
@@ -332,27 +324,6 @@ mod tests {
                     widget: Widget::Weather(f),
                 },
             ]
-        );
-        // An actions widget is in the slot the option gave it, with its buttons.
-        let actions = [FixedWidget {
-            slot: overview::BOTTOM_2,
-            kind: Fixed::Actions(vec![Action::Cook]),
-        }];
-        let s = state(
-            context(&z, now),
-            None,
-            None,
-            Vec::new(),
-            &actions,
-            None,
-            None,
-        );
-        assert_eq!(
-            s.slots.iter().collect::<Vec<_>>(),
-            [Slot {
-                id: overview::BOTTOM_2,
-                widget: Widget::Actions([Action::Cook][..].into()),
-            }]
         );
     }
 

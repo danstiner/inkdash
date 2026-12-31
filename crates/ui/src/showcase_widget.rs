@@ -282,10 +282,15 @@ impl Shown {
                     Place::Slot(slot) => slots::rect(app, slot),
                     Place::Recipe => slots::rect(app, usize::from(MIDDLE_3.0)),
                 };
+                // The widget's picture is at its slot's right (widgets/showcase.slint).
+                let aside = match place {
+                    Place::Slot(_) => at.w.saturating_sub(width),
+                    Place::Recipe => 0,
+                };
                 Painted {
                     shown: true,
                     id: id.0 as i32,
-                    x: f32::from(at.x),
+                    x: f32::from(at.x + aside),
                     y: f32::from(at.y),
                     width: f32::from(width),
                     height: f32::from(height),

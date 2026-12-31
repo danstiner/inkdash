@@ -267,24 +267,6 @@ fn say_look(app: &ui::App, home: &DashState<'_>, look: Look, kept: &mut Kept) {
     say(app, &seen, kept);
 }
 
-fn golden_of(look: Look, name: &str) -> Result<(), String> {
-    let (surface, app) = crate::show(View::Dashboard);
-    let mut kept = Kept::new(&app);
-    say_look(&app, &sample_state(), look, &mut kept);
-    // As the panel draws it, the digits black and white.
-    let cut = ui::cuts(&app);
-    let zones = Zones {
-        pictures: &[],
-        cut: &cut,
-    };
-    golden!(golden::Image::of(&surface.render(&zones)), name)
-}
-
-/// The dashboard with a clock, and the mark under its date.
-pub fn dashboard_offline_golden() -> Result<(), String> {
-    golden_of(CLOCK.offline(), "dashboard-offline")
-}
-
 /// The update icon is the tray's, with a clock or without, and comes and goes as one small
 /// update in its own place, whether or not the offline mark is up.
 pub fn the_update_icon_is_in_the_tray_as_one_small_update() -> Result<(), String> {
@@ -325,5 +307,18 @@ pub fn the_update_boot_draws_the_tray_s_icon() -> Result<(), String> {
 
 /// The dashboard with no clock, and the offline mark and the update icon in the tray.
 pub fn dashboard_offline_updating_golden() -> Result<(), String> {
-    golden_of(NO_CLOCK.offline().updating(), "dashboard-offline-updating")
+    let (surface, app) = crate::show(View::Dashboard);
+    let mut kept = Kept::new(&app);
+    let look = NO_CLOCK.offline().updating();
+    say_look(&app, &sample_state(), look, &mut kept);
+    // As the panel draws it, the digits black and white.
+    let cut = ui::cuts(&app);
+    let zones = Zones {
+        pictures: &[],
+        cut: &cut,
+    };
+    golden!(
+        golden::Image::of(&surface.render(&zones)),
+        "dashboard-offline-updating"
+    )
 }

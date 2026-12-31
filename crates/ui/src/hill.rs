@@ -8,6 +8,7 @@
 //! the device has no instruction to divide a float or take its root, and with them a hill took
 //! 90 ms.
 
+use protocol::TemperatureScale;
 use protocol::weather::Sky;
 use render::Grey;
 
@@ -67,12 +68,15 @@ pub struct Scale {
 }
 
 impl Scale {
-    /// The scale of hours from `low` to `high`, in a unit where water freezes at `freezing`:
-    /// 32 is Fahrenheit, whose degrees are five ninths of the other's.
-    pub fn of(low: i16, high: i16, freezing: i16) -> Scale {
+    /// The scale of hours from `low` to `high` in `unit`. Fahrenheit's degrees are five ninths
+    /// of the other's.
+    pub fn of(low: i16, high: i16, unit: TemperatureScale) -> Scale {
         let (low, high) = (i32::from(clamped(low)), i32::from(clamped(high)));
-        let freezing = i32::from(freezing);
-        let step = if freezing == 32 { 18 } else { 10 };
+        let freezing = i32::from(unit.freezing());
+        let step = match unit {
+            TemperatureScale::Celsius => 10,
+            TemperatureScale::Fahrenheit => 18,
+        };
         let half = step / 2;
         let top = low + (high - low).max(half);
         let foot = FADE as f32;
@@ -143,7 +147,7 @@ impl Hill {
         let width = hours * hour_px;
         Hill {
             hour_px,
-            scale: Scale::of(0, 0, 0),
+            scale: Scale::of(0, 0, TemperatureScale::Celsius),
             sky: Vec::with_capacity(hours),
             snows: false,
             crest: Vec::with_capacity(width),
@@ -156,8 +160,8 @@ impl Hill {
     }
 
     /// Shapes the hill of `sky.len()` hours: `degrees` has their marks, one more than the
-    /// hours, in a unit where water freezes at `freezing`.
-    pub fn set(&mut self, degrees: &[i16], sky: &[u8], freezing: i16) {
+    /// hours, in `unit`.
+    pub fn set(&mut self, degrees: &[i16], sky: &[u8], unit: TemperatureScale) {
         let hours = sky.len().min(degrees.len().saturating_sub(1));
         self.sky.clear();
         self.crest.clear();
@@ -174,7 +178,7 @@ impl Hill {
         let marks = &degrees[..=hours];
         let low = marks.iter().copied().min().unwrap_or(0);
         let high = marks.iter().copied().max().unwrap_or(0);
-        self.scale = Scale::of(low, high, freezing);
+        self.scale = Scale::of(low, high, unit);
         // A curve through the hour marks (Catmull-Rom), so the crest has no corners.
         let at = |mark: isize| f32::from(clamped(marks[mark.clamp(0, hours as isize) as usize]));
         for x in 0..hours * hour_px {
@@ -187,7 +191,7 @@ impl Hill {
                     + (2.0 * p0 - 5.0 * p1 + 4.0 * p2 - p3) * t * t
                     + (3.0 * p1 - p0 - 3.0 * p2 + p3) * t * t * t);
             self.crest.push(self.scale.level(degrees));
-            self.hollow.push(degrees <= f32::from(freezing));
+            self.hollow.push(degrees <= f32::from(unit.freezing()));
         }
         self.outline();
         self.shape_sky();
@@ -567,24 +571,25 @@ mod tests {
 
     #[test]
     fn the_edge_is_a_five_degree_line_with_room_for_the_wash_over_it() {
-        // (low, high, freezing), then the edge and the low's px above it.
-        for ((low, high, freezing), edge, foot) in [
+        use TemperatureScale::{Celsius as C, Fahrenheit as F};
+        // (low, high, unit), then the edge and the low's px above it.
+        for ((low, high, unit), edge, foot) in [
             // Fahrenheit's lines are nine apart from 32: 41, 50, 59, 68.
-            ((58, 84, 32), 41, 45),
-            ((78, 104, 32), 68, 32),
+            ((58, 84, F), 41, 45),
+            ((78, 104, F), 68, 32),
             // A still day is scaled as nine degrees.
-            ((50, 50, 32), 41, 57),
-            ((14, 27, 0), 5, 47),
-            ((-3, 4, 0), -10, 57),
+            ((50, 50, F), 41, 57),
+            ((14, 27, C), 5, 47),
+            ((-3, 4, C), -10, 57),
         ] {
-            let scale = Scale::of(low, high, freezing);
+            let scale = Scale::of(low, high, unit);
             assert_eq!(scale.edge, edge, "{low} to {high}");
             let low_px = TALL as f32 - scale.level(f32::from(low));
             assert_eq!(low_px.round() as i32, foot, "{low} to {high}");
             assert!(low_px >= FADE as f32, "{low} to {high}");
         }
         // Wild numbers are the coldest and the hottest drawn: a scale of 405 degrees.
-        assert_eq!(Scale::of(i16::MIN, i16::MAX, 0).edge, -255);
+        assert_eq!(Scale::of(i16::MIN, i16::MAX, C).edge, -255);
     }
 
     #[test]
@@ -593,7 +598,7 @@ mod tests {
         let mut degrees = [40; 25];
         degrees[3] = 30;
         degrees[12..=18].fill(30);
-        hill.set(&degrees, &[Sky::CLEAR; 24], 32);
+        hill.set(&degrees, &[Sky::CLEAR; 24], TemperatureScale::Fahrenheit);
         let hollow: Vec<usize> = (0..hill.width()).filter(|x| hill.hollow[*x]).collect();
         // The dip at three is under two hours wide. The frost from noon is hollow but for its
         // sides.

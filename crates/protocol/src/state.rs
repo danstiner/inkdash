@@ -369,8 +369,8 @@ pub struct DashState<'a> {
     pub layout: LayoutId,
     #[b(2)]
     pub slots: Slots<'a>,
-    /// How to write times and weekdays. Only full states carry it; without it the device
-    /// writes [`Locale::FALLBACK`](crate::Locale::FALLBACK).
+    /// How to write times, weekdays and temperatures, in every state the add-on sends; without
+    /// it the device writes [`Locale::FALLBACK`](crate::Locale::FALLBACK).
     #[b(3)]
     #[cbor(skip_if = "Option::is_none")]
     pub locale: Option<Locale<'a>>,

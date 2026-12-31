@@ -5,13 +5,12 @@ use std::time::Duration;
 
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
-use protocol::Date;
 use protocol::weather::{HOUR_MARKS, Hours, Sky};
+use protocol::{Date, TemperatureScale};
 use serde_json::Value;
 use tokio::sync::watch;
 use tokio::time::Instant;
 
-use crate::ha::states::{EntityId, States};
 use crate::ha::{Home, Place};
 use crate::https::{self, Failure};
 
@@ -32,14 +31,12 @@ const RETRY: Duration = Duration::from_secs(5 * 60);
 const CHANCE_SHOWN: u64 = 30;
 
 /// Keeps `out` at the hours of today and tomorrow, so that the day's end has the next day's
-/// already. They are read from `base` once Home Assistant has said where the home is and its
-/// zone, and `entity` has said its unit; then when one of those changes, every `REFRESH`, and
-/// at each local midnight. A read that fails leaves the hours as they are.
+/// already. They are read from `base`, in the house's temperature scale, once Home Assistant
+/// has said where the home is and its zone; then when one of those changes, every `REFRESH`,
+/// and at each local midnight. A read that fails leaves the hours as they are.
 pub async fn follow(
     base: String,
-    entity: EntityId,
     mut home: watch::Receiver<Home>,
-    mut states: watch::Receiver<States>,
     now: impl Fn() -> Timestamp,
     out: watch::Sender<Vec<Day>>,
 ) -> ! {
@@ -47,25 +44,21 @@ pub async fn follow(
     let mut read_with = None;
     let mut due = Instant::now();
     loop {
-        // The place and the zone's name come in one message: a read never has an old zone
-        // with a new place.
-        let (place, zone) = {
+        // The place, the scale and the zone's name come in one message: a read never has an
+        // old zone with a new place.
+        let with = {
             let home = home.borrow_and_update();
-            (home.place, home.time_zone.clone())
+            let scale = home.temperature_scale;
+            (home.place.zip(home.time_zone.clone())).map(|(place, zone)| (place, scale, zone))
         };
-        let freezing = states
-            .borrow_and_update()
-            .get(&entity)
-            .and_then(super::freezing);
-        let with = (|| Some((place?, freezing?, zone?)))();
-        if let Some((place, freezing, zone)) = with.clone()
+        if let Some((place, scale, zone)) = with.clone()
             && (with != read_with || Instant::now() >= due)
         {
             let (at, base) = (now(), base.clone());
             let reading = move || {
                 // A name the tz database lacks: `home::run` says so.
                 let zone = TimeZone::get(&zone).ok()?;
-                let days = read(&base, &place, freezing, &zone, at)?;
+                let days = read(&base, &place, scale, &zone, at)?;
                 Some((days, crate::home::wait(&zone, at)))
             };
             let read = tokio::task::spawn_blocking(reading).await.ok().flatten();
@@ -83,7 +76,6 @@ pub async fn follow(
             // ready at every turn.
             () = tokio::time::sleep_until(due), if with.is_some() => {}
             Ok(()) = home.changed() => {}
-            Ok(()) = states.changed() => {}
             else => std::future::pending().await,
         }
     }
@@ -97,7 +89,7 @@ pub async fn follow(
 fn read(
     base: &str,
     place: &Place,
-    freezing: i16,
+    scale: TemperatureScale,
     zone: &TimeZone,
     now: Timestamp,
 ) -> Option<Vec<Day>> {
@@ -106,10 +98,9 @@ fn read(
     let elevation = place.elevation.map_or_else(String::new, |metres| {
         format!("&elevation={:.0}", (metres / 10.0).round() * 10.0)
     });
-    let unit = if freezing == 32 {
-        "fahrenheit"
-    } else {
-        "celsius"
+    let unit = match scale {
+        TemperatureScale::Celsius => "celsius",
+        TemperatureScale::Fahrenheit => "fahrenheit",
     };
     // Three days from the last UTC midnight and one before it hold two local days in any zone.
     let url = format!(
@@ -142,19 +133,19 @@ fn read(
         log::warn!("the day's hours: Open-Meteo's answer is not JSON");
         return None;
     };
-    let days = days(&answer, freezing, zone, now);
+    let days = days(&answer, zone, now);
     log::info!("the day's hours: Open-Meteo has {} days", days.len());
     (!days.is_empty()).then_some(days)
 }
 
 /// The local day at `now` and the day after, each if `answer` has any of its hours.
-fn days(answer: &Value, freezing: i16, zone: &TimeZone, now: Timestamp) -> Vec<Day> {
+fn days(answer: &Value, zone: &TimeZone, now: Timestamp) -> Vec<Day> {
     let today = zone.to_datetime(now).date();
     let dates = [Some(today), today.tomorrow().ok()];
     let days = dates.into_iter().flatten().filter_map(|date| {
         Some(Day {
             date: Date(super::epoch_day(date)),
-            hours: hours(&answer["hourly"], freezing, zone, date, now)?,
+            hours: hours(&answer["hourly"], zone, date, now)?,
         })
     });
     days.collect()
@@ -165,7 +156,6 @@ fn days(answer: &Value, freezing: i16, zone: &TimeZone, now: Timestamp) -> Vec<D
 /// the day they go back an hour that comes twice is its second time.
 fn hours(
     hourly: &Value,
-    freezing: i16,
     zone: &TimeZone,
     date: jiff::civil::Date,
     now: Timestamp,
@@ -226,11 +216,7 @@ fn hours(
         last = known.unwrap_or(last);
         last
     });
-    Some(Hours {
-        degrees,
-        sky,
-        freezing,
-    })
+    Some(Hours { degrees, sky })
 }
 
 #[cfg(test)]
@@ -265,7 +251,7 @@ mod tests {
             local => [40.0 + local as f64, 0.0, 0.0, 0.0],
         });
         let now = Timestamp::from_second(from + (5 + 12) * 3600).unwrap();
-        let days = days(&answer, 32, &zone, now);
+        let days = days(&answer, &zone, now);
         assert_eq!(
             days.iter().map(|d| d.date.0).collect::<Vec<_>>(),
             [20_000, 20_001]
@@ -296,9 +282,7 @@ mod tests {
         let day = jiff::civil::date(2026, 3, 8);
         let from = TimeZone::UTC.to_timestamp(day.at(0, 0, 0, 0)).unwrap();
         let answer = answer(from.as_second(), 48, |h| [h as f64, 0.0, 0.0, 0.0]);
-        let degrees = hours(&answer["hourly"], 32, &zone, day, from)
-            .unwrap()
-            .degrees;
+        let degrees = hours(&answer["hourly"], &zone, day, from).unwrap().degrees;
         // The mark of the hour that is skipped has the one before it.
         assert_eq!(degrees[..4], [5, 6, 6, 7]);
         assert_eq!(degrees[23..], [27, 28]);

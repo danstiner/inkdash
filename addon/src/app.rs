@@ -17,8 +17,8 @@ use crate::update::Offering;
 use crate::weather::figures::FigureOption;
 use crate::weather::flags::FlagOption;
 use crate::weather::hill;
-use crate::widgets::Widgets;
-use crate::{home, requests, shape, showcase, timers};
+use crate::widgets::{SwitchOption, Widgets};
+use crate::{home, requests, shape, showcase, switches, timers};
 
 /// Where the home's time zone comes from.
 pub enum Source {
@@ -99,21 +99,32 @@ where
         Source::Fixed { .. } => None,
     };
     let (hill_tx, hill_rx) = watch::channel(Vec::new());
-    let hill_entity = match &source {
-        Source::HomeAssistant { widgets, .. } => widgets.weather.clone(),
-        Source::Fixed { .. } => None,
+    // Only a weather widget shows the hours.
+    let has_weather = match &source {
+        Source::HomeAssistant { widgets, .. } => widgets.weather.is_some(),
+        Source::Fixed { .. } => false,
     };
     let hill_rx = open_meteo.is_some().then_some(hill_rx);
-    let (hill_home, hill_states) = (home_rx.clone(), states_rx.clone());
-    let hill_now = now.clone();
+    let (hill_home, hill_now) = (home_rx.clone(), now.clone());
     let reading = async {
-        match open_meteo.zip(hill_entity) {
-            Some((base, entity)) => {
-                hill::follow(base, entity, hill_home, hill_states, hill_now, hill_tx).await
-            }
+        match open_meteo.filter(|_| has_weather) {
+            Some(base) => hill::follow(base, hill_home, hill_now, hill_tx).await,
             None => std::future::pending().await,
         }
     };
+    // The actions widgets' switches, what they show and their follower: none without one.
+    let switch_options: Arc<[SwitchOption]> = match &source {
+        Source::HomeAssistant { widgets, .. } => widgets.switches().into(),
+        Source::Fixed { .. } => Arc::new([]),
+    };
+    let (shown_tx, shown_rx) = watch::channel(Vec::new());
+    let shown_rx = (!switch_options.is_empty()).then_some(shown_rx);
+    let switch_writes = shown_rx.clone().map(|shown| switches::Writes {
+        options: switch_options.clone(),
+        shown,
+        state: state_rx.clone(),
+    });
+    let switching = switches::follow(switch_options.clone(), states_rx.clone(), shown_tx);
     let (pick_tx, pick_rx) = watch::channel(None);
     let pictures = pick_rx.clone();
     let showcase = match &source {
@@ -173,6 +184,7 @@ where
                 items: items_rx,
             }),
             showcase,
+            switches: shown_rx,
         },
         Source::Fixed { widgets, .. } => home::Sources {
             clock: widgets.clock,
@@ -219,7 +231,7 @@ where
     let handler = match source {
         Source::Fixed { .. } => requests::sample(),
         Source::HomeAssistant { .. } => {
-            requests::home_assistant(calls_tx, todo_writes, recipes_photos)
+            requests::home_assistant(calls_tx, todo_writes, switch_writes, recipes_photos)
         }
     };
     let mut handler = requests::with_picture(handler, pictures);
@@ -269,8 +281,12 @@ where
                     token,
                     home_tx,
                     states_tx,
-                    // Its state says when the list has changed.
-                    timer_list.into_iter().chain(figures).collect(),
+                    // The timer list's state says when the list has changed.
+                    timer_list
+                        .into_iter()
+                        .chain(figures)
+                        .chain(switch_options.iter().map(|s| s.entity.clone()))
+                        .collect(),
                     weather,
                     calendars,
                     widgets.todo.map(|todo| ha::TodoList {
@@ -292,6 +308,7 @@ where
         never = serving => match never {},
         () = shaping => "the shaping ended".into(),
         () = following => "the timer list's follower ended".into(),
+        () = switching => "the switches' follower ended".into(),
         () = picking => "the showcase's picking ended".into(),
         () = reading => "the reading of the day's hours ended".into(),
     }

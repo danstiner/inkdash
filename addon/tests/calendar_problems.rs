@@ -77,6 +77,7 @@ async fn a_calendar_two_widgets_show_is_one_problem() {
         place: None,
         connected: true,
         time_zone: Some("Europe/Berlin".into()),
+        ..Home::default()
     });
     let (zone, _) = watch::channel(jiff::tz::TimeZone::UTC);
     let (state, _) = watch::channel(None);

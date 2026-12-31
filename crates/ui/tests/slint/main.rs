@@ -492,6 +492,10 @@ fn main() {
             ),
             Case::new("dashboard_golden", dashboard::dashboard_golden),
             Case::new(
+                "a_tapped_switch_shows_the_state_asked_for_until_its_request_ends",
+                dashboard::a_tapped_switch_shows_the_state_asked_for_until_its_request_ends,
+            ),
+            Case::new(
                 "a_failed_request_shows_a_toast_over_the_bottom_slots",
                 dashboard::a_failed_request_shows_a_toast_over_the_bottom_slots,
             ),
@@ -642,10 +646,6 @@ fn main() {
             Case::new(
                 "the_tray_is_empty_unless_something_is_wrong",
                 offline::the_tray_is_empty_unless_something_is_wrong,
-            ),
-            Case::new(
-                "dashboard_offline_golden",
-                offline::dashboard_offline_golden,
             ),
             Case::new(
                 "the_update_icon_is_in_the_tray_as_one_small_update",

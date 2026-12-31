@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
-use protocol::{Secret, UtcMillis};
+use protocol::{Secret, TemperatureScale, UtcMillis};
 use serde_json::{Value, json};
 
 use super::Place;
@@ -65,9 +65,12 @@ pub enum Event {
         id: u64,
         outcome: Result<Value, String>,
     },
-    /// The config's time zone, and its place when it has one.
+    /// The config's time zone, its language as a BCP-47 tag when it names one, its unit
+    /// system's temperature scale, and its place when it has one.
     Config {
-        zone: String,
+        time_zone: String,
+        language: Option<String>,
+        temperature_scale: TemperatureScale,
         place: Option<Place>,
     },
     /// The `event` of a `subscribe_entities` message.
@@ -896,6 +899,13 @@ impl<'a> Session<'a> {
             let Some(zone) = message["result"]["time_zone"].as_str() else {
                 return broken("the config has no time_zone");
             };
+            let language = message["result"]["language"].as_str().map(String::from);
+            // Home Assistant's unit systems have these two and no other.
+            let unit = message["result"]["unit_system"]["temperature"].as_str();
+            let temperature_scale = match unit {
+                Some("°F") => TemperatureScale::Fahrenheit,
+                _ => TemperatureScale::Celsius,
+            };
             let number = |name: &str| message["result"][name].as_f64();
             let place = number("latitude").zip(number("longitude"));
             let place = place.map(|(latitude, longitude)| Place {
@@ -904,7 +914,9 @@ impl<'a> Session<'a> {
                 elevation: number("elevation"),
             });
             step.events.push(Event::Config {
-                zone: zone.into(),
+                time_zone: zone.into(),
+                language,
+                temperature_scale,
                 place,
             });
             self.follow_zone(zone, now, step);

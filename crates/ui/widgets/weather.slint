@@ -34,10 +34,12 @@ export global WeatherText {
     in property <string> hill-low;
     in property <length> hill-high-y;
     in property <length> hill-low-y;
-    // Changes with the hill, for Slint to draw its place again.
-    in property <bool> hill-repaint;
-    // The painter's: how tall its hill is.
+    // The painter's (`ui::weather_hill`): how tall its hill is, and what it is shaped from.
     in property <length> hill-height;
+    in property <[int]> hill-hours;
+    // Counts the changes of `hill-hours`, which is written in place: Slint draws the hill's place
+    // again, and the painter shapes its hill again.
+    in property <int> hill-version;
 }
 
 // One of the hill's two numbers: it ends a gap before the hill, which starts at `hill-x`, its
@@ -202,14 +204,14 @@ export component Weather inherits Rectangle {
             color: parent.ink;
         }
         // The hill's place, in a white of its own (`ui::weather_hill::PLACE`): the painter replaces
-        // only that. It reads `hill-repaint` to be drawn again when that changes. Pressed, the
+        // only that. It reads `hill-version` to be drawn again when that changes. Pressed, the
         // slot is ink and has no hill.
         if WeatherText.hill && !self.pressed: Rectangle {
             x: parent.hill-x;
             y: 0;
             width: WeatherPlacement.hill-width;
             height: WeatherText.hill-height;
-            background: WeatherText.hill-repaint ? #fefefe : #fefefe;
+            background: WeatherText.hill-version >= 0 ? #fefefe : #fefefe;
         }
     }
 }

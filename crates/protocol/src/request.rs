@@ -23,6 +23,7 @@ const K_PAUSE: u64 = 5;
 const K_RESUME: u64 = 6;
 const K_DISMISS: u64 = 7;
 const K_WEATHER_PAGE: u64 = 8;
+const K_SET_SWITCH: u64 = 9;
 /// What `Unknown` is written as. No reader knows it, so it reads back as `Unknown`.
 const K_UNKNOWN: u64 = u16::MAX as u64;
 
@@ -83,6 +84,11 @@ pub enum RequestKind {
     SetTodo {
         id: u32,
         done: bool,
+    },
+    /// The switch with this [`Switch::id`](crate::Switch::id) goes on, or off.
+    SetSwitch {
+        id: u32,
+        on: bool,
     },
     /// A kind this build does not know, kept so the add-on can say so.
     Unknown,
@@ -147,6 +153,7 @@ impl<C> Encode<C> for Request {
             RequestKind::Resume { .. } => (K_RESUME, 1),
             RequestKind::Dismiss { .. } => (K_DISMISS, 1),
             RequestKind::SetTodo { .. } => (K_SET_TODO, 2),
+            RequestKind::SetSwitch { .. } => (K_SET_SWITCH, 2),
             RequestKind::WeatherPage => (K_WEATHER_PAGE, 0),
             RequestKind::Unknown => (K_UNKNOWN, 0),
         };
@@ -175,8 +182,8 @@ impl<C> Encode<C> for Request {
             | RequestKind::Dismiss { id } => {
                 e.u16(id)?;
             }
-            RequestKind::SetTodo { id, done } => {
-                e.u32(id)?.bool(done)?;
+            RequestKind::SetTodo { id, done: on } | RequestKind::SetSwitch { id, on } => {
+                e.u32(id)?.bool(on)?;
             }
         }
         Ok(())
@@ -208,6 +215,10 @@ impl<'b, C> Decode<'b, C> for Request {
                 done: f.read(d)?,
             },
             K_WEATHER_PAGE => RequestKind::WeatherPage,
+            K_SET_SWITCH => RequestKind::SetSwitch {
+                id: f.read(d)?,
+                on: f.read(d)?,
+            },
             _ => RequestKind::Unknown,
         };
         f.close(d)?;
@@ -329,6 +340,10 @@ mod tests {
                 done: true,
             },
             RequestKind::WeatherPage,
+            RequestKind::SetSwitch {
+                id: u32::MAX,
+                on: true,
+            },
             RequestKind::Unknown,
         ];
         for kind in kinds {
@@ -347,7 +362,7 @@ mod tests {
         // [1, 0, 4, [seq, kind, ...]]
         let head = [0x84, 0x01, 0x00, 0x04];
         let recipe = [&[0x84, 0x18, 0x34, 0x02, 0x50][..], &[0xAB; 16], &[0xF6]].concat();
-        let cases: [(RequestKind, &[u8]); 9] = [
+        let cases: [(RequestKind, &[u8]); 10] = [
             (
                 RequestKind::Cookbook { etag: Some(7) },
                 &[0x83, 0x18, 0x34, 0x01, 0x07],
@@ -386,6 +401,10 @@ mod tests {
                 &[0x84, 0x18, 0x34, 0x00, 0x03, 0xF5],
             ),
             (RequestKind::WeatherPage, &[0x82, 0x18, 0x34, 0x08]),
+            (
+                RequestKind::SetSwitch { id: 3, on: true },
+                &[0x84, 0x18, 0x34, 0x09, 0x03, 0xF5],
+            ),
         ];
         for (kind, body) in cases {
             assert_eq!(encoded(kind), [&head[..], body].concat(), "{kind:?}");
@@ -394,9 +413,9 @@ mod tests {
 
     #[test]
     fn an_unknown_kind_and_a_later_field_are_skipped() {
-        // Kind 9 with a text and a map after it.
+        // Kind 99 with a text and a map after it.
         let unknown = [
-            0x84, 0x01, 0x00, 0x04, 0x84, 0x01, 0x09, 0x61, b'x', 0xA1, 0x01, 0x02,
+            0x84, 0x01, 0x00, 0x04, 0x84, 0x01, 0x18, 0x63, 0x61, b'x', 0xA1, 0x01, 0x02,
         ];
         // A pause with a text after its id, in an array of no set length.
         let later = [

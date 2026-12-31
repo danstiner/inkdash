@@ -7,7 +7,7 @@ use protocol::weather::page::{
     Page, STEPS_MAX, Scale,
 };
 use protocol::weather::{Condition, Forecast};
-use protocol::{List, Locale, TimeZone, UtcSeconds};
+use protocol::{List, Locale, TemperatureScale, TimeZone, UtcSeconds};
 
 use crate::strings::{Key, text};
 use crate::weather::{self, Degrees};
@@ -163,7 +163,10 @@ pub fn view<'a>(
     let lowest = drawn.iter().map(|h| h.1).min()?;
     let highest = drawn.iter().map(|h| h.1).max()?;
     // A Celsius degree is nearly two of Fahrenheit's: its rules are twice as close.
-    let every: i16 = if page.freezing == 0 { 5 } else { 10 };
+    let every: i16 = match locale.temperature_scale {
+        TemperatureScale::Celsius => 5,
+        TemperatureScale::Fahrenheit => 10,
+    };
     let low = lowest.div_euclid(every).saturating_mul(every);
     let high = highest.saturating_add(every - 1).div_euclid(every) * every;
     let high = high.max(low.saturating_add(every));
@@ -250,7 +253,8 @@ pub fn view<'a>(
             low,
             high,
             every: every as u8,
-            freezing: Some(page.freezing).filter(|f| (low..=high).contains(f)),
+            freezing: Some(locale.temperature_scale.freezing())
+                .filter(|f| (low..=high).contains(f)),
             steps,
             step_count,
         },
@@ -356,14 +360,13 @@ pub(crate) mod tests {
         UtcSeconds(i64::from(date.0) * 86_400 + hour * 3600 + minute * 60)
     }
 
-    /// A page of `degrees` and `steps`, both from `first`, of rain where water freezes at
-    /// `freezing`. Its days are rain, snow, then sun.
+    /// A page of `degrees` and `steps`, both from `first`, of rain. Its days are rain, snow,
+    /// then sun.
     fn page<'a>(
         first: UtcSeconds,
         degrees: &'a [i16],
         conditions: &'a [u8],
         steps: &'a [Step],
-        freezing: i16,
     ) -> Page<'a> {
         let day = |day| PageDay {
             day: Some(day),
@@ -384,7 +387,6 @@ pub(crate) mod tests {
                 low: "",
                 high: "",
             },
-            freezing,
             figures: [][..].into(),
             alerts: [][..].into(),
         }
@@ -399,7 +401,7 @@ pub(crate) mod tests {
         now: UtcSeconds,
     ) -> Option<Plots> {
         let conditions = vec![Rainy as u8; degrees.len()];
-        let page = page(first, degrees, &conditions, steps, 32);
+        let page = page(first, degrees, &conditions, steps);
         view(&page, None, None, None, zone, now).map(|page| page.plots)
     }
 
@@ -422,7 +424,7 @@ pub(crate) mod tests {
             alert("Wind", at(TODAY, 40, 0), at(TODAY, 300, 0)),
         ];
         let conditions = [Sunny as u8; 48];
-        let mut page = page(at(TODAY, 9, 0), &[40; 48], &conditions, &[], 32);
+        let mut page = page(at(TODAY, 9, 0), &[40; 48], &conditions, &[]);
         page.alerts = alerts[..].into();
         let look = |now| view(&page, None, None, None, &UTC, now).unwrap();
         fn names<'a>(page: &PageView<'a>) -> [&'a str; ALERTS_MAX] {
@@ -457,7 +459,7 @@ pub(crate) mod tests {
         // Forty hours from 09:00: two of rain, then sun.
         let mut conditions = [Sunny as u8; 40];
         conditions[..2].fill(Rainy as u8);
-        let page = page(at(TODAY, 9, 0), &[50; 40], &conditions, &[], 32);
+        let page = page(at(TODAY, 9, 0), &[50; 40], &conditions, &[]);
         let look = |now| {
             view(&page, None, None, None, &UTC, now).map(|v| {
                 let first = &v.days[0];
@@ -587,21 +589,30 @@ pub(crate) mod tests {
 
     #[test]
     fn the_scale_is_rounded_out_and_freezing_shows_only_in_range() {
-        let scale = |low, high, freezing| {
+        use TemperatureScale::{Celsius, Fahrenheit};
+        let scale = |low, high, temperature_scale| {
             let now = at(TODAY, 0, 0);
             let degrees = [low, high];
-            let page = page(now, &degrees, &[Rainy as u8; 2], &[], freezing);
-            let plots = view(&page, None, None, None, &UTC, now).unwrap().plots;
+            let page = page(now, &degrees, &[Rainy as u8; 2], &[]);
+            let locale = Locale {
+                temperature_scale,
+                ..Locale::FALLBACK
+            };
+            let plots = view(&page, None, Some(&locale), None, &UTC, now);
+            let plots = plots.unwrap().plots;
             let rules: Vec<_> = plots.rules().map(|r| r.degrees).collect();
             (plots.low, plots.high, plots.freezing, rules)
         };
         // Fahrenheit: a rule at every ten. Freezing is two degrees from 30, far enough for
         // both labels.
-        assert_eq!(scale(34, 49, 32), (30, 50, Some(32), vec![30, 40, 50, 32]));
-        assert_eq!(scale(41, 58, 32), (40, 60, None, vec![40, 50, 60]));
+        assert_eq!(
+            scale(34, 49, Fahrenheit),
+            (30, 50, Some(32), vec![30, 40, 50, 32])
+        );
+        assert_eq!(scale(41, 58, Fahrenheit), (40, 60, None, vec![40, 50, 60]));
         // Every hour the same, on a ten.
-        assert_eq!(scale(50, 50, 32), (50, 60, None, vec![50, 60]));
+        assert_eq!(scale(50, 50, Fahrenheit), (50, 60, None, vec![50, 60]));
         // Celsius: at every five, and freezing is one of them.
-        assert_eq!(scale(-3, 6, 0), (-5, 10, Some(0), vec![-5, 5, 10, 0]));
+        assert_eq!(scale(-3, 6, Celsius), (-5, 10, Some(0), vec![-5, 5, 10, 0]));
     }
 }

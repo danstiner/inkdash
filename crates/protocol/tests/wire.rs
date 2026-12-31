@@ -512,6 +512,7 @@ fn the_overview_layout_has_its_numbers() {
 fn with_locale() -> DashState<'static> {
     DashState {
         locale: Some(Locale {
+            temperature_scale: protocol::TemperatureScale::Celsius,
             time: TimeFormat {
                 pattern: "{h}:{mm} {p}",
                 with_weekday: "{E} {h}:{mm} {p}",

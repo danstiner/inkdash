@@ -82,7 +82,6 @@ fn with_page<R>(parts: &Parts, with: impl FnOnce(Page<'_>) -> R) -> R {
         first_step: UtcSeconds(HOUR),
         steps: parts.steps.as_slice().into(),
         scale: parts.scale,
-        freezing: 32,
         figures: figures.as_slice().into(),
         alerts: alerts.as_slice().into(),
     })
@@ -108,10 +107,10 @@ fn a_page_is_these_bytes_and_reads_back() {
 }
 
 /// `[1, 0, 9, [first_hour, [41, -3], h'09ff', [five days], first_step, [[6, 255, 9, true]],
-/// [caption, low, high], 32, [[label, value]], [[name, starts, ends, text]]]]`.
-const PINNED: &str = "840100098a1a69376680821829224209ff858509f6185a66302e3620696e82674151492031313260\
+/// [caption, low, high], [[label, value]], [[name, starts, ends, text]]]]`.
+const PINNED: &str = "84010009891a69376680821829224209ff858509f6185a66302e3620696e82674151492031313260\
     85f6f6f66082606085f6f6f66082606085f6f6f66082606085f6f6f6608260601a69376680818406\
-    18ff09f583664368616e6365633530256431303025182081826848756d6964697479633832258184\
+    18ff09f583664368616e636563353025643130302581826848756d6964697479633832258184\
     6b466c6f6f642057617463681a693766801a693782a0655261696e2e";
 
 /// A page over a bound is not written. Reading checks the same, by the same code.
@@ -206,9 +205,8 @@ fn the_largest_page_is_this_many_bytes() {
             low: &text[..8],
             high: &text[..8],
         },
-        freezing: i16::MIN,
         figures: figures.as_slice().into(),
         alerts: alerts.as_slice().into(),
     };
-    assert_eq!(protocol::encode(&ToDevice::WeatherPage(page)).len(), 3727);
+    assert_eq!(protocol::encode(&ToDevice::WeatherPage(page)).len(), 3724);
 }

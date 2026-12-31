@@ -9,7 +9,7 @@ import { ClockText } from "../widgets/clock.slint";
 import { Cooking } from "../widgets/actions.slint";
 import { OfflineMark } from "../widgets/status.slint";
 import { ShowcaseText } from "../widgets/showcase.slint";
-import { TimerRows, Timers } from "../widgets/timers.slint";
+import { Timers } from "../widgets/timers.slint";
 
 export component CookingFrame inherits Rectangle {
     in property <string> title;
@@ -89,9 +89,9 @@ export component CookingFrame inherits Rectangle {
         tapped => { root.closed(); }
     }
     // The open recipe's photo: its place, in the greys the painter fills
-    // (`showcase_widget::PLACE`), from the corner of the dashboard's third middle slot. The
-    // timers have the column while there are any.
-    if ShowcaseText.painted.shown && ShowcaseText.painted.recipe && TimerRows.rows.length == 0: Rectangle {
+    // (`showcase_widget::PLACE`), from the corner of the dashboard's third middle slot. It
+    // never moves: a timer's row covers it, so a timer that comes or goes draws its row alone.
+    if ShowcaseText.painted.shown && ShowcaseText.painted.recipe: Rectangle {
         x: Placement.side-x;
         y: Grid.middle-y;
         width: min(ShowcaseText.painted.width, Placement.side-width);

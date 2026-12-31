@@ -1,3 +1,4 @@
+pub mod actions_widget;
 pub mod battery_empty;
 pub mod calendar;
 pub mod calendar_page;
