@@ -175,6 +175,7 @@ impl link::Updates for Updates {
         Facts {
             pending,
             plugged_in: true,
+            page_open: false,
         }
     }
 

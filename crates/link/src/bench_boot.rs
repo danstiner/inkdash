@@ -113,6 +113,7 @@ pub fn facts(reset: Reset, pending: bool) -> Facts {
     Facts {
         pending: pending || !takes_offers(reset),
         plugged_in: true,
+        page_open: false,
     }
 }
 
