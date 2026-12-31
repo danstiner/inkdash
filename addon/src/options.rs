@@ -14,6 +14,10 @@ pub const MIN_TOKEN_LEN: usize = 32;
 /// `NAMES` lists them; a test holds `config.yaml`'s schema to the same list. `weather_entity`
 /// is no longer read, and is in the schema only so that the options can refuse to start while it
 /// is set.
+///
+/// The option `sources` holds everything the add-on asks that is not Home Assistant: the
+/// Hardcover token, Mealie's address and whether Open-Meteo is read. Each is off until it is
+/// set, so an empty `sources` asks nobody.
 pub struct Options {
     pub device_token: protocol::Secret,
     /// The user's Hardcover API token, for their books.
@@ -42,16 +46,14 @@ pub struct Options {
 impl Options {
     pub const NAMES: &'static [&'static str] = &[
         "device_token",
-        "hardcover_token",
         "log_level",
         "updates",
-        "mealie_url",
-        "open_meteo",
         "timers_entity",
         "weather_entity",
         "weather_figures",
         "weather_flags",
         "weather_alerts_entity",
+        "sources",
         "widgets",
     ];
 
@@ -85,17 +87,19 @@ impl Options {
             );
         }
         let widgets = Widgets::read(json.get("widgets"))?;
-        let hardcover_token = json
+        let sources = &json["sources"];
+        let hardcover_token = sources
             .get("hardcover_token")
             .and_then(|v| v.as_str())
             .filter(|token| !token.is_empty())
             .map(protocol::Secret::new);
         if widgets.showcase.is_some() && hardcover_token.is_none() {
             return Err(
-                "the showcase of the option widgets needs the option hardcover_token".into(),
+                "the showcase of the option widgets needs hardcover_token in the option sources"
+                    .into(),
             );
         }
-        let mealie_url = json
+        let mealie_url = sources
             .get("mealie_url")
             .and_then(|v| v.as_str())
             .map(|url| url.trim_end_matches('/'))
@@ -103,15 +107,16 @@ impl Options {
         if mealie_url.is_some_and(|url| !url.starts_with("http://") && !url.starts_with("https://"))
         {
             return Err(
-                "the option mealie_url takes Mealie's address, such as http://192.168.1.20:9000"
+                "mealie_url in the option sources takes Mealie's address, such as \
+                http://192.168.1.20:9000"
                     .into(),
             );
         }
-        let open_meteo = match json.get("open_meteo") {
-            None => false,
+        let open_meteo = match sources.get("open_meteo") {
+            None | Some(serde_json::Value::Null) => false,
             Some(value) => value
                 .as_bool()
-                .ok_or("the option open_meteo must be true or false")?,
+                .ok_or("open_meteo in the option sources must be true or false")?,
         };
         let alerts = json.get("weather_alerts_entity");
         let alerts = alerts.filter(|value| is_set(Some(value))).map(|value| {
@@ -363,7 +368,9 @@ mod tests {
 
     #[test]
     fn options_never_print_the_token_or_the_widgets_ids() {
-        let both = format!(r#"{{"device_token":"{TOKEN}","hardcover_token":"books-{TOKEN}"}}"#);
+        let both = format!(
+            r#"{{"device_token":"{TOKEN}","sources":{{"hardcover_token":"books-{TOKEN}"}}}}"#
+        );
         let options = Options::parse(&both).unwrap();
         assert!(options.hardcover_token.is_some());
         assert!(!format!("{options:?}").contains(TOKEN));

@@ -5,13 +5,26 @@ The add-on for the inkDash e-paper screen. It sends the screen the date, the wea
 ## Options
 
 - `device_token`: the secret the screen presents when it connects. At least 32 characters; the add-on won't start without it.
-- `hardcover_token`: optional. An API token from your Hardcover account (Settings, Hardcover API), for the books you have read and rated. The add-on reads your library with it and nothing else; it is never logged. The `showcase` widget shows them.
 - `log_level`: how much the add-on logs: `debug`, `info` (the default), `warning` or `error`.
 - `updates`: what the add-on hands the screen from the release it carries: `off` (nothing), `packs` (the default: language packs only) or `all` (packs and the app itself). Any other value stops the add-on at start.
-- `mealie_url`: optional. Mealie's address as the add-on reaches it, such as `http://192.168.1.20:9000`, for the recipes' photos. The recipes come through Home Assistant's Mealie integration; the photos do not, so the add-on reads each from Mealie when the screen asks for it, with no login. Without the option a recipe shows no photo.
-- `open_meteo`: `false` (the default) or `true`. When on, the `weather` widget draws today's hours as a hill, read from Open-Meteo, a service outside your home that is told roughly where the home is. See the weather widget below. Off, the add-on never asks it anything.
 - `timers_entity`: optional. Without it the timers are the add-on's own, which a recipe step starts and a restart of the add-on forgets. With a timer list entity of Home Assistant's, such as a voice satellite's (`timer_list.kitchen_timers`, Home Assistant 2026.12 or later), they are that list's: its running and paused timers, and those finished in the last 10 minutes. A recipe step then starts its timer on the list, so the satellite announces it, and the screen's pause, resume and dismiss act on the list. The add-on reads the list when its entity changes, after each of its own requests, and every 30 seconds while it has timers. A `timers` widget that still has an `entity` stops the add-on at start: move the entity here.
+- `sources`: what the add-on asks outside Home Assistant. See below. By default nothing.
 - `widgets`: a list of the widgets on the screen, one entry for each slot in order, and what each shows. See below. The default is the clock alone.
+
+### Sources
+
+Everything the add-on asks that is not your Home Assistant is listed under `sources`, and each is off until you set it. With the section empty the add-on talks to Home Assistant and the screen and to nothing else.
+
+```yaml
+sources:
+  open_meteo: true
+  hardcover_token: "..."
+  mealie_url: "http://192.168.1.20:9000"
+```
+
+- `open_meteo`: `false` (the default) or `true`. When on, the `weather` widget draws today's hours as a hill, read from Open-Meteo, a service outside your home that is told roughly where the home is. See the weather widget below. Off, the add-on never asks it anything.
+- `hardcover_token`: optional. An API token from your Hardcover account (Settings, Hardcover API), for the books you have read and rated. The add-on reads your library with it and nothing else; it is never logged. The `showcase` widget shows them.
+- `mealie_url`: optional. Mealie's address as the add-on reaches it, such as `http://192.168.1.20:9000`, for the recipes' photos. The recipes come through Home Assistant's Mealie integration; the photos do not, so the add-on reads each from Mealie when the screen asks for it, with no login. Without the option a recipe shows no photo.
 
 ### Widgets
 
@@ -50,7 +63,7 @@ The positions, drawn as the screen's three rows:
 - `actions` takes `buttons`, `switches` or both: three in all at most, the buttons first. `buttons` is a list of button names. The only button is `cook`, which opens the cookbook: the recipes of Home Assistant's Mealie integration, the most recently made first. The add-on reads the list when the button is tapped, and a recipe when it is opened. Without that integration set up, the tap reports a failure.
   - `switches` is a list of things to turn on and off, each the entity ID of a light, a switch or a vacuum, such as `light.porch`. A switch's button is filled while it is on, and a tap turns it the other way with Home Assistant's `homeassistant.turn_on` and `turn_off`. A vacuum's is filled while it cleans: a tap starts it (`vacuum.start`), or sends it back to its base (`vacuum.return_to_base`). Under its button is the entity's name in Home Assistant, cut at 16 bytes, or the name that follows the ID after a space: `light.porch Porch`. A vacuum has the vacuum's icon and anything else the bulb. A button appears once Home Assistant has said its entity's state, and stays as it last was while Home Assistant is away or the entity is unavailable. A tap that Home Assistant refuses or does not answer, and a light or switch that does not change within a few seconds of its tap, says so on the screen.
 - `todo` takes an `entity`: one of Home Assistant's to-do lists, such as `todo.shopping_list`. The screen shows one list, so only one entry may be a `todo`.
-- `showcase` takes no settings and needs `hardcover_token`. At start, and then at each midnight, the add-on asks Hardcover for the books you have read and rated, picks one at random, fetches its cover (your edition's, or the book's own when your edition has none) and makes it ready for the screen, and sends the book's rating as stars and the year you read it, where Hardcover has one. The screen asks for the cover when it shows the slot. A cover that cannot be fetched or read is passed over for another book, three times at most. Only one entry may be a `showcase`. If Hardcover cannot be reached the add-on keeps the book it had, or an empty slot when it had none, and asks again in an hour. While a timer is listed, a paused or a finished one too, the timers take the showcase's slot, unless another position already has the `timers` widget.
+- `showcase` takes no settings and needs `hardcover_token` in `sources`. At start, and then at each midnight, the add-on asks Hardcover for the books you have read and rated, picks one at random, fetches its cover (your edition's, or the book's own when your edition has none) and makes it ready for the screen, and sends the book's rating as stars and the year you read it, where Hardcover has one. The screen asks for the cover when it shows the slot. A cover that cannot be fetched or read is passed over for another book, three times at most. Only one entry may be a `showcase`. If Hardcover cannot be reached the add-on keeps the book it had, or an empty slot when it had none, and asks again in an hour. While a timer is listed, a paused or a finished one too, the timers take the showcase's slot, unless another position already has the `timers` widget.
 
 Your list replaces the default whole, so a list without a `clock` in its first entry has no clock. Leave the option alone for the clock alone.
 
@@ -70,7 +83,7 @@ The add-on signs in to Home Assistant with the token the Supervisor gives it, an
 
 With a `weather` widget, the add-on reads that entity's forecast and temperature and sends today and the next three days. Once an hour it compares them with what the screen was last sent, and sends them again if a day of the forecast or the whole degree of the temperature changed.
 
-With the option `open_meteo` on, the add-on also reads the hours of today and tomorrow from [Open-Meteo](https://open-meteo.com/) for a `weather` widget, every half hour, and sends today's for the screen to draw as a hill: the temperature from midnight to midnight, with the rain and the snow of each hour over it. Open-Meteo is asked with the place Home Assistant has for your home, rounded to a twentieth of a degree (a few kilometres) and its height to ten metres; the place is never logged. While Open-Meteo cannot be reached the hours stay as they were, and with none for today, as with the option off, the screen shows today and the next three days instead. Weather data by [Open-Meteo.com](https://open-meteo.com/), under CC BY 4.0, free for non-commercial use.
+With `open_meteo` on in `sources`, the add-on also reads the hours of today and tomorrow from [Open-Meteo](https://open-meteo.com/) for a `weather` widget, every half hour, and sends today's for the screen to draw as a hill: the temperature from midnight to midnight, with the rain and the snow of each hour over it. Open-Meteo is asked with the place Home Assistant has for your home, rounded to a twentieth of a degree (a few kilometres) and its height to ten metres; the place is never logged. While Open-Meteo cannot be reached the hours stay as they were, and with none for today, as with the option off, the screen shows today and the next three days instead. Weather data by [Open-Meteo.com](https://open-meteo.com/), under CC BY 4.0, free for non-commercial use.
 
 The add-on also follows the entity's hourly forecast. A screen that asks for the weather page is sent one made then: the hours from now to the end of the fifth day, with their temperature, condition and chance of precipitation, and the five days. An entity with no hourly forecast has no weather page, and the log says so.
 
