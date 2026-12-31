@@ -4,7 +4,8 @@
 
 use std::fmt::{Display, Write as _};
 
-use protocol::weather::Condition;
+use protocol::TemperatureScale;
+use protocol::weather::{Condition, Hours};
 use slint::ComponentHandle;
 
 use crate::weather::{ROWS, View};
@@ -32,7 +33,8 @@ pub struct Shown {
     hill_high: Text,
     hill_low: Text,
     hill_levels: Option<(u16, u16)>,
-    /// The painter has another hill, which has not reached the app yet.
+    /// The hill's hours and their unit, and whether they have yet to reach the app's painter.
+    hours: Option<(Hours, TemperatureScale)>,
     repaint: bool,
     /// Where each number is written before it is compared with the one kept.
     scratch: String,
@@ -52,6 +54,7 @@ impl Shown {
             hill_high: Text::new(),
             hill_low: Text::new(),
             hill_levels: None,
+            hours: None,
             repaint: false,
             scratch: String::with_capacity(ROOM),
             dirty: false,
@@ -75,7 +78,9 @@ impl Shown {
         let levels = hill.map(|h| (h.high_level, h.low_level));
         changed |= self.hill_levels != levels;
         self.hill_levels = levels;
-        if weather_hill::hold(hill.map(|h| (h.hours, h.unit))) {
+        let hours = hill.map(|h| (h.hours, h.unit));
+        if self.hours != hours {
+            self.hours = hours;
             (self.repaint, changed) = (true, true);
         }
         // The hill is the widget alone: nothing else has a text.
@@ -107,8 +112,10 @@ impl Shown {
         let set = app.global::<WeatherText>();
         set.set_shown(self.on);
         set.set_hill(self.hill_levels.is_some());
-        if std::mem::take(&mut self.repaint) {
-            set.set_hill_repaint(!set.get_hill_repaint());
+        if std::mem::take(&mut self.repaint)
+            && let Some((hours, unit)) = &self.hours
+        {
+            weather_hill::hold(app, hours, *unit);
         }
         let (high, low) = self.hill_levels.unwrap_or_default();
         set.set_hill_high_y(f32::from(high));
