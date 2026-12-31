@@ -19,6 +19,7 @@ use crate::locale::LocaleText;
 use crate::server::Encoded;
 use crate::shape::{self, ClockLabels};
 use crate::showcase::Pick;
+use crate::weather::hill::Day;
 use crate::weather::{reading, without_stale_reading};
 use crate::widgets::{CalendarWidget, Fixed, FixedWidget};
 use crate::{switches, todo};
@@ -29,7 +30,8 @@ use crate::{switches, todo};
 /// give.
 ///
 /// The first state waits for the weather to arrive, for at most `ANSWER_WITHIN`, and then for the
-/// first read of the entity's report time to end, for at most `REPORT_WAIT`: Home Assistant
+/// first read of the entity's report time to end and for the hill's hours, if they are read,
+/// for at most `REPORT_WAIT`: Home Assistant
 /// usually sends the entity before the read's value, and a reading dated by its last update alone
 /// may be stale. Every state waits for every calendar to answer or be refused for its window. A
 /// calendar with no answer counts as failed `ANSWER_WITHIN` after its window was asked, but only
@@ -192,7 +194,11 @@ pub async fn run(
                 && if latest.is_none() {
                     now_at < deadline
                 } else {
-                    !read && now_at < report_by
+                    // The hill's hours get as long as the report: without them the device
+                    // draws the days, and then the hill over them.
+                    let hill = weather.as_ref().and_then(|w| w.hill.as_ref());
+                    let hill = hill.is_none_or(|hill| !hill.borrow().is_empty());
+                    !(read && hill) && now_at < report_by
                 };
             waiting_for_calendars = calendars
                 .as_ref()
@@ -300,9 +306,9 @@ pub async fn run(
                 }
             }
         }
-        let (periods, states) = match &mut weather {
-            Some(w) => (Some(&mut w.periods), Some(&mut w.states)),
-            None => (None, None),
+        let (periods, states, hill) = match &mut weather {
+            Some(w) => (Some(&mut w.periods), Some(&mut w.states), w.hill.as_mut()),
+            None => (None, None, None),
         };
         let answers = calendars.as_mut().map(|c| &mut c.answers);
         let list = todo.as_mut().map(|t| &mut t.items);
@@ -330,6 +336,13 @@ pub async fn run(
                 // A report time can make a reading current that was left out as stale.
                 recheck_weather |= due.is_some()
                     && sent_weather.is_some_and(|sent| sent.current.is_none());
+            },
+            // Read again every half hour: the hours that differ are sent at once.
+            changed = changed(hill) => if changed.is_err() {
+                return;
+            } else {
+                reshape |= waiting_for_weather;
+                recheck_weather |= due.is_some();
             },
             // A whole state follows the calendars as they answer; otherwise they are compared.
             changed = changed(answers) => if changed.is_err() {
@@ -412,12 +425,13 @@ impl Sources {
     }
 }
 
-/// The weather's inputs: the entity to show, the periods of its forecast, and the entity states
-/// that hold its temperature.
+/// The weather's inputs: the entity to show, the periods of its forecast, the entity states
+/// that hold its temperature, and the hours of the days read for the hill, if any are read.
 pub struct WeatherSource {
     pub entity: EntityId,
     pub periods: watch::Receiver<Option<Vec<Period>>>,
     pub states: watch::Receiver<States>,
+    pub hill: Option<watch::Receiver<Vec<Day>>>,
 }
 
 /// The reason to send `latest` at an hourly check, or None to send nothing. `sent` is the weather
@@ -426,7 +440,7 @@ pub struct WeatherSource {
 /// as a changed degree. A newer reading with the same degree is not sent, unless the device
 /// would hide the reading sent before the next check (the device hides a reading
 /// `CURRENT_SHOWN_FOR_S` after its `observed` stamp, less `RESEND_MARGIN_S` here), and the
-/// latest reading is newer.
+/// latest reading is newer. Other hours for the hill are sent too.
 fn reason_to_send(
     sent: Option<&Forecast>,
     latest: &Forecast,
@@ -439,6 +453,7 @@ fn reason_to_send(
             Some("the days changed")
         }
         Some(sent) if degrees(sent) != degrees(latest) => Some("the temperature changed"),
+        Some(sent) if sent.today != latest.today => Some("the day's hours changed"),
         Some(Forecast {
             current: Some(old), ..
         }) if latest
@@ -480,7 +495,18 @@ fn weather_to_send(
         (None, Some(sent)) => sent.current,
         (None, None) => return None,
     };
-    Some(without_stale_reading(Forecast { current, ..days }, now))
+    // The hours of the forecast's first day, and none of another day's.
+    let today = source.hill.as_mut().and_then(|hill| {
+        let hill = hill.borrow_and_update();
+        let today = hill.iter().find(|day| day.date == days.date);
+        today.map(|day| day.hours)
+    });
+    let latest = Forecast {
+        current,
+        today,
+        ..days
+    };
+    Some(without_stale_reading(latest, now))
 }
 
 /// Whether the first read of the weather entity's report time is over.
@@ -850,6 +876,7 @@ mod tests {
             time_zone: Some("Europe/Berlin".into()),
             language: language.map(String::from),
             temperature_scale: Celsius,
+            place: None,
         };
         let (home_tx, home_rx) = watch::channel(speaking(None));
         let (zone_tx, _zone_rx) = watch::channel(TimeZone::UTC);
@@ -1087,6 +1114,7 @@ mod tests {
         let (states_tx, states_rx) = watch::channel(states);
         let (begun, start) = (Instant::now(), at(START));
         let weather = WeatherSource {
+            hill: None,
             entity: ENTITY.into(),
             periods: periods_rx,
             states: states_rx,
@@ -1119,6 +1147,42 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
+    async fn the_first_state_waits_for_the_hills_hours_and_the_days_own_are_sent_at_once() {
+        let (_home_tx, home_rx) = watch::channel(new_york());
+        let (zone_tx, _) = watch::channel(TimeZone::UTC);
+        let (state_tx, state_rx) = watch::channel(None);
+        let (_periods_tx, periods_rx) = watch::channel(Some(periods()));
+        let (_states_tx, states_rx) = watch::channel(states(7.4, 0));
+        let (hill_tx, hill_rx) = watch::channel(Vec::new());
+        let weather = WeatherSource {
+            hill: Some(hill_rx),
+            entity: ENTITY.into(),
+            periods: periods_rx,
+            states: states_rx,
+        };
+        let task = tokio::spawn(run(home_rx, zone_tx, state_tx, with(weather), || at(START)));
+        let day = |date, degrees| crate::weather::hill::Day {
+            date,
+            hours: protocol::weather::Hours {
+                degrees: [degrees; 25],
+                sky: [0; 24],
+            },
+        };
+        sleep(Duration::from_secs(1)).await;
+        assert!(state_rx.borrow().is_none());
+        // Another day's hours end the wait and are not sent.
+        hill_tx.send_replace(vec![day(Date(0), 3)]);
+        sleep(Duration::from_secs(1)).await;
+        let first = forecast_in(&state_rx.borrow()).unwrap();
+        assert_eq!(first.today, None);
+        hill_tx.send_replace(vec![day(Date(0), 3), day(first.date, 4)]);
+        sleep(Duration::from_secs(1)).await;
+        let second = forecast_in(&state_rx.borrow()).unwrap();
+        assert_eq!(second.today, Some(day(first.date, 4).hours));
+        task.abort();
+    }
+
+    #[tokio::test(start_paused = true)]
     async fn a_restart_gives_the_same_bytes() {
         let run_once = || async {
             let (_home_tx, home_rx) = watch::channel(new_york());
@@ -1127,6 +1191,7 @@ mod tests {
             let (_periods_tx, periods_rx) = watch::channel(Some(periods()));
             let (_states_tx, states_rx) = watch::channel(states(7.4, 0));
             let weather = WeatherSource {
+                hill: None,
                 entity: ENTITY.into(),
                 periods: periods_rx,
                 states: states_rx,
@@ -1767,6 +1832,7 @@ mod tests {
         let (_periods_tx, periods_rx) = watch::channel(Some(periods()));
         let (states_tx, states_rx) = watch::channel(states(7.4, 0));
         let weather = WeatherSource {
+            hill: None,
             entity: ENTITY.into(),
             periods: periods_rx,
             states: states_rx,

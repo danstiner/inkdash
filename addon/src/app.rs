@@ -16,6 +16,7 @@ use crate::server::{self, Server, Timing};
 use crate::update::Offering;
 use crate::weather::figures::FigureOption;
 use crate::weather::flags::FlagOption;
+use crate::weather::hill;
 use crate::widgets::{SwitchOption, Widgets};
 use crate::{home, requests, shape, showcase, switches, timers};
 
@@ -54,6 +55,9 @@ pub struct Parts<N> {
     pub hardcover_token: Option<Secret>,
     /// Mealie's address, for the recipes' photos; without it a recipe has none.
     pub mealie_url: Option<String>,
+    /// Where the weather widget's hours are read (`weather::hill::URL`); without it the widget
+    /// has none.
+    pub open_meteo: Option<String>,
 }
 
 /// Runs until a task ends, and says which.
@@ -70,6 +74,7 @@ where
         offering,
         hardcover_token,
         mealie_url,
+        open_meteo,
     } = parts;
     let (home_tx, home_rx) = watch::channel(match &source {
         Source::Fixed { home, .. } => home.clone(),
@@ -92,6 +97,20 @@ where
             })
         }
         Source::Fixed { .. } => None,
+    };
+    let (hill_tx, hill_rx) = watch::channel(Vec::new());
+    // Only a weather widget shows the hours.
+    let has_weather = match &source {
+        Source::HomeAssistant { widgets, .. } => widgets.weather.is_some(),
+        Source::Fixed { .. } => false,
+    };
+    let hill_rx = open_meteo.is_some().then_some(hill_rx);
+    let (hill_home, hill_now) = (home_rx.clone(), now.clone());
+    let reading = async {
+        match open_meteo.filter(|_| has_weather) {
+            Some(base) => hill::follow(base, hill_home, hill_now, hill_tx).await,
+            None => std::future::pending().await,
+        }
     };
     // The actions widgets' switches, what they show and their follower: none without one.
     let switch_options: Arc<[SwitchOption]> = match &source {
@@ -153,6 +172,7 @@ where
                 entity,
                 periods: periods_rx,
                 states: states_rx,
+                hill: hill_rx,
             }),
             calendars: (!widgets.calendars.is_empty()).then(|| home::CalendarSource {
                 widgets: widgets.calendars.clone(),
@@ -290,5 +310,6 @@ where
         () = following => "the timer list's follower ended".into(),
         () = switching => "the switches' follower ended".into(),
         () = picking => "the showcase's picking ended".into(),
+        () = reading => "the reading of the day's hours ended".into(),
     }
 }

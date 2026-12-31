@@ -24,6 +24,9 @@ pub struct Options {
     pub updates: Updates,
     /// Mealie's address, for the recipes' photos: no trailing slash.
     pub mealie_url: Option<String>,
+    /// Whether the weather widget's hours are read from Open-Meteo, which is told about where
+    /// the home is: off unless it is asked for.
+    pub open_meteo: bool,
     /// Home Assistant's timer list that the timers are. Without it they are the add-on's own.
     pub timer_list: Option<EntityId>,
     /// The figures the weather page shows beside the weather now.
@@ -43,6 +46,7 @@ impl Options {
         "log_level",
         "updates",
         "mealie_url",
+        "open_meteo",
         "timers_entity",
         "weather_entity",
         "weather_figures",
@@ -103,6 +107,12 @@ impl Options {
                     .into(),
             );
         }
+        let open_meteo = match json.get("open_meteo") {
+            None => false,
+            Some(value) => value
+                .as_bool()
+                .ok_or("the option open_meteo must be true or false")?,
+        };
         let alerts = json.get("weather_alerts_entity");
         let alerts = alerts.filter(|value| is_set(Some(value))).map(|value| {
             entity_id(value, "sensor.", || {
@@ -127,6 +137,7 @@ impl Options {
             log_level: log_level(&json)?,
             updates: updates(&json)?,
             mealie_url: mealie_url.map(Into::into),
+            open_meteo,
             timer_list,
             weather_figures: figures::read_options(json.get("weather_figures"))?,
             weather_flags: flags::read_options(json.get("weather_flags"))?,
@@ -186,6 +197,7 @@ impl std::fmt::Debug for Options {
             .field("log_level", &self.log_level)
             .field("updates", &self.updates)
             .field("mealie_url", &self.mealie_url)
+            .field("open_meteo", &self.open_meteo)
             .field("weather_figures", &self.weather_figures.len())
             .field("weather_flags", &self.weather_flags.len())
             .field("weather_alerts", &self.weather_alerts_entity.is_some())

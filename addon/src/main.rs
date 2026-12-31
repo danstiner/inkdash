@@ -223,6 +223,7 @@ fn run() -> Result<(), String> {
             offering,
             hardcover_token: options.hardcover_token,
             mealie_url: options.mealie_url,
+            open_meteo: (options.open_meteo).then(|| addon::weather::hill::URL.into()),
         }));
         while !stop.load(Ordering::Relaxed) {
             tokio::select! {

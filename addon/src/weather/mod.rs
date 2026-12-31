@@ -3,6 +3,7 @@
 pub mod alerts;
 pub mod figures;
 pub mod flags;
+pub mod hill;
 pub mod page;
 
 use jiff::Timestamp;

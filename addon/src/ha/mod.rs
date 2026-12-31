@@ -40,6 +40,22 @@ pub struct Home {
     /// The house's language, as a BCP-47 tag.
     pub language: Option<String>,
     pub temperature_scale: TemperatureScale,
+    pub place: Option<Place>,
+}
+
+/// Where the home is, as Home Assistant's config has it: degrees, and metres above the sea.
+/// It is never logged, so it has no words of its own.
+#[derive(Clone, Copy, PartialEq)]
+pub struct Place {
+    pub latitude: f64,
+    pub longitude: f64,
+    pub elevation: Option<f64>,
+}
+
+impl std::fmt::Debug for Place {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Place")
+    }
 }
 
 /// A weather entity whose twice-daily forecast periods are kept in `out`: those of the latest
@@ -368,11 +384,12 @@ fn publish(
                 time_zone,
                 language,
                 temperature_scale,
+                place,
             } => {
                 read_config = true;
                 home.send_modify(|h| {
                     (h.time_zone, h.language) = (Some(time_zone), language);
-                    h.temperature_scale = temperature_scale;
+                    (h.temperature_scale, h.place) = (temperature_scale, place);
                 });
             }
             Event::Reported(at) => {

@@ -47,6 +47,8 @@ fn the_schema_lists_what_options_reads() {
         .filter(|name| *name != "weather_entity")
         .collect();
     assert_eq!(keys(&text, "options", 2), current);
+    // A call outside the home is made only when asked for.
+    assert!(block(&text, "options").contains(&"open_meteo: false".to_string()));
     assert_eq!(
         &block(&text, "schema")[..4],
         [

@@ -9,6 +9,7 @@ The add-on for the inkDash e-paper screen. It sends the screen the date, the wea
 - `log_level`: how much the add-on logs: `debug`, `info` (the default), `warning` or `error`.
 - `updates`: what the add-on hands the screen from the release it carries: `off` (nothing), `packs` (the default: language packs only) or `all` (packs and the app itself). Any other value stops the add-on at start.
 - `mealie_url`: optional. Mealie's address as the add-on reaches it, such as `http://192.168.1.20:9000`, for the recipes' photos. The recipes come through Home Assistant's Mealie integration; the photos do not, so the add-on reads each from Mealie when the screen asks for it, with no login. Without the option a recipe shows no photo.
+- `open_meteo`: `false` (the default) or `true`. When on, the `weather` widget draws today's hours as a hill, read from Open-Meteo, a service outside your home that is told roughly where the home is. See the weather widget below. Off, the add-on never asks it anything.
 - `timers_entity`: optional. Without it the timers are the add-on's own, which a recipe step starts and a restart of the add-on forgets. With a timer list entity of Home Assistant's, such as a voice satellite's (`timer_list.kitchen_timers`, Home Assistant 2026.12 or later), they are that list's: its running and paused timers, and those finished in the last 10 minutes. A recipe step then starts its timer on the list, so the satellite announces it, and the screen's pause, resume and dismiss act on the list. The add-on reads the list when its entity changes, after each of its own requests, and every 30 seconds while it has timers. A `timers` widget that still has an `entity` stops the add-on at start: move the entity here.
 - `widgets`: a list of the widgets on the screen, one entry for each slot in order, and what each shows. See below. The default is the clock alone.
 
@@ -68,6 +69,8 @@ The add-on signs in to Home Assistant with the token the Supervisor gives it, an
 ### Weather
 
 With a `weather` widget, the add-on reads that entity's forecast and temperature and sends today and the next three days. Once an hour it compares them with what the screen was last sent, and sends them again if a day of the forecast or the whole degree of the temperature changed.
+
+With the option `open_meteo` on, the add-on also reads the hours of today and tomorrow from [Open-Meteo](https://open-meteo.com/) for a `weather` widget, every half hour, and sends today's for the screen to draw as a hill: the temperature from midnight to midnight, with the rain and the snow of each hour over it. Open-Meteo is asked with the place Home Assistant has for your home, rounded to a twentieth of a degree (a few kilometres) and its height to ten metres; the place is never logged. While Open-Meteo cannot be reached the hours stay as they were, and with none for today, as with the option off, the screen shows today and the next three days instead. Weather data by [Open-Meteo.com](https://open-meteo.com/), under CC BY 4.0, free for non-commercial use.
 
 The add-on also follows the entity's hourly forecast. A screen that asks for the weather page is sent one made then: the hours from now to the end of the fifth day, with their temperature, condition and chance of precipitation, and the five days. An entity with no hourly forecast has no weather page, and the log says so.
 
