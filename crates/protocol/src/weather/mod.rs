@@ -27,6 +27,59 @@ pub struct Forecast {
     /// only while it is recent.
     #[n(2)]
     pub current: Option<Reading>,
+    /// The first day's hours, which the widget draws as a hill; left off the wire when the
+    /// add-on has none.
+    #[n(3)]
+    pub today: Option<Hours>,
+}
+
+/// The hour marks of a day, from its midnight to the next.
+pub const HOUR_MARKS: usize = 25;
+
+/// A day's hours, from its local midnight to the next.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Encode, Decode)]
+pub struct Hours {
+    /// Whole degrees at each hour mark, in the house's unit.
+    #[n(0)]
+    pub degrees: [i16; HOUR_MARKS],
+    /// What falls in each hour: a [`Sky`] packed, or [`Sky::CLEAR`].
+    #[n(1)]
+    #[cbor(with = "minicbor::bytes")]
+    pub sky: [u8; HOUR_MARKS - 1],
+    /// Where water freezes in the house's unit: 32 or 0.
+    #[n(2)]
+    pub freezing: i16,
+}
+
+/// What falls in an hour. A byte on the wire: 1 for rain or 2 for snow in the low two bits,
+/// then two bits of `intensity`, then four of `shade`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Sky {
+    pub snow: bool,
+    /// How hard it falls, 1 to 3.
+    pub intensity: u8,
+    /// How likely it is, 0 to 9: the chance's tens.
+    pub shade: u8,
+}
+
+impl Sky {
+    /// An hour in which nothing falls.
+    pub const CLEAR: u8 = 0;
+
+    pub fn pack(self) -> u8 {
+        (if self.snow { 2 } else { 1 })
+            | (self.intensity.clamp(1, 3) << 2)
+            | (self.shade.min(9) << 4)
+    }
+
+    /// None for a clear hour. A byte no build packs reads as the nearest it does.
+    pub fn unpack(byte: u8) -> Option<Sky> {
+        (byte & 3 != 0).then_some(Sky {
+            snow: byte & 3 == 2,
+            intensity: (byte >> 2 & 3).max(1),
+            shade: (byte >> 4).min(9),
+        })
+    }
 }
 
 /// The most days a forecast carries: today and the three shown.

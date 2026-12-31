@@ -1,8 +1,9 @@
-// The weather: today's icon, today's reading over its high and low, and the next three days in
-// rows. `ui::weather_widget::Shown` sets `WeatherText`, and `WeatherPlacement` says where each
-// column is. With nothing shown it draws nothing.
+// The weather: today's hours as a hill with its high and low beside it. Without the hours, today's
+// icon, today's reading over its high and low, and the next three days in rows.
+// `ui::weather_widget::Shown` sets `WeatherText`, and `WeatherPlacement` says where each column is.
+// With nothing shown it draws nothing, and what has no text is not drawn.
 import { Palette, Reach, Size, Space, Type, WeatherPlacement } from "../design/tokens.slint";
-import { BodySecondary, Headline } from "../design/type.slint";
+import { Body, BodySecondary, Headline } from "../design/type.slint";
 import { Icon } from "../design/icons.slint";
 import { Hit } from "../design/controls.slint";
 import { PageEvents } from "../design/navigation.slint";
@@ -27,6 +28,25 @@ export global WeatherText {
     in property <WeatherRow> row-1;
     in property <WeatherRow> row-2;
     in property <WeatherRow> row-3;
+    // The hill is shown: its highest and lowest hour, and their levels from the slot's top.
+    in property <bool> hill;
+    in property <string> hill-high;
+    in property <string> hill-low;
+    in property <length> hill-high-y;
+    in property <length> hill-low-y;
+    // Changes with the hill, for Slint to draw its place again.
+    in property <bool> hill-repaint;
+    // The painter's: how tall its hill is.
+    in property <length> hill-height;
+}
+
+// One of the hill's two numbers: it ends a gap before the hill, which starts at `hill-x`, its
+// digits' middle on its level, and reaches past the slot's left edge.
+component HillLabel inherits Body {
+    in property <length> hill-x;
+    in property <length> level;
+    x: root.hill-x - WeatherPlacement.hill-label-gap - self.preferred-width;
+    y: root.level + WeatherPlacement.hill-label-drop - Type.body.baseline;
 }
 
 // A high and a low with a slash between them, on one line. They are three texts, so the gaps
@@ -106,13 +126,15 @@ export component Weather inherits Rectangle {
         property <bool> pressed: touch.pressed || WeatherText.opening;
         property <color> ink: self.pressed ? Palette.paper : Palette.ink;
         property <color> text-ink: self.pressed ? Palette.paper : Palette.secondary;
+        property <length> hill-x: self.width - WeatherPlacement.hill-width;
         width: parent.width;
         height: parent.height;
-        // The sun's rays and the last degree sign reach the slot's edges.
+        // The sun's rays and the last degree sign reach the slot's edges, and the hill's labels
+        // further.
         Rectangle {
-            x: -Space.xs;
+            x: WeatherText.hill ? -WeatherPlacement.hill-label-reach : -Space.xs;
             y: -Space.xs;
-            width: parent.width + 2 * Space.xs;
+            width: parent.width + Space.xs - self.x;
             height: parent.height + 2 * Space.xs;
             background: parent.pressed ? Palette.ink : Palette.paper;
         }
@@ -166,6 +188,28 @@ export component Weather inherits Rectangle {
             day: WeatherText.row-3;
             ink: parent.text-ink;
             icon-ink: parent.ink;
+        }
+        HillLabel {
+            hill-x: parent.hill-x;
+            level: WeatherText.hill-high-y;
+            text: WeatherText.hill-high;
+            color: parent.ink;
+        }
+        HillLabel {
+            hill-x: parent.hill-x;
+            level: WeatherText.hill-low-y;
+            text: WeatherText.hill-low;
+            color: parent.ink;
+        }
+        // The hill's place, in a white of its own (`ui::weather_hill::PLACE`): the painter replaces
+        // only that. It reads `hill-repaint` to be drawn again when that changes. Pressed, the
+        // slot is ink and has no hill.
+        if WeatherText.hill && !self.pressed: Rectangle {
+            x: parent.hill-x;
+            y: 0;
+            width: WeatherPlacement.hill-width;
+            height: WeatherText.hill-height;
+            background: WeatherText.hill-repaint ? #fefefe : #fefefe;
         }
     }
 }

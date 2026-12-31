@@ -794,6 +794,10 @@ fn main() {
                 weather::a_changed_forecast_stays_in_top_2,
             ),
             Case::new(
+                "other_hours_draw_another_hill",
+                weather::other_hours_draw_another_hill,
+            ),
+            Case::new(
                 "the_same_forecast_again_sends_nothing",
                 weather::the_same_forecast_again_sends_nothing,
             ),

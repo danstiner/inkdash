@@ -380,6 +380,14 @@ export global WeatherPlacement {
     out property <length> weekday-x: self.today-x + self.today;
     out property <length> row-icon-x: self.weekday-x + self.weekday;
     out property <length> high-x: self.row-icon-x + self.row-icon;
+
+    // The hill, against the slot's right side: 24 hours of 21 px. A label ends this gap before
+    // it, and its baseline is this far under its level: half its digits' height. The ink of
+    // −38° starts 18 px left of the slot: the labels' reach is half the gutter.
+    out property <length> hill-width: 504px;
+    out property <length> hill-label-gap: 8px;
+    out property <length> hill-label-drop: 13px;
+    out property <length> hill-label-reach: 32px;
 }
 
 export struct TextStyle {

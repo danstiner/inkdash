@@ -9,7 +9,7 @@ use std::cell::Cell;
 use std::fmt::Write;
 
 use protocol::calendar::{Calendar, DAYS_MAX, Event, Events, When};
-use protocol::weather::{Condition, Day, Forecast, Reading};
+use protocol::weather::{Condition, Day, Forecast, Hours, Reading};
 use protocol::{DashState, Date, Locale, TimeZone, Timer, TimerState, Timers, UtcSeconds};
 use ui::calendar::{Line, changes_at};
 use ui::weather::view;
@@ -66,6 +66,7 @@ fn the_weather_view_allocates_nothing() {
     let date = Date(20_800);
     let now = UtcSeconds(i64::from(date.0) * 86_400 + 12 * 3600);
     let forecast = Forecast {
+        today: None,
         date,
         days: [
             day(Some(Condition::Sunny), Some(-3), Some(-12)),
@@ -109,6 +110,7 @@ fn the_weather_widget_keeps_a_view_without_allocating() {
         })
     };
     let forecast = |degrees, high| Forecast {
+        today: None,
         date: Date(20_800),
         days: [day(high, -2), day(11, -12), day(7, 1), day(104, 86)],
         current: reading(degrees),
@@ -137,6 +139,20 @@ fn the_weather_widget_keeps_a_view_without_allocating() {
     let before = calls();
     assert!(shown.update(Some(&v)));
     assert_eq!(calls(), before);
+
+    // Today's hours, which are the hill and its two labels, and other hours.
+    for degrees in [-12, 104] {
+        let today = Some(Hours {
+            degrees: std::array::from_fn(|hour| degrees + hour as i16),
+            sky: [0; 24],
+            freezing: 32,
+        });
+        let hours = Forecast { today, ..first };
+        let v = view(&hours, Some(&locale), &tz, now).unwrap();
+        let before = calls();
+        assert!(shown.update(Some(&v)));
+        assert_eq!(calls(), before);
+    }
 }
 
 /// A calendar of `days` days from `date`, with the counts its events give in `zone`.
@@ -431,6 +447,7 @@ fn the_weather_page_keeps_its_texts_without_allocating() {
         alerts: [][..].into(),
     };
     let forecast = Forecast {
+        today: None,
         date,
         days: [Day::EMPTY; 4],
         current: Some(Reading {

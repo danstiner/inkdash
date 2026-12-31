@@ -3,7 +3,7 @@ use std::ops::RangeInclusive;
 use std::rc::Rc;
 
 use golden::{Image, eq};
-use protocol::weather::{Condition, DAYS_MAX, Day, Forecast, Reading};
+use protocol::weather::{Condition, DAYS_MAX, Day, Forecast, Hours, Reading};
 use protocol::{DashState, Date, Locale, Slot, TimeZone, UtcSeconds, Widget, overview};
 use render::{Rect, Waveform, Zones};
 use slint::ComponentHandle;
@@ -20,6 +20,7 @@ fn forecast(date: i32, days: &[Day], reading: Option<i16>) -> Forecast {
     let mut all = [Day::EMPTY; DAYS_MAX];
     all[..days.len()].copy_from_slice(days);
     Forecast {
+        today: None,
         date: Date(date),
         days: all,
         current: reading.map(|degrees| Reading {
@@ -808,6 +809,32 @@ pub fn a_changed_forecast_stays_in_top_2() -> Result<(), String> {
         if !reach(top_2).holds(area.aligned(&render::E1003)) || area.intersects(&top_1) {
             return Err(format!("{area:?} is not inside {top_2:?}"));
         }
+        eq(waveform, Waveform::Gc16)?;
+    }
+    Ok(())
+}
+
+pub fn other_hours_draw_another_hill() -> Result<(), String> {
+    // The same high and low at another hour: no text changes, only the hill.
+    let peak_at = |hour: usize| {
+        let mut degrees = [50; 25];
+        degrees[hour] = 60;
+        let today = Some(Hours {
+            degrees,
+            sky: [0; 24],
+            freezing: 32,
+        });
+        home_with(Some(Forecast { today, ..summer() }))
+    };
+    let mut t = Ticker::new(&peak_at(6), on(0, 9, 41));
+    let top_2 = slots(t.p.next())[1];
+    let sent = t.to(&peak_at(18), on(0, 9, 41));
+    eq(sent.is_empty(), false)?;
+    for (area, waveform) in sent {
+        if !reach(top_2).holds(area.aligned(&render::E1003)) {
+            return Err(format!("{area:?} is not inside {top_2:?}"));
+        }
+        // The foot's wash is grey.
         eq(waveform, Waveform::Gc16)?;
     }
     Ok(())
