@@ -91,8 +91,11 @@ fn patch_fonts() {
         let chars: Vec<(Vec<char>, Vec<char>)> = copies
             .iter()
             .zip(&sources)
-            .map(|(c, source)| {
-                let lacking = fontprep::lacking(&original, source, MERGED)
+            .enumerate()
+            .map(|(index, (c, source))| {
+                // The first copy's weight is the text's: the blocks are merged at it, once.
+                let ranges = if index == 0 { MERGED } else { &[] };
+                let lacking = fontprep::lacking(&original, source, ranges)
                     .unwrap_or_else(|e| panic!("{file}: {e}"));
                 let (composed, whole): (Vec<char>, Vec<char>) = lacking
                     .into_iter()
