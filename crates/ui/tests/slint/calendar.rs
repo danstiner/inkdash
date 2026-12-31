@@ -505,9 +505,9 @@ pub fn a_calendar_widget_is_one_control_over_its_slot() -> Result<(), String> {
 }
 
 /// A tap on a calendar widget opens its page and a tap on Close closes it. The open page looks
-/// again for a new state or at its own time, and closes after an idle hour or when its slot has
+/// again for a new state or at its own time, and closes once idle for long or when its slot has
 /// no calendar left; nothing opens without a clock or a calendar.
-pub fn an_open_page_follows_taps_the_state_the_clock_and_the_idle_hour() -> Result<(), String> {
+pub fn an_open_page_follows_taps_the_state_the_clock_and_the_idle_time() -> Result<(), String> {
     use std::time::{Duration, Instant};
     use ui::navigation::{Draw, IDLE_CLOSE, Navigation};
     let mut board = board(MIDDLE_1);

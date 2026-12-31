@@ -20,7 +20,7 @@ use crate::{
 };
 
 /// How long an open page may go untouched before it closes.
-pub const IDLE_CLOSE: Duration = Duration::from_secs(60 * 60);
+pub const IDLE_CLOSE: Duration = Duration::from_secs(3 * 60 * 60);
 
 /// What a tap asked.
 #[derive(Clone, Copy)]
@@ -90,11 +90,11 @@ struct WeatherPage {
 /// on a row opens its recipe, both by the rules of [`cooking`]. A tap on the weather opens its
 /// page with a copy that came this hour; with none it asks the add-on for one and opens when it
 /// comes, and the open page asks again each hour. The page's Close, Up from a page with none
-/// above it, an hour without a touch, or a state or a copy that no longer holds what the page
-/// may show closes it.
+/// above it, [`IDLE_CLOSE`] without a touch, or a state or a copy that no longer holds what the
+/// page may show closes it.
 ///
 /// Whether the page is open belongs to the device alone and is never sent, so a restart shows
-/// the dashboard. The idle hour is counted on the monotonic clock: a step of the wall clock can
+/// the dashboard. The idle time is counted on the monotonic clock: a step of the wall clock can
 /// neither close the page nor keep it open.
 pub struct Navigation {
     /// The page that is open, and when it was last touched.
