@@ -37,8 +37,8 @@ pub const RULE_LABEL_MAX: usize = 8;
 pub const ALERT_NAME_MAX: usize = 48;
 pub const ALERT_TEXT_MAX: usize = 600;
 
-/// `[first_hour, degrees, conditions, days, first_step, steps, scale, freezing, figures,
-/// alerts]`. One over a bound is neither written nor read.
+/// `[first_hour, degrees, conditions, days, first_step, steps, scale, figures, alerts]`. One
+/// over a bound is neither written nor read.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Page<'a> {
     /// The start of the first hour held; hour *i* starts *i* hours after it.
@@ -53,8 +53,6 @@ pub struct Page<'a> {
     pub first_step: UtcSeconds,
     pub steps: List<'a, Step, STEPS_MAX>,
     pub scale: Scale<'a>,
-    /// Where water freezes in the house's unit: 32 or 0.
-    pub freezing: i16,
     pub figures: List<'a, Figure<'a>, FIGURES_MAX>,
     /// The most severe first, then the soonest.
     pub alerts: List<'a, Alert<'a>, ALERTS_MAX>,
@@ -86,7 +84,7 @@ record!(
     Page,
     "page is short",
     [
-        first_hour, degrees, conditions, days, first_step, steps, scale, freezing, figures, alerts
+        first_hour, degrees, conditions, days, first_step, steps, scale, figures, alerts
     ],
     [],
     hours_and_steps

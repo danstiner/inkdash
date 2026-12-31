@@ -6,7 +6,7 @@ use protocol::weather::page::{
     Alert, Figure, Page as WeatherPage, PageDay, Scale, Step as WeatherStep,
 };
 use protocol::weather::{DAYS_MAX, Day as WeatherDay, Forecast, Reading};
-use protocol::{Date, UtcSeconds};
+use protocol::{Date, Locale, TemperatureScale, UtcSeconds};
 use render::{Direction, Event};
 use slint::{ComponentHandle, ModelRc, VecModel};
 
@@ -349,7 +349,6 @@ Travel could be very difficult. Wet roads may freeze overnight, and bridges and 
             low: "0.04",
             high: "0.08",
         },
-        freezing: 32,
         figures: figures[..].into(),
         alerts: alerts[..].into(),
     };
@@ -367,8 +366,13 @@ Travel could be very difficult. Wet roads may freeze overnight, and bridges and 
 /// The weather page's sample.
 fn show_weather_page(app: &App) {
     app.set_view(View::WeatherPage);
+    // The sample's degrees are Fahrenheit's.
+    let locale = Locale {
+        temperature_scale: TemperatureScale::Fahrenheit,
+        ..Locale::FALLBACK
+    };
     sample_weather_page(|page, forecast, now| {
-        let page = weather_page::view(page, Some(forecast), None, None, &SAMPLE_ZONE, now);
+        let page = weather_page::view(page, Some(forecast), Some(&locale), None, &SAMPLE_ZONE, now);
         let page = page.expect("the sample page has hours left");
         let mut shown = weather_screen::Shown::new();
         shown.update(&page);
