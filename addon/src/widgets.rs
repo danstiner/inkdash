@@ -5,7 +5,7 @@
 //! name. They never repeat a value the option held: an entity's ID, or any other text, can say
 //! where the home is.
 
-use protocol::{ACTIONS_MAX, SWITCH_NAME_MAX, SlotId, SwitchIcon, overview};
+use protocol::{ACTIONS_MAX, SlotId, SwitchIcon, overview};
 use serde_json::{Map, Value};
 
 use crate::ha::states::EntityId;
@@ -60,8 +60,6 @@ pub enum Button {
 #[derive(Clone, PartialEq, Eq)]
 pub struct SwitchOption {
     pub entity: EntityId,
-    /// The button's name; without one it is the entity's own.
-    pub name: Option<String>,
     pub icon: SwitchIcon,
 }
 
@@ -415,31 +413,20 @@ impl Widget {
 }
 
 impl SwitchOption {
-    /// A `switches` entry: its `entity`, a light, a switch or a vacuum, and maybe a `name` and
-    /// an `icon`. Without an icon a vacuum has the vacuum and anything else the bulb.
+    /// A `switches` entry: the ID of a light, a switch or a vacuum. A vacuum has the vacuum's
+    /// icon and anything else the bulb.
+    ///
+    /// An entry is a string because the Supervisor takes a list an entry leaves out only when
+    /// its items are optional strings: a list of maps would be required of every widget.
     fn read(entry: &Value) -> Option<SwitchOption> {
-        let entry = entry.as_object()?;
-        if entry
-            .keys()
-            .any(|k| !["entity", "name", "icon"].contains(&k.as_str()))
-        {
-            return None;
-        }
         let entity = SWITCH_DOMAINS
             .iter()
-            .find_map(|domain| entity_id(entry.get("entity")?, domain, String::new).ok())?;
-        let name = match setting(entry, "name") {
-            None => None,
-            Some(Value::String(name)) if name.len() <= SWITCH_NAME_MAX => Some(name.clone()),
-            Some(_) => return None,
+            .find_map(|domain| entity_id(entry, domain, String::new).ok())?;
+        let icon = match entity.starts_with("vacuum.") {
+            true => SwitchIcon::Vacuum,
+            false => SwitchIcon::Bulb,
         };
-        let icon = match setting(entry, "icon").map(Value::as_str) {
-            None if entity.starts_with("vacuum.") => SwitchIcon::Vacuum,
-            None | Some(Some("bulb")) => SwitchIcon::Bulb,
-            Some(Some("vacuum")) => SwitchIcon::Vacuum,
-            Some(_) => return None,
-        };
-        Some(SwitchOption { entity, name, icon })
+        Some(SwitchOption { entity, icon })
     }
 }
 
@@ -451,9 +438,8 @@ const SETTINGS: [&str; 5] = ["widget", "entity", "calendars", "buttons", "switch
 const NEEDS_WIDGET: &str = "must name a widget: clock, weather, calendar, actions, timers or todo";
 const NEEDS_BUTTONS: &str =
     "needs buttons, a list of button names such as cook, or switches, or both";
-const NEEDS_SWITCH: &str = "has a switch that cannot be read: each needs entity, a light, switch \
-     or vacuum entity's ID such as light.porch, and takes a name of at most 16 bytes and an \
-     icon, bulb or vacuum";
+const NEEDS_SWITCH: &str = "has a switch that cannot be read: each is a light, switch or vacuum \
+     entity's ID such as light.porch";
 
 const NEEDS_ENTITY: &str =
     "needs entity, a weather entity's ID such as weather.home; it takes a twice-daily forecast";
@@ -631,41 +617,26 @@ mod tests {
         assert!(middle.contains("only a calendar"), "{middle}");
         // Switches follow the buttons: a vacuum has its own icon, anything else the bulb.
         let both = json!({"widget": "actions", "buttons": ["cook"], "switches": [
-            {"entity": "switch.hidden_house", "name": "Backyard"},
-            {"entity": "vacuum.hidden_house"},
-            {"entity": "switch.hidden_house"},
+            "switch.hidden_house", "vacuum.hidden_house", "switch.hidden_house",
         ]});
         let Fixed::Actions(buttons) = &read(at(6, both)).unwrap().fixed[0].kind else {
             panic!("not an actions widget");
         };
         let looks = buttons.iter().map(|button| match button {
             Button::Cook => None,
-            Button::Switch(switch) => Some((switch.name.as_deref(), switch.icon)),
+            Button::Switch(switch) => Some(switch.icon),
         });
         assert_eq!(
             looks.collect::<Vec<_>>(),
-            [
-                None,
-                Some((Some("Backyard"), SwitchIcon::Bulb)),
-                Some((None, SwitchIcon::Vacuum))
-            ]
+            [None, Some(SwitchIcon::Bulb), Some(SwitchIcon::Vacuum)]
         );
         let switches = |list: Value| json!({"widget": "actions", "switches": list});
-        let four: Vec<_> = (0..4)
-            .map(|n| json!({"entity": format!("light.hidden_{n}")}))
-            .collect();
+        let four: Vec<_> = (0..4).map(|n| format!("light.hidden_{n}")).collect();
         for (entry, why) in [
             (switches(json!(four)), "more than three"),
+            (switches(json!(["sensor.hidden_house"])), "cannot be read"),
             (
-                switches(json!([{"entity": "sensor.hidden_house"}])),
-                "cannot be read",
-            ),
-            (
-                switches(json!([{"entity": "light.hidden_house", "name": "a".repeat(17)}])),
-                "cannot be read",
-            ),
-            (
-                switches(json!([{"entity": "light.hidden_house", "icon": "hidden"}])),
+                switches(json!([{"entity": "light.hidden_house"}])),
                 "cannot be read",
             ),
             (json!({"widget": "actions"}), "needs buttons"),

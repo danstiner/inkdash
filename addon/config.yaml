@@ -48,6 +48,4 @@ schema:
       buttons:
         - list(cook)?
       switches:
-        - entity: str
-          name: str?
-          icon: list(bulb|vacuum)?
+        - str?

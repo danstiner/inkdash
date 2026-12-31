@@ -338,10 +338,8 @@ async fn a_switch_request_calls_its_service_and_is_done_once_the_state_follows()
     use addon::widgets::Widgets;
     use protocol::Action;
     let fake = Fake::start(vec![Serve]).await;
-    let widgets = json!([{}, {}, {}, {}, {}, {}, {"widget": "actions", "switches": [
-        {"entity": "light.invented"},
-        {"entity": "vacuum.invented", "name": "Ron"},
-    ]}]);
+    let switches = ["light.invented", "vacuum.invented"];
+    let widgets = json!([{}, {}, {}, {}, {}, {}, {"widget": "actions", "switches": switches}]);
     let widgets = Widgets::read(Some(&widgets)).unwrap();
     let options: std::sync::Arc<[_]> = widgets.switches().into();
     let (states_tx, states) = watch::channel(Default::default());
