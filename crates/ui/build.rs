@@ -32,13 +32,15 @@ const SHIPPORI_KERNING: &[Pair] = include!("kern.in");
 /// The blocks whose characters a source font has and the target lacks are copied in too, bar
 /// the spaces, combining marks, format characters and controls (`fontprep::excluded`):
 /// Latin-1, Latin Extended-A, the Romanian comma-below letters,
-/// general punctuation, currency, letterlike symbols, arrows and mathematical operators.
+/// general punctuation, currency, letterlike symbols, the fractions, arrows and mathematical
+/// operators.
 const MERGED: &[RangeInclusive<char>] = &[
     '\u{80}'..='\u{17f}',
     '\u{218}'..='\u{21b}',
     '\u{2000}'..='\u{206f}',
     '\u{20a0}'..='\u{20cf}',
     '\u{2100}'..='\u{214f}',
+    '\u{2150}'..='\u{215f}',
     '\u{2190}'..='\u{22ff}',
 ];
 
@@ -91,11 +93,8 @@ fn patch_fonts() {
         let chars: Vec<(Vec<char>, Vec<char>)> = copies
             .iter()
             .zip(&sources)
-            .enumerate()
-            .map(|(index, (c, source))| {
-                // The first copy's weight is the text's: the blocks are merged at it, once.
-                let ranges = if index == 0 { MERGED } else { &[] };
-                let lacking = fontprep::lacking(&original, source, ranges)
+            .map(|(c, source)| {
+                let lacking = fontprep::lacking(&original, source, MERGED)
                     .unwrap_or_else(|e| panic!("{file}: {e}"));
                 let (composed, whole): (Vec<char>, Vec<char>) = lacking
                     .into_iter()
