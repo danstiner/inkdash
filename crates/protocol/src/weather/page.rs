@@ -5,9 +5,9 @@
 use minicbor::bytes::ByteSlice;
 use minicbor::{Decode, Encode};
 
-use super::Condition;
+use super::{Condition, Hours};
 use crate::list::{List, record};
-use crate::time::UtcSeconds;
+use crate::time::{Date, UtcSeconds};
 
 /// The most hours a page holds: five days.
 pub const HOURS_MAX: usize = 120;
@@ -37,10 +37,14 @@ pub const RULE_LABEL_MAX: usize = 8;
 pub const ALERT_NAME_MAX: usize = 48;
 pub const ALERT_TEXT_MAX: usize = 600;
 
-/// `[first_hour, degrees, conditions, days, first_step, steps, scale, figures, alerts]`. One
-/// over a bound is neither written nor read.
+/// `[date, now, first_hour, degrees, conditions, days, first_step, steps, scale, figures,
+/// alerts]`. One over a bound is neither written nor read.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Page<'a> {
+    /// The house's local date of the first day, which is today when the add-on built the page.
+    pub date: Date,
+    /// The condition when it was built.
+    pub now: Option<Condition>,
     /// The start of the first hour held; hour *i* starts *i* hours after it.
     pub first_hour: UtcSeconds,
     /// Whole degrees an hour, in the house's unit.
@@ -84,15 +88,18 @@ record!(
     Page,
     "page is short",
     [
-        first_hour, degrees, conditions, days, first_step, steps, scale, figures, alerts
+        date, now, first_hour, degrees, conditions, days, first_step, steps, scale, figures, alerts
     ],
     [],
     hours_and_steps
 );
 
-/// One day column: `[day, night, chance, total, flags]`. A text that is not there is empty.
+/// One day column: `[hours, day, night, chance, total, flags]`. A text that is not there is
+/// empty.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct PageDay<'a> {
+    /// The day's hours, from its local midnight to the next; none when the add-on has none.
+    pub hours: Option<Hours>,
     /// The daytime's condition; none once today's daytime is over.
     pub day: Option<Condition>,
     /// The condition of the night after it.
@@ -119,7 +126,7 @@ impl PageDay<'_> {
 record!(
     PageDay,
     "day is short",
-    [day, night, chance, total, flags],
+    [hours, day, night, chance, total, flags],
     [total: TOTAL_MAX],
     chance_and_flags
 );

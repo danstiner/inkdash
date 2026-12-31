@@ -423,6 +423,7 @@ fn the_weather_page_keeps_its_texts_without_allocating() {
         next: None,
     };
     let day = PageDay {
+        hours: None,
         day: Some(Condition::Rainy),
         night: Some(Condition::Snowy),
         chance: None,
@@ -430,6 +431,8 @@ fn the_weather_page_keeps_its_texts_without_allocating() {
         flags: [""; 2],
     };
     let page = page::Page {
+        date: Date(0),
+        now: None,
         first_hour: at(0),
         degrees: [-30; HOURS_MAX][..].into(),
         conditions: [0; HOURS_MAX][..].into(),

@@ -1,11 +1,11 @@
 //! The weather page's data: its bytes and its bounds.
 
-use protocol::weather::Condition;
 use protocol::weather::page::{
     ALERTS_MAX, Alert, FIGURES_MAX, Figure, HOURS_MAX, PAGE_DAYS, Page, PageDay, STEPS_MAX, Scale,
     Step,
 };
-use protocol::{Read, ToDevice, UtcSeconds};
+use protocol::weather::{Condition, HOUR_MARKS, Hours};
+use protocol::{Date, Read, ToDevice, UtcSeconds};
 
 const HOUR: i64 = 1_765_238_400;
 
@@ -23,6 +23,7 @@ struct Parts {
 
 fn parts() -> Parts {
     let empty = PageDay {
+        hours: None,
         day: None,
         night: None,
         chance: None,
@@ -31,6 +32,10 @@ fn parts() -> Parts {
     };
     let mut days = [empty; PAGE_DAYS];
     days[0] = PageDay {
+        hours: Some(Hours {
+            degrees: [5; HOUR_MARKS],
+            sky: [0; HOUR_MARKS - 1],
+        }),
         day: Some(Condition::Rainy),
         night: None,
         chance: Some(90),
@@ -75,6 +80,8 @@ fn with_page<R>(parts: &Parts, with: impl FnOnce(Page<'_>) -> R) -> R {
         })
         .collect();
     with(Page {
+        date: Date(20_797),
+        now: None,
         first_hour: UtcSeconds(HOUR),
         degrees: parts.degrees.as_slice().into(),
         conditions: parts.conditions.as_slice().into(),
@@ -106,12 +113,15 @@ fn a_page_is_these_bytes_and_reads_back() {
     assert!(minicbor::decode::<Step>(&[0x83, 6, 0, 2]).is_err());
 }
 
-/// `[1, 0, 9, [first_hour, [41, -3], h'09ff', [five days], first_step, [[6, 255, 9, true]],
-/// [caption, low, high], [[label, value]], [[name, starts, ends, text]]]]`.
-const PINNED: &str = "84010009891a69376680821829224209ff858509f6185a66302e3620696e82674151492031313260\
-    85f6f6f66082606085f6f6f66082606085f6f6f66082606085f6f6f6608260601a69376680818406\
-    18ff09f583664368616e636563353025643130302581826848756d6964697479633832258184\
-    6b466c6f6f642057617463681a693766801a693782a0655261696e2e";
+/// `[1, 0, 9, [date, now, first_hour, [41, -3], h'09ff', [five days, the first with its hours],
+/// first_step, [[6, 255, 9, true]], [caption, low, high], [[label, value]],
+/// [[name, starts, ends, text]]]]`.
+const PINNED: &str = "840100098b19513df61a69376680821829224209ff85868298190505050505050505050505050505\
+    0505050505050505050505581800000000000000000000000000000000000000000000000009f618\
+    5a66302e3620696e8267415149203131326086f6f6f6f66082606086f6f6f6f66082606086f6f6f6\
+    f66082606086f6f6f6f6608260601a6937668081840618ff09f583664368616e6365633530256431\
+    30302581826848756d69646974796338322581846b466c6f6f642057617463681a693766801a6937\
+    82a0655261696e2e";
 
 /// A page over a bound is not written. Reading checks the same, by the same code.
 #[test]
@@ -188,10 +198,16 @@ fn the_largest_page_is_this_many_bytes() {
         text: &text,
     }; ALERTS_MAX];
     let page = Page {
+        date: Date(i32::MIN),
+        now: Some(Condition::WindyVariant),
         first_hour: UtcSeconds(i64::MIN),
         degrees: degrees.as_slice().into(),
         conditions: [Condition::WindyVariant as u8; HOURS_MAX].as_slice().into(),
         days: [PageDay {
+            hours: Some(Hours {
+                degrees: [i16::MIN; HOUR_MARKS],
+                sky: [255; HOUR_MARKS - 1],
+            }),
             day: Some(Condition::WindyVariant),
             night: Some(Condition::WindyVariant),
             chance: Some(100),
@@ -208,5 +224,5 @@ fn the_largest_page_is_this_many_bytes() {
         figures: figures.as_slice().into(),
         alerts: alerts.as_slice().into(),
     };
-    assert_eq!(protocol::encode(&ToDevice::WeatherPage(page)).len(), 3724);
+    assert_eq!(protocol::encode(&ToDevice::WeatherPage(page)).len(), 4250);
 }

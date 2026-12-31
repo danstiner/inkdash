@@ -7,7 +7,7 @@ use protocol::weather::Condition;
 use protocol::weather::page::{
     Alert, Figure, HEIGHT_FULL, HOURS_MAX, NO_CONDITION, PAGE_DAYS, Page, PageDay, Scale, Step,
 };
-use protocol::{ToDevice, UtcSeconds};
+use protocol::{Date, ToDevice, UtcSeconds};
 
 use super::alerts::AlertBuilt;
 use super::{Paired, pair};
@@ -89,6 +89,8 @@ pub fn build(inputs: &Inputs<'_>) -> Option<Vec<u8>> {
     });
     let alerts: Vec<Alert<'_>> = alerts.collect();
     let page = Page {
+        date: Date(super::epoch_day(today)),
+        now: None,
         first_hour: first,
         degrees: degrees.as_slice().into(),
         conditions: conditions.as_slice().into(),
@@ -116,6 +118,7 @@ fn day<'a>(paired: &Paired<'_>, flags: &'a [String], now: i64) -> PageDay<'a> {
         now < ends
     });
     PageDay {
+        hours: None,
         day: daytime.and_then(|d| d.condition),
         night: nights.first().and_then(|n| n.condition),
         chance: daytime
