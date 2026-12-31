@@ -5,7 +5,7 @@
 //! name. They never repeat a value the option held: an entity's ID, or any other text, can say
 //! where the home is.
 
-use protocol::{Action, SlotId, overview};
+use protocol::{ACTIONS_MAX, SWITCH_NAME_MAX, SlotId, SwitchIcon, overview};
 use serde_json::{Map, Value};
 
 use crate::ha::states::EntityId;
@@ -44,9 +44,32 @@ pub struct FixedWidget {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Fixed {
     /// Its buttons, left to right: at least one, each once.
-    Actions(Vec<Action<'static>>),
+    Actions(Vec<Button>),
     /// The timers every state carries.
     Timers,
+}
+
+/// A button of the actions widget.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Button {
+    Cook,
+    Switch(SwitchOption),
+}
+
+/// A switch of the home's as a button: a light, a switch or a vacuum.
+#[derive(Clone, PartialEq, Eq)]
+pub struct SwitchOption {
+    pub entity: EntityId,
+    /// The button's name; without one it is the entity's own.
+    pub name: Option<String>,
+    pub icon: SwitchIcon,
+}
+
+/// Never the entity's ID or its name.
+impl std::fmt::Debug for SwitchOption {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SwitchOption").finish_non_exhaustive()
+    }
 }
 
 /// A calendar widget: the slot it fills and the calendars it shows.
@@ -127,6 +150,24 @@ impl Widgets {
             }
         }
         Ok(widgets)
+    }
+
+    /// The switches of every actions widget, each entity once as the first widget with it has
+    /// it, in the order of the slots.
+    pub fn switches(&self) -> Vec<SwitchOption> {
+        let buttons = self.fixed.iter().flat_map(|w| match &w.kind {
+            Fixed::Actions(buttons) => buttons.as_slice(),
+            Fixed::Timers => &[],
+        });
+        let mut all: Vec<SwitchOption> = Vec::new();
+        for button in buttons {
+            if let Button::Switch(switch) = button
+                && !all.iter().any(|other| other.entity == switch.entity)
+            {
+                all.push(switch.clone());
+            }
+        }
+        all
     }
 
     /// The calendars of every widget, each once, in the order of the slots.
@@ -246,16 +287,21 @@ impl Widget {
             Some(_) => return Err(at(NEEDS_WIDGET)),
         };
         let (entity, calendars) = (setting(entry, "entity"), setting(entry, "calendars"));
-        let buttons = setting(entry, "buttons");
+        let (buttons, switches) = (setting(entry, "buttons"), setting(entry, "switches"));
         let Some(widget) = widget else {
-            return if entity.is_none() && calendars.is_none() && buttons.is_none() {
+            return if [entity, calendars, buttons, switches]
+                .iter()
+                .all(Option::is_none)
+            {
                 Ok(None)
             } else {
                 Err(at("has settings but no widget"))
             };
         };
-        if buttons.is_some() && widget != "actions" {
-            return Err(at("has buttons, which only the actions widget takes"));
+        if (buttons.is_some() || switches.is_some()) && widget != "actions" {
+            return Err(at(
+                "has buttons or switches, which only the actions widget takes",
+            ));
         }
         match (widget, slot.takes) {
             ("clock", Takes::Clock) => {
@@ -297,20 +343,35 @@ impl Widget {
             }
             ("actions", Takes::Bottom) => {
                 if entity.is_some() || calendars.is_some() {
-                    return Err(at("the actions widget takes buttons and nothing else"));
+                    return Err(at(
+                        "the actions widget takes buttons and switches and nothing else",
+                    ));
                 }
-                let Some(Value::Array(list)) = buttons else {
-                    return Err(at(NEEDS_BUTTONS));
-                };
                 let mut actions = Vec::new();
-                for item in list {
+                for item in items(buttons).ok_or_else(|| at(NEEDS_BUTTONS))? {
                     let action = match item.as_str() {
-                        Some("cook") => Action::Cook,
+                        Some("cook") => Button::Cook,
                         _ => return Err(at(NEEDS_BUTTONS)),
                     };
                     if !actions.contains(&action) {
                         actions.push(action);
                     }
+                }
+                for item in items(switches).ok_or_else(|| at(NEEDS_SWITCH))? {
+                    let switch = SwitchOption::read(item).ok_or_else(|| at(NEEDS_SWITCH))?;
+                    let listed = actions.iter().any(|button| match button {
+                        Button::Switch(other) => other.entity == switch.entity,
+                        Button::Cook => false,
+                    });
+                    if !listed {
+                        actions.push(Button::Switch(switch));
+                    }
+                }
+                if actions.is_empty() {
+                    return Err(at(NEEDS_BUTTONS));
+                }
+                if actions.len() > ACTIONS_MAX {
+                    return Err(at("has more than three buttons and switches"));
                 }
                 Ok(Some(Widget::Fixed(Fixed::Actions(actions))))
             }
@@ -353,10 +414,46 @@ impl Widget {
     }
 }
 
-const SETTINGS: [&str; 4] = ["widget", "entity", "calendars", "buttons"];
+impl SwitchOption {
+    /// A `switches` entry: its `entity`, a light, a switch or a vacuum, and maybe a `name` and
+    /// an `icon`. Without an icon a vacuum has the vacuum and anything else the bulb.
+    fn read(entry: &Value) -> Option<SwitchOption> {
+        let entry = entry.as_object()?;
+        if entry
+            .keys()
+            .any(|k| !["entity", "name", "icon"].contains(&k.as_str()))
+        {
+            return None;
+        }
+        let entity = SWITCH_DOMAINS
+            .iter()
+            .find_map(|domain| entity_id(entry.get("entity")?, domain, String::new).ok())?;
+        let name = match setting(entry, "name") {
+            None => None,
+            Some(Value::String(name)) if name.len() <= SWITCH_NAME_MAX => Some(name.clone()),
+            Some(_) => return None,
+        };
+        let icon = match setting(entry, "icon").map(Value::as_str) {
+            None if entity.starts_with("vacuum.") => SwitchIcon::Vacuum,
+            None | Some(Some("bulb")) => SwitchIcon::Bulb,
+            Some(Some("vacuum")) => SwitchIcon::Vacuum,
+            Some(_) => return None,
+        };
+        Some(SwitchOption { entity, name, icon })
+    }
+}
+
+/// The kinds of entity a switch can be.
+const SWITCH_DOMAINS: [&str; 3] = ["light.", "switch.", "vacuum."];
+
+const SETTINGS: [&str; 5] = ["widget", "entity", "calendars", "buttons", "switches"];
 
 const NEEDS_WIDGET: &str = "must name a widget: clock, weather, calendar, actions, timers or todo";
-const NEEDS_BUTTONS: &str = "needs buttons, a list of button names such as cook";
+const NEEDS_BUTTONS: &str =
+    "needs buttons, a list of button names such as cook, or switches, or both";
+const NEEDS_SWITCH: &str = "has a switch that cannot be read: each needs entity, a light, switch \
+     or vacuum entity's ID such as light.porch, and takes a name of at most 16 bytes and an \
+     icon, bulb or vacuum";
 
 const NEEDS_ENTITY: &str =
     "needs entity, a weather entity's ID such as weather.home; it takes a twice-daily forecast";
@@ -371,6 +468,15 @@ fn setting<'a>(entry: &'a Map<String, Value>, key: &str) -> Option<&'a Value> {
         Some(Value::String(s)) if s.is_empty() => None,
         Some(Value::Array(a)) if a.is_empty() => None,
         Some(value) => Some(value),
+    }
+}
+
+/// A list setting's items: none of them when it is not set, and no answer when it is no list.
+fn items(setting: Option<&Value>) -> Option<&[Value]> {
+    match setting {
+        None => Some(&[]),
+        Some(Value::Array(list)) => Some(list),
+        Some(_) => None,
     }
 }
 
@@ -518,12 +624,50 @@ mod tests {
             read(at(6, actions.clone())).unwrap().fixed,
             [FixedWidget {
                 slot: overview::BOTTOM_2,
-                kind: Fixed::Actions(vec![Action::Cook]),
+                kind: Fixed::Actions(vec![Button::Cook]),
             }]
         );
         let middle = read(at(4, actions)).err().unwrap();
         assert!(middle.contains("only a calendar"), "{middle}");
+        // Switches follow the buttons: a vacuum has its own icon, anything else the bulb.
+        let both = json!({"widget": "actions", "buttons": ["cook"], "switches": [
+            {"entity": "switch.hidden_house", "name": "Backyard"},
+            {"entity": "vacuum.hidden_house"},
+            {"entity": "switch.hidden_house"},
+        ]});
+        let Fixed::Actions(buttons) = &read(at(6, both)).unwrap().fixed[0].kind else {
+            panic!("not an actions widget");
+        };
+        let looks = buttons.iter().map(|button| match button {
+            Button::Cook => None,
+            Button::Switch(switch) => Some((switch.name.as_deref(), switch.icon)),
+        });
+        assert_eq!(
+            looks.collect::<Vec<_>>(),
+            [
+                None,
+                Some((Some("Backyard"), SwitchIcon::Bulb)),
+                Some((None, SwitchIcon::Vacuum))
+            ]
+        );
+        let switches = |list: Value| json!({"widget": "actions", "switches": list});
+        let four: Vec<_> = (0..4)
+            .map(|n| json!({"entity": format!("light.hidden_{n}")}))
+            .collect();
         for (entry, why) in [
+            (switches(json!(four)), "more than three"),
+            (
+                switches(json!([{"entity": "sensor.hidden_house"}])),
+                "cannot be read",
+            ),
+            (
+                switches(json!([{"entity": "light.hidden_house", "name": "a".repeat(17)}])),
+                "cannot be read",
+            ),
+            (
+                switches(json!([{"entity": "light.hidden_house", "icon": "hidden"}])),
+                "cannot be read",
+            ),
             (json!({"widget": "actions"}), "needs buttons"),
             (
                 json!({"widget": "actions", "buttons": ["bake"]}),

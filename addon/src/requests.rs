@@ -25,11 +25,11 @@ use crate::ha::states::{EntityId, States};
 use crate::server::Encoded;
 use crate::showcase::Pick;
 use crate::timers::{self, TimerList};
-use crate::todo;
 use crate::weather::alerts;
 use crate::weather::figures::{self, FigureOption};
 use crate::weather::flags::{self, FlagOption};
 use crate::weather::{self, page};
+use crate::{switches, todo};
 
 /// Handles a request of any kind; one it has nothing for is `Unknown`. It gives a read's
 /// encoded cookbook or recipe, to write before the response, and the result. The frame is
@@ -256,14 +256,25 @@ pub struct TodoWrites {
 pub type Photos = Arc<Mutex<HashMap<PictureId, String>>>;
 
 /// A Home Assistant home's handler: its cookbook and recipes are the Mealie integration's, and
-/// a to-do item is set on `todo`, the list the to-do widget shows. With `photos`, a recipe
-/// names its photo, which [`with_photos`] sends.
-pub fn home_assistant(client: Client, todo: Option<TodoWrites>, photos: Option<Photos>) -> Handler {
+/// a to-do item is set on `todo`, the list the to-do widget shows, and a switch among
+/// `switches`, the actions widgets'. With `photos`, a recipe names its photo, which
+/// [`with_photos`] sends.
+pub fn home_assistant(
+    client: Client,
+    todo: Option<TodoWrites>,
+    switches: Option<switches::Writes>,
+    photos: Option<Photos>,
+) -> Handler {
     Box::new(move |kind| {
         let client = client.clone();
         let todo = todo.clone();
+        let switches = switches.clone();
         let photos = photos.clone();
         Box::pin(async move {
+            if let (RequestKind::SetSwitch { id, on }, Some(switches)) = (kind, switches) {
+                let set = switches::set(&client, switches, id, on, RESPOND_WITHIN);
+                return (None, set.await);
+            }
             let held = match (kind, todo) {
                 (RequestKind::Cookbook { etag } | RequestKind::Recipe { etag, .. }, _) => etag,
                 (RequestKind::SetTodo { id, done }, Some(todo)) => {
