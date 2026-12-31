@@ -89,7 +89,7 @@ pub fn degrees(t: &Value) -> Option<i16> {
 }
 
 /// A weather entity's condition word; None for a word this build does not know.
-pub(super) fn condition(word: &str) -> Option<Condition> {
+pub fn condition(word: &str) -> Option<Condition> {
     use Condition::*;
     Some(match word {
         "clear-night" => ClearNight,

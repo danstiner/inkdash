@@ -409,6 +409,7 @@ async fn the_weather_page_is_made_from_what_the_client_has_when_it_is_asked_for(
     });
     let source = |hours| PageSource {
         entity: entity.clone(),
+        days: None,
         hours,
         periods: periods.clone(),
         states: states_rx.clone(),
