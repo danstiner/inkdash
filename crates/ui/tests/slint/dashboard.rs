@@ -227,9 +227,9 @@ pub fn a_tapped_switch_shows_the_state_asked_for_until_its_request_ends() -> Res
     eq(shows(), (false, 2))
 }
 
-/// A showcase with no title: nothing where its picture goes, the caption from the slot's left
-/// edge and the note ending at the picture's right edge. With a title the row stands under the
-/// title's lines, of which there are at most two.
+/// A showcase with no title: nothing where its picture goes, at the slot's right, the caption
+/// from the picture's left edge and the note ending at its right edge. With a title the row
+/// stands under the title's lines, of which there are at most two.
 pub fn a_showcase_s_words_stand_under_its_picture() -> Result<(), String> {
     use protocol::overview::MIDDLE_3;
     use protocol::{PictureId, Showcase, Widget};
@@ -258,7 +258,9 @@ pub fn a_showcase_s_words_stand_under_its_picture() -> Result<(), String> {
     );
     eq(book.crop(Rect::new(0, 0, slot.w, 756 + 16)).ink(), None)?;
     let row = book.ink().ok_or("a book draws no words")?;
-    if row.x > 8 || !(496..=504).contains(&row.right()) || row.bottom() > slot.h {
+    let left = slot.w - 504;
+    let sides = (left..=left + 8).contains(&row.x) && (slot.w - 8..=slot.w).contains(&row.right());
+    if !sides || row.bottom() > slot.h {
         return Err(format!("the book's row is drawn at {row:?}"));
     }
     // The picture leaves three rows. The row under a title of one line ends a line above the
@@ -275,8 +277,8 @@ pub fn a_showcase_s_words_stand_under_its_picture() -> Result<(), String> {
     eq(under(long).is_some(), true)
 }
 
-/// A picture that is not held is asked for once, and painted pixel for pixel in its slot once
-/// the link has filled it in, where it is also held for the cache. Another view paints none.
+/// A picture that is not held is asked for once, and painted pixel for pixel at its slot's right
+/// once the link has filled it in, where it is also held for the cache. Another view paints none.
 pub fn a_showcase_s_picture_is_asked_for_and_painted() -> Result<(), String> {
     use protocol::overview::MIDDLE_3;
     use protocol::{Picture, PictureId, RequestKind, Showcase, Widget};
@@ -321,20 +323,21 @@ pub fn a_showcase_s_picture_is_asked_for_and_painted() -> Result<(), String> {
     eq(shown.update(wanted, false, |_, _| {}, &mut request), true)?;
     shown.apply(&app);
     // Slint draws the picture's place again, though nothing it draws there has changed.
-    let place = Rect::new(slot.x, slot.y, 8, 4);
+    let place = Rect::new(slot.x + slot.w - 8, slot.y, 8, 4);
+    let (left, right) = (u32::from(slot.w) - 8, u32::from(slot.w));
     let again = surface.render_changed(&Zones::default());
     eq(again.iter().any(|(area, _)| area.holds(place)), true)?;
     let drawn = page(&surface).crop(slot);
-    let last_row: Vec<u8> = (0..8).map(|x| drawn.at(x, 3)).collect();
+    let last_row: Vec<u8> = (left..right).map(|x| drawn.at(x, 3)).collect();
     eq(last_row, vec![0, 255, 85, 170, 0, 255, 85, 170])?;
-    eq((drawn.at(8, 3), drawn.at(0, 4)), (255, 255))?;
+    eq((drawn.at(left - 1, 3), drawn.at(left, 4)), (255, 255))?;
     let held = ui::showcase_widget::held();
     eq(
         held.frame().map(|held| (held.etag, held.frame.len())),
         Some((7, 24)),
     )?;
     app.set_view(View::Controls);
-    eq(page(&surface).crop(slot).at(0, 3) == 0, false)
+    eq(page(&surface).crop(slot).at(left, 3) == 0, false)
 }
 
 /// A recipe's photo is asked for and painted in the recipe page's side column, where the third
