@@ -6,6 +6,7 @@ use std::time::Instant;
 
 use golden::{Image, eq, golden};
 use protocol::weather::Forecast;
+use protocol::weather::Hours;
 use protocol::weather::page::{Alert, Figure, PAGE_DAYS, Page, PageDay, Scale};
 use protocol::{
     DashState, Date, RequestKind, Slot, TimeZone, ToDevice, UtcSeconds, Widget, encode, overview,
@@ -43,38 +44,43 @@ pub fn weather_page_golden() -> Result<(), String> {
     golden!(page(&surface), "weather-page")
 }
 
-/// Slint does not know what is painted: a changed plot must still reach the panel, by a draw of
-/// the plots alone.
+/// Slint does not know what is painted: a changed hour must still reach the panel, by a draw of
+/// the hill alone.
 pub fn a_changed_hour_is_repainted_by_a_partial_draw() -> Result<(), String> {
-    const PLOTS: Rect = Rect::new(96, 606, 1712, 694);
     let zones = Zones::default();
     let (surface, app) = surface();
+    let top = app.global::<WeatherPagePlacement>().get_strip_y() as u16;
+    let hill = Rect::new(LEFT, top, PAGE_DAYS as u16 * DAY_PX, 152);
     let mut shown = Shown::new();
     ui::gallery::sample_weather_page(|sample, forecast, now| {
-        let view = ui::weather_page::view(sample, Some(forecast), None, None, &UTC, now);
-        let mut view = view.ok_or("no view")?;
-        shown.update(&view);
-        shown.apply(&app);
+        let mut show = |page: &Page<'_>| {
+            let view = ui::weather_page::view(page, Some(forecast), None, None, &UTC, now);
+            let changed = shown.update(&view.ok_or("no view")?);
+            shown.apply(&app);
+            Ok::<_, String>(changed)
+        };
+        show(sample)?;
         let before = surface.render(&zones);
-        view.plots.degrees[5].1 -= 3;
-        eq(shown.update(&view), true)?;
-        shown.apply(&app);
+        // The day's sixth mark, which is neither its high nor its low: no text changes.
+        let mut warmer = *sample;
+        warmer.days[0].hours.as_mut().ok_or("no hours")?.degrees[5] += 2;
+        eq(show(&warmer)?, true)?;
         let drawn = surface.render_changed(&zones);
         let whole = surface.render(&zones);
         let changed = Image::of(&whole).changed_from(&Image::of(&before));
         let changed = changed.ok_or("nothing changed")?;
-        // The two hours beside it at most: a number's edges do not change with the place's white.
-        eq((changed.w <= 3 * HOUR_PX, changed), (true, changed))?;
+        // The crest bends over the two hours either side of the mark.
+        eq((changed.w <= 4 * HOUR_PX, changed), (true, changed))?;
         eq(drawn.iter().any(|(area, _)| area.holds(changed)), true)?;
         for (area, levels) in &drawn {
-            eq((PLOTS.holds(*area), *area), (true, *area))?;
+            eq((hill.holds(*area), *area), (true, *area))?;
             eq(*levels == whole.area(*area), true)?;
         }
         Ok(())
     })
 }
 
-/// The update pop-up is over the plots: nothing is painted on it or its shadow.
+/// The update pop-up is over the hill: nothing is painted on it or its shadow.
 pub fn nothing_is_painted_over_the_update_pop_up() -> Result<(), String> {
     let (surface, app) = show(View::WeatherPage);
     ui::gallery::show(&app, View::WeatherPage);
@@ -97,8 +103,8 @@ fn pop_up_is_clear(surface: &Surface, closed: &Image, open: &Image) -> Result<()
     Ok(())
 }
 
-/// The alerts' pop-up is over the plots, and what was under it is painted when it closes.
-pub fn the_alerts_pop_up_covers_the_plots_and_gives_them_back() -> Result<(), String> {
+/// The alerts' pop-up is over the hill, and what was under it is painted when it closes.
+pub fn the_alerts_pop_up_covers_the_hill_and_gives_it_back() -> Result<(), String> {
     let zones = Zones::default();
     let (surface, app) = surface();
     ui::gallery::show(&app, View::WeatherPage);
@@ -150,7 +156,7 @@ pub fn a_pop_up_whose_alert_went_stays_closed() -> Result<(), String> {
     })
 }
 
-/// Texts as long as the wire allows stay out of their neighbours' places. The plots' px are in
+/// Texts as long as the wire allows stay out of their neighbours' places. The hill's px are in
 /// `ui::weather_page` and the columns' in the tokens: they are the same columns.
 pub fn the_longest_texts_stay_in_their_places() -> Result<(), String> {
     let (surface, app) = show(View::WeatherPage);
@@ -165,14 +171,20 @@ pub fn the_longest_texts_stay_in_their_places() -> Result<(), String> {
         ends: first + 14 * 3600,
         text: "",
     }; 3];
+    // The widest high and low: a minus and two digits each.
+    let mut degrees = [-38; 25];
+    degrees[0] = -40;
     let wire = Page {
         date: Date(20_811),
         now: None,
         first_hour: first,
-        degrees: [40; 24][..].into(),
-        conditions: [0; 24][..].into(),
+        degrees: [][..].into(),
+        conditions: [][..].into(),
         days: [PageDay {
-            hours: None,
+            hours: Some(Hours {
+                degrees,
+                sky: [0; 24],
+            }),
             day: None,
             night: None,
             chance: Some(100),
@@ -182,9 +194,9 @@ pub fn the_longest_texts_stay_in_their_places() -> Result<(), String> {
         first_step: first,
         steps: [][..].into(),
         scale: Scale {
-            caption: "Millimetres of rain an h",
-            low: "WWWWWWWW",
-            high: "WWWWWWWW",
+            caption: "",
+            low: "",
+            high: "",
         },
         figures: [Figure {
             label: "Relative humidit",
@@ -198,14 +210,16 @@ pub fn the_longest_texts_stay_in_their_places() -> Result<(), String> {
     shown.update(&view.ok_or("no view")?);
     shown.apply(&app);
     let image = page(&surface);
-    // Left of the rules' labels, before the alert bar's outline, right of each figure, and right of each day's flags and of its
-    // chance and total.
-    let mut gaps = vec![Rect::new(0, 1140, 1, 120), Rect::new(1674, 58, 12, 60)];
-    gaps.extend((1..=3).map(|cell| Rect::new(464 + cell * 448 - 12, 201, 10, 96)));
+    // Before the alert bar's outline, right of each figure, right of each day's words over the
+    // hill, and right of its chance and total under it.
+    let mut gaps = vec![Rect::new(1674, 58, 12, 60)];
+    let (figures, today) = (placement.get_figures_y(), placement.get_today_y());
+    gaps.extend((1..=3).map(|cell| Rect::new(464 + cell * 448 - 12, figures as u16, 10, 96)));
+    let under = placement.get_strip_y() as u16 + 152;
     for column in 1..=PAGE_DAYS as u16 {
         let side = LEFT + column * DAY_PX;
-        gaps.push(Rect::new(side - 12, 470, 10, 48));
-        gaps.push(Rect::new(side - 12, 1300, 10, 48));
+        gaps.push(Rect::new(side - 30, today as u16, 28, 128));
+        gaps.push(Rect::new(side - 12, under + 16, 10, 48));
     }
     for gap in gaps {
         if let Some(ink) = image.crop(gap).ink() {

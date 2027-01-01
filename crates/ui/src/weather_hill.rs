@@ -1,88 +1,190 @@
-//! The weather widget's hill on the screen: today's hours shaped as a [`Hill`] and painted over
-//! the place `widgets/weather.slint` leaves for it.
+//! The hills on the screen: the weather widget's day and the weather page's days, each shaped
+//! as a [`Hill`] and painted over the place Slint leaves for it.
 
 use std::cell::RefCell;
 use std::rc::Rc;
 
 use protocol::TemperatureScale;
+use protocol::weather::page::PAGE_DAYS;
 use protocol::weather::{HOUR_MARKS, Hours};
 use render::{Grey, Painter};
 use slint::{ComponentHandle, Model, ModelRc, VecModel};
 
 use crate::hill::{Hill, TALL};
-use crate::{App, View, WeatherPlacement, WeatherText, WidgetKind, slots};
+use crate::weather_page::{HOUR_PX, LEFT};
+use crate::{
+    App, View, WeatherPagePlacement, WeatherPageText, WeatherPlacement, WeatherText, WidgetKind,
+    slots,
+};
 
-/// Two pixels of the hill's place, in the grey Slint draws it in (widgets/weather.slint), white
-/// on the panel. Another pair has something over the hill and is left. One pixel is not enough:
-/// the faintest edge of a letter can be of that grey too.
+/// Two pixels of a hill's place, in the grey Slint draws it in, white on the panel. Another
+/// pair has something over the hill and is left. One pixel is not enough: the faintest edge of
+/// a letter can be of that grey too.
 const PLACE: [Grey; 2] = [Grey(254); 2];
-const HOURS: usize = HOUR_MARKS - 1;
-/// The rows of `WeatherText.hill-hours`: the degrees at the hour marks, each hour's sky, and
-/// whether the degrees are Fahrenheit.
-const ROWS: usize = HOUR_MARKS + HOURS + 1;
+const DAY_HOURS: usize = HOUR_MARKS - 1;
+/// The most hours a hill has: the page's.
+const HOURS_MAX: usize = PAGE_DAYS * DAY_HOURS;
 
-/// Has `app`'s painter paint `today`, whose degrees are in `unit`, from now on. The rows were
-/// made at start and are written in place.
-pub(crate) fn hold(app: &App, today: &Hours, unit: TemperatureScale) {
-    let text = app.global::<WeatherText>();
-    let rows = text.get_hill_hours();
-    let degrees = today.degrees.iter().map(|degrees| i32::from(*degrees));
-    let sky = today.sky.iter().map(|sky| i32::from(*sky));
-    let fahrenheit = i32::from(unit == TemperatureScale::Fahrenheit);
-    for (row, value) in degrees.chain(sky).chain([fahrenheit]).enumerate() {
-        rows.set_row_data(row, value);
+/// Days of hours end to end, their degrees in one unit: what a hill is shaped from. With no
+/// hours it is no hill.
+#[derive(Clone, PartialEq)]
+pub struct Strip {
+    /// The marks of the first `hours` hours: one more than them.
+    degrees: [i16; HOURS_MAX + 1],
+    sky: [u8; HOURS_MAX],
+    hours: usize,
+    unit: TemperatureScale,
+}
+
+impl Strip {
+    pub fn new(unit: TemperatureScale) -> Strip {
+        Strip {
+            degrees: [0; HOURS_MAX + 1],
+            sky: [0; HOURS_MAX],
+            hours: 0,
+            unit,
+        }
     }
-    text.set_hill_version(text.get_hill_version().wrapping_add(1));
-}
 
-/// The painter's hill, a row of it, and the `hill-version` it was shaped at.
-struct Brush {
-    hill: Hill,
-    own: Vec<Grey>,
-    version: Option<i32>,
-}
+    /// Adds a day after the last. Its first mark is the last day's last, at the same midnight.
+    pub fn push(&mut self, day: &Hours) {
+        let Some(sky) = self.sky.get_mut(self.hours..self.hours + DAY_HOURS) else {
+            return;
+        };
+        sky.copy_from_slice(&day.sky);
+        self.degrees[self.hours..self.hours + HOUR_MARKS].copy_from_slice(&day.degrees);
+        self.hours += DAY_HOURS;
+    }
 
-impl Brush {
-    /// Shapes the hill of `rows`.
-    fn shape(&mut self, rows: &ModelRc<i32>) {
+    pub fn hours(&self) -> usize {
+        self.hours
+    }
+
+    /// The rows a strip of up to `hours` is in Slint, where the painter reads it: whether its
+    /// degrees are Fahrenheit, its count of hours, their marks' degrees and each hour's sky.
+    /// They are made at start and written in place.
+    fn rows(hours: usize) -> ModelRc<i32> {
+        ModelRc::new(VecModel::from(vec![0; 2 + hours + 1 + hours]))
+    }
+
+    fn write(&self, rows: &ModelRc<i32>) {
+        let head = [
+            i32::from(self.unit == TemperatureScale::Fahrenheit),
+            self.hours as i32,
+        ];
+        let degrees = self.degrees[..=self.hours].iter().map(|d| i32::from(*d));
+        let sky = self.sky[..self.hours].iter().map(|sky| i32::from(*sky));
+        for (row, value) in head.into_iter().chain(degrees).chain(sky).enumerate() {
+            rows.set_row_data(row, value);
+        }
+    }
+
+    fn read(&mut self, rows: &ModelRc<i32>) {
         let row = |row| rows.row_data(row).unwrap_or(0);
-        let degrees: [i16; HOUR_MARKS] = std::array::from_fn(|mark| row(mark) as i16);
-        let sky: [u8; HOURS] = std::array::from_fn(|hour| row(HOUR_MARKS + hour) as u8);
-        let unit = match row(ROWS - 1) {
+        self.unit = match row(0) {
             0 => TemperatureScale::Celsius,
             _ => TemperatureScale::Fahrenheit,
         };
-        self.hill.set(&degrees, &sky, unit);
+        self.hours = (row(1) as usize).min(HOURS_MAX);
+        for mark in 0..=self.hours {
+            self.degrees[mark] = row(2 + mark) as i16;
+        }
+        for hour in 0..self.hours {
+            self.sky[hour] = row(2 + self.hours + 1 + hour) as u8;
+        }
     }
 }
 
-/// Paints `app`'s hill where its dashboard has the hill's place: against the right side of the
-/// weather's slot.
-pub(crate) fn painter(app: &App) -> Painter {
+/// Has `app`'s widget painter paint `today`, whose degrees are in `unit`, from now on.
+pub(crate) fn hold(app: &App, today: &Hours, unit: TemperatureScale) {
+    let mut strip = Strip::new(unit);
+    strip.push(today);
+    let text = app.global::<WeatherText>();
+    strip.write(&text.get_hill_hours());
+    text.set_hill_version(text.get_hill_version().wrapping_add(1));
+}
+
+/// Has `app`'s page painter paint `strip` from now on.
+pub(crate) fn hold_page(app: &App, strip: &Strip) {
+    let text = app.global::<WeatherPageText>();
+    strip.write(&text.get_strip_hours());
+    text.set_strip_version(text.get_strip_version().wrapping_add(1));
+}
+
+/// Paints `app`'s widget hill where its dashboard has the hill's place: against the right side
+/// of the weather's slot.
+pub(crate) fn widget_painter(app: &App) -> Painter {
     let width = app.global::<WeatherPlacement>().get_hill_width() as usize;
     let text = app.global::<WeatherText>();
     text.set_hill_height(TALL as f32);
-    text.set_hill_hours(ModelRc::new(VecModel::from(vec![0; ROWS])));
+    text.set_hill_hours(Strip::rows(DAY_HOURS));
     let slot = (0..slots::SLOTS).find(|slot| slots::can_draw(*slot, WidgetKind::Weather));
     let slot = slots::rect(app, slot.expect("a slot draws the weather"));
-    let (left, top) = (usize::from(slot.x + slot.w) - width, slot.y);
+    let left = usize::from(slot.x + slot.w) - width;
+    painter(app, (DAY_HOURS, width / DAY_HOURS), (left, slot.y), |app| {
+        let text = app.global::<WeatherText>();
+        (app.get_view() == View::Dashboard && text.get_hill())
+            .then(|| (text.get_hill_version(), text.get_hill_hours()))
+    })
+}
+
+/// Paints `app`'s page hill where its weather page has the hill's place.
+pub(crate) fn page_painter(app: &App) -> Painter {
+    let text = app.global::<WeatherPageText>();
+    text.set_strip_height(TALL as f32);
+    text.set_strip_hours(Strip::rows(HOURS_MAX));
+    let top = app.global::<WeatherPagePlacement>().get_strip_y() as u16;
+    painter(
+        app,
+        (HOURS_MAX, HOUR_PX.into()),
+        (LEFT.into(), top),
+        |app| {
+            let text = app.global::<WeatherPageText>();
+            (app.get_view() == View::WeatherPage)
+                .then(|| (text.get_strip_version(), text.get_strip_hours()))
+        },
+    )
+}
+
+/// The painter's hill, the strip it was shaped from at `version`, and a row of it.
+struct Brush {
+    hill: Hill,
+    strip: Strip,
+    version: Option<i32>,
+    own: Vec<Grey>,
+}
+
+/// A hill's version and rows, as an app has them now: none while the hill is not on the screen.
+type Held = fn(&App) -> Option<(i32, ModelRc<i32>)>;
+
+/// Paints a hill of up to `hours` at `hour_px` each, with its top left at `(left, top)`. It is
+/// shaped from the rows `held` gives, again when their version changes.
+fn painter(
+    app: &App,
+    (hours, hour_px): (usize, usize),
+    (left, top): (usize, u16),
+    held: Held,
+) -> Painter {
     let brush = Rc::new(RefCell::new(Brush {
-        hill: Hill::new(HOURS, width / HOURS),
-        own: vec![Grey(255); width],
+        own: vec![Grey(255); hours * hour_px],
+        hill: Hill::new(hours, hour_px),
+        strip: Strip::new(TemperatureScale::Celsius),
         version: None,
     }));
     let app = app.as_weak();
     Box::new(move || {
-        let app = app.upgrade()?;
-        let text = app.global::<WeatherText>();
-        if app.get_view() != View::Dashboard || !text.get_hill() {
-            return None;
-        }
-        let version = Some(text.get_hill_version());
-        if brush.borrow().version != version {
-            let mut brush = brush.borrow_mut();
-            brush.version = version;
-            brush.shape(&text.get_hill_hours());
+        let (version, rows) = held(&app.upgrade()?)?;
+        if brush.borrow().version != Some(version) {
+            let Brush {
+                hill,
+                strip,
+                version: shaped,
+                ..
+            } = &mut *brush.borrow_mut();
+            *shaped = Some(version);
+            strip.read(&rows);
+            let (marks, sky) = (&strip.degrees[..=strip.hours], &strip.sky[..strip.hours]);
+            hill.set(marks, sky, strip.unit);
         }
         let brush = brush.clone();
         Some(Box::new(move |y, x, line| {

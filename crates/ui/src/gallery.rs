@@ -2,10 +2,8 @@ use std::rc::Rc;
 
 use protocol::calendar::Event as Planned;
 use protocol::cooking::{Cookbook, Entry, Ingredient, Recipe, RecipeId, Step};
-use protocol::weather::page::{
-    Alert, Figure, Page as WeatherPage, PageDay, Scale, Step as WeatherStep,
-};
-use protocol::weather::{DAYS_MAX, Day as WeatherDay, Forecast, Reading};
+use protocol::weather::page::{Alert, Figure, Page as WeatherPage, PageDay, Scale};
+use protocol::weather::{DAYS_MAX, Day as WeatherDay, Forecast, Hours, Reading, Sky};
 use protocol::{Date, Locale, TemperatureScale, UtcSeconds};
 use render::{Direction, Event};
 use slint::{ComponentHandle, ModelRc, VecModel};
@@ -236,11 +234,12 @@ pub fn show_calendar_page(app: &App, sample: &mut Sample, minute: i64) {
 pub fn sample_weather_page<R>(
     with: impl FnOnce(&WeatherPage<'_>, &Forecast, UtcSeconds) -> R,
 ) -> R {
-    use protocol::weather::Condition::{self, *};
+    use protocol::weather::Condition::Rainy;
     const DATE: Date = Date(20_811);
-    const FIRST: UtcSeconds = UtcSeconds(DATE.0 as i64 * 86_400 + 9 * 3600);
-    // From 09:00 on the first day to the end of the fifth.
-    const DEGREES: [i16; 111] = [
+    const NOW: UtcSeconds = UtcSeconds(DATE.0 as i64 * 86_400 + 9 * 3600 + 41 * 60);
+    // The hour marks of the five days.
+    const DEGREES: [i16; 121] = [
+        44, 44, 43, 43, 43, 44, 45, 46, 46, //
         47, 47, 48, 48, 49, 49, 49, 49, 49, 49, 49, 48, 48, 47, 46, //
         44, 42, 41, 40, 40, 39, 39, 40, 41, 42, 43, 45, 46, 48, 48, 49, 49, 48, 48, 47, 46, 45, 44,
         42, //
@@ -249,56 +248,51 @@ pub fn sample_weather_page<R>(
         36, 34, 33, 33, 33, 32, 32, 33, 33, 34, 35, 37, 38, 39, 39, 40, 40, 40, 39, 39, 38, 37, 36,
         35, //
         34, 32, 31, 31, 31, 30, 30, 31, 31, 32, 33, 35, 36, 37, 37, 38, 38, 38, 37, 37, 36, 35, 35,
-        34,
+        34, 33,
     ];
-    // Each run of like steps: how many, their hours, height, shade and whether they are snow.
-    const STEPS: [(usize, u8, u8, u8, bool); 28] = [
-        (1, 1, 102, 9, false),
-        (1, 1, 179, 9, false),
-        (2, 1, 230, 9, false),
-        (1, 1, 179, 9, false),
-        (1, 1, 128, 9, false),
-        (1, 1, 102, 6, false),
-        (1, 1, 77, 6, false),
-        (1, 1, 51, 3, false),
-        (3, 1, 26, 0, false),
-        (2, 1, 51, 3, false),
-        (2, 1, 51, 6, false),
-        (2, 1, 51, 3, false),
-        (1, 1, 26, 3, false),
-        (4, 1, 26, 0, false),
-        (1, 1, 26, 3, false),
-        (1, 1, 51, 3, false),
-        (1, 6, 26, 6, false),
-        (1, 6, 26, 3, false),
-        (1, 6, 51, 6, false),
-        (1, 6, 77, 6, false),
-        // Six hours over the plot's top, then six that fill it.
-        (1, 6, 255, 9, false),
-        (1, 6, 254, 9, false),
-        (1, 6, 153, 9, true),
-        (1, 6, 128, 6, true),
-        (1, 6, 77, 3, true),
-        (1, 6, 26, 0, false),
-        (2, 6, 9, 0, false),
-        (2, 12, 9, 0, false),
+    // Each run of like hours: how many, and their snow, intensity and shade; no intensity is
+    // clear. Snow from Saturday 16:00, as the first alert says.
+    const SKY: [(usize, bool, u8, u8); 17] = [
+        (9, false, 0, 0),
+        (1, false, 1, 9),
+        (4, false, 3, 9),
+        (3, false, 2, 8),
+        (3, false, 1, 6),
+        (10, false, 0, 0),
+        (6, false, 1, 3),
+        (6, false, 2, 5),
+        (12, false, 0, 0),
+        (6, false, 1, 4),
+        (4, false, 2, 7),
+        (8, true, 3, 8),
+        (10, true, 2, 6),
+        (6, true, 1, 3),
+        (8, false, 0, 0),
+        (6, true, 1, 1),
+        (18, false, 0, 0),
     ];
-    let steps: Vec<WeatherStep> = STEPS
+    let sky: Vec<u8> = SKY
         .into_iter()
-        .flat_map(|(count, hours, height, shade, snow)| {
-            let step = WeatherStep {
-                hours,
-                height,
-                shade,
-                snow,
+        .flat_map(|(hours, snow, intensity, shade)| {
+            let sky = match intensity {
+                0 => Sky::CLEAR,
+                _ => Sky {
+                    snow,
+                    intensity,
+                    shade,
+                }
+                .pack(),
             };
-            std::iter::repeat_n(step, count)
+            std::iter::repeat_n(sky, hours)
         })
         .collect();
-    let day = |day: Condition, night: Condition, chance, total| PageDay {
-        hours: None,
-        day: Some(day),
-        night: Some(night),
+    let day = |i: usize, chance, total| PageDay {
+        hours: Some(Hours {
+            degrees: std::array::from_fn(|mark| DEGREES[24 * i + mark]),
+            sky: std::array::from_fn(|hour| sky[24 * i + hour]),
+        }),
+        day: None,
+        night: None,
         chance: Some(chance),
         total,
         flags: [""; 2],
@@ -331,26 +325,26 @@ Travel could be very difficult. Wet roads may freeze overnight, and bridges and 
         },
     ];
     let mut days = [
-        day(Rainy, Rainy, 90, "0.6 in"),
-        day(Rainy, Rainy, 60, "0.2 in"),
-        day(Pouring, Snowy, 90, "1.4 in"),
-        day(Snowy, Cloudy, 70, "2 in snow"),
-        day(PartlyCloudy, ClearNight, 20, ""),
+        day(0, 90, "0.6 in"),
+        day(1, 60, "0.2 in"),
+        day(2, 90, "1.4 in"),
+        day(3, 70, "2 in snow"),
+        day(4, 20, ""),
     ];
     days[4].flags[0] = "AQI 112";
     let page = WeatherPage {
         date: DATE,
-        now: None,
-        first_hour: FIRST,
-        degrees: DEGREES[..].into(),
-        conditions: [Rainy as u8; DEGREES.len()][..].into(),
+        now: Some(Rainy),
+        first_hour: UtcSeconds(0),
+        degrees: [][..].into(),
+        conditions: [][..].into(),
         days,
-        first_step: FIRST,
-        steps: steps[..].into(),
+        first_step: UtcSeconds(0),
+        steps: [][..].into(),
         scale: Scale {
-            caption: "Inches per hour",
-            low: "0.04",
-            high: "0.08",
+            caption: "",
+            low: "",
+            high: "",
         },
         figures: figures[..].into(),
         alerts: alerts[..].into(),
@@ -361,10 +355,10 @@ Travel could be very difficult. Wet roads may freeze overnight, and bridges and 
         days: [WeatherDay::EMPTY; DAYS_MAX],
         current: Some(Reading {
             degrees: 48,
-            observed: FIRST,
+            observed: UtcSeconds(NOW.0 - 41 * 60),
         }),
     };
-    with(&page, &forecast, FIRST + 41 * 60)
+    with(&page, &forecast, NOW)
 }
 
 /// The weather page's sample.
@@ -377,7 +371,7 @@ fn show_weather_page(app: &App) {
     };
     sample_weather_page(|page, forecast, now| {
         let page = weather_page::view(page, Some(forecast), Some(&locale), None, &SAMPLE_ZONE, now);
-        let page = page.expect("the sample page has hours left");
+        let page = page.expect("the sample page has days left");
         let mut shown = weather_screen::Shown::new();
         shown.update(&page);
         shown.apply(app);

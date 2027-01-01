@@ -242,46 +242,39 @@ export global CalendarPagePlacement {
 
 // Where the weather page puts its parts, in px from the screen's top left.
 export global WeatherPagePlacement {
-    // The weather now: its icon at the left margin, and its temperature, sized and placed as the
-    // weather widget's: the icon's box starts 4 px above the digits' tops, so a cloud is level
+    // The weather now, under the days and their hill: its icon at the left margin, and its
+    // temperature, sized and placed as the weather widget's: the icon's box starts 4 px above the digits' tops, so a cloud is level
     // with the digits and what falls from it hangs under their baseline.
     out property <length> now-icon: 96px;
     out property <length> now-icon-tall: 112px;
     out property <length> now-icon-line: 4px;
-    out property <length> now-icon-y: 214px;
+    out property <length> now-icon-y: 662px;
     out property <length> now-x: 152px;
-    out property <length> now-y: 196px;
+    out property <length> now-y: 644px;
     // The figures beside it: two rows of three, their middle on the digits', the first column
     // on the second day's words.
     out property <length> figures-x: 464px;
-    out property <length> figures-y: 201px;
+    out property <length> figures-y: 649px;
     out property <length> figure-width: 448px;
     out property <length> figure-height: 48px;
-    // The day columns, a day of the plots' hours wide, from `day-x(0)` to `day-x(5)`.
+    // The day columns, a day of the hill's hours wide, from `day-x(0)` to `day-x(5)`.
     out property <length> day-width: 336px;
     pure public function day-x(column: int) -> length {
         return 112px + column * self.day-width;
     }
-    // Where Slint draws their sides: beside the days' words, and under the plots.
-    out property <length> side-y: 406px;
-    out property <length> side-height: 116px;
-    out property <length> low-side-y: 1296px;
-    out property <length> low-side-height: 52px;
-    // The bar over today's column.
-    out property <length> today-y: 390px;
+    // A day's words end this far before the next day's.
+    out property <length> day-gap: 32px;
+    // The bar over today's words.
+    out property <length> today-y: 182px;
     out property <length> today-height: 8px;
-    out property <length> date-y: 414px;
-    // The day's icon and the night's, 6:7 as every weather icon, from the column's left.
-    out property <length> day-icon: 56px;
-    out property <length> day-icon-tall: 65px;
-    out property <length> day-icon-y: 406px;
-    out property <length> day-icon-x: 188px;
-    out property <length> night-icon-x: 264px;
+    out property <length> date-y: 206px;
+    // Either side of the slash between a day's high and low.
+    out property <length> slash-gap: 8px;
     // The first alert's bar, beside the title.
     out property <length> bar-x: 504px;
     out property <length> bar-width: 1188px;
     // The bracket over the first alert's hours, with ends down, and its icon standing on it.
-    out property <length> bracket-y: 554px;
+    out property <length> bracket-y: 346px;
     out property <length> bracket-end: 16px;
     out property <length> bracket-icon: 32px;
     out property <length> bracket-icon-tall: 37px;
@@ -300,35 +293,12 @@ export global WeatherPagePlacement {
         return Size.nearest((Screen.height - self.popup-height(text)) / 2);
     }
     // A day's flags, under its words.
-    out property <length> flag-y: 470px;
+    out property <length> flag-y: 262px;
     out property <length> flag-height: 48px;
     out property <length> flag-inset: 12px;
-    out property <length> temperature-y: 562px;
-    out property <length> precipitation-y: 1084px;
-    out property <length> caption-y: 1080px;
-    out property <length> chance-y: 1300px;
-    // What is painted, both plots: a dot is up to 10 px past their sides.
-    out property <length> plots-x: 100px;
-    out property <length> plots-y: 610px;
-    out property <length> plots-width: 1704px;
-    out property <length> plots-height: 686px;
-    // The rules' labels end here.
-    out property <length> labels-right: 96px;
-    // A dot's number is centred in a box this wide, a minus and two digits' or three digits'.
-    out property <length> number-width: 64px;
-    // The box's left: centred on the dot, but inside its column by enough to be clear of a line
-    // that goes on past midnight.
-    pure public function number-x(dot: length) -> length {
-        return clamp(
-            dot - self.number-width / 2,
-            self.day-x(floor((dot - self.day-x(0)) / self.day-width)) + Space.xs,
-            self.day-x(floor((dot - self.day-x(0)) / self.day-width) + 1) - Space.xs - self.number-width
-        );
-    }
-    out property <length> number-under-name: 586px;
-    // A snowflake, and how far its top is over its bar's.
-    out property <length> snow: 28px;
-    out property <length> snow-rise: 34px;
+    // The hill's top, under the bracket's ends, and from its bottom to the days' chances.
+    out property <length> strip-y: 384px;
+    out property <length> chance-gap: 16px;
 }
 
 // Where the weather widget puts its parts in its slot, in px from the slot's left. The slot is
