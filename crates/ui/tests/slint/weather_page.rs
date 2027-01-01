@@ -44,17 +44,38 @@ pub fn weather_page_golden() -> Result<(), String> {
     golden!(page(&surface), "weather-page")
 }
 
+/// The places of the days' hill and of the picked day's own.
+fn hills(app: &ui::App) -> [Rect; 2] {
+    let place = app.global::<WeatherPagePlacement>();
+    let wide = PAGE_DAYS as u16 * DAY_PX;
+    let (days, own) = (place.get_strip_y() as u16, place.get_day_y() as u16);
+    [
+        Rect::new(LEFT, days, wide, 152),
+        Rect::new(LEFT, own, wide, 304),
+    ]
+}
+
+/// What of `part` differs between two screens, in screen px.
+fn changed_in(part: Rect, screen: &Image, before: &Image) -> Option<Rect> {
+    let changed = screen.crop(part).changed_from(&before.crop(part))?;
+    Some(Rect::new(
+        part.x + changed.x,
+        part.y + changed.y,
+        changed.w,
+        changed.h,
+    ))
+}
+
 /// Slint does not know what is painted: a changed hour must still reach the panel, by a draw of
-/// the hill alone.
+/// the hills alone. Today's own is under the page.
 pub fn a_changed_hour_is_repainted_by_a_partial_draw() -> Result<(), String> {
     let zones = Zones::default();
     let (surface, app) = surface();
-    let top = app.global::<WeatherPagePlacement>().get_strip_y() as u16;
-    let hill = Rect::new(LEFT, top, PAGE_DAYS as u16 * DAY_PX, 152);
+    let [hill, own] = hills(&app);
     let mut shown = Shown::new();
-    ui::gallery::sample_weather_page(|sample, forecast, now| {
+    ui::gallery::sample_weather_page(|sample, _, now| {
         let mut show = |page: &Page<'_>| {
-            let view = ui::weather_page::view(page, Some(forecast), None, None, &UTC, now);
+            let view = ui::weather_page::view(page, None, None, &UTC, now);
             let changed = shown.update(&view.ok_or("no view")?);
             shown.apply(&app);
             Ok::<_, String>(changed)
@@ -67,17 +88,44 @@ pub fn a_changed_hour_is_repainted_by_a_partial_draw() -> Result<(), String> {
         eq(show(&warmer)?, true)?;
         let drawn = surface.render_changed(&zones);
         let whole = surface.render(&zones);
-        let changed = Image::of(&whole).changed_from(&Image::of(&before));
-        let changed = changed.ok_or("nothing changed")?;
+        let (screen, before) = (Image::of(&whole), Image::of(&before));
         // The crest bends over the two hours either side of the mark.
+        let changed = changed_in(hill, &screen, &before).ok_or("nothing changed")?;
         eq((changed.w <= 4 * HOUR_PX, changed), (true, changed))?;
-        eq(drawn.iter().any(|(area, _)| area.holds(changed)), true)?;
+        let bent = changed_in(own, &screen, &before).ok_or("the same hill")?;
+        for changed in [changed, bent] {
+            eq(drawn.iter().any(|(area, _)| area.holds(changed)), true)?;
+        }
         for (area, levels) in &drawn {
-            eq((hill.holds(*area), *area), (true, *area))?;
+            eq(
+                (hill.holds(*area) || own.holds(*area), *area),
+                (true, *area),
+            )?;
             eq(*levels == whole.area(*area), true)?;
         }
         Ok(())
     })
+}
+
+/// A tap on a day puts its own hill under the page. Slint does not know what is painted: the
+/// other day's hill must still reach the panel, by a partial draw.
+pub fn a_tap_on_a_day_brings_its_own_hill_by_a_partial_draw() -> Result<(), String> {
+    let zones = Zones::default();
+    let (surface, app) = surface();
+    ui::gallery::show(&app, View::WeatherPage);
+    let [hill, own] = hills(&app);
+    let before = Image::of(&surface.render(&zones));
+    // The third day, in its part of the days' hill.
+    surface.tap(hill.x + 2 * DAY_PX + DAY_PX / 2, hill.y + hill.h / 2);
+    eq(app.global::<WeatherPageText>().get_picked(), 2)?;
+    let drawn = surface.render_changed(&zones);
+    let whole = surface.render(&zones);
+    let changed = changed_in(own, &Image::of(&whole), &before).ok_or("the same hill")?;
+    eq(drawn.iter().any(|(area, _)| area.holds(changed)), true)?;
+    for (area, levels) in &drawn {
+        eq(*levels == whole.area(*area), true)?;
+    }
+    Ok(())
 }
 
 /// The update pop-up is over the hill: nothing is painted on it or its shadow.
@@ -136,8 +184,8 @@ pub fn a_pop_up_whose_alert_went_stays_closed() -> Result<(), String> {
     let (_surface, app) = show(View::WeatherPage);
     let text = app.global::<WeatherPageText>();
     let mut shown = Shown::new();
-    ui::gallery::sample_weather_page(|sample, forecast, now| {
-        let view = ui::weather_page::view(sample, Some(forecast), None, None, &UTC, now);
+    ui::gallery::sample_weather_page(|sample, _, now| {
+        let view = ui::weather_page::view(sample, None, None, &UTC, now);
         let mut view = view.ok_or("no view")?;
         let mut show = |view: &PageView<'_>| {
             shown.update(view);
@@ -195,19 +243,21 @@ pub fn the_longest_texts_stay_in_their_places() -> Result<(), String> {
         alerts: alerts[..].into(),
     };
     let mut shown = Shown::new();
-    let view = ui::weather_page::view(&wire, None, None, None, &UTC, first);
+    let view = ui::weather_page::view(&wire, None, None, &UTC, first);
     shown.update(&view.ok_or("no view")?);
     shown.apply(&app);
     let image = page(&surface);
-    // Before the alert bar's outline, right of each figure, right of each day's words over the
-    // hill, and right of its chance and total under it.
+    // Before the alert bar's outline, right of each column of the picked day's lines, between
+    // each day's words over the hill and the next day's rule, and right of its chance and total
+    // under it.
     let mut gaps = vec![Rect::new(1674, 58, 12, 60)];
-    let (figures, today) = (placement.get_figures_y(), placement.get_today_y());
-    gaps.extend((1..=3).map(|cell| Rect::new(464 + cell * 448 - 12, figures as u16, 10, 96)));
+    let (lines, today) = (placement.get_lines_y(), placement.get_today_y());
+    let line = placement.get_line_width() as u16;
+    gaps.extend((1..=4).map(|cell| Rect::new(LEFT + cell * line - 12, lines as u16, 10, 96)));
     let under = placement.get_strip_y() as u16 + 152;
     for column in 1..=PAGE_DAYS as u16 {
         let side = LEFT + column * DAY_PX;
-        gaps.push(Rect::new(side - 30, today as u16, 28, 128));
+        gaps.push(Rect::new(side - 30, today as u16, 12, 128));
         gaps.push(Rect::new(side - 12, under + 16, 10, 48));
     }
     for gap in gaps {

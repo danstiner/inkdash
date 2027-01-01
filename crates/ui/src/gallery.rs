@@ -359,8 +359,8 @@ fn show_weather_page(app: &App) {
         temperature_scale: TemperatureScale::Fahrenheit,
         ..Locale::FALLBACK
     };
-    sample_weather_page(|page, forecast, now| {
-        let page = weather_page::view(page, Some(forecast), Some(&locale), None, &SAMPLE_ZONE, now);
+    sample_weather_page(|page, _, now| {
+        let page = weather_page::view(page, Some(&locale), None, &SAMPLE_ZONE, now);
         let page = page.expect("the sample page has days left");
         let mut shown = weather_screen::Shown::new();
         shown.update(&page);

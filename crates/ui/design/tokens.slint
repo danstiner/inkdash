@@ -242,21 +242,6 @@ export global CalendarPagePlacement {
 
 // Where the weather page puts its parts, in px from the screen's top left.
 export global WeatherPagePlacement {
-    // The weather now, under the days and their hill: its icon at the left margin, and its
-    // temperature, sized and placed as the weather widget's: the icon's box starts 4 px above the digits' tops, so a cloud is level
-    // with the digits and what falls from it hangs under their baseline.
-    out property <length> now-icon: 96px;
-    out property <length> now-icon-tall: 112px;
-    out property <length> now-icon-line: 4px;
-    out property <length> now-icon-y: 662px;
-    out property <length> now-x: 152px;
-    out property <length> now-y: 644px;
-    // The figures beside it: two rows of three, their middle on the digits', the first column
-    // on the second day's words.
-    out property <length> figures-x: 464px;
-    out property <length> figures-y: 649px;
-    out property <length> figure-width: 448px;
-    out property <length> figure-height: 48px;
     // The day columns, a day of the hill's hours wide, from `day-x(0)` to `day-x(5)`.
     out property <length> day-width: 336px;
     pure public function day-x(column: int) -> length {
@@ -268,8 +253,8 @@ export global WeatherPagePlacement {
     out property <length> today-y: 182px;
     out property <length> today-height: 8px;
     out property <length> date-y: 206px;
-    // Either side of the slash between a day's high and low.
-    out property <length> slash-gap: 8px;
+    // From a day's name to its high and low.
+    out property <length> name-gap: 28px;
     // The first alert's bar, beside the title.
     out property <length> bar-x: 504px;
     out property <length> bar-width: 1188px;
@@ -299,6 +284,17 @@ export global WeatherPagePlacement {
     // The hill's top, under the bracket's ends, and from its bottom to the days' chances.
     out property <length> strip-y: 384px;
     out property <length> chance-gap: 16px;
+    // The picked day, under the days' chances. Its name; then its lines, two rows in four
+    // columns: its high and low in the first, and today's figures in the others.
+    out property <length> day-name-y: 632px;
+    out property <length> lines-y: 720px;
+    out property <length> line-width: 420px;
+    out property <length> line-height: 48px;
+    // Then its own hill, and from the hill's bottom the times of every third hour, with the
+    // degrees a row under them.
+    out property <length> day-y: 836px;
+    out property <length> hours-gap: 12px;
+    out property <length> hour-height: 52px;
 }
 
 // Where the weather widget puts its parts in its slot, in px from the slot's left. The slot is
