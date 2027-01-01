@@ -1,7 +1,8 @@
 //! The temperature hill: hours of temperature as a black shape, after the woodblock prints. The
 //! ink is wiped thin at the foot, a cut is carved at every ten degrees Celsius with hairlines of
 //! grain between, and frozen hours are hollow. Rain is thin lines falling from a dark band along
-//! the top and snow is flakes of ink: more for harder, darker for likelier.
+//! the top and snow is flakes of ink: more for harder, darker for likelier, and both lean with
+//! the wind. Along the foot the ink did not take at every sixth hour, which is the hill's ruler.
 //!
 //! It is painted a row at a time and keeps no picture. No trigonometry and no powers, whose last
 //! bit differs between platforms. A row's loops over its pixels multiply, add and compare only:
@@ -34,6 +35,31 @@ const FLAKES: [f32; 3] = [0.22, 0.48, 1.0];
 /// Rain's lines are about this far apart, and each snowflake has a square of this side.
 const LINE_PX: usize = 5;
 const FLAKE_PX: usize = 8;
+/// How far a line of rain leans over the box's height: in still air, and more for each km/h of
+/// wind up to the most that leans it.
+const LEAN: f32 = 3.0;
+const LEAN_WIND: f32 = 2.0;
+const WIND_MOST: u8 = 50;
+/// Snow shows the wind sooner than rain, whose slant at a breeze is too small to see in
+/// flakes: by this many km/h it has this much more slant, and every third column of its squares
+/// is lined up along the slant. `FULLER` is how much fuller such a column is then, after how
+/// much the others are (thinner).
+const BLOWN: f32 = 11.0;
+const BLOWN_SLANT: f32 = 0.45;
+const LINED: usize = 3;
+const FULLER: [f32; 2] = [-1.0 / 3.0, 1.5];
+/// Blown flakes are over their hours at this row and further along the wind below it, and
+/// reach the sky from at most this many squares beside it.
+const PIVOT: f32 = 0.4 * TALL as f32;
+const DRIFT: usize = 9;
+/// The foot's marks, where the ink did not take: at every sixth hour, at noon and at midnight.
+/// The share of the wash each reaches up and the px it is wide either way, before each is made
+/// a little different; none is wider than its profile.
+const MARKS: [(f32, f32); 3] = [(0.24, 2.6), (0.48, 4.0), (0.95, 7.0)];
+const MARK_PX: usize = 10;
+/// A mark bends this far either way, once over this many rows.
+const BEND: f32 = 0.7;
+const BEND_ROWS: f32 = 38.0;
 /// The fewest hours a frozen or a thawed stretch has. A shorter one is drawn as what surrounds
 /// it: a sliver of hollow or of ink reads as a flaw.
 const STRETCH_HOURS: usize = 2;
@@ -114,6 +140,15 @@ struct Line {
     grey: u8,
 }
 
+/// One of the foot's marks: its hour's column, how far its top is left of its foot, where its
+/// bend starts, and how many times sooner the ink thins to paper at each px across it.
+struct Mark {
+    x: f32,
+    lean: f32,
+    phase: f32,
+    sooner: [f32; 2 * MARK_PX + 1],
+}
+
 /// One of the grain's hairlines: its level, the share of the knot's push it takes (down under
 /// the knot, up over it), and where its waver starts.
 struct Hair {
@@ -128,7 +163,13 @@ pub struct Hill {
     scale: Scale,
     /// What falls in each hour: [`Sky`] packed.
     sky: Vec<u8>,
-    snows: bool,
+    /// Whether each square's flake can be over an hour of snow, from `DRIFT` squares left of
+    /// the box on: empty when no hour has snow. Visiting every square on every row was most of
+    /// a snowy hill's time.
+    snowy: Vec<bool>,
+    /// How far each hour's wind leans a line of rain over the box's height.
+    lean: Vec<f32>,
+    marks: Vec<Mark>,
     /// Each column's top, in px down the box.
     crest: Vec<f32>,
     /// Whether each column is of a frozen stretch, inside its outline.
@@ -149,21 +190,30 @@ impl Hill {
             hour_px,
             scale: Scale::of(0, 0, TemperatureScale::Celsius),
             sky: Vec::with_capacity(hours),
-            snows: false,
+            snowy: Vec::with_capacity(width / FLAKE_PX + 2 * DRIFT),
+            lean: Vec::with_capacity(hours),
+            marks: Vec::with_capacity(hours / 6 + 1),
             crest: Vec::with_capacity(width),
             hollow: Vec::with_capacity(width),
             band: Vec::with_capacity(width),
-            rain: Vec::with_capacity(width / LINE_PX),
+            rain: Vec::with_capacity(width / LINE_PX + Self::LINES_BESIDE),
             hairs: Vec::with_capacity(HAIRS_MAX),
             push: Vec::with_capacity(24 * hour_px),
         }
     }
 
+    /// The lines of rain that end left of the box and lean into it.
+    const LINES_BESIDE: usize =
+        (LEAN + LEAN_WIND * WIND_MOST as f32) as usize * 6 / 5 / LINE_PX + 1;
+
     /// Shapes the hill of `sky.len()` hours: `degrees` has their marks, one more than the
-    /// hours, in `unit`.
-    pub fn set(&mut self, degrees: &[i16], sky: &[u8], unit: TemperatureScale) {
+    /// hours, in `unit`, and `wind` each hour's km/h.
+    pub fn set(&mut self, degrees: &[i16], sky: &[u8], wind: &[u8], unit: TemperatureScale) {
         let hours = sky.len().min(degrees.len().saturating_sub(1));
         self.sky.clear();
+        self.snowy.clear();
+        self.lean.clear();
+        self.marks.clear();
         self.crest.clear();
         self.hollow.clear();
         self.band.clear();
@@ -175,6 +225,11 @@ impl Hill {
             return;
         }
         self.sky.extend_from_slice(&sky[..hours]);
+        let lean = |hour| {
+            let wind = wind.get(hour).copied().unwrap_or(0).min(WIND_MOST);
+            LEAN + LEAN_WIND * f32::from(wind)
+        };
+        self.lean.extend((0..hours).map(lean));
         let marks = &degrees[..=hours];
         let low = marks.iter().copied().min().unwrap_or(0);
         let high = marks.iter().copied().max().unwrap_or(0);
@@ -196,6 +251,7 @@ impl Hill {
         self.outline();
         self.shape_sky();
         self.shape_grain(i32::from(clamped(high)));
+        self.shape_marks();
     }
 
     /// Joins the short stretches to their neighbours, and leaves each frozen stretch its sides.
@@ -236,10 +292,15 @@ impl Hill {
         let width = self.width();
         let hours = self.sky.len() as isize;
         let sky = |hour: isize| Sky::unpack(self.sky[hour.clamp(0, hours - 1) as usize]);
-        self.snows = self
-            .sky
-            .iter()
-            .any(|hour| Sky::unpack(*hour).is_some_and(|sky| sky.snow));
+        for (hour, packed) in self.sky.iter().enumerate() {
+            if Sky::unpack(*packed).is_some_and(|sky| sky.snow) {
+                let squares = width / FLAKE_PX + 2 * DRIFT;
+                self.snowy.resize(squares, false);
+                let from = hour * self.hour_px / FLAKE_PX;
+                let last = ((hour + 1) * self.hour_px - 1) / FLAKE_PX + 2 * DRIFT;
+                self.snowy[from..=last.min(squares - 1)].fill(true);
+            }
+        }
         // As dark as rain is likely, eased between the middles of the hours.
         let chance = |hour: isize| {
             let rain = sky(hour).filter(|sky| !sky.snow);
@@ -254,22 +315,24 @@ impl Hill {
         }
         // As the prints cut it: thin lines, unevenly spaced, at two slants, each ending the
         // same way above the hill and starting higher the harder it rains.
-        for k in 0..(width / LINE_PX) as u32 {
-            let x = (k as f32 + noise(k, 0)) * LINE_PX as f32;
-            let Some(sky) = sky((x as usize / self.hour_px) as isize).filter(|sky| !sky.snow)
-            else {
+        for k in -(Self::LINES_BESIDE as i32)..(width / LINE_PX) as i32 {
+            let (x, k) = ((k as f32 + noise(k as u32, 0)) * LINE_PX as f32, k as u32);
+            // A line that ends beside the box is of the first hour.
+            let column = if x > 0.0 { x as usize } else { 0 };
+            let hour = column / self.hour_px;
+            let Some(sky) = sky(hour as isize).filter(|sky| !sky.snow) else {
                 continue;
             };
             let hard = usize::from(sky.intensity.clamp(1, 3)) - 1;
             if noise(k, 1) > LINES[hard] {
                 continue;
             }
-            let end = self.crest[x as usize] - CLEAR;
+            let end = self.crest[column] - CLEAR;
             let (least, most) = LONG[hard];
             self.rain.push(Line {
                 x,
                 end,
-                lean: if noise(k, 2) < 0.6 { 9.0 } else { 16.0 },
+                lean: self.lean[hour] * if noise(k, 2) < 0.6 { 1.0 } else { 1.18 },
                 top: (end - end * (least + (most - least) * noise(k, 3))) * 0.4,
                 grey: shade(sky),
             });
@@ -318,6 +381,39 @@ impl Hill {
         }
     }
 
+    /// A mark at every sixth hour, no two alike: each has its own height, its own two sides, a
+    /// lean, and a blunt or a sharp tip.
+    fn shape_marks(&mut self) {
+        for n in 0..=self.sky.len() / 6 {
+            let k = n as u32;
+            let (tall, wide) = MARKS[match n % 4 {
+                0 => 2,
+                2 => 1,
+                _ => 0,
+            }];
+            let tall = lesser(tall * (0.69 + 0.385 * noise(k, 0)), 1.0);
+            let sides = [1, 2].map(|side| wide * (0.59 + 0.825 * noise(k, side)));
+            let tip = 0.9 * (0.5 - noise(k, 3));
+            let mut sooner = [1.0; 2 * MARK_PX + 1];
+            for (px, sooner) in sooner.iter_mut().enumerate() {
+                let beside = px as f32 - MARK_PX as f32;
+                let side = sides[usize::from(beside > 0.0)];
+                let bite = 1.0 - beside.abs() / side;
+                if bite > 0.0 {
+                    let bite = bite + tip * bite * (1.0 - bite);
+                    // At its middle the paper reaches up `tall` of the wash, less a tenth.
+                    *sooner = 1.0 / (1.0 - 0.9 * tall * bite);
+                }
+            }
+            self.marks.push(Mark {
+                x: (6 * n * self.hour_px) as f32,
+                lean: 1.87 * wide * (noise(k, 4) - 0.5),
+                phase: noise(k, 5),
+                sooner,
+            });
+        }
+    }
+
     pub fn width(&self) -> usize {
         self.crest.len()
     }
@@ -344,9 +440,30 @@ impl Hill {
         if y >= TALL - FADE {
             // The ink wiped thin toward the foot.
             let wiped = (y + FADE - TALL) as f32 / FADE as f32;
-            let thin = level(255.0 * wiped * wiped.sqrt().sqrt());
-            for pixel in row {
+            let thin = thinned(wiped);
+            for pixel in row.iter_mut() {
                 pixel.0 = pixel.0.max(thin);
+            }
+            self.marks(y, wiped, row);
+        }
+    }
+
+    /// The marks in a row of the foot, which is `wiped` of the way down the wash.
+    fn marks(&self, y: usize, wiped: f32, row: &mut [Grey]) {
+        for mark in &self.marks {
+            let bend = BEND * wave(y as f32 * (1.0 / BEND_ROWS) + mark.phase);
+            // Where the profile's first px is in this row, and the first pixel in it. Past zero
+            // before the cast, so it rounds down.
+            let start = mark.x - MARK_PX as f32 - mark.lean * (0.5 - wiped) - bend;
+            let first = (start + 1024.5) as isize - 1024;
+            let last = (first + 2 * MARK_PX as isize - 1).min(row.len() as isize);
+            for x in first.max(0)..last {
+                let at = x as f32 + 0.5 - start;
+                let px = at as usize;
+                let (here, next) = (mark.sooner[px], mark.sooner[px + 1]);
+                let sooner = here + (next - here) * (at - px as f32);
+                let pixel = &mut row[x as usize];
+                pixel.0 = pixel.0.max(thinned(lesser(wiped * sooner, 1.0)));
             }
         }
     }
@@ -392,34 +509,60 @@ impl Hill {
         }
     }
 
-    /// Snow as flakes of ink, of uneven size: at most one in each square of the sky.
+    /// Snow as flakes of ink, of uneven size: at most one in each square of the sky. In wind
+    /// each is carried along the slant by as far as it has fallen and is slanted itself.
     fn snow(&self, y: usize, row: &mut [Grey]) {
-        if !self.snows {
-            return;
-        }
         let (width, at) = (row.len(), y as f32 + 0.5);
+        let hours = self.sky.len() as isize;
         for square_y in y.saturating_sub(FLAKE_PX / 2) / FLAKE_PX..=(y + FLAKE_PX / 2) / FLAKE_PX {
-            for square_x in 0..width / FLAKE_PX {
-                let k = (square_y * 4096 + square_x) as u32;
-                let dy = at - (square_y as f32 + noise(k, 5)) * FLAKE_PX as f32;
+            for (square, snowy) in self.snowy.iter().enumerate() {
+                if !snowy {
+                    continue;
+                }
+                let square_x = square as isize - DRIFT as isize;
+                let k = (square_y as isize * 4096 + square_x) as u32;
+                let cy = (square_y as f32 + noise(k, 5)) * FLAKE_PX as f32;
+                let dy = at - cy;
                 // The flake's edge, half a pixel past its radius of 1.2 to 3.2.
                 let edge = 1.7 + noise(k, 4) * 2.0;
                 if dy.abs() > edge {
                     continue;
                 }
-                let cx = (square_x as f32 + noise(k, 6)) * FLAKE_PX as f32;
+                // The wind over the square, which a square beside the box takes from its end.
+                let hour =
+                    (square_x * FLAKE_PX as isize / self.hour_px as isize).clamp(0, hours - 1);
+                let lean = self.lean[hour as usize];
+                let blown = lesser((lean - LEAN) * (1.0 / (LEAN_WIND * BLOWN)), 1.0);
+                let slant = lean * (1.0 / TALL as f32) + BLOWN_SLANT * blown;
+                let lined = usize::from(square_x.rem_euclid(LINED as isize) == 0);
+                let mut across = noise(k, 6);
+                if lined == 1 {
+                    // Toward the middle third of its square.
+                    across += (0.35 - 0.7 * across) * blown;
+                }
+                let cx = (square_x as f32 + across) * FLAKE_PX as f32 + slant * (PIVOT - cy);
+                if cx < 0.0 || cx >= width as f32 {
+                    continue;
+                }
                 let sky = Sky::unpack(self.sky[cx as usize / self.hour_px]);
                 let Some(sky) = sky.filter(|sky| sky.snow) else {
                     continue;
                 };
                 let hard = usize::from(sky.intensity.clamp(1, 3)) - 1;
-                if noise(k, 7) > FLAKES[hard] || at - dy > self.crest[cx as usize] - 8.0 {
+                let share = FLAKES[hard] * (1.0 + FULLER[lined] * blown);
+                if noise(k, 7) > share || cy > self.crest[cx as usize] - 8.0 {
                     continue;
                 }
-                let from = if cx > edge { (cx - edge) as usize } else { 0 };
-                let to = ((cx + edge + 1.0) as usize).min(width);
+                // The row's part of a round flake pushed over by the slant.
+                let middle = cx - slant * dy;
+                let from = if middle > edge {
+                    (middle - edge) as usize
+                } else {
+                    0
+                };
+                let to = ((middle + edge + 1.0) as usize).min(width);
                 for (x, pixel) in row.iter_mut().enumerate().take(to).skip(from) {
-                    let dx = x as f32 + 0.5 - cx;
+                    let dx = x as f32 + 0.5 - middle;
                     // About the edge less the distance, without the root.
                     let cover = (edge * edge - dx * dx - dy * dy) * 0.5;
                     ink(pixel, cover, shade(sky));
@@ -520,6 +663,12 @@ fn level(value: f32) -> u8 {
     ((value * (1.0 / 17.0) + 0.5) as u8).min(15) * 17
 }
 
+/// The grey the ink is wiped to this far down the wash, from 0 to 1: about the fourth root of
+/// its fifth power, without the roots.
+fn thinned(wiped: f32) -> u8 {
+    level(255.0 * wiped * (0.68 + 0.32 * wiped))
+}
+
 /// Ink of `grey` over the pixel, covering this share of it.
 fn ink(pixel: &mut Grey, cover: f32, grey: u8) {
     if cover >= 1.0 {
@@ -598,7 +747,12 @@ mod tests {
         let mut degrees = [40; 25];
         degrees[3] = 30;
         degrees[12..=18].fill(30);
-        hill.set(&degrees, &[Sky::CLEAR; 24], TemperatureScale::Fahrenheit);
+        hill.set(
+            &degrees,
+            &[Sky::CLEAR; 24],
+            &[0; 24],
+            TemperatureScale::Fahrenheit,
+        );
         let hollow: Vec<usize> = (0..hill.width()).filter(|x| hill.hollow[*x]).collect();
         // The dip at three is under two hours wide. The frost from noon is hollow but for its
         // sides.
