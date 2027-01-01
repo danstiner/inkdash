@@ -3,11 +3,10 @@
 
 use localepack::Strings;
 use protocol::weather::page::{ALERTS_MAX, FIGURES_MAX, FLAGS_MAX, Figure, PAGE_DAYS, Page};
-use protocol::weather::{Condition, Forecast};
 use protocol::{List, Locale, TimeZone, UtcSeconds};
 
 use crate::strings::{Key, text};
-use crate::weather::{self, Degrees};
+use crate::weather::Degrees;
 use crate::weather_hill::Strip;
 
 pub const HOUR_PX: u16 = 14;
@@ -17,17 +16,16 @@ pub const DAY_HOUR_PX: u16 = DAYS as u16 * HOUR_PX;
 /// The day columns: today and the next four.
 pub const DAYS: usize = PAGE_DAYS;
 
+/// The hour marks a day's degrees are written at, under its own hill: every third.
+pub const THIRDS: usize = 9;
+
 /// The hill's sides: the day columns' too.
 pub const LEFT: u16 = 112;
 pub const RIGHT: u16 = LEFT + DAYS as u16 * DAY_PX;
 
 /// The page at one moment.
 pub struct PageView<'a> {
-    /// The condition when the page was made.
-    pub now_icon: Option<Condition>,
-    /// The current reading, by the widget's rule.
-    pub now_degrees: Option<Degrees<'a>>,
-    /// The figures beside it, as the add-on wrote them.
+    /// The figures of now, as the add-on wrote them.
     pub figures: List<'a, Figure<'a>, FIGURES_MAX>,
     pub days: [DayView<'a>; DAYS],
     /// The days' hours from today, end to end as one hill: as many days as have theirs, with
@@ -37,6 +35,8 @@ pub struct PageView<'a> {
     pub alerts: [Option<AlertView<'a>>; ALERTS_MAX],
     /// The first alert's hours over the hill, from its left to its right.
     pub bracket: Option<(u16, u16)>,
+    /// A high or a low with its time: the first `{}` is the degrees, the second the time.
+    pub at: &'a str,
     /// When the page next changes by itself.
     pub changes_at: UtcSeconds,
     locale: &'a Locale<'a>,
@@ -61,17 +61,20 @@ pub struct DayView<'a> {
     pub day_of_month: u8,
     /// The highest and the lowest of its hours.
     pub high_low: Option<(Degrees<'a>, Degrees<'a>)>,
+    /// The minutes of the day of the first hour marks as high and as low. The midnight that
+    /// ends the day is written as the one that starts it.
+    pub high_low_at: (u16, u16),
+    /// The degrees at every third hour mark, from midnight to midnight.
+    pub thirds: Option<[Degrees<'a>; THIRDS]>,
     pub chance: Option<u8>,
     pub total: &'a str,
     /// What the day is flagged for, such as its air; empty for none.
     pub flags: [&'a str; FLAGS_MAX],
 }
 
-/// `page` at `now`, with the reading of the weather widget's `forecast`. None once the clock has
-/// passed every day the page holds.
+/// `page` at `now`. None once the clock has passed every day the page holds.
 pub fn view<'a>(
     page: &Page<'a>,
-    forecast: Option<&Forecast>,
     locale: Option<&'a Locale<'a>>,
     pack: Option<Strings<'a>>,
     tz: &TimeZone,
@@ -98,15 +101,23 @@ pub fn view<'a>(
         let date = today.saturating_add(column as i64);
         let day = held(column);
         let hours = hours(column).filter(|_| column < covered);
+        let degrees = |value| Degrees::new(locale, value);
+        let high_low = hours.and_then(|hours| {
+            let marks = hours.degrees.iter().copied();
+            Some((marks.clone().max()?, marks.min()?))
+        });
+        let at = |value| {
+            let mark = hours.and_then(|hours| hours.degrees.iter().position(|d| *d == value));
+            60 * mark.unwrap_or(0) as u16
+        };
         DayView {
             weekday: locale.weekdays[date.weekday()],
             weekday_long: locale.weekdays_long.as_ref().unwrap_or(&locale.weekdays)[date.weekday()],
             day_of_month: date.day_of_month(),
-            high_low: hours.and_then(|hours| {
-                let high = hours.degrees.iter().copied().max()?;
-                let low = hours.degrees.iter().copied().min()?;
-                Some((Degrees::new(locale, high), Degrees::new(locale, low)))
-            }),
+            high_low: high_low.map(|(high, low)| (degrees(high), degrees(low))),
+            high_low_at: high_low.map_or((0, 0), |(high, low)| (at(high), at(low))),
+            thirds: hours
+                .map(|hours| std::array::from_fn(|third| degrees(hours.degrees[3 * third]))),
             chance: day.and_then(|d| d.chance),
             total: day.map_or("", |d| d.total),
             flags: day.map_or([""; FLAGS_MAX], |d| d.flags),
@@ -143,20 +154,15 @@ pub fn view<'a>(
     });
 
     let midnight = tz.next_day_start(now);
-    let reading = forecast.and_then(|f| weather::changes_at(f, tz, now));
-    let changes_at = reading.map_or(midnight, |at| at.min(midnight));
     let over = lasting().map(|alert| alert.ends).min();
     Some(PageView {
-        now_icon: page.now,
-        now_degrees: forecast
-            .and_then(|f| weather::current(f, now))
-            .map(|value| Degrees::new(locale, value)),
         figures: page.figures,
         days,
         strip,
         alerts,
         bracket,
-        changes_at: over.map_or(changes_at, |at| at.min(changes_at)),
+        at: text(pack, Key::PackWeatherAt),
+        changes_at: over.map_or(midnight, |at| at.min(midnight)),
         locale,
     })
 }
@@ -225,7 +231,7 @@ mod tests {
         ];
         let mut page = page(5);
         page.alerts = alerts[..].into();
-        let look = |now| view(&page, None, None, None, &UTC, now).unwrap();
+        let look = |now| view(&page, None, None, &UTC, now).unwrap();
         fn names<'a>(page: &PageView<'a>) -> [&'a str; ALERTS_MAX] {
             page.alerts.map(|a| a.map_or("", |a| a.name))
         }
@@ -244,7 +250,7 @@ mod tests {
 
         let backwards = [alert("Backwards", at(TODAY, 30, 0), at(TODAY, 12, 0))];
         page.alerts = backwards[..].into();
-        let backwards = view(&page, None, None, None, &UTC, at(TODAY, 10, 0));
+        let backwards = view(&page, None, None, &UTC, at(TODAY, 10, 0));
         assert_eq!(backwards.unwrap().bracket, None);
     }
 
@@ -253,7 +259,7 @@ mod tests {
         // The fifth day has no hours.
         let page = page(4);
         let look = |now| {
-            view(&page, None, None, None, &UTC, now).map(|v| {
+            view(&page, None, None, &UTC, now).map(|v| {
                 let high_low = |day: &DayView| day.high_low.map(|(h, l)| format!("{h}/{l}"));
                 let first = &v.days[0];
                 (
@@ -288,7 +294,7 @@ mod tests {
         // A day without hours ends the hill, and the days after it have no high and low.
         let mut gap = page;
         gap.days[1].hours = None;
-        let gap = view(&gap, None, None, None, &UTC, at(TODAY, 9, 41)).unwrap();
+        let gap = view(&gap, None, None, &UTC, at(TODAY, 9, 41)).unwrap();
         assert_eq!(
             (gap.strip.hours(), gap.days[3].high_low.is_some()),
             (24, false)

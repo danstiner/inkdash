@@ -1,6 +1,6 @@
 // The weather page: five day columns over and under the hill of their hours, and under them
-// the picked day: its name, its temperature and figures, and its own hill at twice the size.
-// `ui::weather_hill` paints the hills.
+// the picked day: its name, its high and low and today's figures in lines, and its own hill at
+// twice the size over its degrees at every third hour. `ui::weather_hill` paints the hills.
 // An `if` or a `for` adds about 5 KB to the image, so what a day lacks is drawn empty.
 // `ui::weather_screen::Shown` sets `WeatherPageText`, and `WeatherPagePlacement` says where
 // each fixed part is.
@@ -9,10 +9,10 @@ import { Icon } from "../design/icons.slint";
 import { Hit, TextButton } from "../design/controls.slint";
 import { Page, Pager } from "../design/navigation.slint";
 import { Popup } from "../design/popup.slint";
-import { Body, BodyEmphasized, BodyRegular, BodySecondary, BodySerif, Headline, Title } from "../design/type.slint";
+import { Body, BodyEmphasized, BodyRegular, BodySecondary, BodySerif, Title } from "../design/type.slint";
 import { Strings } from "../widgets/strings.slint";
 
-// One of the figures beside the weather now.
+// One of the figures of now, which today's lines have.
 export struct WeatherPageFigure {
     label: string,
     value: string,
@@ -29,8 +29,14 @@ export struct WeatherPageDay {
     // The chance is worth reading: it is ink, not grey.
     likely: bool,
     total: string,
-    // Its name over its own hill: empty for a day without hours, which has none.
-    heading: string,
+}
+
+// What a day has when it is the picked one: its name in full, and its high and its low with
+// their times. All empty for a day without hours.
+export struct WeatherPageOwn {
+    name: string,
+    high: string,
+    low: string,
 }
 
 export struct WeatherPageAlert {
@@ -40,10 +46,9 @@ export struct WeatherPageAlert {
 }
 
 export global WeatherPageText {
-    in property <string> now-icon;
-    in property <string> now;
     in property <[WeatherPageFigure]> figures;
     in property <[WeatherPageDay]> days;
+    in property <[WeatherPageOwn]> own;
     in property <[WeatherPageAlert]> alerts;
     // The first alert's hours over the hill; no width when none is drawn.
     in property <length> bracket-x;
@@ -60,8 +65,10 @@ export global WeatherPageText {
     in property <length> strip-height;
     // The day whose own hill is under the page, today at first: a tap on a day picks it.
     in-out property <int> picked;
-    // The times under that hill, from its left to its right.
+    // The times of every third hour under that hill, and the degrees at them: each day's,
+    // day after day.
     in property <[string]> hours;
+    in property <[string]> thirds;
     // The painter's: how tall that hill is.
     in property <length> day-height;
 }
@@ -158,8 +165,29 @@ component Day inherits Rectangle {
         box-width: root.width;
         box-height: root.height;
         // A day without hours has no hill of its own.
-        enabled: root.visible && root.day.heading != "" && !WeatherPageText.opened;
+        enabled: root.visible && root.day.high != "" && !WeatherPageText.opened;
         clicked => { WeatherPageText.picked = root.index; }
+    }
+}
+
+// A label and its value on one line. One without a value is not drawn.
+component Line inherits Rectangle {
+    in property <string> label;
+    in property <string> value;
+    width: Placement.line-width;
+    height: Placement.line-height;
+    name := BodySecondary {
+        x: 0;
+        y: 0;
+        color: Palette.muted;
+        text: root.value == "" ? "" : root.label;
+    }
+    Body {
+        x: name.preferred-width + Space.s;
+        y: 0;
+        width: root.width - Space.m - self.x;
+        text: root.value;
+        elide: true;
     }
 }
 
@@ -277,9 +305,8 @@ component AlertPopup inherits Popup {
 
 export component WeatherPage inherits Rectangle {
     callback closed();
-    property <WeatherPageDay> picked: WeatherPageText.days[WeatherPageText.picked];
-    property <string> heading: root.picked.heading;
-    // Today has the reading and the figures, which are of now; another day its high and low.
+    property <WeatherPageOwn> own: WeatherPageText.own[WeatherPageText.picked];
+    // Today has the figures, which are of now.
     property <bool> today: WeatherPageText.picked == 0;
     // The picked day's hill, as wide as the days'.
     property <length> day-width: Placement.day-x(WeatherPageText.days.length) - Placement.day-x(0);
@@ -304,50 +331,24 @@ export component WeatherPage inherits Rectangle {
         y: Placement.bracket-y;
         width: WeatherPageText.bracket-width;
     }
-    Icon {
-        x: Grid.margin;
-        y: Placement.now-icon-y;
-        name: root.today ? WeatherPageText.now-icon : "";
-        size: Placement.now-icon;
-        tall: Placement.now-icon-tall;
-        stroke: Placement.now-icon-line;
+    Line {
+        x: Placement.day-x(0);
+        y: Placement.lines-y;
+        label: Strings.high;
+        value: root.own.high;
     }
-    high := Headline {
-        x: root.today ? Placement.now-x : Placement.day-x(0);
-        y: Placement.now-y;
-        text: root.today ? WeatherPageText.now : root.picked.high;
+    Line {
+        x: Placement.day-x(0);
+        y: Placement.lines-y + Placement.line-height;
+        label: Strings.low;
+        value: root.own.low;
     }
-    slash := Headline {
-        x: high.x + high.preferred-width + Space.s;
-        y: Placement.now-y;
-        color: Palette.muted;
-        text: root.today || root.picked.high == "" ? "" : "/";
-    }
-    Headline {
-        x: slash.x + slash.preferred-width + Space.s;
-        y: Placement.now-y;
-        color: Palette.secondary;
-        text: root.today ? "" : root.picked.low;
-    }
-    // In rows of three, each a label and its value on one line.
-    for figure[i] in WeatherPageText.figures: Rectangle {
-        x: Placement.figures-x + mod(i, 3) * Placement.figure-width;
-        y: Placement.figures-y + floor(i / 3) * Placement.figure-height;
-        width: Placement.figure-width;
-        height: Placement.figure-height;
-        label := BodySecondary {
-            x: 0;
-            y: 0;
-            color: Palette.muted;
-            text: root.today ? figure.label : "";
-        }
-        Body {
-            x: label.preferred-width + Space.s;
-            y: 0;
-            width: Placement.figure-width - Space.m - self.x;
-            text: root.today ? figure.value : "";
-            elide: true;
-        }
+    // In rows of three.
+    for figure[i] in WeatherPageText.figures: Line {
+        x: Placement.day-x(0) + (1 + mod(i, 3)) * Placement.line-width;
+        y: Placement.lines-y + floor(i / 3) * Placement.line-height;
+        label: figure.label;
+        value: root.today ? figure.value : "";
     }
     // The hill's place, in a white of its own (`ui::weather_hill::PLACE`): the painter replaces
     // only that, so what is drawn after this stays over the hill. It reads `strip-version` to be
@@ -367,22 +368,35 @@ export component WeatherPage inherits Rectangle {
     Title {
         x: Placement.day-x(0);
         y: Placement.day-name-y;
-        text: root.heading;
+        text: root.own.name;
     }
     // The picked day's hill has its place as the days' has, and is drawn again for another day.
     Rectangle {
         x: Placement.day-x(0);
         y: Placement.day-y;
         width: root.day-width;
-        height: root.heading == "" ? 0 : WeatherPageText.day-height;
+        height: root.own.name == "" ? 0 : WeatherPageText.day-height;
         background: WeatherPageText.strip-version + WeatherPageText.picked >= 0 ? #fefefe : #fefefe;
     }
-    // Each on its hour's mark, the first and the last inside the hill's sides.
-    for time[k] in WeatherPageText.hours: BodySecondary {
-        x: Placement.day-x(0) + Size.nearest(clamp(k / 4 * root.day-width - self.preferred-width / 2, 0, root.day-width - self.preferred-width));
+    // Each time and the picked day's degrees then, centred on the hour's mark and inside the
+    // hill's sides.
+    for time[k] in WeatherPageText.hours: Rectangle {
+        property <length> mark: k / (WeatherPageText.hours.length - 1) * self.width;
+        x: Placement.day-x(0);
         y: Placement.day-y + WeatherPageText.day-height + Placement.hours-gap;
-        color: Palette.muted;
-        text: time;
+        width: root.day-width;
+        height: Placement.hour-height + Type.body.box-height;
+        BodySecondary {
+            x: Size.nearest(clamp(parent.mark - self.preferred-width / 2, 0, parent.width - self.preferred-width));
+            y: 0;
+            color: Palette.muted;
+            text: time;
+        }
+        Body {
+            x: Size.nearest(clamp(parent.mark - self.preferred-width / 2, 0, parent.width - self.preferred-width));
+            y: Placement.hour-height;
+            text: WeatherPageText.thirds[WeatherPageText.picked * WeatherPageText.hours.length + k];
+        }
     }
     // Last, so it is over the page.
     if WeatherPageText.opened: AlertPopup {}

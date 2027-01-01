@@ -408,8 +408,7 @@ impl Navigation {
                 else {
                     return None;
                 };
-                let forecast = slots::weather(state);
-                let page = weather_page::view(&page, forecast.as_ref(), locale, pack, zone, now)?;
+                let page = weather_page::view(&page, locale, pack, zone, now)?;
                 (page.changes_at, shown.update(&page))
             }
             // Asked for a widget's page only.

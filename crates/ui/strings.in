@@ -94,4 +94,9 @@
     ("close", "Close"),
     // The toast's heading for a switch of the actions widget.
     ("pack_failed_switch", "Not switched"),
+    // The weather page's lines for the picked day's temperature: their labels, and a high or a
+    // low with its time, where the first `{}` is the degrees and the second the time.
+    ("high", "High"),
+    ("low", "Low"),
+    ("pack_weather_at", "{} at {}"),
 ]

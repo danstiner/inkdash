@@ -11,9 +11,10 @@ use slint::{ComponentHandle, ModelRc, SharedString};
 use crate::calendar_screen::Rows;
 use crate::weather::write_digits;
 use crate::weather_hill::{self, Strip};
-use crate::weather_page::{DAYS, PageView};
-use crate::weather_widget::{Icon, Text};
-use crate::{App, WeatherPageAlert, WeatherPageDay, WeatherPageFigure, WeatherPageText};
+use crate::weather_page::{DAYS, PageView, THIRDS};
+use crate::{
+    App, WeatherPageAlert, WeatherPageDay, WeatherPageFigure, WeatherPageOwn, WeatherPageText,
+};
 
 /// Parts the texts of a row that has several, which are kept as one.
 const PART: char = '\n';
@@ -21,18 +22,18 @@ const PART: char = '\n';
 /// A chance under this is grey.
 const LIKELY: u8 = 30;
 
-/// The times under the picked day's hill: both midnights and every sixth hour between.
-const HOUR_LABELS: usize = 5;
-
 /// What the weather page shows now, for one app.
 pub struct Shown {
-    now_icon: Icon,
-    now: Text,
     figures: Rows<(), WeatherPageFigure>,
     /// Each day's chance is worth reading: it is ink, not grey.
     days: Rows<bool, WeatherPageDay>,
-    /// The times under the picked day's hill, every sixth hour: none without a hill.
+    /// What each day has when it is the picked one: its name, and its high and its low with
+    /// their times.
+    own: Rows<(), WeatherPageOwn>,
+    /// Under the picked day's hill, at every third hour: the times, none without a hill, and
+    /// each day's degrees, day after day.
     hours: Rows<(), SharedString>,
+    thirds: Rows<(), SharedString>,
     alerts: Rows<(), WeatherPageAlert>,
     bracket: Option<(u16, u16)>,
     /// The days' hours the hill is of, and whether the painter has yet to be given them.
@@ -50,11 +51,11 @@ impl Shown {
     /// The page's texts, made at their cap.
     pub fn new() -> Self {
         Shown {
-            now_icon: Icon::default(),
-            now: Text::new(),
             figures: Rows::new(FIGURES_MAX),
             days: Rows::new(DAYS),
-            hours: Rows::new(HOUR_LABELS),
+            own: Rows::new(DAYS),
+            hours: Rows::new(THIRDS),
+            thirds: Rows::new(DAYS * THIRDS),
             alerts: Rows::new(ALERTS_MAX),
             bracket: None,
             strip: Strip::new(TemperatureScale::Celsius),
@@ -69,10 +70,8 @@ impl Shown {
     /// texts fit the room made at start, the first look included.
     pub fn update(&mut self, page: &PageView<'_>) -> bool {
         let scratch = &mut self.scratch;
-        let mut changed = self.now_icon.keep(page.now_icon);
-        changed |= self.now.keep_written(page.now_degrees, scratch);
         // Writing to a String cannot fail.
-        changed |= self
+        let mut changed = self
             .figures
             .keep(page.figures.iter(), scratch, |text, figure| {
                 let _ = write!(text, "{}{PART}{}", figure.label, figure.value);
@@ -95,21 +94,38 @@ impl Shown {
             for flag in day.flags {
                 let _ = write!(text, "{PART}{flag}");
             }
-            // Over its own hill, which a day without a high has none of.
-            text.push(PART);
-            if day.high_low.is_some() {
-                let _ = write!(text, "{} ", day.weekday_long);
-                let _ = write_digits(text, day.day_of_month.into(), page.digits());
-            }
             day.chance.is_some_and(|c| c >= LIKELY)
         });
-        let labels = if page.strip.hours() > 0 {
-            HOUR_LABELS
-        } else {
-            0
+        let time = |text: &mut String, minute| {
+            let _ = write_time(text, Some(page.locale()), minute, None);
         };
-        changed |= self.hours.keep(0..labels as u16, scratch, |text, sixth| {
-            let _ = write_time(text, Some(page.locale()), sixth * 360, None);
+        // A day without hours has no hill of its own, and nothing over it.
+        changed |= self.own.keep(&page.days, scratch, |text, day| {
+            let Some((high, low)) = day.high_low else {
+                return;
+            };
+            let _ = write!(text, "{} ", day.weekday_long);
+            let _ = write_digits(text, day.day_of_month.into(), page.digits());
+            for (degrees, minute) in [(high, day.high_low_at.0), (low, day.high_low_at.1)] {
+                let mut parts = page.at.splitn(3, "{}");
+                let mut part = || parts.next().unwrap_or_default();
+                let _ = write!(text, "{PART}{}{degrees}{}", part(), part());
+                time(text, minute);
+                text.push_str(part());
+            }
+        });
+        let labels = if page.strip.hours() > 0 { THIRDS } else { 0 };
+        changed |= self.hours.keep(0..labels as u16, scratch, |text, third| {
+            time(text, third * 180);
+        });
+        let thirds = page
+            .days
+            .iter()
+            .flat_map(|day| (0..THIRDS).map(move |third| day.thirds.map(|thirds| thirds[third])));
+        changed |= self.thirds.keep(thirds, scratch, |text, degrees| {
+            if let Some(degrees) = degrees {
+                let _ = write!(text, "{degrees}");
+            }
         });
         // Its text, which may have line breaks of its own, is the last part.
         let alerts = page.alerts.iter().flatten();
@@ -142,7 +158,9 @@ impl Shown {
             text.set_figures(ModelRc::from(self.figures.model.clone()));
             text.set_days(ModelRc::from(self.days.model.clone()));
             text.set_alerts(ModelRc::from(self.alerts.model.clone()));
+            text.set_own(ModelRc::from(self.own.model.clone()));
             text.set_hours(ModelRc::from(self.hours.model.clone()));
+            text.set_thirds(ModelRc::from(self.thirds.model.clone()));
             self.installed = true;
         }
         if !self.dirty {
@@ -152,8 +170,6 @@ impl Shown {
             weather_hill::hold_page(app, &self.strip);
         }
         // Slint compares: a text set to what it is redraws nothing.
-        text.set_now_icon(self.now_icon.name().into());
-        text.set_now(self.now.text.as_str().into());
         self.figures.apply(|text, ()| {
             let mut parts = text.split(PART).map(Into::into);
             WeatherPageFigure {
@@ -188,11 +204,20 @@ impl Shown {
                 total: part(),
                 flag_1: part(),
                 flag_2: part(),
-                heading: part(),
                 likely: *likely,
             }
         });
+        self.own.apply(|text, ()| {
+            let mut parts = text.split(PART).map(Into::into);
+            let mut part = || parts.next().unwrap_or_default();
+            WeatherPageOwn {
+                name: part(),
+                high: part(),
+                low: part(),
+            }
+        });
         self.hours.apply(|text, ()| text.into());
+        self.thirds.apply(|text, ()| text.into());
         // A picked day that has lost its hours has no hill of its own: today's is shown.
         if usize::try_from(text.get_picked()).map_or(true, |day| 24 * day >= self.strip.hours()) {
             text.set_picked(0);

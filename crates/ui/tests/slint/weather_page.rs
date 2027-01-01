@@ -73,9 +73,9 @@ pub fn a_changed_hour_is_repainted_by_a_partial_draw() -> Result<(), String> {
     let (surface, app) = surface();
     let [hill, own] = hills(&app);
     let mut shown = Shown::new();
-    ui::gallery::sample_weather_page(|sample, forecast, now| {
+    ui::gallery::sample_weather_page(|sample, _, now| {
         let mut show = |page: &Page<'_>| {
-            let view = ui::weather_page::view(page, Some(forecast), None, None, &UTC, now);
+            let view = ui::weather_page::view(page, None, None, &UTC, now);
             let changed = shown.update(&view.ok_or("no view")?);
             shown.apply(&app);
             Ok::<_, String>(changed)
@@ -184,8 +184,8 @@ pub fn a_pop_up_whose_alert_went_stays_closed() -> Result<(), String> {
     let (_surface, app) = show(View::WeatherPage);
     let text = app.global::<WeatherPageText>();
     let mut shown = Shown::new();
-    ui::gallery::sample_weather_page(|sample, forecast, now| {
-        let view = ui::weather_page::view(sample, Some(forecast), None, None, &UTC, now);
+    ui::gallery::sample_weather_page(|sample, _, now| {
+        let view = ui::weather_page::view(sample, None, None, &UTC, now);
         let mut view = view.ok_or("no view")?;
         let mut show = |view: &PageView<'_>| {
             shown.update(view);
@@ -243,15 +243,16 @@ pub fn the_longest_texts_stay_in_their_places() -> Result<(), String> {
         alerts: alerts[..].into(),
     };
     let mut shown = Shown::new();
-    let view = ui::weather_page::view(&wire, None, None, None, &UTC, first);
+    let view = ui::weather_page::view(&wire, None, None, &UTC, first);
     shown.update(&view.ok_or("no view")?);
     shown.apply(&app);
     let image = page(&surface);
-    // Before the alert bar's outline, right of each figure, right of each day's words over the
-    // hill, and right of its chance and total under it.
+    // Before the alert bar's outline, right of each column of the picked day's lines, right of
+    // each day's words over the hill, and right of its chance and total under it.
     let mut gaps = vec![Rect::new(1674, 58, 12, 60)];
-    let (figures, today) = (placement.get_figures_y(), placement.get_today_y());
-    gaps.extend((1..=3).map(|cell| Rect::new(464 + cell * 448 - 12, figures as u16, 10, 96)));
+    let (lines, today) = (placement.get_lines_y(), placement.get_today_y());
+    let line = placement.get_line_width() as u16;
+    gaps.extend((1..=4).map(|cell| Rect::new(LEFT + cell * line - 12, lines as u16, 10, 96)));
     let under = placement.get_strip_y() as u16 + 152;
     for column in 1..=PAGE_DAYS as u16 {
         let side = LEFT + column * DAY_PX;
