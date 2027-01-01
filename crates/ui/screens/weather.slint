@@ -379,23 +379,29 @@ export component WeatherPage inherits Rectangle {
         background: WeatherPageText.strip-version + WeatherPageText.picked >= 0 ? #fefefe : #fefefe;
     }
     // Each time and the picked day's degrees then, centred on the hour's mark and inside the
-    // hill's sides.
+    // hill's sides. Their boxes are a mark's share wide and the texts aligned in them: measuring
+    // a text to place it costs the panel 5 ms or more.
     for time[k] in WeatherPageText.hours: Rectangle {
-        property <length> mark: k / (WeatherPageText.hours.length - 1) * self.width;
-        x: Placement.day-x(0);
+        property <int> last: WeatherPageText.hours.length - 1;
+        property <TextHorizontalAlignment> side: k == 0 ? left : k == self.last ? right : center;
+        x: Placement.day-x(0) + Size.nearest(clamp((k - 0.5) / self.last * root.day-width, 0, root.day-width - self.width));
         y: Placement.day-y + WeatherPageText.day-height + Placement.hours-gap;
-        width: root.day-width;
+        width: root.day-width / self.last;
         height: Placement.hour-height + Type.body.box-height;
         BodySecondary {
-            x: Size.nearest(clamp(parent.mark - self.preferred-width / 2, 0, parent.width - self.preferred-width));
+            x: 0;
             y: 0;
+            width: parent.width;
+            horizontal-alignment: parent.side;
             color: Palette.muted;
             text: time;
         }
         Body {
-            x: Size.nearest(clamp(parent.mark - self.preferred-width / 2, 0, parent.width - self.preferred-width));
+            x: 0;
             y: Placement.hour-height;
-            text: WeatherPageText.thirds[WeatherPageText.picked * WeatherPageText.hours.length + k];
+            width: parent.width;
+            horizontal-alignment: parent.side;
+            text: WeatherPageText.thirds[WeatherPageText.picked * parent.last + WeatherPageText.picked + k];
         }
     }
     // Last, so it is over the page.

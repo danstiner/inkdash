@@ -289,18 +289,17 @@ fn twice(hill: &Hill, near: &mut [(usize, Vec<Grey>); 2], row: usize, out: &mut 
         }
     }
     let (inside, beside) = (&near[inside % 2].1, &near[beside % 2].1);
-    let width = hill.width();
-    // In sixteenths of a grey, to the panel's nearest: its greys are 17 apart.
-    let mixed = |x: usize| 3 * u16::from(inside[x].0) + u16::from(beside[x].0);
-    let grey = |sixteenths: u16| Grey(((sixteenths + 136) / 272) as u8 * 17);
-    let (mut before, mut here) = (mixed(0), mixed(0));
-    for (x, pair) in out[..2 * width]
-        .as_chunks_mut::<2>()
-        .0
-        .iter_mut()
-        .enumerate()
-    {
-        let after = mixed((x + 1).min(width - 1));
+    // A hill's greys are the panel's sixteen, 17 apart, so the mix is of their numbers, in
+    // sixteenths, to the nearest: shifts and sums only, which the panel's processor is quick at.
+    let mut mixed = inside
+        .iter()
+        .zip(beside)
+        .map(|(inside, beside)| 3 * (inside.0 >> 4) + (beside.0 >> 4));
+    let grey = |sixteenths: u8| Grey(((sixteenths + 8) >> 4) * 17);
+    let mut here = mixed.next().unwrap_or(0);
+    let mut before = here;
+    for pair in out[..2 * hill.width()].as_chunks_mut::<2>().0 {
+        let after = mixed.next().unwrap_or(here);
         *pair = [grey(3 * here + before), grey(3 * here + after)];
         (before, here) = (here, after);
     }
