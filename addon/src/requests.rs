@@ -19,7 +19,6 @@ use tokio::time::{Instant, timeout_at};
 use crate::cooking;
 use crate::ha::call::{CallError, Client};
 use crate::ha::forecast::{self, Period};
-use crate::ha::hourly::Hour;
 use crate::ha::mealie::Mealie;
 use crate::ha::states::{EntityId, States};
 use crate::server::Encoded;
@@ -184,12 +183,11 @@ pub fn with_photos(handler: Handler, photos: Photos, url: Arc<str>) -> Handler {
     })
 }
 
-/// What the weather page is made from: the weather entity, whose state is in `states`, its two
-/// forecasts, and the days' hours when they are read.
+/// What the weather page is made from: the weather entity, whose state is in `states`, its
+/// forecast of days, and the days' hours when they are read.
 pub struct PageSource<N> {
     pub entity: EntityId,
-    pub days: Option<watch::Receiver<Vec<Day>>>,
-    pub hours: watch::Receiver<Option<Vec<Hour>>>,
+    pub hours: Option<watch::Receiver<Vec<Day>>>,
     pub periods: watch::Receiver<Option<Vec<Period>>>,
     pub states: watch::Receiver<States>,
     pub zone: watch::Receiver<TimeZone>,
@@ -203,7 +201,7 @@ pub struct PageSource<N> {
 }
 
 /// `handler` with the weather page, made when it is asked for. The home has failed the request
-/// while it has no hourly forecast, no forecast of days, or no unit for them.
+/// while it has no forecast of days.
 pub fn with_weather_page<N>(handler: Handler, source: PageSource<N>) -> Handler
 where
     N: Fn() -> Timestamp + Send + Sync + 'static,
@@ -223,21 +221,19 @@ where
         let sensor = source.alerts.as_ref().and_then(|id| states.get(id));
         let alerts = sensor.map_or_else(Vec::new, |sensor| alerts::alerts(sensor, now));
         let entity = states.get(&source.entity);
-        let days = source.days.as_ref().map(|days| days.borrow());
-        let frame = match (&*source.hours.borrow(), &*source.periods.borrow()) {
-            (Some(hours), Some(periods)) => page::build(&page::Inputs {
+        let hours = source.hours.as_ref().map(|hours| hours.borrow());
+        let frame = source.periods.borrow().as_ref().map(|periods| {
+            page::build(&page::Inputs {
                 condition: entity.and_then(|entity| forecast::condition(&entity.state)),
-                days: days.as_ref().map_or(&[], |days| days.as_slice()),
-                hours,
+                hours: hours.as_ref().map_or(&[], |hours| hours.as_slice()),
                 periods,
                 zone: &zone,
                 now,
                 figures: &figures,
                 flags: &flags,
                 alerts: &alerts,
-            }),
-            _ => None,
-        };
+            })
+        });
         let result = match frame {
             Some(_) => RequestResult::Done,
             None => RequestResult::Home,
