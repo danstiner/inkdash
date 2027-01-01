@@ -822,6 +822,7 @@ pub fn other_hours_draw_another_hill() -> Result<(), String> {
         let today = Some(Hours {
             degrees,
             sky: [0; 24],
+            wind: [0; 24],
         });
         home_with(Some(Forecast { today, ..summer() }))
     };

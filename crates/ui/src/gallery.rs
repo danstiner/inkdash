@@ -290,6 +290,7 @@ pub fn sample_weather_page<R>(
         hours: Some(Hours {
             degrees: std::array::from_fn(|mark| DEGREES[24 * i + mark]),
             sky: std::array::from_fn(|hour| sky[24 * i + hour]),
+            wind: [0; 24],
         }),
         chance: Some(chance),
         total,

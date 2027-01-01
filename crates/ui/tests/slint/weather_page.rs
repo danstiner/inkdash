@@ -181,6 +181,7 @@ pub fn the_longest_texts_stay_in_their_places() -> Result<(), String> {
             hours: Some(Hours {
                 degrees,
                 sky: [0; 24],
+                wind: [0; 24],
             }),
             chance: Some(100),
             total: "12.5 inches snow",

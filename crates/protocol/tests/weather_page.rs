@@ -26,6 +26,7 @@ fn parts() -> Parts {
         hours: Some(Hours {
             degrees: [5; HOUR_MARKS],
             sky: [0; HOUR_MARKS - 1],
+            wind: [0; HOUR_MARKS - 1],
         }),
         chance: Some(90),
         total: "0.6 in",
@@ -80,12 +81,13 @@ fn a_page_is_these_bytes_and_reads_back() {
     });
 }
 
-/// `[1, 0, 9, [date, now, [[[25 degrees, h'24 hours'], 90, "0.6 in", ["AQI 112", ""]], four
+/// `[1, 0, 9, [date, now, [[[25 degrees, h'24 skies', h'24 winds'], 90, "0.6 in", ["AQI 112", ""]], four
 /// empty days], [[label, value]], [[name, starts, ends, text]]]]`.
-const PINNED: &str = "840100098519513d0985848298190505050505050505050505050505050505050505050505050558\
-    18000000000000000000000000000000000000000000000000185a66302e3620696e826741514920\
-    3131326084f6f66082606084f6f66082606084f6f66082606084f6f66082606081826848756d6964\
-    6974796338322581846b466c6f6f642057617463681a693766801a693782a0655261696e2e";
+const PINNED: &str = "840100098519513d0985848398190505050505050505050505050505050505050505050505050558\
+    18000000000000000000000000000000000000000000000000581800000000000000000000000000\
+    0000000000000000000000185a66302e3620696e8267415149203131326084f6f66082606084f6f6\
+    6082606084f6f66082606084f6f66082606081826848756d69646974796338322581846b466c6f6f\
+    642057617463681a693766801a693782a0655261696e2e";
 
 /// A page over a bound is not written. Reading checks the same, by the same code.
 #[test]
@@ -142,6 +144,7 @@ fn the_largest_page_is_this_many_bytes() {
             hours: Some(Hours {
                 degrees: [i16::MIN; HOUR_MARKS],
                 sky: [255; HOUR_MARKS - 1],
+                wind: [255; HOUR_MARKS - 1],
             }),
             chance: Some(100),
             total: &label,
@@ -150,5 +153,5 @@ fn the_largest_page_is_this_many_bytes() {
         figures: figures.as_slice().into(),
         alerts: alerts.as_slice().into(),
     };
-    assert_eq!(protocol::encode(&ToDevice::WeatherPage(page)).len(), 2971);
+    assert_eq!(protocol::encode(&ToDevice::WeatherPage(page)).len(), 3101);
 }

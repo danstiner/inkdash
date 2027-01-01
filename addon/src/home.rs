@@ -1166,6 +1166,7 @@ mod tests {
             hours: protocol::weather::Hours {
                 degrees: [degrees; 25],
                 sky: [0; 24],
+                wind: [0; 24],
             },
         };
         sleep(Duration::from_secs(1)).await;

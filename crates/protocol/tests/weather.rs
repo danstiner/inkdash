@@ -124,6 +124,7 @@ fn a_forecast_round_trips_with_and_without_a_reading() {
     let hours = Hours {
         degrees: std::array::from_fn(|hour| hour as i16 - 12),
         sky: [Sky::CLEAR; 24],
+        wind: [0; 24],
     };
     // The hours alone leave a gap where the reading is.
     let cases = [

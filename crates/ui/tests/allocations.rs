@@ -145,6 +145,7 @@ fn the_weather_widget_keeps_a_view_without_allocating() {
         let today = Some(Hours {
             degrees: std::array::from_fn(|hour| degrees + hour as i16),
             sky: [0; 24],
+            wind: [0; 24],
         });
         let hours = Forecast { today, ..first };
         let v = view(&hours, Some(&locale), &tz, now).unwrap();
@@ -426,6 +427,7 @@ fn the_weather_page_keeps_its_texts_without_allocating() {
         hours: Some(Hours {
             degrees: std::array::from_fn(|mark| mark as i16 - 30),
             sky: [0; 24],
+            wind: [0; 24],
         }),
         chance: None,
         total: "",

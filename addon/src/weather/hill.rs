@@ -107,7 +107,7 @@ fn read(
     // Six days from the last UTC midnight and one before it hold five local days in any zone.
     let url = format!(
         "{base}?latitude={latitude:.2}&longitude={longitude:.2}{elevation}\
-        &hourly=temperature_2m,precipitation,snowfall,precipitation_probability\
+        &hourly=temperature_2m,precipitation,snowfall,precipitation_probability,wind_speed_10m\
         &temperature_unit={unit}&timeformat=unixtime&past_days=1&forecast_days=6"
     );
     let answer = https::fetch(&https::Request {
@@ -166,9 +166,12 @@ fn hours(
     let (times, degrees) = (column("time")?, column("temperature_2m")?);
     let (fell, snow) = (column("precipitation")?, column("snowfall")?);
     let chance = column("precipitation_probability")?;
+    // In km/h, Open-Meteo's own unit.
+    let blows = column("wind_speed_10m")?;
     let number = |column: &[Value], k: usize| column.get(k).and_then(Value::as_f64);
     let mut marks = [None; HOUR_MARKS];
     let mut sky = [Sky::CLEAR; HOUR_MARKS - 1];
+    let mut wind = [0; HOUR_MARKS - 1];
     for (k, at) in times.iter().enumerate() {
         let Some(at) = at.as_i64() else {
             continue;
@@ -194,6 +197,7 @@ fn hours(
         let Some(hour) = mark.checked_sub(1) else {
             continue;
         };
+        wind[hour] = number(blows, k).unwrap_or(0.0).round().clamp(0.0, 255.0) as u8;
         let gone = at <= now.as_second();
         let chance = number(chance, k).unwrap_or(0.0).clamp(0.0, 99.0) as u64;
         let intensity = match number(fell, k).unwrap_or(0.0) {
@@ -218,7 +222,7 @@ fn hours(
         last = known.unwrap_or(last);
         last
     });
-    Some(Hours { degrees, sky })
+    Some(Hours { degrees, sky, wind })
 }
 
 #[cfg(test)]
@@ -228,7 +232,7 @@ mod tests {
     use super::*;
 
     /// An answer with an hour's values from `from` on, each made from its hour since then.
-    fn answer(from: i64, hours: i64, value: impl Fn(i64) -> [f64; 4]) -> Value {
+    fn answer(from: i64, hours: i64, value: impl Fn(i64) -> [f64; 5]) -> Value {
         let column = |n: usize| (0..hours).map(|h| value(h)[n]).collect::<Vec<_>>();
         json!({ "hourly": {
             "time": (0..hours).map(|h| from + h * 3600).collect::<Vec<_>>(),
@@ -236,6 +240,7 @@ mod tests {
             "precipitation": column(1),
             "snowfall": column(2),
             "precipitation_probability": column(3),
+            "wind_speed_10m": column(4),
         }})
     }
 
@@ -247,10 +252,10 @@ mod tests {
         // Rain in the hours that end at local 09:00 and 17:00 of the first day: a shower gone
         // by, and one still to come at 60%. A 40% chance with nothing expected at 20:00.
         let answer = answer(from, 72, |h| match h - 5 {
-            9 => [50.4, 1.2, 0.0, 10.0],
-            17 => [50.6, 0.3, 0.1, 60.0],
-            20 => [48.0, 0.0, 0.0, 40.0],
-            local => [40.0 + local as f64, 0.0, 0.0, 0.0],
+            9 => [50.4, 1.2, 0.0, 10.0, 12.6],
+            17 => [50.6, 0.3, 0.1, 60.0, 300.0],
+            20 => [48.0, 0.0, 0.0, 40.0, 0.0],
+            local => [40.0 + local as f64, 0.0, 0.0, 0.0, 0.0],
         });
         let now = Timestamp::from_second(from + (5 + 12) * 3600).unwrap();
         let days = days(&answer, &zone, now);
@@ -268,6 +273,11 @@ mod tests {
         assert_eq!(sky(8), Some((false, 2, 9)));
         assert_eq!(sky(16), Some((true, 1, 6)));
         assert_eq!(sky(19), Some((false, 1, 4)));
+        // The wind is of the hour before its mark too, in whole km/h up to 255.
+        assert_eq!(
+            (today.wind[8], today.wind[16], today.wind[19]),
+            (13, 255, 0)
+        );
         assert_eq!(
             today.sky.iter().filter(|hour| **hour != Sky::CLEAR).count(),
             3
@@ -283,7 +293,7 @@ mod tests {
         let zone = TimeZone::get("America/New_York").unwrap();
         let day = jiff::civil::date(2026, 3, 8);
         let from = TimeZone::UTC.to_timestamp(day.at(0, 0, 0, 0)).unwrap();
-        let answer = answer(from.as_second(), 48, |h| [h as f64, 0.0, 0.0, 0.0]);
+        let answer = answer(from.as_second(), 48, |h| [h as f64, 0.0, 0.0, 0.0, 0.0]);
         let degrees = hours(&answer["hourly"], &zone, day, from).unwrap().degrees;
         // The mark of the hour that is skipped has the one before it.
         assert_eq!(degrees[..4], [5, 6, 6, 7]);
