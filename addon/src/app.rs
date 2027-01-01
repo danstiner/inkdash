@@ -83,8 +83,6 @@ where
     let (zone_tx, zone_rx) = watch::channel(TimeZone::UTC);
     let (state_tx, state_rx) = watch::channel(None);
     let (periods_tx, periods_rx) = watch::channel(None);
-    // Followed, and read by nothing: the weather page has its hours from Open-Meteo's read.
-    let (hours_tx, _) = watch::channel(None);
     let (states_tx, states_rx) = watch::channel(States::default());
     let (answers_tx, answers_rx) = watch::channel(Answers::new());
     let (items_tx, items_rx) = watch::channel(None);
@@ -266,7 +264,6 @@ where
                 let weather = widgets.weather.clone().map(|entity| ha::Weather {
                     entity,
                     out: periods_tx,
-                    hours: hours_tx,
                     retry_first: ha::session::FORECAST_RETRY_FIRST,
                 });
                 let followed = widgets.calendar_entities();

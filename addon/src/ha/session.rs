@@ -83,9 +83,6 @@ pub enum Event {
     /// Home Assistant refused the forecast subscription, with its error code. The connection
     /// stays up and the subscription is tried again later: the entity may not exist yet.
     ForecastRefused(String),
-    /// As `Forecast` and `ForecastRefused`, for the hourly forecast.
-    Hours(Value),
-    HoursRefused(String),
     /// The `items` of a to-do list event: the whole list.
     Todo(Value),
     /// Home Assistant refused the to-do list subscription, with its error code. The connection
@@ -124,8 +121,7 @@ enum Kind {
     Entities,
     /// The template subscription that renders the weather entity's last report.
     Template,
-    /// The forecast subscription at this index.
-    Forecast(usize),
+    Forecast,
     Todo,
     /// The subscription of the calendar at this index.
     Calendar(usize),
@@ -152,8 +148,8 @@ pub struct Session<'a> {
     entities: Option<u64>,
     /// The weather entity whose last report is read.
     reporter: Option<&'a str>,
-    /// The forecasts subscribed to.
-    forecasts: Vec<(Span, Lane<'a>)>,
+    /// The twice-daily forecast subscribed to: what NWS gives, day and night periods.
+    forecast: Option<Lane<'a>>,
     /// The first wait before a refused forecast subscription is tried again.
     forecast_retry_first: Duration,
     /// The to-do list entity to subscribe to, and the command's id.
@@ -221,37 +217,6 @@ impl<'a> Calendars<'a> {
     }
 }
 
-/// The kinds of forecast subscribed to.
-#[derive(Clone, Copy)]
-enum Span {
-    /// What NWS gives: day and night periods.
-    TwiceDaily,
-    Hourly,
-}
-
-impl Span {
-    fn word(self) -> &'static str {
-        match self {
-            Span::TwiceDaily => "twice_daily",
-            Span::Hourly => "hourly",
-        }
-    }
-
-    fn arrived(self, items: Value) -> Event {
-        match self {
-            Span::TwiceDaily => Event::Forecast(items),
-            Span::Hourly => Event::Hours(items),
-        }
-    }
-
-    fn refused(self, code: String) -> Event {
-        match self {
-            Span::TwiceDaily => Event::ForecastRefused(code),
-            Span::Hourly => Event::HoursRefused(code),
-        }
-    }
-}
-
 /// One entity's subscription, to its calendar or to a forecast.
 struct Lane<'a> {
     entity: &'a str,
@@ -292,7 +257,7 @@ impl<'a> Session<'a> {
             wanted,
             entities: None,
             reporter: None,
-            forecasts: Vec::new(),
+            forecast: None,
             forecast_retry_first: FORECAST_RETRY_FIRST,
             todo: None,
             todo_id: None,
@@ -314,24 +279,14 @@ impl<'a> Session<'a> {
     /// integration last reported.
     pub fn with_forecast(mut self, entity: &'a str) -> Self {
         self.reporter = Some(entity);
-        self.with_span(Span::TwiceDaily, entity)
-    }
-
-    /// Also subscribes to the hourly forecast of a weather entity.
-    pub fn with_hours(self, entity: &'a str) -> Self {
-        self.with_span(Span::Hourly, entity)
-    }
-
-    fn with_span(mut self, span: Span, entity: &'a str) -> Self {
-        let lane = Lane::new(entity, self.forecast_retry_first);
-        self.forecasts.push((span, lane));
+        self.forecast = Some(Lane::new(entity, self.forecast_retry_first));
         self
     }
 
     /// Sets the first wait before a refused forecast subscription is sent again.
     pub fn with_forecast_retry(mut self, first: Duration) -> Self {
         self.forecast_retry_first = first;
-        for (_, lane) in &mut self.forecasts {
+        if let Some(lane) = &mut self.forecast {
             lane.retry = first;
         }
         self
@@ -393,7 +348,7 @@ impl<'a> Session<'a> {
             self.calendars.moves_at,
         ]
         .into_iter()
-        .chain(self.forecasts.iter().flat_map(|(_, lane)| lane.due()))
+        .chain(self.forecast.iter().flat_map(Lane::due))
         .chain(self.calendars.lanes.iter().flat_map(Lane::due))
         .flatten()
         .min()
@@ -423,11 +378,9 @@ impl<'a> Session<'a> {
                 .push(self.command(Kind::Ping, "ping", json!({}), now));
             self.ping_at = now + PING_EVERY;
         }
-        for i in 0..self.forecasts.len() {
-            let lane = &mut self.forecasts[i].1;
-            if !lane.due().into_iter().flatten().any(|at| now >= at) {
-                continue;
-            }
+        if let Some(lane) = &mut self.forecast
+            && lane.due().into_iter().flatten().any(|at| now >= at)
+        {
             // One that has gone silent is still open; a refused one has no id.
             if let Some(id) = lane.id.take() {
                 let unsubscribe = json!({ "subscription": id });
@@ -438,7 +391,7 @@ impl<'a> Session<'a> {
                     now,
                 ));
             }
-            self.subscribe_forecast(i, now, &mut step);
+            self.subscribe_forecast(now, &mut step);
         }
         if self.todo_retry_at.is_some_and(|at| now >= at) {
             self.subscribe_todo(now, &mut step);
@@ -504,19 +457,17 @@ impl<'a> Session<'a> {
         step.events.push(Event::Reported(at));
     }
 
-    /// Sends the forecast subscription at this index, and waits for its answer.
-    fn subscribe_forecast(&mut self, i: usize, now: Instant, step: &mut Step) {
-        let (span, lane) = &mut self.forecasts[i];
+    /// Sends the forecast subscription, if there is one to send, and waits for its answer.
+    fn subscribe_forecast(&mut self, now: Instant, step: &mut Step) {
+        let Some(lane) = &mut self.forecast else {
+            return;
+        };
         lane.id = Some(self.next_id);
         lane.retry_at = None;
         lane.silent_at = None;
-        let forecast = json!({ "entity_id": lane.entity, "forecast_type": span.word() });
-        step.send.push(self.command(
-            Kind::Forecast(i),
-            "weather/subscribe_forecast",
-            forecast,
-            now,
-        ));
+        let forecast = json!({ "entity_id": lane.entity, "forecast_type": "twice_daily" });
+        step.send
+            .push(self.command(Kind::Forecast, "weather/subscribe_forecast", forecast, now));
     }
 
     /// Sends the to-do list subscription, ending the one that is open. Home Assistant answers
@@ -749,9 +700,7 @@ impl<'a> Session<'a> {
                         now,
                     ));
                 }
-                for i in 0..self.forecasts.len() {
-                    self.subscribe_forecast(i, now, &mut step);
-                }
+                self.subscribe_forecast(now, &mut step);
                 self.subscribe_todo(now, &mut step);
             }
             (Stage::AwaitOk, "auth_invalid") => return Err(Fail::Refused),
@@ -777,17 +726,17 @@ impl<'a> Session<'a> {
                     }
                 } else if self.reported_id.is_some() && message["id"].as_u64() == self.reported_id {
                     self.reported_value(&message["event"], now, &mut step);
-                } else if let Some((span, lane)) = self
-                    .forecasts
-                    .iter_mut()
-                    .find(|(_, lane)| lane.id.is_some() && lane.id == message["id"].as_u64())
+                } else if let Some(lane) = self
+                    .forecast
+                    .as_mut()
+                    .filter(|lane| lane.id.is_some() && lane.id == message["id"].as_u64())
                 {
                     // `null` is a forecast Home Assistant has gone without; a missing key or
                     // anything but a list is not Home Assistant's doing.
                     match message["event"].get("forecast") {
                         Some(f) if f.is_null() || f.is_array() => {
                             lane.silent_at = Some(now + FORECAST_SILENT_FOR);
-                            step.events.push(span.arrived(f.clone()));
+                            step.events.push(Event::Forecast(f.clone()));
                         }
                         _ => return broken("a forecast event had no forecast list or null"),
                     }
@@ -847,12 +796,13 @@ impl<'a> Session<'a> {
                     });
                     return Ok(());
                 }
-                Kind::Forecast(i) => {
-                    let (span, lane) = &mut self.forecasts[i];
-                    lane.id = None;
-                    lane.retry_at = Some(now + lane.retry);
-                    lane.retry = (lane.retry * 2).min(FORECAST_RETRY_LAST);
-                    step.events.push(span.refused(code.into()));
+                Kind::Forecast => {
+                    if let Some(lane) = &mut self.forecast {
+                        lane.id = None;
+                        lane.retry_at = Some(now + lane.retry);
+                        lane.retry = (lane.retry * 2).min(FORECAST_RETRY_LAST);
+                    }
+                    step.events.push(Event::ForecastRefused(code.into()));
                     return Ok(());
                 }
                 Kind::Todo => {
@@ -885,8 +835,7 @@ impl<'a> Session<'a> {
                 "Home Assistant answered a command with an error ({code})"
             )));
         }
-        if let Kind::Forecast(i) = kind {
-            let lane = &mut self.forecasts[i].1;
+        if let (Kind::Forecast, Some(lane)) = (kind, &mut self.forecast) {
             lane.retry = self.forecast_retry_first;
             lane.silent_at = Some(now + FORECAST_SILENT_FOR);
         }
