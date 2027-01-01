@@ -1142,6 +1142,10 @@ fn main() {
                 weather_page::a_changed_hour_is_repainted_by_a_partial_draw,
             ),
             Case::new(
+                "a_tap_on_a_day_brings_its_own_hill_by_a_partial_draw",
+                weather_page::a_tap_on_a_day_brings_its_own_hill_by_a_partial_draw,
+            ),
+            Case::new(
                 "nothing_is_painted_over_the_update_pop_up",
                 weather_page::nothing_is_painted_over_the_update_pop_up,
             ),

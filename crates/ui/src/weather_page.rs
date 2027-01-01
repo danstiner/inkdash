@@ -12,6 +12,8 @@ use crate::weather_hill::Strip;
 
 pub const HOUR_PX: u16 = 14;
 pub const DAY_PX: u16 = 24 * HOUR_PX;
+/// An hour of the picked day's own hill, which is as wide as the days'.
+pub const DAY_HOUR_PX: u16 = DAYS as u16 * HOUR_PX;
 /// The day columns: today and the next four.
 pub const DAYS: usize = PAGE_DAYS;
 
@@ -54,6 +56,8 @@ pub struct AlertView<'a> {
 /// A day column's words. What the page lacks is none.
 pub struct DayView<'a> {
     pub weekday: &'a str,
+    /// In full, over the day's own hill.
+    pub weekday_long: &'a str,
     pub day_of_month: u8,
     /// The highest and the lowest of its hours.
     pub high_low: Option<(Degrees<'a>, Degrees<'a>)>,
@@ -96,6 +100,7 @@ pub fn view<'a>(
         let hours = hours(column).filter(|_| column < covered);
         DayView {
             weekday: locale.weekdays[date.weekday()],
+            weekday_long: locale.weekdays_long.as_ref().unwrap_or(&locale.weekdays)[date.weekday()],
             day_of_month: date.day_of_month(),
             high_low: hours.and_then(|hours| {
                 let high = hours.degrees.iter().copied().max()?;

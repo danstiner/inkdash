@@ -6,7 +6,7 @@ use std::fmt::Write as _;
 
 use protocol::weather::page::{ALERTS_MAX, FIGURES_MAX};
 use protocol::{TemperatureScale, write_time};
-use slint::{ComponentHandle, ModelRc};
+use slint::{ComponentHandle, ModelRc, SharedString};
 
 use crate::calendar_screen::Rows;
 use crate::weather::write_digits;
@@ -21,6 +21,9 @@ const PART: char = '\n';
 /// A chance under this is grey.
 const LIKELY: u8 = 30;
 
+/// The times under the picked day's hill: both midnights and every sixth hour between.
+const HOUR_LABELS: usize = 5;
+
 /// What the weather page shows now, for one app.
 pub struct Shown {
     now_icon: Icon,
@@ -28,6 +31,8 @@ pub struct Shown {
     figures: Rows<(), WeatherPageFigure>,
     /// Each day's chance is worth reading: it is ink, not grey.
     days: Rows<bool, WeatherPageDay>,
+    /// The times under the picked day's hill, every sixth hour: none without a hill.
+    hours: Rows<(), SharedString>,
     alerts: Rows<(), WeatherPageAlert>,
     bracket: Option<(u16, u16)>,
     /// The days' hours the hill is of, and whether the painter has yet to be given them.
@@ -49,6 +54,7 @@ impl Shown {
             now: Text::new(),
             figures: Rows::new(FIGURES_MAX),
             days: Rows::new(DAYS),
+            hours: Rows::new(HOUR_LABELS),
             alerts: Rows::new(ALERTS_MAX),
             bracket: None,
             strip: Strip::new(TemperatureScale::Celsius),
@@ -89,7 +95,21 @@ impl Shown {
             for flag in day.flags {
                 let _ = write!(text, "{PART}{flag}");
             }
+            // Over its own hill, which a day without a high has none of.
+            text.push(PART);
+            if day.high_low.is_some() {
+                let _ = write!(text, "{} ", day.weekday_long);
+                let _ = write_digits(text, day.day_of_month.into(), page.digits());
+            }
             day.chance.is_some_and(|c| c >= LIKELY)
+        });
+        let labels = if page.strip.hours() > 0 {
+            HOUR_LABELS
+        } else {
+            0
+        };
+        changed |= self.hours.keep(0..labels as u16, scratch, |text, sixth| {
+            let _ = write_time(text, Some(page.locale()), sixth * 360, None);
         });
         // Its text, which may have line breaks of its own, is the last part.
         let alerts = page.alerts.iter().flatten();
@@ -122,6 +142,7 @@ impl Shown {
             text.set_figures(ModelRc::from(self.figures.model.clone()));
             text.set_days(ModelRc::from(self.days.model.clone()));
             text.set_alerts(ModelRc::from(self.alerts.model.clone()));
+            text.set_hours(ModelRc::from(self.hours.model.clone()));
             self.installed = true;
         }
         if !self.dirty {
@@ -167,9 +188,15 @@ impl Shown {
                 total: part(),
                 flag_1: part(),
                 flag_2: part(),
+                heading: part(),
                 likely: *likely,
             }
         });
+        self.hours.apply(|text, ()| text.into());
+        // A picked day that has lost its hours has no hill of its own: today's is shown.
+        if usize::try_from(text.get_picked()).map_or(true, |day| 24 * day >= self.strip.hours()) {
+            text.set_picked(0);
+        }
         self.dirty = false;
     }
 }

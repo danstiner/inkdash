@@ -44,13 +44,34 @@ pub fn weather_page_golden() -> Result<(), String> {
     golden!(page(&surface), "weather-page")
 }
 
+/// The places of the days' hill and of the picked day's own.
+fn hills(app: &ui::App) -> [Rect; 2] {
+    let place = app.global::<WeatherPagePlacement>();
+    let wide = PAGE_DAYS as u16 * DAY_PX;
+    let (days, own) = (place.get_strip_y() as u16, place.get_day_y() as u16);
+    [
+        Rect::new(LEFT, days, wide, 152),
+        Rect::new(LEFT, own, wide, 304),
+    ]
+}
+
+/// What of `part` differs between two screens, in screen px.
+fn changed_in(part: Rect, screen: &Image, before: &Image) -> Option<Rect> {
+    let changed = screen.crop(part).changed_from(&before.crop(part))?;
+    Some(Rect::new(
+        part.x + changed.x,
+        part.y + changed.y,
+        changed.w,
+        changed.h,
+    ))
+}
+
 /// Slint does not know what is painted: a changed hour must still reach the panel, by a draw of
-/// the hill alone.
+/// the hills alone. Today's own is under the page.
 pub fn a_changed_hour_is_repainted_by_a_partial_draw() -> Result<(), String> {
     let zones = Zones::default();
     let (surface, app) = surface();
-    let top = app.global::<WeatherPagePlacement>().get_strip_y() as u16;
-    let hill = Rect::new(LEFT, top, PAGE_DAYS as u16 * DAY_PX, 152);
+    let [hill, own] = hills(&app);
     let mut shown = Shown::new();
     ui::gallery::sample_weather_page(|sample, forecast, now| {
         let mut show = |page: &Page<'_>| {
@@ -67,17 +88,44 @@ pub fn a_changed_hour_is_repainted_by_a_partial_draw() -> Result<(), String> {
         eq(show(&warmer)?, true)?;
         let drawn = surface.render_changed(&zones);
         let whole = surface.render(&zones);
-        let changed = Image::of(&whole).changed_from(&Image::of(&before));
-        let changed = changed.ok_or("nothing changed")?;
+        let (screen, before) = (Image::of(&whole), Image::of(&before));
         // The crest bends over the two hours either side of the mark.
+        let changed = changed_in(hill, &screen, &before).ok_or("nothing changed")?;
         eq((changed.w <= 4 * HOUR_PX, changed), (true, changed))?;
-        eq(drawn.iter().any(|(area, _)| area.holds(changed)), true)?;
+        let bent = changed_in(own, &screen, &before).ok_or("the same hill")?;
+        for changed in [changed, bent] {
+            eq(drawn.iter().any(|(area, _)| area.holds(changed)), true)?;
+        }
         for (area, levels) in &drawn {
-            eq((hill.holds(*area), *area), (true, *area))?;
+            eq(
+                (hill.holds(*area) || own.holds(*area), *area),
+                (true, *area),
+            )?;
             eq(*levels == whole.area(*area), true)?;
         }
         Ok(())
     })
+}
+
+/// A tap on a day puts its own hill under the page. Slint does not know what is painted: the
+/// other day's hill must still reach the panel, by a partial draw.
+pub fn a_tap_on_a_day_brings_its_own_hill_by_a_partial_draw() -> Result<(), String> {
+    let zones = Zones::default();
+    let (surface, app) = surface();
+    ui::gallery::show(&app, View::WeatherPage);
+    let [hill, own] = hills(&app);
+    let before = Image::of(&surface.render(&zones));
+    // The third day, in its part of the days' hill.
+    surface.tap(hill.x + 2 * DAY_PX + DAY_PX / 2, hill.y + hill.h / 2);
+    eq(app.global::<WeatherPageText>().get_picked(), 2)?;
+    let drawn = surface.render_changed(&zones);
+    let whole = surface.render(&zones);
+    let changed = changed_in(own, &Image::of(&whole), &before).ok_or("the same hill")?;
+    eq(drawn.iter().any(|(area, _)| area.holds(changed)), true)?;
+    for (area, levels) in &drawn {
+        eq(*levels == whole.area(*area), true)?;
+    }
+    Ok(())
 }
 
 /// The update pop-up is over the hill: nothing is painted on it or its shadow.
