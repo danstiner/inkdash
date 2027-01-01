@@ -95,6 +95,7 @@ component Flag inherits Rectangle {
 }
 
 // A day's words over the hill end `day-gap` short of the next day's, and the hill has no gap.
+// Its high and low follow its name, in grey, and a rule in the gap parts it from the day before.
 // A tap anywhere in the column, from the bar to the chance, picks the day: the bar is over the
 // picked one, and over one that is pressed.
 component Day inherits Rectangle {
@@ -111,27 +112,26 @@ component Day inherits Rectangle {
         height: root.index == WeatherPageText.picked || touch.pressed ? Placement.today-height : 0;
         background: Palette.ink;
     }
-    BodyRegular {
+    Rectangle {
+        x: -Placement.day-gap / 2;
+        y: Placement.date-y - root.y;
+        width: Size.rule;
+        height: root.index == 0 ? 0 : Placement.flag-y + Placement.flag-height - Placement.date-y;
+        background: Palette.muted;
+    }
+    name := BodyRegular {
         x: 0;
         y: Placement.date-y - root.y;
         style: root.index == 0 ? Type.body-emphasized : Type.body-regular;
         text: root.day.name;
     }
-    // The high, a slash and the low, ending at the words' right.
-    low := BodyRegular {
-        x: root.words - self.preferred-width;
-        y: Placement.date-y - root.y;
-        text: root.day.low;
-    }
-    slash := BodyRegular {
-        x: low.x - Placement.slash-gap - self.preferred-width;
-        y: low.y;
-        text: root.day.high == "" ? "" : "/";
-    }
-    Body {
-        x: slash.x - Placement.slash-gap - self.preferred-width;
-        y: low.y;
-        text: root.day.high;
+    // One text: each costs the panel a few ms to draw.
+    BodyRegular {
+        x: name.preferred-width + Placement.name-gap;
+        y: name.y;
+        width: root.words - self.x;
+        color: Palette.muted;
+        text: root.day.high == "" ? "" : root.day.high + " / " + root.day.low;
     }
     first := Flag {
         room: root.words;

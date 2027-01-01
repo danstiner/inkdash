@@ -247,8 +247,9 @@ pub fn the_longest_texts_stay_in_their_places() -> Result<(), String> {
     shown.update(&view.ok_or("no view")?);
     shown.apply(&app);
     let image = page(&surface);
-    // Before the alert bar's outline, right of each column of the picked day's lines, right of
-    // each day's words over the hill, and right of its chance and total under it.
+    // Before the alert bar's outline, right of each column of the picked day's lines, between
+    // each day's words over the hill and the next day's rule, and right of its chance and total
+    // under it.
     let mut gaps = vec![Rect::new(1674, 58, 12, 60)];
     let (lines, today) = (placement.get_lines_y(), placement.get_today_y());
     let line = placement.get_line_width() as u16;
@@ -256,7 +257,7 @@ pub fn the_longest_texts_stay_in_their_places() -> Result<(), String> {
     let under = placement.get_strip_y() as u16 + 152;
     for column in 1..=PAGE_DAYS as u16 {
         let side = LEFT + column * DAY_PX;
-        gaps.push(Rect::new(side - 30, today as u16, 28, 128));
+        gaps.push(Rect::new(side - 30, today as u16, 12, 128));
         gaps.push(Rect::new(side - 12, under + 16, 10, 48));
     }
     for gap in gaps {
