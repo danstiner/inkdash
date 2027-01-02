@@ -62,6 +62,8 @@
     ("pack_cook_recipe_failed", "Recipe failed"),
     // The actions widget's label.
     ("actions", "Actions"),
+    // The thermostat widget's label.
+    ("thermostat", "Thermostat"),
     // The cookbook page's title.
     ("pack_cook_title", "What's cooking?"),
     // The recipe page's two column labels.

@@ -3,7 +3,9 @@
 
 use protocol::calendar::Calendar;
 use protocol::weather::Forecast;
-use protocol::{Action, Actions, Clock, DashState, LayoutId, Showcase, TodoList, Widget};
+use protocol::{
+    Action, Actions, Clock, DashState, LayoutId, Showcase, Thermostat, TodoList, Widget,
+};
 
 use render::Rect;
 use slint::ComponentHandle;
@@ -81,17 +83,19 @@ impl Layout {
 /// The kinds each slot can draw, by the slot's number. A new kind is listed in the slots that
 /// draw it.
 const CAN_DRAW: [&[WidgetKind]; SLOTS] = {
-    use WidgetKind::{Actions, Calendar as Cal, Clock, Showcase, Timers, Todo, Weather};
+    use WidgetKind::{
+        Actions, Calendar as Cal, Clock, Showcase, Thermostat, Timers, Todo, Weather,
+    };
     [
         &[Clock],
         &[Weather],
         &[Cal, Todo, Timers, Showcase],
         &[Cal, Todo, Timers, Showcase],
         &[Cal, Todo, Timers, Showcase],
-        &[Cal, Actions],
-        &[Cal, Actions],
-        &[Cal, Actions],
-        &[Cal, Actions],
+        &[Cal, Actions, Thermostat],
+        &[Cal, Actions, Thermostat],
+        &[Cal, Actions, Thermostat],
+        &[Cal, Actions, Thermostat],
     ]
 };
 
@@ -160,6 +164,14 @@ pub fn showcase<'a>(state: &DashState<'a>) -> Option<(usize, Showcase<'a>)> {
     })
 }
 
+/// The thermostat in the first slot that holds one and can draw it.
+pub fn thermostat<'a>(state: &DashState<'a>) -> Option<Thermostat<'a>> {
+    first_drawn(state, |widget| match widget {
+        Widget::Thermostat(card) => Some(card),
+        _ => None,
+    })
+}
+
 /// The box of `slot` on the screen: two at the top, three in the middle, four at the bottom.
 pub fn rect(app: &App, slot: usize) -> Rect {
     let g = app.global::<Grid>();
@@ -216,8 +228,9 @@ fn kind_of(widget: &Widget<'_>) -> WidgetKind {
         Widget::Todo(_) => WidgetKind::Todo,
         Widget::Timers => WidgetKind::Timers,
         Widget::Showcase(_) => WidgetKind::Showcase,
+        Widget::Thermostat(_) => WidgetKind::Thermostat,
         // A kind this build does not draw leaves its slot empty.
-        Widget::Thermostat(_) | Widget::Unknown => WidgetKind::None,
+        Widget::Unknown => WidgetKind::None,
     }
 }
 

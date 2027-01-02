@@ -1,6 +1,6 @@
 import { Palette, TextStyle, Type } from "tokens.slint";
 
-component Styled inherits Text {
+export component Styled inherits Text {
     in property <TextStyle> style;
     font-family: style.family;
     font-weight: style.weight;

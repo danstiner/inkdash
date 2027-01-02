@@ -25,6 +25,7 @@ pub mod recipe_page;
 pub mod showcase_widget;
 pub mod slots;
 pub mod strings;
+mod thermostat_widget;
 pub mod timers;
 pub mod timers_widget;
 pub mod toast;
@@ -185,6 +186,7 @@ pub fn app_with(pack: Option<localepack::Strings<'_>>) -> App {
     );
     let app = App::new().expect("Slint's platform is set");
     icons::install(&app);
+    thermostat_widget::install(&app);
     strings::set(&app, pack);
     app.set_widgets(ModelRc::new(VecModel::from(
         slots::Layout::FRESH.widgets.to_vec(),

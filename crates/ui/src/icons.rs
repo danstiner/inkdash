@@ -20,7 +20,7 @@ use slint::{ComponentHandle, Image, Rgba8Pixel, SharedPixelBuffer};
 use zeno::{Cap, Fill, Join, Mask, Point, Scratch, Stroke, Verb};
 
 /// Every icon by name, in the order the gallery shows them.
-pub const ICONS: [(&str, &str); 31] = [
+pub const ICONS: [(&str, &str); 32] = [
     lucide::PLUS,
     lucide::MINUS,
     lucide::BULB,
@@ -45,6 +45,7 @@ pub const ICONS: [(&str, &str); 31] = [
         "vacuum",
         "v1 24 24;s2 M21 12C21 16.97 16.97 21 12 21C7.03 21 3 16.97 3 12C3 7.03 7.03 3 12 3C16.97 3 21 7.03 21 12ZM3.51 9L20.49 9M14 15C14 16.105 13.105 17 12 17C10.895 17 10 16.105 10 15C10 13.895 10.895 13 12 13C13.105 13 14 13.895 14 15Z",
     ),
+    lucide::FLAME,
     lucide::SNOWFLAKE,
     lucide::WEATHER_CLEAR_NIGHT,
     // Ours, a closed cloud in Lucide's style, smaller than its own. It is where the cloud of rain
@@ -400,7 +401,7 @@ struct Cache {
 }
 
 impl Cache {
-    /// Black with the coverage as its alpha, for Slint's `colorize`. Empty for an unknown name.
+    /// The icon as [`ink`]. Empty for an unknown name.
     fn image(&mut self, name: &str, size: u32, tall: u32, stroke: u32) -> Image {
         let key = (name.to_string(), size, tall, stroke);
         if let Some(image) = self.drawn.get(&key) {
@@ -416,11 +417,7 @@ impl Cache {
             return Image::default();
         }
         let coverage = render(&icon, size, tall, stroke as f32, &mut self.scratch);
-        let mut pixels = SharedPixelBuffer::<Rgba8Pixel>::new(size, tall);
-        for (p, &a) in pixels.make_mut_slice().iter_mut().zip(&coverage) {
-            *p = Rgba8Pixel::new(0, 0, 0, a);
-        }
-        let image = Image::from_rgba8_premultiplied(pixels);
+        let image = ink(&coverage, size, tall);
         self.drawn.insert(key, image.clone());
         image
     }
@@ -429,6 +426,15 @@ impl Cache {
     fn len(&self) -> usize {
         self.drawn.len()
     }
+}
+
+/// Black with `coverage` as its alpha, `wide` by `tall`, for Slint's `colorize`.
+pub(crate) fn ink(coverage: &[u8], wide: u32, tall: u32) -> Image {
+    let mut pixels = SharedPixelBuffer::<Rgba8Pixel>::new(wide, tall);
+    for (p, &a) in pixels.make_mut_slice().iter_mut().zip(coverage) {
+        *p = Rgba8Pixel::new(0, 0, 0, a);
+    }
+    Image::from_rgba8_premultiplied(pixels)
 }
 
 /// Answers the app's `Icons.image` from a cache of its own.
