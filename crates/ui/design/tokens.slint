@@ -169,24 +169,28 @@ export global TodoPlacement {
 
 // The thermostat's dial in a bottom slot, which `ui::thermostat` draws from these.
 export global ThermostatPlacement {
-    out property <length> radius: 112px;        // the arc's outer edge
-    out property <length> band: 12px;           // the arc's ink, up to the room's temperature
+    out property <length> radius: 96px;         // the arc's outer edge
+    out property <length> band: 10px;           // the arc's ink, up to the room's temperature
     out property <length> line: 3px;            // the arc past it
     out property <length> bar-out: 6px;         // a set point's bar: how far past the arc, and its width
     out property <length> bar-width: 5px;
     out property <length> gap: 6px;             // the paper each side of a bar's middle, where it crosses the ink
     out property <length> number-gap: 8px;      // from a bar's end to its set point's number
     out property <length> number-cap: 26px;     // the number's digits: their height in Body,
-    out property <length> sign: 12px;           // a degree sign's width,
-    out property <length> number-floor: 223px;  // and the lowest their baseline goes in the slot
-    out property <float> number-apart: 0.16;    // two numbers are at least this much of the half turn apart
+    out property <length> sign: 12px;           // and a degree sign's width
+    out property <float> number-lean: 0.05;     // the number is this much of the half turn out from its bar: beside it, clear of − and +
     out property <length> reach: 8px;           // the dial's picture: past the arc, and under its centre
     out property <length> foot: 4px;
-    out property <length> centre-y: 212px;      // the arc's centre, from the slot's top
-    out property <length> room-baseline: 204px; // the room's temperature
+    // The card is level with the actions beside it: the dial's middle and − and + on the line
+    // of their circles' middles, the state's icon on the line of their words.
+    out property <length> centre-y: Size.row + (Size.control + self.radius) / 2;
+    out property <length> room-baseline: self.centre-y - Space.xs; // the room's temperature
     out property <length> room-shift: 6px;      // its digits look centred with their sign this far right
-    out property <length> state-icon: 32px;     // the flame or the snowflake over it,
-    out property <length> state-y: 122px;       // midway between the ink and the digits
+    out property <length> state-icon: 32px;     // the flame or the snowflake under the dial
+    out property <length> state-y: Size.row + Size.control + Type.body.baseline - (self.number-cap + self.state-icon) / 2;
+    out property <length> step-box: 72px;       // − and +: each one's tap box at an edge of the slot,
+    out property <length> step-reach: 16px;     // and half the margin past it,
+    out property <length> mark: 48px;           // with the mark's icon in its middle
 }
 
 // Where a page's header and children are, whatever its width.

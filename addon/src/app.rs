@@ -131,7 +131,18 @@ where
     };
     let (dial_tx, dial_rx) = watch::channel(None);
     let dial_entity = dial.as_ref().map(|t| t.entity.clone());
-    let dialing = thermostat::follow(dial_entity.clone(), states_rx.clone(), dial_tx);
+    let dialing = thermostat::follow(
+        dial_entity.clone(),
+        states_rx.clone(),
+        home_rx.clone(),
+        dial_tx,
+    );
+    let dial_writes = dial_entity.clone().map(|entity| thermostat::Writes {
+        entity,
+        shown: dial_rx.clone(),
+        home: home_rx.clone(),
+        state: state_rx.clone(),
+    });
     let (pick_tx, pick_rx) = watch::channel(None);
     let pictures = pick_rx.clone();
     let showcase = match &source {
@@ -242,7 +253,8 @@ where
     let handler = match source {
         Source::Fixed { .. } => requests::sample(),
         Source::HomeAssistant { .. } => {
-            requests::home_assistant(calls_tx, todo_writes, switch_writes, recipes_photos)
+            let photos = recipes_photos;
+            requests::home_assistant(calls_tx, todo_writes, switch_writes, dial_writes, photos)
         }
     };
     let mut handler = requests::with_picture(handler, pictures);

@@ -496,6 +496,10 @@ fn main() {
                 dashboard::a_tapped_switch_shows_the_state_asked_for_until_its_request_ends,
             ),
             Case::new(
+                "the_thermostat_s_taps_ask_for_one_change_at_a_time",
+                dashboard::the_thermostat_s_taps_ask_for_one_change_at_a_time,
+            ),
+            Case::new(
                 "a_failed_request_shows_a_toast_over_the_bottom_slots",
                 dashboard::a_failed_request_shows_a_toast_over_the_bottom_slots,
             ),

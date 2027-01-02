@@ -25,7 +25,7 @@ pub mod recipe_page;
 pub mod showcase_widget;
 pub mod slots;
 pub mod strings;
-mod thermostat_widget;
+pub mod thermostat_widget;
 pub mod timers;
 pub mod timers_widget;
 pub mod toast;

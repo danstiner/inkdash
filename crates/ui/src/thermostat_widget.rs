@@ -1,18 +1,187 @@
-//! The thermostat's card: its numbers for `ThermostatText`, and its dial drawn as a picture.
+//! The thermostat's card: its numbers for `ThermostatText`, its dial drawn as a picture, and
+//! its taps. − and + change a set point by a degree: the card shows the change at once, and
+//! asks the add-on for it as soon as no other request is out.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
+use std::rc::Rc;
 
-use protocol::{Temperature, Thermostat, ThermostatState};
+use protocol::{RequestKind, Setpoint, Temperature, TemperatureScale, Thermostat, ThermostatState};
 use slint::{ComponentHandle, Image};
 use zeno::{Fill, Mask, Point, Scratch, Verb};
 
 use crate::{App, ThermostatPlacement, ThermostatText, icons};
 
+/// A set point's number in `ThermostatText`.
+fn number(which: Setpoint) -> i32 {
+    match which {
+        Setpoint::Heat => 1,
+        Setpoint::Cool => 2,
+    }
+}
+
+/// A set point's digits: whole degrees, or with its tenth.
+fn digits(Temperature(tenths): Temperature) -> String {
+    if tenths % 10 == 0 {
+        return (tenths / 10).to_string();
+    }
+    let (sign, tenths) = (if tenths < 0 { "-" } else { "" }, tenths.unsigned_abs());
+    format!("{sign}{}.{}", tenths / 10, tenths % 10)
+}
+
+/// How far round a dial from `low` to `high` a temperature is. Past an end of the scale it is
+/// drawn at that end, with its own number.
+fn turn((low, high): (Temperature, Temperature), tenths: i32) -> f32 {
+    let (low, high) = (i32::from(low.0), i32::from(high.0));
+    ((tenths - low) as f32 / (high - low) as f32).clamp(0.0, 1.0)
+}
+
+/// A tap on the card.
+#[derive(Clone, Copy)]
+enum Tap {
+    /// − or +: a degree down or up.
+    Step(i16),
+    /// A set point's half of the card.
+    Pick(Setpoint),
+}
+
+/// What the card's taps have made of it.
+pub struct Shown {
+    /// The tap since the last poll, and what the poll took of it for its `update`.
+    tapped: Rc<Cell<Option<Tap>>>,
+    asked: Option<Tap>,
+    /// Of two set points, the one last tapped.
+    chosen: Option<Setpoint>,
+    /// The set point − and + change: the only one, or of two the chosen one.
+    picked: Option<Setpoint>,
+    /// The change the taps have come to, shown in the set point's place until the add-on has
+    /// answered for it.
+    wanted: Option<(Setpoint, Temperature)>,
+    /// What the request that has not ended asked for.
+    sent: Option<(Setpoint, Temperature)>,
+    /// The set point picked and the change shown, as `apply` last gave them to the app.
+    applied: (Option<Setpoint>, Option<(Setpoint, Temperature)>),
+}
+
+impl Shown {
+    /// Listens to `app`'s card.
+    pub fn new(app: &App) -> Self {
+        let tapped = Rc::new(Cell::new(None));
+        let text = app.global::<ThermostatText>();
+        let heard = Rc::clone(&tapped);
+        text.on_step(move |by| heard.set(Some(Tap::Step(by as i16))));
+        let heard = Rc::clone(&tapped);
+        text.on_pick(move |which| {
+            let which = if which == 1 {
+                Setpoint::Heat
+            } else {
+                Setpoint::Cool
+            };
+            heard.set(Some(Tap::Pick(which)));
+        });
+        Shown {
+            tapped,
+            asked: None,
+            chosen: None,
+            picked: None,
+            wanted: None,
+            sent: None,
+            applied: (None, None),
+        }
+    }
+
+    /// Takes the tap since the last call for this poll's `update`, and says whether there was
+    /// one. Every poll calls it, so a tap whose poll made no `update` is dropped by the next.
+    pub fn asked(&mut self) -> bool {
+        self.asked = self.tapped.take();
+        self.asked.is_some()
+    }
+
+    /// The request of `kind` ended, `done` or not. A change that was done is the thermostat's
+    /// by now, and one that failed is dropped with whatever was tapped after it: the card
+    /// shows the thermostat's own again. Says whether a change was out.
+    pub fn ended(&mut self, kind: RequestKind, done: bool) -> bool {
+        let out = matches!(kind, RequestKind::SetThermostat { .. }) && self.sent.is_some();
+        if out && (!done || self.wanted == self.sent) {
+            self.wanted = None;
+        }
+        if out {
+            self.sent = None;
+        }
+        out
+    }
+
+    /// Serves the tap on `card`: a pick, or a degree down or up from what the card
+    /// shows, to the next whole one. Then asks for the change with `request`, in `unit`,
+    /// unless a change is out already: that one's end asks for what the taps have come to
+    /// since. Returns whether the taps have made of the card what the app has not got: the
+    /// thermostat's own changes are drawn with the next draw, within the minute.
+    pub fn update(
+        &mut self,
+        card: Option<&Thermostat<'_>>,
+        unit: TemperatureScale,
+        request: &mut impl FnMut(RequestKind) -> bool,
+    ) -> bool {
+        let (heat, cool) = card.map_or((None, None), |c| (c.heat_setpoint, c.cool_setpoint));
+        let of = |which| match which {
+            Setpoint::Heat => heat,
+            Setpoint::Cool => cool,
+        };
+        let asked = self.asked.take();
+        if let Some(Tap::Pick(which)) = asked {
+            self.chosen = Some(which);
+        }
+        self.picked = match (heat, cool) {
+            (Some(_), Some(_)) => self.chosen,
+            (Some(_), None) => Some(Setpoint::Heat),
+            (None, Some(_)) => Some(Setpoint::Cool),
+            (None, None) => None,
+        };
+        // A set point the thermostat no longer has is not changed.
+        self.wanted = self
+            .wanted
+            .filter(|w| self.sent.is_some() || of(w.0).is_some());
+        if let (Some(Tap::Step(by)), Some(which)) = (asked, self.picked) {
+            let shown = self.wanted.filter(|w| w.0 == which).map(|w| w.1);
+            if let Some(Temperature(from)) = shown.or(of(which)) {
+                let whole = match by > 0 {
+                    true => from.div_euclid(10) + 1,
+                    false => (from + 9).div_euclid(10) - 1,
+                };
+                self.wanted = Some((which, Temperature(whole * 10)));
+            }
+        }
+        if let (None, Some((setpoint, temperature))) = (self.sent, self.wanted) {
+            let change = RequestKind::SetThermostat {
+                setpoint,
+                temperature,
+                unit,
+            };
+            if of(setpoint) == Some(temperature) {
+                // Tapped back to where the thermostat is.
+                self.wanted = None;
+            } else if request(change) {
+                self.sent = self.wanted;
+            }
+        }
+        self.applied != (self.picked, self.wanted)
+    }
+
+    /// Gives `app` the set point picked and the change shown. `dashboard::show` gives it the
+    /// card.
+    pub fn apply(&mut self, app: &App) {
+        self.applied = (self.picked, self.wanted);
+        let text = app.global::<ThermostatText>();
+        text.set_picked(self.picked.map_or(0, number));
+        text.set_wanted(self.wanted.map_or(0, |w| number(w.0)));
+        if let Some((_, to)) = self.wanted {
+            text.set_wanted_digits(digits(to).into());
+        }
+    }
+}
+
 /// Gives the card what `card` holds. Slint draws again only what a changed value is in.
 pub(crate) fn show(app: &App, card: &Thermostat<'_>) {
-    let (low, high) = (i32::from(card.scale_low.0), i32::from(card.scale_high.0));
-    // Past an end of the scale a temperature is drawn at that end, with its own number.
-    let turn = |tenths: i32| ((tenths - low) as f32 / (high - low) as f32).clamp(0.0, 1.0);
+    let turn = |tenths: i32| turn((card.scale_low, card.scale_high), tenths);
     let text = app.global::<ThermostatText>();
     // The ink ends at the whole degree the number says, so it moves only when the number does.
     let room = card
@@ -20,14 +189,7 @@ pub(crate) fn show(app: &App, card: &Thermostat<'_>) {
         .map(|t| (i32::from(t.0) + 5).div_euclid(10));
     text.set_room(room.map(|r| r.to_string()).unwrap_or_default().into());
     text.set_room_turn(room.map_or(0.0, |r| turn(10 * r)));
-    let digits = |point: Option<Temperature>| match point {
-        None => String::new(),
-        Some(Temperature(tenths)) if tenths % 10 == 0 => (tenths / 10).to_string(),
-        Some(Temperature(tenths)) => {
-            let (sign, tenths) = (if tenths < 0 { "-" } else { "" }, tenths.unsigned_abs());
-            format!("{sign}{}.{}", tenths / 10, tenths % 10)
-        }
-    };
+    let digits = |point: Option<Temperature>| point.map(digits).unwrap_or_default();
     let at = |point: Option<Temperature>| point.map_or(0.0, |t| turn(t.0.into()));
     text.set_heat(digits(card.heat_setpoint).into());
     text.set_heat_turn(at(card.heat_setpoint));
