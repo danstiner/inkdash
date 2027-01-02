@@ -1,10 +1,17 @@
 //! The thermostat's card: what it shows, from its entity's state.
 
-use protocol::{Temperature, TemperatureScale, Thermostat, ThermostatState};
-use serde_json::{Map, Value};
+use std::time::Duration;
+
+use protocol::{
+    RequestResult, Setpoint, Temperature, TemperatureScale, Thermostat, ThermostatState,
+};
+use serde_json::{Map, Value, json};
 use tokio::sync::watch;
 
+use crate::ha::Home;
+use crate::ha::call::{CallError, Client};
 use crate::ha::states::{EntityId, States};
+use crate::server::Encoded;
 
 /// What the card shows. Home Assistant gives a thermostat's temperatures in the house's unit.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -39,6 +46,31 @@ impl Shown {
                 _ => ThermostatState::Idle,
             },
         }
+    }
+
+    fn setpoint(&self, which: Setpoint) -> Option<Temperature> {
+        match which {
+            Setpoint::Heat => self.heat_setpoint,
+            Setpoint::Cool => self.cool_setpoint,
+        }
+    }
+
+    /// What `climate.set_temperature` takes to make the set point `which` be `to`; none when
+    /// the thermostat has no such set point. One that holds a range takes its two ends
+    /// together.
+    fn change(&self, which: Setpoint, to: Temperature) -> Option<Value> {
+        let degrees = |t: Temperature| f64::from(t.0) / 10.0;
+        self.setpoint(which)?;
+        let ends = match which {
+            Setpoint::Heat => (to, self.cool_setpoint),
+            Setpoint::Cool => (to, self.heat_setpoint),
+        };
+        Some(match (which, ends) {
+            (Setpoint::Heat, (low, Some(high))) | (Setpoint::Cool, (high, Some(low))) => {
+                json!({ "target_temp_low": degrees(low), "target_temp_high": degrees(high) })
+            }
+            (_, (one, None)) => json!({ "temperature": degrees(one) }),
+        })
     }
 
     /// The card, its dial from 60° to 80° Fahrenheit or from 15° to 27° Celsius.
@@ -84,11 +116,101 @@ pub async fn follow(
     }
 }
 
+/// What a device's change to a set point needs: the thermostat, what it shows, the house
+/// (for its unit), and the state made from what the thermostat shows.
+#[derive(Clone)]
+pub struct Writes {
+    pub entity: EntityId,
+    pub shown: Followed,
+    pub home: watch::Receiver<Home>,
+    pub state: watch::Receiver<Encoded>,
+}
+
+/// How long a change waits to be seen, once Home Assistant has taken the call. This ends
+/// before a request is given up on.
+const SEEN_WITHIN: Duration = Duration::from_secs(5);
+
+/// Makes the set point `which` be `to`, with Home Assistant's `climate.set_temperature`. The
+/// thermostat's own limits are Home Assistant's to refuse.
+pub async fn set(
+    client: &Client,
+    writes: Writes,
+    (which, to, unit): (Setpoint, Temperature, TemperatureScale),
+    within: Duration,
+) -> RequestResult {
+    let Writes {
+        entity,
+        mut shown,
+        home,
+        mut state,
+    } = writes;
+    // A device that has not heard the house's unit change would set a different warmth.
+    if unit != home.borrow().temperature_scale {
+        return RequestResult::Changed;
+    }
+    let is = |shown: &Option<Shown>| shown.and_then(|s| s.setpoint(which)) == Some(to);
+    let mut data = {
+        let now = shown.borrow();
+        if is(&now) {
+            return RequestResult::Done;
+        }
+        match now.and_then(|s| s.change(which, to)) {
+            Some(data) => data,
+            None => return RequestResult::Changed,
+        }
+    };
+    data["entity_id"] = json!(entity);
+    state.borrow_and_update();
+    match client
+        .perform("climate", "set_temperature", data, within)
+        .await
+    {
+        Ok(()) => {}
+        Err(CallError::Refused(code)) => {
+            log::warn!("requests: Home Assistant refused a set point's change: {code}");
+            return RequestResult::Home;
+        }
+        Err(_) => return RequestResult::Unconfirmed,
+    }
+    // `Done` says the change is on the device, as for a switch.
+    let seen = async { shown.wait_for(is).await.is_ok() && state.changed().await.is_ok() };
+    match tokio::time::timeout(SEEN_WITHIN, seen).await {
+        Ok(true) => RequestResult::Done,
+        Ok(false) | Err(_) => RequestResult::Unconfirmed,
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use serde_json::json;
-
     use super::*;
+
+    #[test]
+    fn a_thermostat_that_holds_a_range_is_given_both_ends_and_any_other_the_one() {
+        let shown = |heat: Option<i16>, cool: Option<i16>| Shown {
+            temperature: None,
+            heat_setpoint: heat.map(Temperature),
+            cool_setpoint: cool.map(Temperature),
+            state: ThermostatState::Idle,
+        };
+        let (heat, cool, to) = (Setpoint::Heat, Setpoint::Cool, Temperature(695));
+        let range = shown(Some(680), Some(740));
+        assert_eq!(
+            range.change(heat, to),
+            Some(json!({"target_temp_low": 69.5, "target_temp_high": 74.0}))
+        );
+        assert_eq!(
+            range.change(cool, to),
+            Some(json!({"target_temp_low": 68.0, "target_temp_high": 69.5}))
+        );
+        let heats = shown(Some(680), None);
+        assert_eq!(heats.change(heat, to), Some(json!({"temperature": 69.5})));
+        assert_eq!(heats.change(cool, to), None);
+        assert_eq!(
+            shown(None, Some(740)).change(cool, to),
+            Some(json!({"temperature": 69.5}))
+        );
+        assert_eq!(shown(None, None).change(heat, to), None);
+    }
 
     #[test]
     fn a_set_point_is_the_heating_or_the_cooling_one_by_what_the_thermostat_reports() {

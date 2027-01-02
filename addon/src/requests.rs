@@ -29,7 +29,7 @@ use crate::weather::figures::{self, FigureOption};
 use crate::weather::flags::{self, FlagOption};
 use crate::weather::hill::Day;
 use crate::weather::page;
-use crate::{switches, todo};
+use crate::{switches, thermostat, todo};
 
 /// Handles a request of any kind; one it has nothing for is `Unknown`. It gives a read's
 /// encoded cookbook or recipe, to write before the response, and the result. The frame is
@@ -257,23 +257,38 @@ pub struct TodoWrites {
 pub type Photos = Arc<Mutex<HashMap<PictureId, String>>>;
 
 /// A Home Assistant home's handler: its cookbook and recipes are the Mealie integration's, and
-/// a to-do item is set on `todo`, the list the to-do widget shows, and a switch among
-/// `switches`, the actions widgets'. With `photos`, a recipe names its photo, which
-/// [`with_photos`] sends.
+/// a to-do item is set on `todo`, the list the to-do widget shows, a switch among
+/// `switches`, the actions widgets', and a set point on `thermostat`. With `photos`, a
+/// recipe names its photo, which [`with_photos`] sends.
 pub fn home_assistant(
     client: Client,
     todo: Option<TodoWrites>,
     switches: Option<switches::Writes>,
+    thermostat: Option<thermostat::Writes>,
     photos: Option<Photos>,
 ) -> Handler {
     Box::new(move |kind| {
         let client = client.clone();
         let todo = todo.clone();
         let switches = switches.clone();
+        let thermostat = thermostat.clone();
         let photos = photos.clone();
         Box::pin(async move {
             if let (RequestKind::SetSwitch { id, on }, Some(switches)) = (kind, switches) {
                 let set = switches::set(&client, switches, id, on, RESPOND_WITHIN);
+                return (None, set.await);
+            }
+            if let (
+                RequestKind::SetThermostat {
+                    setpoint,
+                    temperature,
+                    unit,
+                },
+                Some(writes),
+            ) = (kind, thermostat)
+            {
+                let change = (setpoint, temperature, unit);
+                let set = thermostat::set(&client, writes, change, RESPOND_WITHIN);
                 return (None, set.await);
             }
             let held = match (kind, todo) {

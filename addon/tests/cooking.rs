@@ -23,7 +23,10 @@ fn handler(fake: &Fake) -> (JoinHandle<Fatal>, Handler) {
 
 fn handler_with(fake: &Fake, todo: Option<TodoWrites>) -> (JoinHandle<Fatal>, Handler) {
     let (task, client) = client(fake);
-    (task, requests::home_assistant(client, todo, None, None))
+    (
+        task,
+        requests::home_assistant(client, todo, None, None, None),
+    )
 }
 
 /// A client whose Home Assistant is `fake`, with one loaded Mealie entry.
@@ -253,7 +256,7 @@ async fn a_recipe_names_its_photo_which_is_read_from_mealie_when_asked_for() {
     });
     let (_task, client) = client(&fake);
     let photos = requests::Photos::default();
-    let handler = requests::home_assistant(client, None, None, Some(photos.clone()));
+    let handler = requests::home_assistant(client, None, None, None, Some(photos.clone()));
     let handler = requests::with_photos(handler, photos, url.into());
 
     let request = RequestKind::Recipe {
@@ -352,7 +355,7 @@ async fn a_switch_request_calls_its_service_and_is_done_once_the_state_follows()
         state,
     };
     let (_task, client) = client(&fake);
-    let handler = requests::home_assistant(client, None, Some(writes), None);
+    let handler = requests::home_assistant(client, None, Some(writes), None, None);
     // The widget's switches as a state would have them: each one's id and whether it is on.
     let buttons = |shown: &switches::Followed| {
         let shown = shown.borrow().clone();
