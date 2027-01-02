@@ -8,6 +8,8 @@
 // build.rs, bar spaces, combining marks, format characters and controls.
 // The quarters and the half are replaced though Zen and Shippori have them: their own are drawn
 // heavier than the thirds and eighths that come from the source, and a fraction is one hand.
+// So are the superscript one, two and three: their own sit lower and larger than the source's
+// other superscripts.
 // The weights match each font's stems: Source Sans 3 at 336 / 413 / 542 for Zen 400 / 500 / 700,
 // Source Serif 4 at 374 / 493 for Shippori 500 / 700, both at optical size 16.
 // The emoji file is built from its source (fontprep::emoji_font) at the axis value given there:
@@ -16,15 +18,15 @@
 // Zen's degree sign is followed by the space its straight quote marks have, not its own wider one.
 files! {
     ("sans", 400, "ZenKakuGothicAntique-Regular.ttf", [('°', 339)], None,
-        [("SourceSans3[wght].ttf", [("wght", 336.0)], "+−=×÷±<>‐¼½¾")]),
+        [("SourceSans3[wght].ttf", [("wght", 336.0)], "+−=×÷±<>‐¼½¾¹²³")]),
     ("sans", 500, "ZenKakuGothicAntique-Medium.ttf", [('°', 319)], None,
-        [("SourceSans3[wght].ttf", [("wght", 413.0)], "+−=×÷±<>‐¼½¾")]),
+        [("SourceSans3[wght].ttf", [("wght", 413.0)], "+−=×÷±<>‐¼½¾¹²³")]),
     ("sans", 700, "ZenKakuGothicAntique-Bold.ttf", [('°', 302)], None,
-        [("SourceSans3[wght].ttf", [("wght", 542.0)], "+−=×÷±<>‐¼½¾")]),
+        [("SourceSans3[wght].ttf", [("wght", 542.0)], "+−=×÷±<>‐¼½¾¹²³")]),
     ("serif", 500, "ShipporiMinchoB1-Medium.ttf", [], Some(SHIPPORI_KERNING),
-        [("SourceSerif4[opsz,wght].ttf", [("opsz", 16.0), ("wght", 374.0)], "+−=×÷±<>¼½¾")]),
+        [("SourceSerif4[opsz,wght].ttf", [("opsz", 16.0), ("wght", 374.0)], "+−=×÷±<>¼½¾¹²³")]),
     ("serif", 700, "ShipporiMinchoB1-Bold.ttf", [], Some(SHIPPORI_KERNING),
-        [("SourceSerif4[opsz,wght].ttf", [("opsz", 16.0), ("wght", 493.0)], "+−=×÷±<>¼½¾")]),
+        [("SourceSerif4[opsz,wght].ttf", [("opsz", 16.0), ("wght", 493.0)], "+−=×÷±<>¼½¾¹²³")]),
     ("emoji", 500, "NotoEmoji-Medium.ttf", [], None,
         [("NotoEmoji[wght].ttf", [("wght", 500.0)], "")]),
 }

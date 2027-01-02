@@ -519,9 +519,10 @@ pub fn registered_in(mut collection: fontique::Collection) -> Vec<(String, Vec<u
 mod tests {
     use super::*;
 
-    /// What the patched fonts may add up to, in bytes: the size with the emoji font (1,176,224),
-    /// rounded up to the next 100 kB. They are packed into the locale partition, which is 3.5 MB.
-    const CEILING: usize = 1_200_000;
+    /// What the patched fonts may add up to, in bytes: the size with superscripts and subscripts
+    /// (1,210,536), rounded up to the next 100 kB. They are packed into the locale partition,
+    /// which is 3.5 MB.
+    const CEILING: usize = 1_300_000;
 
     #[test]
     fn the_patched_fonts_fit_their_byte_budget() {
