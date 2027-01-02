@@ -173,8 +173,8 @@ pub fn sample_state() -> DashState<'static> {
 fn sample_home(showcase: Option<protocol::Showcase<'static>>) -> DashState<'static> {
     use protocol::weather::{Condition, Reading};
     use protocol::{
-        ClockFormat, Context, Date, HourFormat, LayoutId, Locale, Period, Slot, TimeFormat,
-        overview,
+        ClockFormat, Context, Date, HourFormat, LayoutId, Locale, Period, Slot, Temperature,
+        TimeFormat, overview,
     };
     const PERIODS: [Period; 2] = [
         Period {
@@ -253,6 +253,19 @@ fn sample_home(showcase: Option<protocol::Showcase<'static>>) -> DashState<'stat
                 id: overview::MIDDLE_1,
                 widget: Widget::Calendar(sample_calendar(2, &SAMPLE_EVENTS)),
             },
+            // A warm room being cooled, past both its set points.
+            Slot {
+                id: overview::BOTTOM_1,
+                widget: Widget::Thermostat(protocol::Thermostat {
+                    temperature: Some(Temperature(262)),
+                    scale_low: Temperature(150),
+                    scale_high: Temperature(270),
+                    heat_setpoint: Some(Temperature(205)),
+                    cool_setpoint: Some(Temperature(240)),
+                    state: protocol::ThermostatState::Cooling,
+                    readings: [].as_slice().into(),
+                }),
+            },
         ]
         .into_iter()
         .chain(showcase)
@@ -311,6 +324,9 @@ pub fn show(
     set_slots(app, &layout);
     set_actions(app, &layout, seen.state);
     set_showcase(app, seen.state);
+    if let Some(card) = seen.state.and_then(slots::thermostat) {
+        crate::thermostat_widget::show(app, &card);
+    }
     let (text, shown) = (clock_text(seen, widest), app.global::<crate::ClockText>());
     // The separator and the minutes are one text, and the widest of them is measured for the
     // block. Their widths are measured when the format changes, not at each minute.

@@ -167,6 +167,28 @@ export global TodoPlacement {
     out property <length> room-paged: self.room - Size.control;
 }
 
+// The thermostat's dial in a bottom slot, which `ui::thermostat` draws from these.
+export global ThermostatPlacement {
+    out property <length> radius: 112px;        // the arc's outer edge
+    out property <length> band: 12px;           // the arc's ink, up to the room's temperature
+    out property <length> line: 3px;            // the arc past it
+    out property <length> bar-out: 6px;         // a set point's bar: how far past the arc, and its width
+    out property <length> bar-width: 5px;
+    out property <length> gap: 6px;             // the paper each side of a bar's middle, where it crosses the ink
+    out property <length> number-gap: 8px;      // from a bar's end to its set point's number
+    out property <length> number-cap: 26px;     // the number's digits: their height in Body,
+    out property <length> sign: 12px;           // a degree sign's width,
+    out property <length> number-floor: 223px;  // and the lowest their baseline goes in the slot
+    out property <float> number-apart: 0.16;    // two numbers are at least this much of the half turn apart
+    out property <length> reach: 8px;           // the dial's picture: past the arc, and under its centre
+    out property <length> foot: 4px;
+    out property <length> centre-y: 212px;      // the arc's centre, from the slot's top
+    out property <length> room-baseline: 204px; // the room's temperature
+    out property <length> room-shift: 6px;      // its digits look centred with their sign this far right
+    out property <length> state-icon: 32px;     // the flame or the snowflake over it,
+    out property <length> state-y: 122px;       // midway between the ink and the digits
+}
+
 // Where a page's header and children are, whatever its width.
 export global PageFrame {
     // Close's box reaches this far past the margin, so that its icon ends on it.

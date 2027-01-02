@@ -7,9 +7,10 @@ import { Actions } from "actions.slint";
 import { Todo } from "todo.slint";
 import { Timers } from "timers.slint";
 import { Showcase } from "showcase.slint";
+import { Thermostat } from "thermostat.slint";
 
 // One variant per widget the device can draw, and `none` for an empty slot.
-export enum WidgetKind { none, clock, weather, calendar, actions, todo, timers, showcase }
+export enum WidgetKind { none, clock, weather, calendar, actions, todo, timers, showcase, thermostat }
 
 export component Widget inherits Rectangle {
     in property <WidgetKind> widget;
@@ -47,6 +48,10 @@ export component Widget inherits Rectangle {
         reach: root.reach;
     }
     if root.widget == WidgetKind.showcase: Showcase {
+        width: parent.width;
+        height: parent.height;
+    }
+    if root.widget == WidgetKind.thermostat: Thermostat {
         width: parent.width;
         height: parent.height;
     }

@@ -1,0 +1,96 @@
+// The thermostat's card for a bottom slot: a half dial inked up to the room's temperature, and
+// each set point a bar across it with its number outside. `ui::thermostat` sets `ThermostatText`
+// and draws the dial.
+import { Palette, Space, TextStyle, ThermostatPlacement, Type } from "../design/tokens.slint";
+import { Icon } from "../design/icons.slint";
+import { SectionLabel } from "../design/text.slint";
+import { Styled, Title } from "../design/type.slint";
+import { Strings } from "strings.slint";
+
+export global ThermostatText {
+    // The room's whole degrees, and how far round the dial's half turn they are, from 0 at its
+    // left foot to 1 at its right. No digits when the thermostat gives no temperature.
+    in property <string> room;
+    in property <float> room-turn;
+    // The set points, likewise: one without digits is not shown.
+    in property <string> heat;
+    in property <float> heat-turn;
+    in property <string> cool;
+    in property <float> cool-turn;
+    // The icon over the room's temperature: "flame", "snowflake" or none.
+    in property <string> state;
+    // The dial inked up to `room`, with a bar at each set point that is not negative: black,
+    // its coverage as alpha. Slint asks again only when one of them changes.
+    pure callback dial(room: float, heat: float, cool: float) -> image;
+}
+
+// A set point's number outside the arc; nothing without digits. Its box is a gap past the
+// end of a bar at `turn + lean`, whichever way that is: above the arc at its top, beside it at
+// its feet. Right of the top the sign hangs past the box.
+component SetPoint inherits Styled {
+    in property <string> digits;
+    in property <float> turn;
+    // How far round from its bar the number is put, to stay clear of the other one's.
+    in property <float> lean;
+    in property <length> centre-x;
+    property <float> at: clamp(root.turn + root.lean, 0, 1);
+    property <length> hang: root.at < 0.5 ? 0 : ThermostatPlacement.sign;
+    property <length> half-wide: (self.preferred-width - root.hang) / 2;
+    property <length> half-tall: ThermostatPlacement.number-cap / 2;
+    property <length> out: ThermostatPlacement.radius + ThermostatPlacement.bar-out + ThermostatPlacement.number-gap + abs(cos(root.at * 180deg)) * root.half-wide + sin(root.at * 180deg) * root.half-tall;
+    x: root.centre-x - cos(root.at * 180deg) * root.out - root.half-wide;
+    y: min(ThermostatPlacement.centre-y - sin(root.at * 180deg) * root.out + root.half-tall, ThermostatPlacement.number-floor) - root.style.baseline;
+    text: root.digits == "" ? "" : root.digits + "°";
+}
+
+export component Thermostat inherits Rectangle {
+    property <length> centre-x: self.width / 2;
+    property <length> side: ThermostatPlacement.radius + ThermostatPlacement.reach;
+    property <bool> heat: ThermostatText.heat != "";
+    property <bool> cool: ThermostatText.cool != "";
+    // Two set points are each lighter than one alone.
+    property <TextStyle> number: root.heat && root.cool ? Type.body-regular : Type.body;
+    // Two set points close together have their numbers leant apart, half the shortfall each.
+    property <float> lean: root.heat && root.cool ? max(0, ThermostatPlacement.number-apart - (ThermostatText.cool-turn - ThermostatText.heat-turn)) / 2 : 0;
+    SectionLabel {
+        x: Space.xs;
+        y: 0;
+        width: parent.width - 2 * Space.xs;
+        text: Strings.thermostat;
+    }
+    Image {
+        x: root.centre-x - root.side;
+        y: ThermostatPlacement.centre-y - root.side;
+        width: 2 * root.side;
+        height: root.side + ThermostatPlacement.foot;
+        source: ThermostatText.dial(ThermostatText.room == "" ? 0 : ThermostatText.room-turn, root.heat ? ThermostatText.heat-turn : -1, root.cool ? ThermostatText.cool-turn : -1);
+        colorize: Palette.ink;
+    }
+    // Each of these draws nothing when it has nothing to show: an `if` apiece costs the image
+    // some 3 KB.
+    SetPoint {
+        style: root.number;
+        digits: ThermostatText.heat;
+        turn: ThermostatText.heat-turn;
+        lean: -root.lean;
+        centre-x: root.centre-x;
+    }
+    SetPoint {
+        style: root.number;
+        digits: ThermostatText.cool;
+        turn: ThermostatText.cool-turn;
+        lean: root.lean;
+        centre-x: root.centre-x;
+    }
+    Icon {
+        x: root.centre-x - self.width / 2;
+        y: ThermostatPlacement.state-y;
+        name: ThermostatText.state;
+        size: ThermostatPlacement.state-icon;
+    }
+    Title {
+        x: root.centre-x + ThermostatPlacement.room-shift - self.preferred-width / 2;
+        y: ThermostatPlacement.room-baseline - Type.title.baseline;
+        text: ThermostatText.room == "" ? "" : ThermostatText.room + "°";
+    }
+}
