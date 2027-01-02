@@ -68,7 +68,9 @@ component Step inherits Rectangle {
 
 // A set point's number outside the arc; nothing without digits. Its box is a gap past the
 // end of a bar at `turn + lean`, whichever way that is: above the arc at its top, beside it at
-// its feet. Right of the top the sign hangs past the box.
+// its feet. The sign hangs past the box to the right: off the arc's left it is over the gap,
+// so the digits are as near the arc as on the right and clear of −. At the low foot, where it
+// would meet the bar, it is in the box.
 component SetPoint inherits Styled {
     in property <string> digits;
     in property <float> turn;
@@ -76,7 +78,7 @@ component SetPoint inherits Styled {
     in property <float> lean;
     in property <length> centre-x;
     property <float> at: clamp(root.turn + root.lean, 0, 1);
-    property <length> hang: root.at < 0.5 ? 0 : ThermostatPlacement.sign;
+    property <length> hang: ThermostatPlacement.sign * clamp(root.at * 20, 0, 1);
     property <length> half-wide: (self.preferred-width - root.hang) / 2;
     property <length> half-tall: ThermostatPlacement.number-cap / 2;
     property <length> out: ThermostatPlacement.radius + ThermostatPlacement.bar-out + ThermostatPlacement.number-gap + abs(cos(root.at * 180deg)) * root.half-wide + sin(root.at * 180deg) * root.half-tall;
