@@ -77,16 +77,29 @@ impl Shown {
         })
     }
 
-    /// The card, its dial from 60° to 80° Fahrenheit or from 15° to 27° Celsius.
+    /// The card. Its dial's scale has what the thermostat heats to a quarter of the way round
+    /// and what it cools to three quarters, so the card draws them in the same two places
+    /// whatever they are and only the room's ink moves. With one of them the dial is 20°
+    /// Fahrenheit or 12° Celsius wide, and with none it is from 60° or from 15°.
     pub fn widget(&self, scale: TemperatureScale) -> Thermostat<'static> {
-        let (low, high) = match scale {
-            TemperatureScale::Fahrenheit => (600, 800),
-            TemperatureScale::Celsius => (150, 270),
+        let (from, wide) = match scale {
+            TemperatureScale::Fahrenheit => (600, 200),
+            TemperatureScale::Celsius => (150, 120),
+        };
+        let (low, wide) = match (self.heat_setpoint, self.cool_setpoint) {
+            (Some(Temperature(heat)), Some(Temperature(cool))) => {
+                // Set points a degree apart at the least, so the dial has a width.
+                let wide = 2 * (cool - heat).max(10);
+                (heat - wide / 4, wide)
+            }
+            (Some(Temperature(heat)), None) => (heat - wide / 4, wide),
+            (None, Some(Temperature(cool))) => (cool - wide / 4 * 3, wide),
+            (None, None) => (from, wide),
         };
         Thermostat {
             temperature: self.temperature,
             scale_low: Temperature(low),
-            scale_high: Temperature(high),
+            scale_high: Temperature(low + wide),
             heat_setpoint: self.heat_setpoint,
             cool_setpoint: self.cool_setpoint,
             state: self.state,
@@ -310,6 +323,23 @@ mod tests {
             (shown(&out), began.elapsed()),
             ((690, 670), TEMPERATURE_EVERY)
         );
+    }
+
+    #[test]
+    fn the_dial_has_the_heating_set_point_a_quarter_round_and_the_cooling_one_three() {
+        let scale = |heat: Option<i16>, cool: Option<i16>| {
+            let shown = Shown {
+                temperature: None,
+                heat_setpoint: heat.map(Temperature),
+                cool_setpoint: cool.map(Temperature),
+                state: ThermostatState::Idle,
+            };
+            let card = shown.widget(TemperatureScale::Fahrenheit);
+            (card.scale_low.0, card.scale_high.0)
+        };
+        assert_eq!(scale(Some(680), Some(760)), (640, 800));
+        assert_eq!(scale(Some(670), None), (620, 820));
+        assert_eq!(scale(None, Some(780)), (630, 830));
     }
 
     #[test]

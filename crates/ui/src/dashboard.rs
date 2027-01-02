@@ -258,8 +258,8 @@ fn sample_home(showcase: Option<protocol::Showcase<'static>>) -> DashState<'stat
                 id: overview::BOTTOM_1,
                 widget: Widget::Thermostat(protocol::Thermostat {
                     temperature: Some(Temperature(262)),
-                    scale_low: Temperature(150),
-                    scale_high: Temperature(270),
+                    scale_low: Temperature(188),
+                    scale_high: Temperature(258),
                     heat_setpoint: Some(Temperature(205)),
                     cool_setpoint: Some(Temperature(240)),
                     state: protocol::ThermostatState::Cooling,

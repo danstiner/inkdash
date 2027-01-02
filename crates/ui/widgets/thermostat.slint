@@ -1,7 +1,8 @@
 // The thermostat's card for a bottom slot: a half dial inked up to the room's temperature, and
-// each set point a bar across it with its number outside, between − and +, which change one.
+// each set point a bar across it with its number beside it, between − and +, which change one.
+// The add-on's scale has the bars in the same two places whatever the set points are.
 // `ui::thermostat_widget` sets `ThermostatText`, draws the dial and hears the taps.
-import { Palette, Reach, Space, ThermostatPlacement, Type } from "../design/tokens.slint";
+import { Palette, Reach, Size, Space, ThermostatPlacement, Type } from "../design/tokens.slint";
 import { Hit } from "../design/controls.slint";
 import { Icon } from "../design/icons.slint";
 import { SectionLabel } from "../design/text.slint";
@@ -18,7 +19,7 @@ export global ThermostatText {
     in property <float> heat-turn;
     in property <string> cool;
     in property <float> cool-turn;
-    // The icon over the room's temperature: "flame", "snowflake" or none.
+    // The icon under the dial: "flame", "snowflake" or none.
     in property <string> state;
     // The dial inked up to `room`, with a bar at each set point that is not negative: black,
     // its coverage as alpha. Slint asks again only when one of them changes.
@@ -27,27 +28,25 @@ export global ThermostatText {
     // before a tap picks one.
     in property <int> picked;
     // The set point, numbered likewise, whose change is asked for and not ended: the card shows
-    // `wanted-digits` at `wanted-turn` in its place.
+    // `wanted-digits` in its place.
     in property <int> wanted;
     in property <string> wanted-digits;
-    in property <float> wanted-turn;
     // − or + was tapped: -1 or 1.
     callback step(int);
     // A set point's half of the card was tapped: its number.
     callback pick(int);
 }
 
-// − or +: a plain mark in a tap box as tall as the card. Muted, it takes no press.
+// − or +: a plain mark in the middle of a tap box as tall as a button's. Muted, it takes no
+// press.
 component Step inherits Rectangle {
     in property <string> icon;
     in property <bool> enabled;
     in property <Reach> reach;
-    // The mark's middle, from the box's left.
-    in property <length> mark-x;
     callback tapped();
+    y: Size.row;
+    height: Size.control;
     Rectangle {
-        x: root.mark-x - self.width / 2;
-        y: ThermostatPlacement.mark-y - self.height / 2;
         width: ThermostatPlacement.mark;
         height: ThermostatPlacement.mark;
         background: touch.pressed ? Palette.ink : transparent;
@@ -66,40 +65,30 @@ component Step inherits Rectangle {
     }
 }
 
-// A set point's number outside the arc; nothing without digits. Its box is a gap past the
-// end of a bar at `turn + lean`, whichever way that is: above the arc at its top, beside it at
-// its feet. The sign hangs past the box to the right: off the arc's left it is over the gap,
-// so the digits are as near the arc as on the right and clear of −. At the low foot, where it
-// would meet the bar, it is in the box.
+// A set point's number outside the arc; nothing without digits. Its digits' box is a gap past
+// the end of a bar at `at`, and its sign hangs past the box to the right.
 component SetPoint inherits Styled {
     in property <string> digits;
-    in property <float> turn;
-    // How far round from its bar the number is put, to stay clear of the other one's.
-    in property <float> lean;
+    in property <float> at;
     in property <length> centre-x;
-    property <float> at: clamp(root.turn + root.lean, 0, 1);
-    property <length> hang: ThermostatPlacement.sign * clamp(root.at * 20, 0, 1);
-    property <length> half-wide: (self.preferred-width - root.hang) / 2;
+    property <length> half-wide: (self.preferred-width - ThermostatPlacement.sign) / 2;
     property <length> half-tall: ThermostatPlacement.number-cap / 2;
     property <length> out: ThermostatPlacement.radius + ThermostatPlacement.bar-out + ThermostatPlacement.number-gap + abs(cos(root.at * 180deg)) * root.half-wide + sin(root.at * 180deg) * root.half-tall;
     x: root.centre-x - cos(root.at * 180deg) * root.out - root.half-wide;
-    y: min(ThermostatPlacement.centre-y - sin(root.at * 180deg) * root.out + root.half-tall, ThermostatPlacement.number-floor) - root.style.baseline;
+    y: ThermostatPlacement.centre-y - sin(root.at * 180deg) * root.out + root.half-tall - root.style.baseline;
     text: root.digits == "" ? "" : root.digits + "°";
 }
 
 export component Thermostat inherits Rectangle {
     property <length> centre-x: self.width / 2;
     property <length> side: ThermostatPlacement.radius + ThermostatPlacement.reach;
-    // A change asked for shows in its set point's place.
+    // A change asked for shows in its set point's place. The bar stays: the scale that comes
+    // with the change puts it where it was, and moves the ink.
     property <string> heat-digits: ThermostatText.wanted == 1 ? ThermostatText.wanted-digits : ThermostatText.heat;
-    property <float> heat-turn: ThermostatText.wanted == 1 ? ThermostatText.wanted-turn : ThermostatText.heat-turn;
     property <string> cool-digits: ThermostatText.wanted == 2 ? ThermostatText.wanted-digits : ThermostatText.cool;
-    property <float> cool-turn: ThermostatText.wanted == 2 ? ThermostatText.wanted-turn : ThermostatText.cool-turn;
     property <bool> heat: root.heat-digits != "";
     property <bool> cool: root.cool-digits != "";
     property <bool> both: root.heat && root.cool;
-    // Two set points close together have their numbers leant apart, half the shortfall each.
-    property <float> lean: root.both ? max(0, ThermostatPlacement.number-apart - (root.cool-turn - root.heat-turn)) / 2 : 0;
     SectionLabel {
         x: Space.xs;
         y: 0;
@@ -111,7 +100,7 @@ export component Thermostat inherits Rectangle {
         y: ThermostatPlacement.centre-y - root.side;
         width: 2 * root.side;
         height: root.side + ThermostatPlacement.foot;
-        source: ThermostatText.dial(ThermostatText.room == "" ? 0 : ThermostatText.room-turn, root.heat ? root.heat-turn : -1, root.cool ? root.cool-turn : -1);
+        source: ThermostatText.dial(ThermostatText.room == "" ? 0 : ThermostatText.room-turn, root.heat ? ThermostatText.heat-turn : -1, root.cool ? ThermostatText.cool-turn : -1);
         colorize: Palette.ink;
     }
     // Each of these draws nothing when it has nothing to show: an `if` apiece costs the image
@@ -120,15 +109,13 @@ export component Thermostat inherits Rectangle {
     SetPoint {
         style: root.both && ThermostatText.picked != 1 ? Type.body-regular : Type.body;
         digits: root.heat-digits;
-        turn: root.heat-turn;
-        lean: -root.lean;
+        at: clamp(ThermostatText.heat-turn - ThermostatPlacement.number-lean, 0, 1);
         centre-x: root.centre-x;
     }
     SetPoint {
         style: root.both && ThermostatText.picked != 2 ? Type.body-regular : Type.body;
         digits: root.cool-digits;
-        turn: root.cool-turn;
-        lean: root.lean;
+        at: clamp(ThermostatText.cool-turn + ThermostatPlacement.number-lean, 0, 1);
         centre-x: root.centre-x;
     }
     Icon {
@@ -142,13 +129,13 @@ export component Thermostat inherits Rectangle {
         y: ThermostatPlacement.room-baseline - Type.title.baseline;
         text: ThermostatText.room == "" ? "" : ThermostatText.room + "°";
     }
-    // Four tap boxes that never move, each as tall as the card: −, the heating set point's
-    // half, the cooling one's, +. − and + reach half the margin past the slot.
+    // Four tap boxes in a row that never move, each as tall as a button's and level with the
+    // actions': −, the heating set point's half, the cooling one's, +. − and + reach half the
+    // margin past the slot.
     Step {
         x: 0;
         width: ThermostatPlacement.step-box;
         icon: "minus";
-        mark-x: ThermostatPlacement.mark-in;
         visible: root.heat || root.cool;
         enabled: !root.both || ThermostatText.picked != 0;
         reach: { left: ThermostatPlacement.step-reach };
@@ -156,7 +143,9 @@ export component Thermostat inherits Rectangle {
     }
     Rectangle {
         x: ThermostatPlacement.step-box;
+        y: Size.row;
         width: root.centre-x - self.x;
+        height: Size.control;
         Hit {
             box-width: parent.width;
             box-height: parent.height;
@@ -166,7 +155,9 @@ export component Thermostat inherits Rectangle {
     }
     Rectangle {
         x: root.centre-x;
+        y: Size.row;
         width: root.width - ThermostatPlacement.step-box - self.x;
+        height: Size.control;
         Hit {
             box-width: parent.width;
             box-height: parent.height;
@@ -178,7 +169,6 @@ export component Thermostat inherits Rectangle {
         x: root.width - self.width;
         width: ThermostatPlacement.step-box;
         icon: "plus";
-        mark-x: self.width - ThermostatPlacement.mark-in;
         visible: root.heat || root.cool;
         enabled: !root.both || ThermostatText.picked != 0;
         reach: { right: ThermostatPlacement.step-reach };

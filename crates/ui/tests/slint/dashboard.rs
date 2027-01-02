@@ -268,7 +268,7 @@ pub fn the_thermostat_s_taps_ask_for_one_change_at_a_time() -> Result<(), String
         temperature: Temperature(tenths),
         unit: TemperatureScale::Fahrenheit,
     };
-    let (minus, plus, left_half) = ((14, 173), (390, 173), (140, 200));
+    let (minus, plus, left_half) = ((36, 112), (368, 112), (140, 112));
     tap(&mut taps, plus.0, plus.1);
     eq(requested.borrow().len(), 0)?;
     // Up from 67.5 is 68, and 69 waits for 68's request.

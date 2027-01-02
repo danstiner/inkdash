@@ -58,8 +58,6 @@ pub struct Shown {
     wanted: Option<(Setpoint, Temperature)>,
     /// What the request that has not ended asked for.
     sent: Option<(Setpoint, Temperature)>,
-    /// The dial's scale, as the card last kept had it.
-    scale: (Temperature, Temperature),
     /// The set point picked and the change shown, as `apply` last gave them to the app.
     applied: (Option<Setpoint>, Option<(Setpoint, Temperature)>),
 }
@@ -87,7 +85,6 @@ impl Shown {
             picked: None,
             wanted: None,
             sent: None,
-            scale: (Temperature(0), Temperature(1)),
             applied: (None, None),
         }
     }
@@ -113,7 +110,7 @@ impl Shown {
         out
     }
 
-    /// Keeps `card` and serves the tap: a pick, or a degree down or up from what the card
+    /// Serves the tap on `card`: a pick, or a degree down or up from what the card
     /// shows, to the next whole one. Then asks for the change with `request`, in `unit`,
     /// unless a change is out already: that one's end asks for what the taps have come to
     /// since. Returns whether the taps have made of the card what the app has not got: the
@@ -125,9 +122,6 @@ impl Shown {
         request: &mut impl FnMut(RequestKind) -> bool,
     ) -> bool {
         let (heat, cool) = card.map_or((None, None), |c| (c.heat_setpoint, c.cool_setpoint));
-        if let Some(card) = card {
-            self.scale = (card.scale_low, card.scale_high);
-        }
         let of = |which| match which {
             Setpoint::Heat => heat,
             Setpoint::Cool => cool,
@@ -181,7 +175,6 @@ impl Shown {
         text.set_wanted(self.wanted.map_or(0, |w| number(w.0)));
         if let Some((_, to)) = self.wanted {
             text.set_wanted_digits(digits(to).into());
-            text.set_wanted_turn(turn(self.scale, to.0.into()));
         }
     }
 }
