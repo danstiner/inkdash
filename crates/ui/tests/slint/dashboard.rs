@@ -227,6 +227,65 @@ pub fn a_tapped_switch_shows_the_state_asked_for_until_its_request_ends() -> Res
     eq(shows(), (false, 2))
 }
 
+/// Of two set points − and + change the one whose half of the card was tapped, and neither
+/// before. The card asks for a change at once, and for what the taps have come to since when
+/// that request ends; a change that failed drops them.
+pub fn the_thermostat_s_taps_ask_for_one_change_at_a_time() -> Result<(), String> {
+    use protocol::overview::BOTTOM_1;
+    use protocol::{
+        RequestKind, Setpoint, Temperature, TemperatureScale, Thermostat, ThermostatState, Widget,
+    };
+    let card = Thermostat {
+        temperature: Some(Temperature(700)),
+        scale_low: Temperature(600),
+        scale_high: Temperature(800),
+        heat_setpoint: Some(Temperature(675)),
+        cool_setpoint: Some(Temperature(740)),
+        state: ThermostatState::Idle,
+        readings: [].as_slice().into(),
+    };
+    let state = placed(&[(BOTTOM_1, Widget::Thermostat(card))]);
+    let (surface, app) = show(View::Dashboard);
+    let mut kept = crate::Kept::new(&app);
+    let mut taps = ui::thermostat_widget::Shown::new(&app);
+    crate::say(&app, &crate::clock::seen(&state, 0), &mut kept);
+    let requested = std::cell::RefCell::new(Vec::new());
+    let slot = slots(&app)[5];
+    // A tap at a place in the slot, and the poll after it.
+    let tap = |taps: &mut ui::thermostat_widget::Shown, x: u16, y: u16| {
+        surface.press(slot.x + x, slot.y + y);
+        surface.release(slot.x + x, slot.y + y);
+        taps.asked();
+        let card = ui::slots::thermostat(&state);
+        taps.update(card.as_ref(), TemperatureScale::Fahrenheit, &mut |kind| {
+            requested.borrow_mut().push(kind);
+            true
+        });
+        taps.apply(&app);
+    };
+    let heat = |tenths| RequestKind::SetThermostat {
+        setpoint: Setpoint::Heat,
+        temperature: Temperature(tenths),
+        unit: TemperatureScale::Fahrenheit,
+    };
+    let (minus, plus, left_half) = ((36, 68), (368, 68), (140, 200));
+    tap(&mut taps, plus.0, plus.1);
+    eq(requested.borrow().len(), 0)?;
+    // Up from 67.5 is 68, and 69 waits for 68's request.
+    tap(&mut taps, left_half.0, left_half.1);
+    tap(&mut taps, plus.0, plus.1);
+    tap(&mut taps, plus.0, plus.1);
+    eq(requested.borrow().clone(), vec![heat(680)])?;
+    eq(taps.ended(heat(680), true), true)?;
+    tap(&mut taps, minus.0, minus.1);
+    eq(requested.borrow().clone(), vec![heat(680), heat(680)])?;
+    // The second, for 68 again after the −, fails: the + after it is dropped with it.
+    tap(&mut taps, plus.0, plus.1);
+    eq(taps.ended(heat(680), false), true)?;
+    tap(&mut taps, left_half.0, left_half.1);
+    eq(requested.borrow().len(), 2)
+}
+
 /// A showcase with no title: nothing where its picture goes, at the slot's right, the caption
 /// from the picture's left edge and the note ending at its right edge. With a title the row
 /// stands under the title's lines, of which there are at most two.

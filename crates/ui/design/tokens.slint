@@ -187,6 +187,11 @@ export global ThermostatPlacement {
     out property <length> room-shift: 6px;      // its digits look centred with their sign this far right
     out property <length> state-icon: 32px;     // the flame or the snowflake over it,
     out property <length> state-y: 122px;       // midway between the ink and the digits
+    out property <length> step-box: 72px;       // − and +: each one's tap box at an edge of the slot,
+    out property <length> step-reach: 16px;     // and half the margin past it,
+    out property <length> mark: 48px;           // the mark's icon,
+    out property <length> mark-in: 36px;        // its middle from the slot's edge
+    out property <length> mark-y: 68px;         // and from its top, over where a set point's number can be
 }
 
 // Where a page's header and children are, whatever its width.

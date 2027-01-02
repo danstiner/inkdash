@@ -7,6 +7,7 @@ use protocol::{
 };
 use serde_json::{Map, Value, json};
 use tokio::sync::watch;
+use tokio::time::{Instant, sleep_until};
 
 use crate::ha::Home;
 use crate::ha::call::{CallError, Client};
@@ -29,15 +30,18 @@ impl Shown {
     /// What a thermostat in `mode` with these attributes shows. One that holds a range reports
     /// its two ends. Any other reports the one temperature it holds: the one it cools to in
     /// the cooling mode, and otherwise the one it heats to. One that is off or away reports
-    /// none, and has none.
-    fn of(mode: &str, attributes: &Map<String, Value>) -> Shown {
-        let tenths = |name: &str| {
-            let degrees = attributes.get(name)?.as_f64()?;
-            Some(Temperature((degrees * 10.0).round() as i16))
-        };
+    /// none, and has none. The room's temperature is to the whole degree Fahrenheit or the
+    /// half degree Celsius: a finer change draws nothing on the card.
+    fn of(mode: &str, attributes: &Map<String, Value>, unit: TemperatureScale) -> Shown {
+        let degrees = |name: &str| attributes.get(name)?.as_f64();
+        let tenths = |name: &str| Some(Temperature((degrees(name)? * 10.0).round() as i16));
+        let room = degrees("current_temperature").map(|degrees| match unit {
+            TemperatureScale::Fahrenheit => Temperature(degrees.round() as i16 * 10),
+            TemperatureScale::Celsius => Temperature((degrees * 2.0).round() as i16 * 5),
+        });
         let (one, cools) = (tenths("temperature"), mode == "cool");
         Shown {
-            temperature: tenths("current_temperature"),
+            temperature: room,
             heat_setpoint: tenths("target_temp_low").or(one.filter(|_| !cools)),
             cool_setpoint: tenths("target_temp_high").or(one.filter(|_| cools)),
             state: match attributes.get("hvac_action").and_then(Value::as_str) {
@@ -91,27 +95,50 @@ impl Shown {
     }
 }
 
-/// Keeps `out` at what the thermostat `entity` shows, until `states` ends; with no thermostat
-/// it never ends. It stays as it last was while Home Assistant is away.
+/// The least time between two changes of the room's temperature in what is shown: a room at
+/// the edge of a degree would otherwise send a state, and draw, at each flicker.
+const TEMPERATURE_EVERY: Duration = Duration::from_secs(5 * 60);
+
+/// Keeps `out` at what the thermostat `entity` shows, in the unit of `home`, until `states`
+/// ends; with no thermostat it never ends. It stays as it last was while Home Assistant is
+/// away. A set point or what the system does changes at once; the room's temperature, once it
+/// has changed, keeps for [`TEMPERATURE_EVERY`].
 pub async fn follow(
     entity: Option<EntityId>,
     mut states: watch::Receiver<States>,
+    home: watch::Receiver<Home>,
     out: watch::Sender<Option<Shown>>,
 ) {
     let Some(entity) = entity else {
         return std::future::pending().await;
     };
+    // When the room's temperature may change next, and whether a change waits for then.
+    let (mut free_at, mut waits) = (Instant::now(), false);
     loop {
+        let unit = home.borrow().temperature_scale;
         let latest = {
             let states = states.borrow_and_update();
             let state = states.get(&entity);
-            state.map(|s| Shown::of(&s.state, &s.attributes))
+            state.map(|s| Shown::of(&s.state, &s.attributes, unit))
         };
-        if latest.is_some() {
-            out.send_if_modified(|shown| std::mem::replace(shown, latest) != latest);
+        if let Some(mut latest) = latest {
+            let now = Instant::now();
+            out.send_if_modified(|shown| {
+                let was = shown.and_then(|s| s.temperature);
+                waits = was.is_some() && latest.temperature != was && now < free_at;
+                if waits {
+                    latest.temperature = was;
+                } else if latest.temperature != was {
+                    free_at = now + TEMPERATURE_EVERY;
+                }
+                shown.replace(latest) != Some(latest)
+            });
         }
-        if states.changed().await.is_err() {
-            return;
+        tokio::select! {
+            changed = states.changed() => if changed.is_err() {
+                return;
+            },
+            () = sleep_until(free_at), if waits => {}
         }
     }
 }
@@ -244,9 +271,58 @@ mod tests {
             ("off", json!({"temperature": null}), None, None, idle),
             ("unavailable", json!({}), None, None, idle),
         ] {
-            let shown = Shown::of(mode, attributes.as_object().unwrap());
+            let unit = TemperatureScale::Fahrenheit;
+            let shown = Shown::of(mode, attributes.as_object().unwrap(), unit);
             let got = (shown.heat_setpoint, shown.cool_setpoint, shown.state);
             assert_eq!(got, (heat, cool, state), "{mode}");
         }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn the_room_s_second_change_waits_five_minutes_and_a_set_point_does_not() {
+        const ENTITY: &str = "climate.invented";
+        let (states_tx, states_rx) = watch::channel(States::default());
+        let home = Home {
+            temperature_scale: TemperatureScale::Fahrenheit,
+            ..Home::default()
+        };
+        let (_home_tx, home_rx) = watch::channel(home);
+        let (out_tx, mut out) = watch::channel(None);
+        tokio::spawn(follow(Some(ENTITY.into()), states_rx, home_rx, out_tx));
+        let report = |room: f64, heat: f64| {
+            let attributes = json!({"current_temperature": room, "temperature": heat});
+            let event = json!({"a": {ENTITY: {"s": "heat", "a": attributes, "lc": 0.0}}});
+            states_tx.send_modify(|s| drop(s.apply(&event)));
+        };
+        let shown = |out: &Followed| {
+            let shown = out.borrow().unwrap();
+            (shown.temperature.unwrap().0, shown.heat_setpoint.unwrap().0)
+        };
+        let began = Instant::now();
+        report(68.0, 66.0);
+        out.changed().await.unwrap();
+        assert_eq!(shown(&out), (680, 660));
+        report(69.0, 67.0);
+        out.changed().await.unwrap();
+        assert_eq!((shown(&out), began.elapsed()), ((680, 670), Duration::ZERO));
+        out.changed().await.unwrap();
+        assert_eq!(
+            (shown(&out), began.elapsed()),
+            ((690, 670), TEMPERATURE_EVERY)
+        );
+    }
+
+    #[test]
+    fn the_room_is_to_the_whole_degree_fahrenheit_or_the_half_degree_celsius() {
+        let room = |degrees: f64, unit| {
+            let attributes = json!({ "current_temperature": degrees });
+            Shown::of("heat", attributes.as_object().unwrap(), unit).temperature
+        };
+        use TemperatureScale::{Celsius, Fahrenheit};
+        assert_eq!(room(68.4, Fahrenheit), Some(Temperature(680)));
+        assert_eq!(room(68.5, Fahrenheit), Some(Temperature(690)));
+        assert_eq!(room(20.2, Celsius), Some(Temperature(200)));
+        assert_eq!(room(20.3, Celsius), Some(Temperature(205)));
+        assert_eq!(room(-0.3, Celsius), Some(Temperature(-5)));
     }
 }

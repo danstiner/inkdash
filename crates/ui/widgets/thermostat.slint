@@ -1,7 +1,8 @@
 // The thermostat's card for a bottom slot: a half dial inked up to the room's temperature, and
-// each set point a bar across it with its number outside. `ui::thermostat` sets `ThermostatText`
-// and draws the dial.
-import { Palette, Space, TextStyle, ThermostatPlacement, Type } from "../design/tokens.slint";
+// each set point a bar across it with its number outside, between − and +, which change one.
+// `ui::thermostat_widget` sets `ThermostatText`, draws the dial and hears the taps.
+import { Palette, Reach, Space, ThermostatPlacement, Type } from "../design/tokens.slint";
+import { Hit } from "../design/controls.slint";
 import { Icon } from "../design/icons.slint";
 import { SectionLabel } from "../design/text.slint";
 import { Styled, Title } from "../design/type.slint";
@@ -22,6 +23,47 @@ export global ThermostatText {
     // The dial inked up to `room`, with a bar at each set point that is not negative: black,
     // its coverage as alpha. Slint asks again only when one of them changes.
     pure callback dial(room: float, heat: float, cool: float) -> image;
+    // The set point − and + change: 1 the heating one, 2 the cooling one, 0 neither, as of two
+    // before a tap picks one.
+    in property <int> picked;
+    // The set point, numbered likewise, whose change is asked for and not ended: the card shows
+    // `wanted-digits` at `wanted-turn` in its place.
+    in property <int> wanted;
+    in property <string> wanted-digits;
+    in property <float> wanted-turn;
+    // − or + was tapped: -1 or 1.
+    callback step(int);
+    // A set point's half of the card was tapped: its number.
+    callback pick(int);
+}
+
+// − or +: a plain mark in a tap box as tall as the card. Muted, it takes no press.
+component Step inherits Rectangle {
+    in property <string> icon;
+    in property <bool> enabled;
+    in property <Reach> reach;
+    // The mark's middle, from the box's left.
+    in property <length> mark-x;
+    callback tapped();
+    Rectangle {
+        x: root.mark-x - self.width / 2;
+        y: ThermostatPlacement.mark-y - self.height / 2;
+        width: ThermostatPlacement.mark;
+        height: ThermostatPlacement.mark;
+        background: touch.pressed ? Palette.ink : transparent;
+        Icon {
+            name: root.icon;
+            size: ThermostatPlacement.mark;
+            ink: !root.enabled ? Palette.muted : touch.pressed ? Palette.paper : Palette.ink;
+        }
+    }
+    touch := Hit {
+        reach: root.reach;
+        box-width: root.width;
+        box-height: root.height;
+        enabled: root.visible && root.enabled;
+        clicked => { root.tapped(); }
+    }
 }
 
 // A set point's number outside the arc; nothing without digits. Its box is a gap past the
@@ -46,12 +88,16 @@ component SetPoint inherits Styled {
 export component Thermostat inherits Rectangle {
     property <length> centre-x: self.width / 2;
     property <length> side: ThermostatPlacement.radius + ThermostatPlacement.reach;
-    property <bool> heat: ThermostatText.heat != "";
-    property <bool> cool: ThermostatText.cool != "";
-    // Two set points are each lighter than one alone.
-    property <TextStyle> number: root.heat && root.cool ? Type.body-regular : Type.body;
+    // A change asked for shows in its set point's place.
+    property <string> heat-digits: ThermostatText.wanted == 1 ? ThermostatText.wanted-digits : ThermostatText.heat;
+    property <float> heat-turn: ThermostatText.wanted == 1 ? ThermostatText.wanted-turn : ThermostatText.heat-turn;
+    property <string> cool-digits: ThermostatText.wanted == 2 ? ThermostatText.wanted-digits : ThermostatText.cool;
+    property <float> cool-turn: ThermostatText.wanted == 2 ? ThermostatText.wanted-turn : ThermostatText.cool-turn;
+    property <bool> heat: root.heat-digits != "";
+    property <bool> cool: root.cool-digits != "";
+    property <bool> both: root.heat && root.cool;
     // Two set points close together have their numbers leant apart, half the shortfall each.
-    property <float> lean: root.heat && root.cool ? max(0, ThermostatPlacement.number-apart - (ThermostatText.cool-turn - ThermostatText.heat-turn)) / 2 : 0;
+    property <float> lean: root.both ? max(0, ThermostatPlacement.number-apart - (root.cool-turn - root.heat-turn)) / 2 : 0;
     SectionLabel {
         x: Space.xs;
         y: 0;
@@ -63,22 +109,23 @@ export component Thermostat inherits Rectangle {
         y: ThermostatPlacement.centre-y - root.side;
         width: 2 * root.side;
         height: root.side + ThermostatPlacement.foot;
-        source: ThermostatText.dial(ThermostatText.room == "" ? 0 : ThermostatText.room-turn, root.heat ? ThermostatText.heat-turn : -1, root.cool ? ThermostatText.cool-turn : -1);
+        source: ThermostatText.dial(ThermostatText.room == "" ? 0 : ThermostatText.room-turn, root.heat ? root.heat-turn : -1, root.cool ? root.cool-turn : -1);
         colorize: Palette.ink;
     }
     // Each of these draws nothing when it has nothing to show: an `if` apiece costs the image
     // some 3 KB.
+    // Of two set points, the one − and + change is in Body's weight, as one alone is.
     SetPoint {
-        style: root.number;
-        digits: ThermostatText.heat;
-        turn: ThermostatText.heat-turn;
+        style: root.both && ThermostatText.picked != 1 ? Type.body-regular : Type.body;
+        digits: root.heat-digits;
+        turn: root.heat-turn;
         lean: -root.lean;
         centre-x: root.centre-x;
     }
     SetPoint {
-        style: root.number;
-        digits: ThermostatText.cool;
-        turn: ThermostatText.cool-turn;
+        style: root.both && ThermostatText.picked != 2 ? Type.body-regular : Type.body;
+        digits: root.cool-digits;
+        turn: root.cool-turn;
         lean: root.lean;
         centre-x: root.centre-x;
     }
@@ -92,5 +139,47 @@ export component Thermostat inherits Rectangle {
         x: root.centre-x + ThermostatPlacement.room-shift - self.preferred-width / 2;
         y: ThermostatPlacement.room-baseline - Type.title.baseline;
         text: ThermostatText.room == "" ? "" : ThermostatText.room + "°";
+    }
+    // Four tap boxes that never move, each as tall as the card: −, the heating set point's
+    // half, the cooling one's, +. − and + reach half the margin past the slot.
+    Step {
+        x: 0;
+        width: ThermostatPlacement.step-box;
+        icon: "minus";
+        mark-x: ThermostatPlacement.mark-in;
+        visible: root.heat || root.cool;
+        enabled: !root.both || ThermostatText.picked != 0;
+        reach: { left: ThermostatPlacement.step-reach };
+        tapped => { ThermostatText.step(-1); }
+    }
+    Rectangle {
+        x: ThermostatPlacement.step-box;
+        width: root.centre-x - self.x;
+        Hit {
+            box-width: parent.width;
+            box-height: parent.height;
+            enabled: root.visible && root.both;
+            clicked => { ThermostatText.pick(1); }
+        }
+    }
+    Rectangle {
+        x: root.centre-x;
+        width: root.width - ThermostatPlacement.step-box - self.x;
+        Hit {
+            box-width: parent.width;
+            box-height: parent.height;
+            enabled: root.visible && root.both;
+            clicked => { ThermostatText.pick(2); }
+        }
+    }
+    Step {
+        x: root.width - self.width;
+        width: ThermostatPlacement.step-box;
+        icon: "plus";
+        mark-x: self.width - ThermostatPlacement.mark-in;
+        visible: root.heat || root.cool;
+        enabled: !root.both || ThermostatText.picked != 0;
+        reach: { right: ThermostatPlacement.step-reach };
+        tapped => { ThermostatText.step(1); }
     }
 }

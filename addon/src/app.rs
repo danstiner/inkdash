@@ -131,7 +131,12 @@ where
     };
     let (dial_tx, dial_rx) = watch::channel(None);
     let dial_entity = dial.as_ref().map(|t| t.entity.clone());
-    let dialing = thermostat::follow(dial_entity.clone(), states_rx.clone(), dial_tx);
+    let dialing = thermostat::follow(
+        dial_entity.clone(),
+        states_rx.clone(),
+        home_rx.clone(),
+        dial_tx,
+    );
     let dial_writes = dial_entity.clone().map(|entity| thermostat::Writes {
         entity,
         shown: dial_rx.clone(),
