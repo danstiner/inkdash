@@ -217,7 +217,7 @@ fn kind_of(widget: &Widget<'_>) -> WidgetKind {
         Widget::Timers => WidgetKind::Timers,
         Widget::Showcase(_) => WidgetKind::Showcase,
         // A kind this build does not draw leaves its slot empty.
-        Widget::Climate(_) | Widget::Unknown => WidgetKind::None,
+        Widget::Thermostat(_) | Widget::Unknown => WidgetKind::None,
     }
 }
 

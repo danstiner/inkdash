@@ -11,7 +11,9 @@ use minicbor::{Decode, Encode};
 
 use crate::cooking::RecipeId;
 use crate::list::Fields;
+use crate::locale::{Temperature, TemperatureScale};
 use crate::showcase::PictureId;
+use crate::thermostat::Target;
 use crate::timer::TIMER_NAME_MAX;
 
 const K_SET_TODO: u64 = 0;
@@ -91,11 +93,12 @@ pub enum RequestKind {
         id: u32,
         on: bool,
     },
-    /// The thermostat's set point at `index` of [`Climate::targets`](crate::Climate::targets)
-    /// becomes `degrees`.
+    /// The thermostat's set point becomes `temperature` in `unit`. The add-on refuses a unit
+    /// that is not the house's.
     SetTarget {
-        index: u8,
-        degrees: i16,
+        target: Target,
+        temperature: Temperature,
+        unit: TemperatureScale,
     },
     /// A kind this build does not know, kept so the add-on can say so.
     Unknown,
@@ -161,7 +164,7 @@ impl<C> Encode<C> for Request {
             RequestKind::Dismiss { .. } => (K_DISMISS, 1),
             RequestKind::SetTodo { .. } => (K_SET_TODO, 2),
             RequestKind::SetSwitch { .. } => (K_SET_SWITCH, 2),
-            RequestKind::SetTarget { .. } => (K_SET_TARGET, 2),
+            RequestKind::SetTarget { .. } => (K_SET_TARGET, 3),
             RequestKind::WeatherPage => (K_WEATHER_PAGE, 0),
             RequestKind::Unknown => (K_UNKNOWN, 0),
         };
@@ -193,8 +196,12 @@ impl<C> Encode<C> for Request {
             RequestKind::SetTodo { id, done: on } | RequestKind::SetSwitch { id, on } => {
                 e.u32(id)?.bool(on)?;
             }
-            RequestKind::SetTarget { index, degrees } => {
-                e.u8(index)?.i16(degrees)?;
+            RequestKind::SetTarget {
+                target,
+                temperature,
+                unit,
+            } => {
+                e.encode(target)?.encode(temperature)?.encode(unit)?;
             }
         }
         Ok(())
@@ -231,8 +238,9 @@ impl<'b, C> Decode<'b, C> for Request {
                 on: f.read(d)?,
             },
             K_SET_TARGET => RequestKind::SetTarget {
-                index: f.read(d)?,
-                degrees: f.read(d)?,
+                target: f.read(d)?,
+                temperature: f.read(d)?,
+                unit: f.read(d)?,
             },
             _ => RequestKind::Unknown,
         };
@@ -360,8 +368,9 @@ mod tests {
                 on: true,
             },
             RequestKind::SetTarget {
-                index: u8::MAX,
-                degrees: i16::MIN,
+                target: Target::Cool,
+                temperature: Temperature(i16::MIN),
+                unit: TemperatureScale::Fahrenheit,
             },
             RequestKind::Unknown,
         ];
@@ -426,10 +435,11 @@ mod tests {
             ),
             (
                 RequestKind::SetTarget {
-                    index: 1,
-                    degrees: 72,
+                    target: Target::Cool,
+                    temperature: Temperature(720),
+                    unit: TemperatureScale::Fahrenheit,
                 },
-                &[0x84, 0x18, 0x34, 0x0A, 0x01, 0x18, 0x48],
+                &[0x85, 0x18, 0x34, 0x0A, 0x01, 0x19, 0x02, 0xD0, 0x01],
             ),
         ];
         for (kind, body) in cases {

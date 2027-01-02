@@ -6,7 +6,6 @@
 mod action;
 mod build;
 pub mod calendar;
-mod climate;
 /// Public as a module: its `Recipe` and `Entry` are the cook pages', not the dashboard's.
 pub mod cooking;
 mod list;
@@ -16,6 +15,7 @@ mod request;
 mod secret;
 mod showcase;
 mod state;
+mod thermostat;
 mod time;
 mod timer;
 mod todo;
@@ -26,10 +26,10 @@ mod wire;
 
 pub use action::{ACTIONS_MAX, Action, Actions, SWITCH_NAME_MAX, Switch, SwitchIcon};
 pub use build::{BUILD_MAX, Build};
-pub use climate::{Climate, READINGS_MAX, Running, TARGETS_MAX};
 pub use list::{Item, List};
 pub use locale::{
-    ClockFormat, HourFormat, Locale, Period, Periods, TemperatureScale, TimeFormat, write_time,
+    ClockFormat, HourFormat, Locale, Period, Periods, Temperature, TemperatureScale, TimeFormat,
+    write_time,
 };
 pub use log::{LOG_MAX, Log, Logged, Record, Records};
 pub use request::{ETag, Request, RequestKind, RequestResult, Response, ShortName};
@@ -39,6 +39,7 @@ pub use showcase::{
     SHOWCASE_TITLE_MAX, Showcase,
 };
 pub use state::{Clock, Context, DashState, Day, LayoutId, Slot, SlotId, Slots, Widget, overview};
+pub use thermostat::{READINGS_MAX, Running, Target, Thermostat};
 pub use time::{Date, TimeZone, TimeZoneChange, UtcMillis, UtcSeconds};
 pub use timer::{TIMER_NAME_MAX, TIMERS_MAX, Timer, TimerState, Timers};
 pub use todo::{Due, TODO_DUE_MAX, TODO_TITLE_MAX, TODOS_MAX, Todo, TodoList};
