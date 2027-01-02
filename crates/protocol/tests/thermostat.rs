@@ -1,5 +1,5 @@
 use protocol::weather::page::Figure;
-use protocol::{Running, Temperature, Thermostat, Widget};
+use protocol::{Temperature, Thermostat, ThermostatState, Widget};
 
 /// `[7, [660, 600, 800, 680, 740, 1, [["Humidity", "38%"]]]]`.
 const WIDGET: [u8; 34] = [
@@ -18,9 +18,9 @@ fn a_thermostat_reads_back_with_these_bytes() {
         temperature: Some(Temperature(660)),
         scale_low: Temperature(600),
         scale_high: Temperature(800),
-        heat: Some(Temperature(680)),
-        cool: Some(Temperature(740)),
-        running: Running::Heating,
+        heat_setpoint: Some(Temperature(680)),
+        cool_setpoint: Some(Temperature(740)),
+        state: ThermostatState::Heating,
         readings: readings[..].into(),
     };
     let widget = Widget::Thermostat(thermostat);
@@ -31,7 +31,7 @@ fn a_thermostat_reads_back_with_these_bytes() {
     let mut later = WIDGET;
     later[18] = 9;
     let idle = Widget::Thermostat(Thermostat {
-        running: Running::Idle,
+        state: ThermostatState::Idle,
         ..thermostat
     });
     assert_eq!(minicbor::decode::<Widget>(&later).unwrap(), idle);

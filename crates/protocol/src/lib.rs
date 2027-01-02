@@ -39,7 +39,7 @@ pub use showcase::{
     SHOWCASE_TITLE_MAX, Showcase,
 };
 pub use state::{Clock, Context, DashState, Day, LayoutId, Slot, SlotId, Slots, Widget, overview};
-pub use thermostat::{READINGS_MAX, Running, Target, Thermostat};
+pub use thermostat::{READINGS_MAX, Setpoint, Thermostat, ThermostatState};
 pub use time::{Date, TimeZone, TimeZoneChange, UtcMillis, UtcSeconds};
 pub use timer::{TIMER_NAME_MAX, TIMERS_MAX, Timer, TimerState, Timers};
 pub use todo::{Due, TODO_DUE_MAX, TODO_TITLE_MAX, TODOS_MAX, Todo, TodoList};

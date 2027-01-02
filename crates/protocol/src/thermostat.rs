@@ -10,8 +10,8 @@ use crate::weather::page::Figure;
 /// The most readings beside the dial.
 pub const READINGS_MAX: usize = 2;
 
-/// `[temperature, scale_low, scale_high, heat, cool, running, readings]`. The add-on reads the
-/// thermostat's mode into these: the device knows a dial and its marks.
+/// `[temperature, scale_low, scale_high, heat_setpoint, cool_setpoint, state, readings]`. The
+/// add-on reads the thermostat's mode into these: the device knows a dial and its marks.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Thermostat<'a> {
     /// What the thermostat measures, when it has a measure.
@@ -20,9 +20,9 @@ pub struct Thermostat<'a> {
     pub scale_low: Temperature,
     pub scale_high: Temperature,
     /// What it heats to and what it cools to, each while the thermostat holds one.
-    pub heat: Option<Temperature>,
-    pub cool: Option<Temperature>,
-    pub running: Running,
+    pub heat_setpoint: Option<Temperature>,
+    pub cool_setpoint: Option<Temperature>,
+    pub state: ThermostatState,
     /// Ready to draw.
     pub readings: List<'a, Figure<'a>, READINGS_MAX>,
 }
@@ -44,19 +44,19 @@ record!(
         temperature,
         scale_low,
         scale_high,
-        heat,
-        cool,
-        running,
+        heat_setpoint,
+        cool_setpoint,
+        state,
         readings
     ],
     [],
     scale_rises
 );
 
-/// A set point.
+/// One of the thermostat's set points.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Encode, Decode)]
 #[cbor(index_only)]
-pub enum Target {
+pub enum Setpoint {
     #[n(0)]
     Heat,
     #[n(1)]
@@ -66,7 +66,7 @@ pub enum Target {
 /// What the system is doing now.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Encode)]
 #[cbor(index_only)]
-pub enum Running {
+pub enum ThermostatState {
     #[default]
     #[n(0)]
     Idle,
@@ -77,12 +77,12 @@ pub enum Running {
 }
 
 /// One this build does not know reads as idle: the card draws no mark for it.
-impl<'b, C> Decode<'b, C> for Running {
+impl<'b, C> Decode<'b, C> for ThermostatState {
     fn decode(d: &mut Decoder<'b>, _: &mut C) -> Result<Self, decode::Error> {
         Ok(match d.u32()? {
-            1 => Running::Heating,
-            2 => Running::Cooling,
-            _ => Running::Idle,
+            1 => ThermostatState::Heating,
+            2 => ThermostatState::Cooling,
+            _ => ThermostatState::Idle,
         })
     }
 }
