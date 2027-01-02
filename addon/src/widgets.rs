@@ -22,14 +22,16 @@ pub struct Widgets {
     /// The widgets the option says all there is to, in the order of their slots.
     pub fixed: Vec<FixedWidget>,
     /// The to-do list: the screen shows one.
-    pub todo: Option<TodoWidget>,
+    pub todo: Option<EntityWidget>,
+    /// The thermostat: the screen shows one.
+    pub thermostat: Option<EntityWidget>,
     /// The showcase's slot: the screen shows one.
     pub showcase: Option<SlotId>,
 }
 
-/// The to-do widget: the slot it fills and the to-do list entity it shows.
+/// A widget of one entity: the slot it fills and the entity it shows.
 #[derive(Clone, PartialEq, Eq)]
-pub struct TodoWidget {
+pub struct EntityWidget {
     pub slot: SlotId,
     pub entity: EntityId,
 }
@@ -89,6 +91,7 @@ impl Default for Widgets {
             calendars: Vec::new(),
             fixed: Vec::new(),
             todo: None,
+            thermostat: None,
             showcase: None,
         }
     }
@@ -116,6 +119,7 @@ impl Widgets {
             calendars: Vec::new(),
             fixed: Vec::new(),
             todo: None,
+            thermostat: None,
             showcase: None,
         };
         for (position, (entry, slot)) in entries.iter().zip(&SLOTS).enumerate() {
@@ -137,13 +141,24 @@ impl Widgets {
                     }
                 }
                 Some(Widget::Todo(entity)) => {
-                    let widget = TodoWidget {
+                    let widget = EntityWidget {
                         slot: slot.id,
                         entity,
                     };
                     if widgets.todo.replace(widget).is_some() {
                         return Err(refused(
                             "has more than one to-do list: the screen shows one",
+                        ));
+                    }
+                }
+                Some(Widget::Thermostat(entity)) => {
+                    let widget = EntityWidget {
+                        slot: slot.id,
+                        entity,
+                    };
+                    if widgets.thermostat.replace(widget).is_some() {
+                        return Err(refused(
+                            "has more than one thermostat: the screen shows one",
                         ));
                     }
                 }
@@ -192,14 +207,22 @@ impl std::fmt::Debug for Widgets {
             .field("calendars", &self.calendar_entities().len())
             .field("fixed_widgets", &self.fixed.len())
             .field("todo_set", &self.todo.is_some())
+            .field("thermostat_set", &self.thermostat.is_some())
             .field("showcase_set", &self.showcase.is_some())
             .finish()
     }
 }
 
 /// The widgets the option names, as `config.yaml`'s schema lists them.
-pub const WIDGET_NAMES: [&str; 7] = [
-    "clock", "weather", "calendar", "actions", "timers", "todo", "showcase",
+pub const WIDGET_NAMES: [&str; 8] = [
+    "clock",
+    "weather",
+    "calendar",
+    "actions",
+    "timers",
+    "todo",
+    "showcase",
+    "thermostat",
 ];
 
 /// The buttons an actions widget names, as `config.yaml`'s schema lists them.
@@ -215,7 +238,7 @@ enum Takes {
     Weather,
     /// A calendar, the timers, the to-do list or the showcase.
     Middle,
-    /// A calendar or the actions widget.
+    /// A calendar, the actions widget or the thermostat.
     Bottom,
 }
 
@@ -258,6 +281,7 @@ enum Widget {
     Calendar(Vec<EntityId>),
     Fixed(Fixed),
     Todo(EntityId),
+    Thermostat(EntityId),
     Showcase,
 }
 
@@ -395,6 +419,17 @@ impl Widget {
                     at(NEEDS_LIST)
                 })?)))
             }
+            ("thermostat", Takes::Bottom) => {
+                if calendars.is_some() {
+                    return Err(at("the thermostat takes an entity and no calendars"));
+                }
+                let entity = entity.ok_or_else(|| at(NEEDS_THERMOSTAT))?;
+                Ok(Some(Widget::Thermostat(entity_id(
+                    entity,
+                    "climate.",
+                    || at(NEEDS_THERMOSTAT),
+                )?)))
+            }
             ("showcase", Takes::Middle) => {
                 if entity.is_some() || calendars.is_some() {
                     return Err(at("the showcase takes no settings"));
@@ -407,7 +442,7 @@ impl Widget {
                 Takes::Middle => {
                     "takes only a calendar, the timers, the to-do list or the showcase"
                 }
-                Takes::Bottom => "takes only a calendar or the actions widget",
+                Takes::Bottom => "takes only a calendar, the actions widget or the thermostat",
             })),
             _ => Err(at(NEEDS_WIDGET)),
         }
@@ -448,7 +483,8 @@ const SWITCH_DOMAINS: [&str; 3] = ["light.", "switch.", "vacuum."];
 
 const SETTINGS: [&str; 5] = ["widget", "entity", "calendars", "buttons", "switches"];
 
-const NEEDS_WIDGET: &str = "must name a widget: clock, weather, calendar, actions, timers or todo";
+const NEEDS_WIDGET: &str = "must name a widget: clock, weather, calendar, actions, timers, todo, \
+     showcase or thermostat";
 const NEEDS_BUTTONS: &str =
     "needs buttons, a list of button names such as cook, or switches, or both";
 const NEEDS_SWITCH: &str = "has a switch that cannot be read: each is a light, switch or vacuum \
@@ -459,6 +495,7 @@ const NEEDS_ENTITY: &str =
 const NEEDS_CALENDARS: &str =
     "needs calendars, a list of calendar entity IDs such as calendar.family";
 const NEEDS_LIST: &str = "needs entity, a to-do list entity's ID such as todo.shopping_list";
+const NEEDS_THERMOSTAT: &str = "needs entity, a thermostat entity's ID such as climate.home";
 
 /// A setting that is set: not absent, null, an empty string or an empty list.
 fn setting<'a>(entry: &'a Map<String, Value>, key: &str) -> Option<&'a Value> {
@@ -606,10 +643,7 @@ mod tests {
             }]
         );
         let bottom = read(at(6, timers)).err().unwrap();
-        assert!(
-            bottom.contains("only a calendar or the actions"),
-            "{bottom}"
-        );
+        assert!(bottom.contains("only a calendar, the actions"), "{bottom}");
         let list = json!({"widget": "timers", "entity": "timer_list.hidden_house"});
         let moved = read(at(4, list)).err().unwrap();
         assert!(moved.contains("timers_entity"), "{moved}");
@@ -688,7 +722,10 @@ mod tests {
         assert_eq!(todo.entity, "todo.hidden_house");
         let other = json!({"widget": "todo", "entity": "calendar.hidden_house"});
         for (widgets, why) in [
-            (at(6, list.clone()), "only a calendar or the actions widget"),
+            (
+                at(6, list.clone()),
+                "only a calendar, the actions widget or the thermostat",
+            ),
             (json!([{}, {}, list, list]), "more than one to-do list"),
             (at(2, other), "needs entity"),
         ] {

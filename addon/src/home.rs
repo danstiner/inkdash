@@ -22,7 +22,7 @@ use crate::showcase::Pick;
 use crate::weather::hill::Day;
 use crate::weather::{reading, without_stale_reading};
 use crate::widgets::{CalendarWidget, Fixed, FixedWidget};
-use crate::{switches, todo};
+use crate::{switches, thermostat, todo};
 
 /// Shapes a state when the time zone is first known, when it changes and when the home's
 /// day or offset changes, until a sender of `home` or of the weather or calendars is dropped.
@@ -66,6 +66,7 @@ pub async fn run(
         mut todo,
         mut showcase,
         mut switches,
+        mut thermostat,
     } = widgets;
     let mut seen: Option<String> = None;
     // The house's language, and how it writes times: none for a language ICU cannot write.
@@ -173,11 +174,16 @@ pub async fn run(
                 sent_weather,
                 &sent_calendars,
                 &fixed,
-                (todo.as_ref(), showcase.as_ref(), switches.as_ref()),
+                (
+                    todo.as_ref(),
+                    showcase.as_ref(),
+                    switches.as_ref(),
+                    thermostat.as_ref(),
+                ),
             ));
             // `sent_at` stands: a tapped row waits on this state, and it must not put off a
             // calendar's push.
-            log::info!("a to-do list, showcase or switch that changed is sent");
+            log::info!("a to-do list, showcase, switch or thermostat that changed is sent");
         }
         if reshape {
             let (zone, at) = (zone.borrow().clone(), now());
@@ -216,7 +222,12 @@ pub async fn run(
                     latest,
                     &shaped_calendars,
                     &fixed,
-                    (todo.as_ref(), showcase.as_ref(), switches.as_ref()),
+                    (
+                        todo.as_ref(),
+                        showcase.as_ref(),
+                        switches.as_ref(),
+                        thermostat.as_ref(),
+                    ),
                 ));
                 (sent_weather, sent_calendars, sent_at) =
                     (latest, shaped_calendars, Some(Instant::now()));
@@ -271,7 +282,12 @@ pub async fn run(
                         Some(latest),
                         &sent_calendars,
                         &fixed,
-                        (todo.as_ref(), showcase.as_ref(), switches.as_ref()),
+                        (
+                            todo.as_ref(),
+                            showcase.as_ref(),
+                            switches.as_ref(),
+                            thermostat.as_ref(),
+                        ),
                     ));
                     (sent_weather, sent_at) = (Some(latest), Some(Instant::now()));
                     log::info!("weather sent: {reason}");
@@ -297,7 +313,12 @@ pub async fn run(
                         sent_weather,
                         &changed,
                         &fixed,
-                        (todo.as_ref(), showcase.as_ref(), switches.as_ref()),
+                        (
+                            todo.as_ref(),
+                            showcase.as_ref(),
+                            switches.as_ref(),
+                            thermostat.as_ref(),
+                        ),
                     ));
                     log::info!("{}", pushed(&sent_calendars, &changed));
                     (sent_calendars, sent_at) = (changed, Some(Instant::now()));
@@ -314,6 +335,7 @@ pub async fn run(
         let list = todo.as_mut().map(|t| &mut t.items);
         let pick = showcase.as_mut().map(|s| &mut s.pick);
         let flips = switches.as_mut();
+        let dial = thermostat.as_mut().map(|t| &mut t.shown);
         // The first state's wait ends at the report deadline, or the weather's after it.
         let weather_wait = report_deadline
             .filter(|at| *at > Instant::now())
@@ -374,6 +396,11 @@ pub async fn run(
             } else {
                 resend = true;
             },
+            changed = changed(dial) => if changed.is_err() {
+                return;
+            } else {
+                resend = true;
+            },
             () = sleep_until(wait_until), if waiting_for_weather => reshape = true,
             () = sleep_until(check_weather_at.unwrap_or_else(Instant::now)),
                 if check_weather_at.is_some() => {
@@ -395,6 +422,13 @@ pub struct Sources {
     pub showcase: Option<ShowcaseSource>,
     /// What the actions widgets' switches show, when they have any.
     pub switches: Option<switches::Followed>,
+    pub thermostat: Option<ThermostatSource>,
+}
+
+/// The thermostat's slot and what it shows: none until its entity has a state.
+pub struct ThermostatSource {
+    pub slot: SlotId,
+    pub shown: thermostat::Followed,
 }
 
 /// The showcase's slot and what it shows: none until a source has answered.
@@ -421,6 +455,7 @@ impl Sources {
             todo: None,
             showcase: None,
             switches: None,
+            thermostat: None,
         }
     }
 }
@@ -654,8 +689,9 @@ fn same(a: &Placed, b: &Placed) -> bool {
 }
 
 /// The state for `now`: the clock if the widgets have one, the weather, each calendar widget in
-/// its slot, and the to-do list and the showcase in theirs. A widget with no calendar is left
-/// out, and so are a list not read yet and a showcase with nothing picked.
+/// its slot, and the to-do list, the showcase and the thermostat in theirs. A widget with no
+/// calendar is left out, and so are a list not read yet, a showcase with nothing picked and a
+/// thermostat with no state yet.
 fn shaped(
     (zone, locale, temperature_scale): (&TimeZone, Option<&LocaleText>, TemperatureScale),
     now: Timestamp,
@@ -663,10 +699,11 @@ fn shaped(
     weather: Option<Forecast>,
     calendars: &[Placed],
     fixed: &[FixedWidget],
-    (todo, showcase, switches): (
+    (todo, showcase, switches, thermostat): (
         Option<&TodoSource>,
         Option<&ShowcaseSource>,
         Option<&switches::Followed>,
+        Option<&ThermostatSource>,
     ),
 ) -> Encoded {
     let labels = ClockLabels::at(zone, now);
@@ -694,12 +731,15 @@ fn shaped(
     let actions = actions
         .iter()
         .map(|(slot, buttons)| (*slot, Widget::Actions(buttons.as_slice().into())));
+    let dial = thermostat.and_then(|t| Some((t.slot, (*t.shown.borrow())?)));
+    let dial =
+        dial.map(|(slot, shown)| (slot, Widget::Thermostat(shown.widget(temperature_scale))));
     let mut state = shape::state(
         shape::context(zone, now),
         clock.then(|| labels.clock()),
         weather,
         widgets,
-        timers.chain(actions).collect(),
+        timers.chain(actions).chain(dial).collect(),
         list.as_ref()
             .zip(todos.as_deref())
             .map(|((slot, list), todos)| (*slot, list.list(todos))),
@@ -1218,7 +1258,7 @@ mod tests {
             )),
             &[],
             &[],
-            (None, None, None),
+            (None, None, None, None),
         );
         assert!(first.is_some());
         assert_eq!(first, second);
