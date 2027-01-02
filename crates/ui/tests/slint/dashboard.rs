@@ -460,7 +460,8 @@ pub fn a_failed_request_shows_a_toast_over_the_bottom_slots() -> Result<(), Stri
     let words = ui::toast::words(set, None).ok_or("no toast")?;
     ui::toast::show(&app, None, &words);
     let shown = page(&surface);
-    golden!(shown.crop(Rect::new(0, 1136, 1872, 268)), "toast")?;
+    // The middle half of the row: the toast, and not the widgets it is drawn over.
+    golden!(shown.crop(Rect::new(468, 1136, 936, 268)), "toast")?;
     let changed = shown.changed_from(&before).ok_or("nothing drawn")?;
     // Centred on the panel's 4-px columns, with the shadow at its right and below it.
     let (left, right) = (changed.x, 1872 - changed.x - changed.w + 16);
