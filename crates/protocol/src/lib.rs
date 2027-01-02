@@ -6,6 +6,7 @@
 mod action;
 mod build;
 pub mod calendar;
+mod climate;
 /// Public as a module: its `Recipe` and `Entry` are the cook pages', not the dashboard's.
 pub mod cooking;
 mod list;
@@ -25,6 +26,7 @@ mod wire;
 
 pub use action::{ACTIONS_MAX, Action, Actions, SWITCH_NAME_MAX, Switch, SwitchIcon};
 pub use build::{BUILD_MAX, Build};
+pub use climate::{Climate, READINGS_MAX, Running, TARGETS_MAX};
 pub use list::{Item, List};
 pub use locale::{
     ClockFormat, HourFormat, Locale, Period, Periods, TemperatureScale, TimeFormat, write_time,

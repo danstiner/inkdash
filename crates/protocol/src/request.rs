@@ -24,6 +24,7 @@ const K_RESUME: u64 = 6;
 const K_DISMISS: u64 = 7;
 const K_WEATHER_PAGE: u64 = 8;
 const K_SET_SWITCH: u64 = 9;
+const K_SET_TARGET: u64 = 10;
 /// What `Unknown` is written as. No reader knows it, so it reads back as `Unknown`.
 const K_UNKNOWN: u64 = u16::MAX as u64;
 
@@ -90,6 +91,12 @@ pub enum RequestKind {
         id: u32,
         on: bool,
     },
+    /// The thermostat's set point at `index` of [`Climate::targets`](crate::Climate::targets)
+    /// becomes `degrees`.
+    SetTarget {
+        index: u8,
+        degrees: i16,
+    },
     /// A kind this build does not know, kept so the add-on can say so.
     Unknown,
 }
@@ -154,6 +161,7 @@ impl<C> Encode<C> for Request {
             RequestKind::Dismiss { .. } => (K_DISMISS, 1),
             RequestKind::SetTodo { .. } => (K_SET_TODO, 2),
             RequestKind::SetSwitch { .. } => (K_SET_SWITCH, 2),
+            RequestKind::SetTarget { .. } => (K_SET_TARGET, 2),
             RequestKind::WeatherPage => (K_WEATHER_PAGE, 0),
             RequestKind::Unknown => (K_UNKNOWN, 0),
         };
@@ -184,6 +192,9 @@ impl<C> Encode<C> for Request {
             }
             RequestKind::SetTodo { id, done: on } | RequestKind::SetSwitch { id, on } => {
                 e.u32(id)?.bool(on)?;
+            }
+            RequestKind::SetTarget { index, degrees } => {
+                e.u8(index)?.i16(degrees)?;
             }
         }
         Ok(())
@@ -218,6 +229,10 @@ impl<'b, C> Decode<'b, C> for Request {
             K_SET_SWITCH => RequestKind::SetSwitch {
                 id: f.read(d)?,
                 on: f.read(d)?,
+            },
+            K_SET_TARGET => RequestKind::SetTarget {
+                index: f.read(d)?,
+                degrees: f.read(d)?,
             },
             _ => RequestKind::Unknown,
         };
@@ -344,6 +359,10 @@ mod tests {
                 id: u32::MAX,
                 on: true,
             },
+            RequestKind::SetTarget {
+                index: u8::MAX,
+                degrees: i16::MIN,
+            },
             RequestKind::Unknown,
         ];
         for kind in kinds {
@@ -362,7 +381,7 @@ mod tests {
         // [1, 0, 4, [seq, kind, ...]]
         let head = [0x84, 0x01, 0x00, 0x04];
         let recipe = [&[0x84, 0x18, 0x34, 0x02, 0x50][..], &[0xAB; 16], &[0xF6]].concat();
-        let cases: [(RequestKind, &[u8]); 10] = [
+        let cases: [(RequestKind, &[u8]); 11] = [
             (
                 RequestKind::Cookbook { etag: Some(7) },
                 &[0x83, 0x18, 0x34, 0x01, 0x07],
@@ -404,6 +423,13 @@ mod tests {
             (
                 RequestKind::SetSwitch { id: 3, on: true },
                 &[0x84, 0x18, 0x34, 0x09, 0x03, 0xF5],
+            ),
+            (
+                RequestKind::SetTarget {
+                    index: 1,
+                    degrees: 72,
+                },
+                &[0x84, 0x18, 0x34, 0x0A, 0x01, 0x18, 0x48],
             ),
         ];
         for (kind, body) in cases {

@@ -28,6 +28,7 @@ pub fn words(kind: RequestKind, result: Option<RequestResult>) -> Option<Words> 
         _ if result == Some(RequestResult::Done) => return None,
         SetTodo { .. } => Key::PackFailedTodo,
         SetSwitch { .. } => Key::PackFailedSwitch,
+        SetTarget { .. } => Key::PackFailedThermostat,
         StartTimer { .. } | Pause { .. } | Resume { .. } | Dismiss { .. } => Key::PackFailedTimer,
         WeatherPage => Key::PackFailedWeather,
         Cookbook { .. } | Recipe { .. } | Picture { .. } | Unknown => return None,

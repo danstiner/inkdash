@@ -216,8 +216,8 @@ fn kind_of(widget: &Widget<'_>) -> WidgetKind {
         Widget::Todo(_) => WidgetKind::Todo,
         Widget::Timers => WidgetKind::Timers,
         Widget::Showcase(_) => WidgetKind::Showcase,
-        // A kind this build does not know leaves its slot empty.
-        Widget::Unknown => WidgetKind::None,
+        // A kind this build does not draw leaves its slot empty.
+        Widget::Climate(_) | Widget::Unknown => WidgetKind::None,
     }
 }
 

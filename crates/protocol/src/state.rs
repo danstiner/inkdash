@@ -4,6 +4,7 @@ use minicbor::{Decode, Encode};
 
 use crate::action::Actions;
 use crate::calendar::Calendar;
+use crate::climate::Climate;
 use crate::locale::Locale;
 use crate::showcase::Showcase;
 use crate::time::{TimeZone, UtcMillis, UtcSeconds};
@@ -48,6 +49,8 @@ pub enum Widget<'a> {
     /// The state's timers, which every slot that shows them shares.
     Timers,
     Showcase(Showcase<'a>),
+    /// The thermostat's card.
+    Climate(Climate<'a>),
     Unknown,
 }
 
@@ -58,6 +61,7 @@ const KIND_TODO: u64 = 3;
 const KIND_ACTIONS: u64 = 4;
 const KIND_TIMERS: u64 = 5;
 const KIND_SHOWCASE: u64 = 6;
+const KIND_CLIMATE: u64 = 7;
 /// What `Unknown` is written as. No reader knows it, so it reads back as `Unknown`.
 const KIND_UNKNOWN: u64 = u16::MAX as u64;
 
@@ -122,6 +126,7 @@ impl<'b, C> Decode<'b, C> for Widget<'b> {
                 Widget::Timers
             }
             KIND_SHOWCASE => Widget::Showcase(d.decode()?),
+            KIND_CLIMATE => Widget::Climate(d.decode()?),
             _ => {
                 d.skip()?;
                 Widget::Unknown
@@ -148,6 +153,7 @@ impl<C> Encode<C> for Widget<'_> {
             Widget::Actions(actions) => e.u64(KIND_ACTIONS)?.encode(actions)?,
             Widget::Timers => e.u64(KIND_TIMERS)?.null()?,
             Widget::Showcase(showcase) => e.u64(KIND_SHOWCASE)?.encode(showcase)?,
+            Widget::Climate(climate) => e.u64(KIND_CLIMATE)?.encode(climate)?,
             Widget::Unknown => e.u64(KIND_UNKNOWN)?.null()?,
         };
         Ok(())
