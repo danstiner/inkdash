@@ -10,12 +10,12 @@ pub const TARGETS_MAX: usize = 2;
 /// The most readings beside the dial.
 pub const READINGS_MAX: usize = 2;
 
-/// `[room, low, high, targets, running, readings]`. Degrees are whole, in the house's unit.
+/// `[temperature, low, high, targets, running, readings]`. Degrees are whole, in the house's unit.
 /// The add-on reads the thermostat's mode into these: the device knows a dial and its marks.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Climate<'a> {
-    /// The room's temperature, when the thermostat has one.
-    pub room: Option<i16>,
+    /// What the thermostat measures, when it has a measure.
+    pub temperature: Option<i16>,
     /// The ends of the dial's scale, `low` under `high`. The add-on picks them for the unit.
     pub low: i16,
     pub high: i16,
@@ -41,7 +41,7 @@ impl Climate<'_> {
 record!(
     Climate,
     "climate is short",
-    [room, low, high, targets, running, readings],
+    [temperature, low, high, targets, running, readings],
     [],
     scale_rises
 );

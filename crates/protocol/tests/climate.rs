@@ -14,7 +14,7 @@ fn a_climate_reads_back_with_these_bytes_and_a_scale_that_falls_is_refused() {
         value: "38%",
     }];
     let climate = Climate {
-        room: Some(66),
+        temperature: Some(66),
         low: 60,
         high: 80,
         targets: [68, 74][..].into(),
