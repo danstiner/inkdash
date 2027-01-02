@@ -71,7 +71,8 @@ pub async fn respond(
         | RequestKind::Resume { .. }
         | RequestKind::Dismiss { .. }
         | RequestKind::SetTodo { .. }
-        | RequestKind::SetSwitch { .. } => RequestResult::Unconfirmed,
+        | RequestKind::SetSwitch { .. }
+        | RequestKind::SetThermostat { .. } => RequestResult::Unconfirmed,
     };
     let deadline = arrived + RESPOND_WITHIN;
     let timed = match timer_list {

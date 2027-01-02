@@ -287,6 +287,11 @@ mod separator {
     }
 }
 
+/// A temperature in tenths of a degree of the house's scale: 685 is 68.5°.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Encode, Decode)]
+#[cbor(transparent)]
+pub struct Temperature(#[n(0)] pub i16);
+
 /// The unit the house's temperatures are in.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Encode, Decode)]
 #[cbor(index_only)]

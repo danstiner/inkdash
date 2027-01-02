@@ -99,4 +99,6 @@
     ("high", "High"),
     ("low", "Low"),
     ("pack_weather_at", "{} at {}"),
+    // The toast's heading for the thermostat's set point.
+    ("pack_failed_thermostat", "Thermostat not set"),
 ]
