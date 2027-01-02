@@ -18,7 +18,7 @@ use crate::weather::figures::FigureOption;
 use crate::weather::flags::FlagOption;
 use crate::weather::hill;
 use crate::widgets::{SwitchOption, Widgets};
-use crate::{home, requests, shape, showcase, switches, timers};
+use crate::{home, requests, shape, showcase, switches, thermostat, timers};
 
 /// Where the home's time zone comes from.
 pub enum Source {
@@ -124,6 +124,14 @@ where
         state: state_rx.clone(),
     });
     let switching = switches::follow(switch_options.clone(), states_rx.clone(), shown_tx);
+    // The thermostat's widget, what it shows and its follower: none without one.
+    let dial = match &source {
+        Source::HomeAssistant { widgets, .. } => widgets.thermostat.clone(),
+        Source::Fixed { .. } => None,
+    };
+    let (dial_tx, dial_rx) = watch::channel(None);
+    let dial_entity = dial.as_ref().map(|t| t.entity.clone());
+    let dialing = thermostat::follow(dial_entity.clone(), states_rx.clone(), dial_tx);
     let (pick_tx, pick_rx) = watch::channel(None);
     let pictures = pick_rx.clone();
     let showcase = match &source {
@@ -184,6 +192,10 @@ where
             }),
             showcase,
             switches: shown_rx,
+            thermostat: dial.map(|t| home::ThermostatSource {
+                slot: t.slot,
+                shown: dial_rx,
+            }),
         },
         Source::Fixed { widgets, .. } => home::Sources {
             clock: widgets.clock,
@@ -284,6 +296,7 @@ where
                         .into_iter()
                         .chain(figures)
                         .chain(switch_options.iter().map(|s| s.entity.clone()))
+                        .chain(dial_entity)
                         .collect(),
                     weather,
                     calendars,
@@ -307,6 +320,7 @@ where
         () = shaping => "the shaping ended".into(),
         () = following => "the timer list's follower ended".into(),
         () = switching => "the switches' follower ended".into(),
+        () = dialing => "the thermostat's follower ended".into(),
         () = picking => "the showcase's picking ended".into(),
         () = reading => "the reading of the day's hours ended".into(),
     }

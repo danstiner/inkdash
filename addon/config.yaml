@@ -45,7 +45,7 @@ schema:
     hardcover_token: password?
     mealie_url: str?
   widgets:
-    - widget: list(clock|weather|calendar|actions|timers|todo|showcase)?
+    - widget: list(clock|weather|calendar|actions|timers|todo|showcase|thermostat)?
       entity: str?
       calendars:
         - str?

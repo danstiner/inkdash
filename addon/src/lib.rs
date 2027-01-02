@@ -24,6 +24,7 @@ pub mod showcase;
 mod standalone_titlecase;
 pub mod switches;
 pub mod text;
+pub mod thermostat;
 pub mod timers;
 pub mod todo;
 pub mod update;
