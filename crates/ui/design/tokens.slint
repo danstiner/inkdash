@@ -175,9 +175,11 @@ export global ThermostatPlacement {
     out property <length> bar-out: 6px;         // a set point's bar: how far past the arc, and its width
     out property <length> bar-width: 5px;
     out property <length> gap: 6px;             // the paper each side of a bar's middle, where it crosses the ink
-    out property <length> number-out: 24px;     // a set point's number: its digits' middle past the arc,
-    out property <length> number-drop: 11px;    // and its baseline under that
-    out property <length> sign: 12px;           // a degree sign's width in Body
+    out property <length> number-gap: 8px;      // from a bar's end to its set point's number
+    out property <length> number-cap: 26px;     // the number's digits: their height in Body,
+    out property <length> sign: 12px;           // a degree sign's width,
+    out property <length> number-floor: 223px;  // and the lowest their baseline goes in the slot
+    out property <float> number-apart: 0.16;    // two numbers are at least this much of the half turn apart
     out property <length> reach: 8px;           // the dial's picture: past the arc, and under its centre
     out property <length> foot: 4px;
     out property <length> centre-y: 212px;      // the arc's centre, from the slot's top
